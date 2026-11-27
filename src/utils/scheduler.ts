@@ -1,0 +1,2183 @@
+import {
+  CURRICULUM_RESOURCES,
+  DEFAULT_PLAYLIST_LIMITS,
+  DEFAULT_USER_SETTINGS,
+  DEFAULT_VIDEO_TIME_LIMITS,
+  PRACTICE_BLUEPRINT,
+  getResourceById,
+  getSelectedEpisodes,
+} from '@/data/curriculum';
+import { QUIZZES } from '@/data/quizzes';
+import type {
+  AppState,
+  DaySummary,
+  DelayRescheduleOptions,
+  EpisodeRange,
+  PlaylistEpisode,
+  Quiz,
+  QuizProgress,
+  RescheduleLogEntry,
+  RescheduleResult,
+  StudyTask,
+  TaskPriority,
+  TaskStatus,
+  TimeSlot,
+  UserSettings,
+  VideoResource,
+  VideoTimeRange,
+} from '@/types/coach';
+
+export const SLOT_ORDER: TimeSlot[] = [
+  'morning1',
+  'morning2',
+  'evening1',
+  'evening2',
+];
+
+const ARABIC_WEEKDAYS = [
+  'الأحد',
+  'الإثنين',
+  'الثلاثاء',
+  'الأربعاء',
+  'الخميس',
+  'الجمعة',
+  'السبت',
+] as const;
+
+const ARABIC_MONTHS = [
+  'يناير',
+  'فبراير',
+  'مارس',
+  'أبريل',
+  'مايو',
+  'يونيو',
+  'يوليو',
+  'أغسطس',
+  'سبتمبر',
+  'أكتوبر',
+  'نوفمبر',
+  'ديسمبر',
+] as const;
+
+const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
+  critical: 0,
+  high: 1,
+  normal: 2,
+};
+
+const KIND_ORDER: Record<StudyTask['kind'], number> = {
+  video: 0,
+  playlist_slice: 1,
+  practice: 2,
+  quiz: 3,
+};
+
+const OVER_CAPACITY_FACTOR = 1.15;
+const PLAYLIST_SLICE_TARGET_MINUTES = 65;
+
+interface CandidateTask {
+  task: StudyTask;
+  nominalDay: number;
+  preferredSlot: TimeSlot;
+  minDate: string;
+  isOptionalTrack: boolean;
+  episodeItems?: PlaylistEpisode[];
+}
+
+export interface ScheduleMetrics {
+  totalTasks: number;
+  completedTasks: number;
+  inProgressTasks: number;
+  delayedTasks: number;
+  overdueTasks: number;
+  totalMinutes: number;
+  completedMinutes: number;
+  completionPct: number;
+  daysUntilInterview: number;
+  averageQuizScorePct: number;
+  completedQuizzesCount: number;
+  totalQuizzesCount: number;
+  dailyCapacityMinutes: number;
+  maxDailyCapacityMinutes: number;
+}
+
+// ===========================================================================
+// Date & Capacity Utilities (UTC-safe ISO YYYY-MM-DD math)
+// ===========================================================================
+
+function parseIsoUtc(isoDate: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) {
+    return new Date(Date.UTC(2026, 10, 28));
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  return new Date(Date.UTC(year, month, day));
+}
+
+function formatUtcIso(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addDays(isoDate: string, days: number): string {
+  const dt = parseIsoUtc(isoDate);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return formatUtcIso(dt);
+}
+
+export function diffDays(fromIso: string, toIso: string): number {
+  const from = parseIsoUtc(fromIso).getTime();
+  const to = parseIsoUtc(toIso).getTime();
+  return Math.round((to - from) / 86_400_000);
+}
+
+export function getArabicDayName(isoDate: string): string {
+  const dt = parseIsoUtc(isoDate);
+  return ARABIC_WEEKDAYS[dt.getUTCDay()];
+}
+
+export function formatArabicDate(isoDate: string): string {
+  const dt = parseIsoUtc(isoDate);
+  const weekday = ARABIC_WEEKDAYS[dt.getUTCDay()];
+  const day = dt.getUTCDate();
+  const month = ARABIC_MONTHS[dt.getUTCMonth()];
+  return `${weekday} ${day} ${month}`;
+}
+
+/**
+ * Returns inclusive study dates starting at `startDate` up to the day BEFORE `interviewDate`.
+ * Falls back to a single crash-prep day at `startDate` if `interviewDate <= startDate`.
+ */
+export function getStudyDates(
+  startDate: string,
+  interviewDate: string,
+): string[] {
+  const span = diffDays(startDate, interviewDate);
+  if (span <= 0) {
+    return [startDate];
+  }
+  const dates: string[] = [];
+  for (let i = 0; i < span; i += 1) {
+    dates.push(addDays(startDate, i));
+  }
+  return dates;
+}
+
+export function getDailyCapacityMinutes(dailyHours: number): number {
+  const safeHours = Number.isFinite(dailyHours) ? Math.max(0.5, dailyHours) : 7;
+  return Math.round(safeHours * 60);
+}
+
+export function getMaxDailyCapacityMinutes(dailyHours: number): number {
+  return Math.round(getDailyCapacityMinutes(dailyHours) * OVER_CAPACITY_FACTOR);
+}
+
+export function getSlotCapacities(
+  dailyHours: number,
+  slotWeights?: Record<TimeSlot, number>,
+): Record<TimeSlot, number> {
+  const totalMinutes = getDailyCapacityMinutes(dailyHours);
+  const baseWeights: Record<TimeSlot, number> = {
+    morning1: Math.max(0, slotWeights?.morning1 ?? 105),
+    morning2: Math.max(0, slotWeights?.morning2 ?? 105),
+    evening1: Math.max(0, slotWeights?.evening1 ?? 105),
+    evening2: Math.max(0, slotWeights?.evening2 ?? 105),
+  };
+
+  const weightSum =
+    baseWeights.morning1 +
+    baseWeights.morning2 +
+    baseWeights.evening1 +
+    baseWeights.evening2;
+
+  if (weightSum <= 0) {
+    const quarter = Math.floor(totalMinutes / 4);
+    const rem = totalMinutes - quarter * 4;
+    return {
+      morning1: quarter + (rem > 0 ? 1 : 0),
+      morning2: quarter + (rem > 1 ? 1 : 0),
+      evening1: quarter + (rem > 2 ? 1 : 0),
+      evening2: quarter,
+    };
+  }
+
+  const result: Record<TimeSlot, number> = {
+    morning1: 0,
+    morning2: 0,
+    evening1: 0,
+    evening2: 0,
+  };
+  let assigned = 0;
+  for (let i = 0; i < SLOT_ORDER.length; i += 1) {
+    const slot = SLOT_ORDER[i];
+    if (i === SLOT_ORDER.length - 1) {
+      result[slot] = Math.max(15, totalMinutes - assigned);
+    } else {
+      const scaled = Math.max(
+        15,
+        Math.round((baseWeights[slot] / weightSum) * totalMinutes),
+      );
+      result[slot] = scaled;
+      assigned += scaled;
+    }
+  }
+  return result;
+}
+
+// ===========================================================================
+// Settings & Completion Harvesting Helpers
+// ===========================================================================
+
+export function normalizeUserSettings(
+  partial?: Partial<UserSettings>,
+): UserSettings {
+  return {
+    ...DEFAULT_USER_SETTINGS,
+    ...partial,
+    slotWeights: {
+      morning1:
+        partial?.slotWeights?.morning1 ??
+        DEFAULT_USER_SETTINGS.slotWeights?.morning1 ??
+        105,
+      morning2:
+        partial?.slotWeights?.morning2 ??
+        DEFAULT_USER_SETTINGS.slotWeights?.morning2 ??
+        105,
+      evening1:
+        partial?.slotWeights?.evening1 ??
+        DEFAULT_USER_SETTINGS.slotWeights?.evening1 ??
+        105,
+      evening2:
+        partial?.slotWeights?.evening2 ??
+        DEFAULT_USER_SETTINGS.slotWeights?.evening2 ??
+        105,
+    },
+    activeTrackIds: partial?.activeTrackIds
+      ? [...partial.activeTrackIds]
+      : [...DEFAULT_USER_SETTINGS.activeTrackIds],
+    playlistLimits: {
+      ...DEFAULT_PLAYLIST_LIMITS,
+      ...(partial?.playlistLimits ?? {}),
+    },
+    videoTimeLimits: {
+      ...DEFAULT_VIDEO_TIME_LIMITS,
+      ...(partial?.videoTimeLimits ?? {}),
+    },
+  };
+}
+
+function mapNominalDay(dayHint: number, totalDays: number): number {
+  if (totalDays <= 1) return 1;
+  const clamped = Math.min(7, Math.max(1, dayHint));
+  return 1 + Math.round(((clamped - 1) * (totalDays - 1)) / 6);
+}
+
+function getAllAvailableResources(
+  customResources: VideoResource[] = [],
+): VideoResource[] {
+  const byId = new Map<string, VideoResource>();
+  for (const res of CURRICULUM_RESOURCES) {
+    byId.set(res.id, res);
+  }
+  for (const res of customResources) {
+    byId.set(res.id, res);
+  }
+  return Array.from(byId.values());
+}
+
+function resolvePlaylistRange(
+  resource: VideoResource,
+  settings: UserSettings,
+): EpisodeRange | undefined {
+  return settings.playlistLimits[resource.id] ?? resource.defaultRange;
+}
+
+function resolveVideoTimeRange(
+  resource: VideoResource,
+  settings: UserSettings,
+): VideoTimeRange | undefined {
+  const customLimit = settings.videoTimeLimits[resource.id];
+  if (customLimit) return customLimit;
+  if (
+    typeof resource.startSec === 'number' &&
+    typeof resource.endSec === 'number' &&
+    resource.endSec > resource.startSec
+  ) {
+    const matchedSeg = resource.segments?.find(
+      (s) => s.startSec === resource.startSec && s.endSec === resource.endSec,
+    );
+    return {
+      startSec: resource.startSec,
+      endSec: resource.endSec,
+      segmentId: matchedSeg?.id,
+      titleAr: matchedSeg?.titleAr,
+    };
+  }
+  return undefined;
+}
+
+function harvestCompletionState(
+  existingTasks: StudyTask[] = [],
+  watchedEpisodes: Record<string, number[]> = {},
+  watchedSegments: Record<string, string[]> = {},
+  quizProgress: Record<string, QuizProgress> = {},
+): {
+  watchedEpisodesMap: Record<string, Set<number>>;
+  watchedSegmentsMap: Record<string, Set<string>>;
+  completedTaskMap: Map<string, StudyTask>;
+  completedQuizIds: Set<string>;
+} {
+  const watchedEpisodesMap: Record<string, Set<number>> = {};
+  const watchedSegmentsMap: Record<string, Set<string>> = {};
+  const completedTaskMap = new Map<string, StudyTask>();
+  const completedQuizIds = new Set<string>();
+
+  for (const [resId, eps] of Object.entries(watchedEpisodes)) {
+    watchedEpisodesMap[resId] = new Set(eps);
+  }
+  for (const [resId, segs] of Object.entries(watchedSegments)) {
+    watchedSegmentsMap[resId] = new Set(segs);
+  }
+  for (const [quizId, progress] of Object.entries(quizProgress)) {
+    if (progress.completed) {
+      completedQuizIds.add(quizId);
+    }
+  }
+
+  for (const task of existingTasks) {
+    if (task.status === 'completed') {
+      completedTaskMap.set(task.id, task);
+      if (task.quizId) {
+        completedQuizIds.add(task.quizId);
+      }
+      if (task.resourceId && task.videoSegment?.segmentId) {
+        watchedSegmentsMap[task.resourceId] ??= new Set();
+        watchedSegmentsMap[task.resourceId].add(task.videoSegment.segmentId);
+      }
+    }
+    if (task.resourceId && task.completedEpisodes.length > 0) {
+      watchedEpisodesMap[task.resourceId] ??= new Set();
+      for (const ep of task.completedEpisodes) {
+        watchedEpisodesMap[task.resourceId].add(ep);
+      }
+    }
+    if (
+      task.resourceId &&
+      task.status === 'completed' &&
+      task.kind === 'playlist_slice' &&
+      task.episodeRange
+    ) {
+      watchedEpisodesMap[task.resourceId] ??= new Set();
+      const indices =
+        task.episodeRange.selectedEpisodes ??
+        Array.from(
+          {
+            length: Math.max(
+              0,
+              task.episodeRange.endEpisode - task.episodeRange.startEpisode + 1,
+            ),
+          },
+          (_, idx) => task.episodeRange!.startEpisode + idx,
+        );
+      for (const ep of indices) {
+        watchedEpisodesMap[task.resourceId].add(ep);
+      }
+    }
+  }
+
+  return {
+    watchedEpisodesMap,
+    watchedSegmentsMap,
+    completedTaskMap,
+    completedQuizIds,
+  };
+}
+
+function serializeEpisodeSets(
+  map: Record<string, Set<number>>,
+): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const [resId, set] of Object.entries(map)) {
+    out[resId] = Array.from(set).sort((a, b) => a - b);
+  }
+  return out;
+}
+
+function serializeSegmentSets(
+  map: Record<string, Set<string>>,
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [resId, set] of Object.entries(map)) {
+    out[resId] = Array.from(set);
+  }
+  return out;
+}
+
+function splitPlaylistEpisodesIntoSlices(
+  episodes: PlaylistEpisode[],
+  targetMinutes: number = PLAYLIST_SLICE_TARGET_MINUTES,
+): PlaylistEpisode[][] {
+  if (episodes.length === 0) return [];
+  const slices: PlaylistEpisode[][] = [];
+  let current: PlaylistEpisode[] = [];
+  let currentMinutes = 0;
+
+  for (const ep of episodes) {
+    const epMin = Math.max(1, ep.estMinutes || 12);
+    if (current.length > 0 && currentMinutes + epMin > targetMinutes) {
+      slices.push(current);
+      current = [ep];
+      currentMinutes = epMin;
+    } else {
+      current.push(ep);
+      currentMinutes += epMin;
+    }
+  }
+
+  if (current.length > 0) {
+    slices.push(current);
+  }
+  return slices;
+}
+
+function formatSliceDescription(
+  res: VideoResource,
+  sliceEps: PlaylistEpisode[],
+): string {
+  const epNums = sliceEps.map((e) => e.index);
+  const first = epNums[0];
+  const last = epNums[epNums.length - 1];
+  const isContiguous =
+    epNums.length > 1 && last - first + 1 === epNums.length;
+  const label =
+    epNums.length === 1
+      ? `الحلقة ${first}`
+      : isContiguous
+        ? `الحلقات ${first} إلى ${last} (${epNums.length} حلقات)`
+        : `الحلقات المختارة: ${epNums.join('، ')}`;
+  return `${label} من "${res.titleAr}". ${res.whyRecommendedAr ?? ''}`.trim();
+}
+
+function isResourceActive(
+  res: VideoResource,
+  activeTrackIds: Set<string>,
+): boolean {
+  return activeTrackIds.has(res.id);
+}
+
+function isQuizIncluded(
+  quiz: Quiz,
+  activeTrackIds: Set<string>,
+): boolean {
+  if (quiz.id.startsWith('quiz-day')) return true;
+  if (!quiz.relatedResourceIds || quiz.relatedResourceIds.length === 0) {
+    return true;
+  }
+  return quiz.relatedResourceIds.some((id) => activeTrackIds.has(id));
+}
+
+function inferQuizPriority(
+  quiz: Quiz,
+  resourcesById: Map<string, VideoResource>,
+  activeTrackIds: Set<string>,
+): TaskPriority {
+  if (quiz.id.startsWith('quiz-day')) return 'critical';
+  const hasRecommendedOrCritical = (quiz.relatedResourceIds ?? []).some(
+    (id) => {
+      if (!activeTrackIds.has(id)) return false;
+      const res = resourcesById.get(id);
+      return res?.track === 'recommended' || res?.priority === 'critical';
+    },
+  );
+  return hasRecommendedOrCritical ? 'high' : 'normal';
+}
+
+// ===========================================================================
+// Core Task Builder + Capacity-Aware Placement & Compression Engine
+// ===========================================================================
+
+function buildCandidateTasks(
+  settings: UserSettings,
+  studyDates: string[],
+  customResources: VideoResource[],
+  existingTasks: StudyTask[],
+  watchedEpisodes: Record<string, number[]>,
+  watchedSegments: Record<string, string[]>,
+  quizProgress: Record<string, QuizProgress>,
+): CandidateTask[] {
+  const totalDays = studyDates.length;
+  const activeIds = new Set(settings.activeTrackIds);
+  const resources = getAllAvailableResources(customResources);
+  const resourcesById = new Map(resources.map((r) => [r.id, r]));
+  const {
+    watchedEpisodesMap,
+    watchedSegmentsMap,
+    completedTaskMap,
+    completedQuizIds,
+  } = harvestCompletionState(
+    existingTasks,
+    watchedEpisodes,
+    watchedSegments,
+    quizProgress,
+  );
+
+  const candidates: CandidateTask[] = [];
+
+  // 1. Video & Playlist resources
+  for (const res of resources) {
+    if (!isResourceActive(res, activeIds)) continue;
+    const isOptionalTrack = res.track === 'optional';
+    const nominalDay = mapNominalDay(res.dayHint ?? 1, totalDays);
+    const preferredSlot: TimeSlot = res.slotHint ?? 'morning1';
+    const scheduledDate = studyDates[nominalDay - 1];
+
+    if (res.kind === 'playlist' && (res.episodes?.length ?? 0) > 0) {
+      const range = resolvePlaylistRange(res, settings);
+      const selectedEps = getSelectedEpisodes(res, range);
+      if (selectedEps.length === 0) continue;
+
+      const watchedSet = watchedEpisodesMap[res.id] ?? new Set<number>();
+      const slices = splitPlaylistEpisodesIntoSlices(selectedEps);
+
+      slices.forEach((sliceEps, idx) => {
+        const sliceIndices = sliceEps.map((e) => e.index);
+        const startEp = sliceIndices[0];
+        const endEp = sliceIndices[sliceIndices.length - 1];
+        const sliceMinutes = sliceEps.reduce(
+          (sum, ep) => sum + Math.max(1, ep.estMinutes || 12),
+          0,
+        );
+        const completedEps = sliceIndices.filter((ep) => watchedSet.has(ep));
+        const completedMinutes = sliceEps
+          .filter((ep) => watchedSet.has(ep.index))
+          .reduce((sum, ep) => sum + Math.max(1, ep.estMinutes || 12), 0);
+
+        let status: TaskStatus = 'pending';
+        if (completedEps.length >= sliceEps.length && sliceEps.length > 0) {
+          status = 'completed';
+        } else if (completedEps.length > 0) {
+          status = 'in_progress';
+        }
+
+        const taskId = `task-slice-${res.id}-${idx + 1}`;
+        const prevTask =
+          completedTaskMap.get(taskId) ??
+          existingTasks.find((t) => t.id === taskId);
+        // Spread multi-slice playlists cleanly across consecutive study days if needed
+        const sliceNominalDay = Math.min(
+          totalDays,
+          nominalDay + (slices.length > 1 ? idx : 0),
+        );
+        const nominalSliceDate = studyDates[sliceNominalDay - 1];
+        const sliceDate = prevTask?.scheduledDate ?? nominalSliceDate;
+        const preserveDelayed = prevTask?.status === 'delayed' && status === 'pending';
+        const effectiveStatus: TaskStatus = preserveDelayed ? 'delayed' : status;
+
+        const partLabel =
+          slices.length > 1 ? ` (الجزء ${idx + 1}/${slices.length})` : '';
+
+        candidates.push({
+          nominalDay: sliceNominalDay,
+          preferredSlot,
+          minDate: preserveDelayed ? sliceDate : nominalSliceDate,
+          isOptionalTrack,
+          episodeItems: sliceEps,
+          task: {
+            id: taskId,
+            dayIndex: sliceNominalDay,
+            scheduledDate: sliceDate,
+            slot: prevTask?.slot ?? preferredSlot,
+            titleAr: `${res.titleAr}${partLabel}`,
+            titleEn: res.titleEn,
+            descriptionAr: formatSliceDescription(res, sliceEps),
+            priority: res.priority,
+            estMinutes: sliceMinutes,
+            kind: 'playlist_slice',
+            resourceId: res.id,
+            episodeRange: {
+              startEpisode: startEp,
+              endEpisode: endEp,
+              selectedEpisodes: sliceIndices,
+            },
+            quizId: res.linkedQuizId,
+            status: effectiveStatus,
+            completedEpisodes: completedEps,
+            completedMinutes,
+            delayCount: prevTask?.delayCount,
+            originalScheduledDate: prevTask?.originalScheduledDate,
+          },
+        });
+      });
+      continue;
+    }
+
+    // Single video (or mega-video with timestamp range)
+    const timeLimit = resolveVideoTimeRange(res, settings);
+    const estMinutes = timeLimit
+      ? Math.max(5, Math.round((timeLimit.endSec - timeLimit.startSec) / 60))
+      : Math.max(1, res.estMinutes);
+    const taskId = `task-vid-${res.id}`;
+    const prevTask =
+      completedTaskMap.get(taskId) ??
+      existingTasks.find((t) => t.id === taskId);
+    const segWatched =
+      timeLimit?.segmentId &&
+      watchedSegmentsMap[res.id]?.has(timeLimit.segmentId);
+    const sameVideoRange =
+      !timeLimit ||
+      !prevTask?.videoSegment ||
+      (prevTask.videoSegment.startSec === timeLimit.startSec &&
+        prevTask.videoSegment.endSec === timeLimit.endSec &&
+        prevTask.videoSegment.segmentId === timeLimit.segmentId);
+    const isCompleted =
+      Boolean(segWatched) ||
+      (prevTask?.status === 'completed' && sameVideoRange);
+    const preservedStatus: TaskStatus = isCompleted
+      ? 'completed'
+      : prevTask?.status === 'delayed' || prevTask?.status === 'in_progress'
+        ? prevTask.status
+        : 'pending';
+
+    const titleSuffix = timeLimit?.titleAr ? ` — ${timeLimit.titleAr}` : '';
+
+    candidates.push({
+      nominalDay,
+      preferredSlot,
+      minDate:
+        preservedStatus === 'delayed' && prevTask?.scheduledDate
+          ? prevTask.scheduledDate
+          : scheduledDate,
+      isOptionalTrack,
+      task: {
+        id: taskId,
+        dayIndex: nominalDay,
+        scheduledDate: prevTask?.scheduledDate ?? scheduledDate,
+        slot: prevTask?.slot ?? preferredSlot,
+        titleAr: `${res.titleAr}${titleSuffix}`,
+        titleEn: res.titleEn,
+        descriptionAr: res.descriptionAr,
+        priority: res.priority,
+        estMinutes,
+        kind: 'video',
+        resourceId: res.id,
+        videoSegment: timeLimit,
+        quizId: res.linkedQuizId,
+        status: preservedStatus,
+        completedEpisodes: [],
+        completedMinutes: isCompleted
+          ? estMinutes
+          : (prevTask?.completedMinutes ?? 0),
+        delayCount: prevTask?.delayCount,
+        originalScheduledDate: prevTask?.originalScheduledDate,
+      },
+    });
+  }
+
+  // 2. Core Speaking & Writing Practice Drills
+  for (const bp of PRACTICE_BLUEPRINT) {
+    const nominalDay = mapNominalDay(bp.dayIndex, totalDays);
+    const taskId = `task-${bp.id}`;
+    const prevTask =
+      completedTaskMap.get(taskId) ??
+      existingTasks.find((t) => t.id === taskId);
+    const isCompleted = prevTask?.status === 'completed';
+    const nominalDate = studyDates[nominalDay - 1];
+    const preservedStatus: TaskStatus = isCompleted
+      ? 'completed'
+      : prevTask?.status === 'delayed' || prevTask?.status === 'in_progress'
+        ? prevTask.status
+        : 'pending';
+
+    candidates.push({
+      nominalDay,
+      preferredSlot: bp.slot,
+      minDate:
+        preservedStatus === 'delayed' && prevTask?.scheduledDate
+          ? prevTask.scheduledDate
+          : nominalDate,
+      isOptionalTrack: false,
+      task: {
+        id: taskId,
+        dayIndex: nominalDay,
+        scheduledDate: prevTask?.scheduledDate ?? nominalDate,
+        slot: prevTask?.slot ?? bp.slot,
+        titleAr: bp.titleAr,
+        titleEn: bp.titleEn,
+        descriptionAr: bp.descriptionAr,
+        priority: bp.priority,
+        estMinutes: bp.estMinutes,
+        kind: 'practice',
+        quizId: bp.linkedQuizId,
+        status: preservedStatus,
+        completedEpisodes: [],
+        completedMinutes: isCompleted
+          ? bp.estMinutes
+          : (prevTask?.completedMinutes ?? 0),
+        delayCount: prevTask?.delayCount,
+        originalScheduledDate: prevTask?.originalScheduledDate,
+      },
+    });
+  }
+
+  // 3. Interactive Quizzes
+  for (const quiz of QUIZZES) {
+    if (!isQuizIncluded(quiz, activeIds)) continue;
+    const nominalDay = mapNominalDay(quiz.dayHint ?? 1, totalDays);
+    const taskId = `task-quiz-${quiz.id}`;
+    const prevTask =
+      completedTaskMap.get(taskId) ??
+      existingTasks.find((t) => t.id === taskId);
+    const isCompleted =
+      completedQuizIds.has(quiz.id) || prevTask?.status === 'completed';
+    const nominalDate = studyDates[nominalDay - 1];
+    const preservedStatus: TaskStatus = isCompleted
+      ? 'completed'
+      : prevTask?.status === 'delayed' || prevTask?.status === 'in_progress'
+        ? prevTask.status
+        : 'pending';
+    const priority = inferQuizPriority(quiz, resourcesById, activeIds);
+    const isOptionalOnly =
+      !quiz.id.startsWith('quiz-day') && priority === 'normal';
+
+    candidates.push({
+      nominalDay,
+      preferredSlot: 'evening2',
+      minDate:
+        preservedStatus === 'delayed' && prevTask?.scheduledDate
+          ? prevTask.scheduledDate
+          : nominalDate,
+      isOptionalTrack: isOptionalOnly,
+      task: {
+        id: taskId,
+        dayIndex: nominalDay,
+        scheduledDate: prevTask?.scheduledDate ?? nominalDate,
+        slot: prevTask?.slot ?? 'evening2',
+        titleAr: quiz.titleAr,
+        titleEn: quiz.titleEn,
+        descriptionAr: quiz.descriptionAr,
+        priority,
+        estMinutes: quiz.estMinutes,
+        kind: 'quiz',
+        quizId: quiz.id,
+        status: preservedStatus,
+        completedEpisodes: [],
+        completedMinutes: isCompleted ? quiz.estMinutes : 0,
+        delayCount: prevTask?.delayCount,
+        originalScheduledDate: prevTask?.originalScheduledDate,
+      },
+    });
+  }
+
+  return candidates;
+}
+
+function getRemainingTaskMinutes(task: StudyTask): number {
+  if (task.status === 'completed') return 0;
+  if (task.status === 'in_progress' && task.completedMinutes > 0) {
+    return Math.max(5, task.estMinutes - task.completedMinutes);
+  }
+  return task.estMinutes;
+}
+
+function sortTasksChronologically(tasks: StudyTask[]): StudyTask[] {
+  return [...tasks].sort((a, b) => {
+    if (a.dayIndex !== b.dayIndex) return a.dayIndex - b.dayIndex;
+    const slotDiff = SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot);
+    if (slotDiff !== 0) return slotDiff;
+    const kindDiff = KIND_ORDER[a.kind] - KIND_ORDER[b.kind];
+    if (kindDiff !== 0) return kindDiff;
+    const prioDiff = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority];
+    if (prioDiff !== 0) return prioDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+interface PackOutcome {
+  placedTasks: StudyTask[];
+  trimmedTasksCount: number;
+  compressionMode: boolean;
+  overCapacityWarning: boolean;
+  detailsAr: string[];
+}
+
+function compressCandidatesIfNeeded(
+  movable: CandidateTask[],
+  fixedDayLoad: Map<string, number>,
+  activeDates: string[],
+  maxDayMinutes: number,
+  resourcesById: Map<string, VideoResource>,
+  watchedEpisodes: Record<string, number[]>,
+): {
+  kept: CandidateTask[];
+  trimmedTasksCount: number;
+  compressionMode: boolean;
+  detailsAr: string[];
+} {
+  const totalAvailableMax = activeDates.reduce((sum, date) => {
+    const used = fixedDayLoad.get(date) ?? 0;
+    return sum + Math.max(0, maxDayMinutes - used);
+  }, 0);
+
+  let currentTotal = movable.reduce(
+    (sum, item) => sum + getRemainingTaskMinutes(item.task),
+    0,
+  );
+
+  if (currentTotal <= totalAvailableMax) {
+    return {
+      kept: movable,
+      trimmedTasksCount: 0,
+      compressionMode: false,
+      detailsAr: [],
+    };
+  }
+
+  const detailsAr: string[] = [];
+  let trimmedTasksCount = 0;
+  let working = [...movable];
+
+  // Phase 1: Drop optional-track tasks first (non-critical, non-day-quiz)
+  const keptAfterOptional: CandidateTask[] = [];
+  for (const item of working) {
+    if (
+      currentTotal > totalAvailableMax &&
+      item.isOptionalTrack &&
+      item.task.priority !== 'critical' &&
+      item.task.kind !== 'quiz'
+    ) {
+      currentTotal -= getRemainingTaskMinutes(item.task);
+      trimmedTasksCount += 1;
+      detailsAr.push(`تم إيقاف المسار الاختياري مؤقتاً: "${item.task.titleAr}".`);
+    } else {
+      keptAfterOptional.push(item);
+    }
+  }
+  working = keptAfterOptional;
+
+  // Phase 2: Trim non-critical playlist slices (remove unwatched non-high-yield episodes)
+  if (currentTotal > totalAvailableMax) {
+    const trimmedSlices: CandidateTask[] = [];
+    for (const item of working) {
+      if (
+        currentTotal > totalAvailableMax &&
+        item.task.kind === 'playlist_slice' &&
+        item.task.priority !== 'critical' &&
+        item.task.resourceId
+      ) {
+        const res = resourcesById.get(item.task.resourceId);
+        const watchedSet = new Set(watchedEpisodes[item.task.resourceId] ?? []);
+        const sliceEps =
+          item.episodeItems ??
+          (res ? getSelectedEpisodes(res, item.task.episodeRange) : []);
+        const highYieldOrWatched = sliceEps.filter(
+          (ep) => watchedSet.has(ep.index) || ep.isHighYield,
+        );
+
+        if (
+          highYieldOrWatched.length > 0 &&
+          highYieldOrWatched.length < sliceEps.length
+        ) {
+          const newMinutes = highYieldOrWatched.reduce(
+            (sum, ep) => sum + Math.max(1, ep.estMinutes || 12),
+            0,
+          );
+          const oldRemaining = getRemainingTaskMinutes(item.task);
+          const saved = Math.max(0, oldRemaining - newMinutes);
+          if (saved > 0) {
+            const epNums = highYieldOrWatched.map((e) => e.index);
+            const completedEps = epNums.filter((e) => watchedSet.has(e));
+            const completedMinutes = highYieldOrWatched
+              .filter((ep) => watchedSet.has(ep.index))
+              .reduce((sum, ep) => sum + Math.max(1, ep.estMinutes || 12), 0);
+            item.task = {
+              ...item.task,
+              estMinutes: newMinutes,
+              completedEpisodes: completedEps,
+              completedMinutes,
+              status:
+                completedEps.length >= epNums.length
+                  ? 'completed'
+                  : completedEps.length > 0
+                    ? 'in_progress'
+                    : item.task.status,
+              episodeRange: {
+                startEpisode: epNums[0],
+                endEpisode: epNums[epNums.length - 1],
+                selectedEpisodes: epNums,
+              },
+              notesAr: 'تم تقليص الحلقات ضمن وضع الضغط الطارئ للاحتفاظ بالأكثر أهمية.',
+            };
+            currentTotal -= saved;
+            trimmedTasksCount += 1;
+            detailsAr.push(
+              `تم تقليص حلقات "${item.task.titleAr}" إلى الحلقات الأعلى تأثيراً (${epNums.join('، ')}).`,
+            );
+          }
+          trimmedSlices.push(item);
+        } else if (sliceEps.every((ep) => !watchedSet.has(ep.index))) {
+          currentTotal -= getRemainingTaskMinutes(item.task);
+          trimmedTasksCount += 1;
+          detailsAr.push(
+            `تم استبعاد "${item.task.titleAr}" للحفاظ على الوقت الحرج قبل المقابلة.`,
+          );
+        } else {
+          trimmedSlices.push(item);
+        }
+      } else {
+        trimmedSlices.push(item);
+      }
+    }
+    working = trimmedSlices;
+  }
+
+  // Phase 3: Trim normal-priority tasks (keeping all critical tasks & quizzes)
+  if (currentTotal > totalAvailableMax) {
+    const keptAfterNormal: CandidateTask[] = [];
+    // Trim from later/normal items first
+    for (let i = working.length - 1; i >= 0; i -= 1) {
+      const item = working[i];
+      if (
+        currentTotal > totalAvailableMax &&
+        item.task.priority === 'normal' &&
+        item.task.kind !== 'quiz'
+      ) {
+        currentTotal -= getRemainingTaskMinutes(item.task);
+        trimmedTasksCount += 1;
+        detailsAr.push(
+          `تم اختصار مهمة ثانوية (${item.task.titleAr}) للتركيز على الأولويات القصوى.`,
+        );
+      } else {
+        keptAfterNormal.unshift(item);
+      }
+    }
+    working = keptAfterNormal;
+  }
+
+  // Phase 4: If still over capacity, trim high-priority supplemental drills/videos (NEVER critical or quizzes)
+  if (currentTotal > totalAvailableMax) {
+    const keptFinal: CandidateTask[] = [];
+    for (let i = working.length - 1; i >= 0; i -= 1) {
+      const item = working[i];
+      if (
+        currentTotal > totalAvailableMax &&
+        item.task.priority === 'high' &&
+        item.task.kind !== 'quiz'
+      ) {
+        currentTotal -= getRemainingTaskMinutes(item.task);
+        trimmedTasksCount += 1;
+        detailsAr.push(
+          `تم تأجيل/تجاوز "${item.task.titleAr}" للإبقاء على المهام الحرجة والاختبارات.`,
+        );
+      } else {
+        keptFinal.unshift(item);
+      }
+    }
+    working = keptFinal;
+  }
+
+  return {
+    kept: working,
+    trimmedTasksCount,
+    compressionMode: true,
+    detailsAr,
+  };
+}
+
+function chooseBestSlotForDay(
+  preferredSlot: TimeSlot,
+  taskMinutes: number,
+  slotUsed: Record<TimeSlot, number>,
+  slotCaps: Record<TimeSlot, number>,
+  kind: StudyTask['kind'],
+): TimeSlot {
+  if (kind === 'quiz') {
+    const e2Cap = slotCaps.evening2 * OVER_CAPACITY_FACTOR;
+    if (slotUsed.evening2 + taskMinutes <= e2Cap) return 'evening2';
+  }
+
+  // 1. Preferred slot fits within ideal slot capacity
+  if (slotUsed[preferredSlot] + taskMinutes <= slotCaps[preferredSlot]) {
+    return preferredSlot;
+  }
+
+  // 2. Any slot fits within ideal slot capacity
+  for (const slot of SLOT_ORDER) {
+    if (slotUsed[slot] + taskMinutes <= slotCaps[slot]) {
+      return slot;
+    }
+  }
+
+  // 3. Preferred slot fits within 1.15x slot buffer
+  if (
+    slotUsed[preferredSlot] + taskMinutes <=
+    slotCaps[preferredSlot] * OVER_CAPACITY_FACTOR
+  ) {
+    return preferredSlot;
+  }
+
+  // 4. Least-loaded slot relative to its capacity
+  let bestSlot: TimeSlot = preferredSlot;
+  let lowestRatio = Number.POSITIVE_INFINITY;
+  for (const slot of SLOT_ORDER) {
+    const ratio = (slotUsed[slot] + taskMinutes) / Math.max(1, slotCaps[slot]);
+    if (ratio < lowestRatio) {
+      lowestRatio = ratio;
+      bestSlot = slot;
+    }
+  }
+  return bestSlot;
+}
+
+function packCandidatesAcrossDays(
+  candidates: CandidateTask[],
+  studyDates: string[],
+  activeStartDate: string,
+  settings: UserSettings,
+  resourcesById: Map<string, VideoResource>,
+  watchedEpisodes: Record<string, number[]>,
+  allowCompression: boolean,
+  excludedDates?: Set<string>,
+): PackOutcome {
+  const dailyCap = getDailyCapacityMinutes(settings.dailyHours);
+  const maxDayMinutes = getMaxDailyCapacityMinutes(settings.dailyHours);
+  const slotCaps = getSlotCapacities(settings.dailyHours, settings.slotWeights);
+
+  const dateToDayIndex = new Map<string, number>();
+  studyDates.forEach((d, idx) => dateToDayIndex.set(d, idx + 1));
+
+  const activeDates = studyDates.filter(
+    (d) => d >= activeStartDate && !excludedDates?.has(d),
+  );
+  const effectiveDates =
+    activeDates.length > 0 ? activeDates : [studyDates[studyDates.length - 1]];
+
+  const fixedTasks: StudyTask[] = [];
+  const movable: CandidateTask[] = [];
+
+  for (const cand of candidates) {
+    if (cand.task.status === 'completed') {
+      const resolvedDayIdx =
+        dateToDayIndex.get(cand.task.scheduledDate) ?? cand.task.dayIndex;
+      fixedTasks.push({
+        ...cand.task,
+        dayIndex: resolvedDayIdx,
+      });
+    } else {
+      movable.push(cand);
+    }
+  }
+
+  // Track capacity already used by completed tasks on each date
+  const dayUsed = new Map<string, number>();
+  const daySlotUsed = new Map<string, Record<TimeSlot, number>>();
+  for (const d of studyDates) {
+    dayUsed.set(d, 0);
+    daySlotUsed.set(d, {
+      morning1: 0,
+      morning2: 0,
+      evening1: 0,
+      evening2: 0,
+    });
+  }
+
+  for (const ft of fixedTasks) {
+    if (dayUsed.has(ft.scheduledDate)) {
+      dayUsed.set(
+        ft.scheduledDate,
+        (dayUsed.get(ft.scheduledDate) ?? 0) + ft.estMinutes,
+      );
+      const slots = daySlotUsed.get(ft.scheduledDate)!;
+      slots[ft.slot] += ft.estMinutes;
+    }
+  }
+
+  // Sort movable tasks in chronological pedagogical order
+  movable.sort((a, b) => {
+    if (a.nominalDay !== b.nominalDay) return a.nominalDay - b.nominalDay;
+    const slotDiff =
+      SLOT_ORDER.indexOf(a.preferredSlot) - SLOT_ORDER.indexOf(b.preferredSlot);
+    if (slotDiff !== 0) return slotDiff;
+    const prioDiff =
+      PRIORITY_WEIGHT[a.task.priority] - PRIORITY_WEIGHT[b.task.priority];
+    if (prioDiff !== 0) return prioDiff;
+    return KIND_ORDER[a.task.kind] - KIND_ORDER[b.task.kind];
+  });
+
+  const compression = allowCompression
+    ? compressCandidatesIfNeeded(
+        movable,
+        dayUsed,
+        effectiveDates,
+        maxDayMinutes,
+        resourcesById,
+        watchedEpisodes,
+      )
+    : {
+        kept: movable,
+        trimmedTasksCount: 0,
+        compressionMode: false,
+        detailsAr: [],
+      };
+
+  // Prioritize critical & quiz items when capacity is tight
+  const orderedForPacking = [...compression.kept].sort((a, b) => {
+    if (compression.compressionMode) {
+      const aEssential =
+        a.task.priority === 'critical' || a.task.kind === 'quiz' ? 0 : 1;
+      const bEssential =
+        b.task.priority === 'critical' || b.task.kind === 'quiz' ? 0 : 1;
+      if (aEssential !== bEssential) return aEssential - bEssential;
+    }
+    if (a.nominalDay !== b.nominalDay) return a.nominalDay - b.nominalDay;
+    const slotDiff =
+      SLOT_ORDER.indexOf(a.preferredSlot) - SLOT_ORDER.indexOf(b.preferredSlot);
+    if (slotDiff !== 0) return slotDiff;
+    const prioDiff =
+      PRIORITY_WEIGHT[a.task.priority] - PRIORITY_WEIGHT[b.task.priority];
+    if (prioDiff !== 0) return prioDiff;
+    return KIND_ORDER[a.task.kind] - KIND_ORDER[b.task.kind];
+  });
+
+  const totalRemainingLoad =
+    orderedForPacking.reduce(
+      (sum, item) => sum + getRemainingTaskMinutes(item.task),
+      0,
+    ) +
+    effectiveDates.reduce((sum, d) => sum + (dayUsed.get(d) ?? 0), 0);
+  const avgLoad = totalRemainingLoad / effectiveDates.length;
+  // Allow discrete 60-95m tasks to pack earlier days with a small headroom factor when utilization is high,
+  // avoiding fragmentation overflow on the final day before the interview.
+  const balancedPass1Cap =
+    avgLoad > dailyCap * 0.88
+      ? Math.min(maxDayMinutes, Math.max(dailyCap, Math.ceil(avgLoad * 1.12)))
+      : dailyCap;
+
+  const placedMovable: StudyTask[] = [];
+  let overCapacityWarning = false;
+
+  for (const item of orderedForPacking) {
+    const taskMinutes = getRemainingTaskMinutes(item.task);
+    const minValidDate =
+      item.minDate > effectiveDates[effectiveDates.length - 1]
+        ? effectiveDates[effectiveDates.length - 1]
+        : item.minDate < effectiveDates[0]
+          ? effectiveDates[0]
+          : item.minDate;
+
+    const eligibleDates = effectiveDates.filter((d) => d >= minValidDate);
+    const candidateDates =
+      eligibleDates.length > 0
+        ? eligibleDates
+        : [effectiveDates[effectiveDates.length - 1]];
+
+    let chosenDate: string | undefined;
+
+    // 1. First pass: fit within balanced daily target (dailyCap, or up to maxDayMinutes if average load demands)
+    for (const d of candidateDates) {
+      const used = dayUsed.get(d) ?? 0;
+      if (used + taskMinutes <= balancedPass1Cap) {
+        chosenDate = d;
+        break;
+      }
+    }
+
+    // 2. Second pass: fit within dailyHours * 1.15 (maxDayMinutes)
+    if (!chosenDate) {
+      for (const d of candidateDates) {
+        const used = dayUsed.get(d) ?? 0;
+        if (used + taskMinutes <= maxDayMinutes) {
+          chosenDate = d;
+          break;
+        }
+      }
+    }
+
+    // 3. Fallback: pick least-loaded eligible date and raise overCapacityWarning
+    if (!chosenDate) {
+      overCapacityWarning = true;
+      chosenDate = candidateDates.reduce((best, d) =>
+        (dayUsed.get(d) ?? 0) < (dayUsed.get(best) ?? 0) ? d : best,
+      );
+    }
+
+    const slotsForDay = daySlotUsed.get(chosenDate)!;
+    const chosenSlot = chooseBestSlotForDay(
+      item.preferredSlot,
+      taskMinutes,
+      slotsForDay,
+      slotCaps,
+      item.task.kind,
+    );
+
+    dayUsed.set(chosenDate, (dayUsed.get(chosenDate) ?? 0) + taskMinutes);
+    slotsForDay[chosenSlot] += taskMinutes;
+
+    placedMovable.push({
+      ...item.task,
+      dayIndex: dateToDayIndex.get(chosenDate) ?? item.nominalDay,
+      scheduledDate: chosenDate,
+      slot: chosenSlot,
+    });
+  }
+
+  for (const d of effectiveDates) {
+    if ((dayUsed.get(d) ?? 0) > maxDayMinutes) {
+      overCapacityWarning = true;
+    }
+  }
+
+  return {
+    placedTasks: sortTasksChronologically([...fixedTasks, ...placedMovable]),
+    trimmedTasksCount: compression.trimmedTasksCount,
+    compressionMode: compression.compressionMode,
+    overCapacityWarning,
+    detailsAr: compression.detailsAr,
+  };
+}
+
+// ===========================================================================
+// Public Schedule Generation & Rescheduling API
+// ===========================================================================
+
+export function generateSchedule(
+  settings: UserSettings,
+  options?: {
+    customResources?: VideoResource[];
+    watchedEpisodes?: Record<string, number[]>;
+    watchedSegments?: Record<string, string[]>;
+    existingTasks?: StudyTask[];
+    quizProgress?: Record<string, QuizProgress>;
+  },
+): StudyTask[] {
+  const normalized = normalizeUserSettings(settings);
+  const studyDates = getStudyDates(normalized.startDate, normalized.interviewDate);
+  const customResources = options?.customResources ?? [];
+  const allResources = getAllAvailableResources(customResources);
+  const resourcesById = new Map(allResources.map((r) => [r.id, r]));
+
+  const candidates = buildCandidateTasks(
+    normalized,
+    studyDates,
+    customResources,
+    options?.existingTasks ?? [],
+    options?.watchedEpisodes ?? {},
+    options?.watchedSegments ?? {},
+    options?.quizProgress ?? {},
+  );
+
+  const packed = packCandidatesAcrossDays(
+    candidates,
+    studyDates,
+    studyDates[0],
+    normalized,
+    resourcesById,
+    options?.watchedEpisodes ?? {},
+    true,
+  );
+
+  return packed.placedTasks;
+}
+
+export function createInitialAppState(
+  partialSettings?: Partial<UserSettings>,
+): AppState {
+  const settings = normalizeUserSettings(partialSettings);
+  const tasks = generateSchedule(settings);
+  return {
+    version: 1,
+    settings,
+    customResources: [],
+    tasks,
+    watchedEpisodes: {},
+    watchedSegments: {},
+    quizProgress: {},
+    rescheduleHistory: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function rescheduleOnDelay(
+  state: AppState,
+  options: DelayRescheduleOptions = {},
+): RescheduleResult {
+  const settings = normalizeUserSettings({
+    ...state.settings,
+    ...(options.currentDate ? { currentDate: options.currentDate } : {}),
+  });
+  const effectiveCurrentDate = settings.currentDate;
+  const studyDates = getStudyDates(settings.startDate, settings.interviewDate);
+  const lastStudyDate = studyDates[studyDates.length - 1];
+
+  const mode =
+    options.mode ??
+    (options.taskId
+      ? 'delay_task'
+      : options.dayIndex !== undefined || options.date
+        ? 'delay_day'
+        : 'auto_overdue');
+
+  const activeStartDate =
+    effectiveCurrentDate > studyDates[0] ? effectiveCurrentDate : studyDates[0];
+
+  const allResources = getAllAvailableResources(state.customResources);
+  const resourcesById = new Map(allResources.map((r) => [r.id, r]));
+
+  const previousById = new Map(state.tasks.map((t) => [t.id, t]));
+  const explicitDelayedIds = new Set<string>();
+  const explicitTargetMinDate = new Map<string, string>();
+  const excludedDates = new Set<string>();
+  const actionDetails: string[] = [];
+
+  if (mode === 'delay_task' && options.taskId) {
+    const target = previousById.get(options.taskId);
+    if (target && target.status !== 'completed') {
+      explicitDelayedIds.add(target.id);
+      const baseDate =
+        target.scheduledDate >= activeStartDate
+          ? target.scheduledDate
+          : activeStartDate;
+      const nextDay = addDays(baseDate, 1);
+      explicitTargetMinDate.set(
+        target.id,
+        nextDay <= lastStudyDate ? nextDay : lastStudyDate,
+      );
+      actionDetails.push(
+        `تم تأجيل "${target.titleAr}" من ${formatArabicDate(target.scheduledDate)}.`,
+      );
+    }
+  } else if (mode === 'delay_day') {
+    const targetDate =
+      options.date ??
+      (options.dayIndex !== undefined
+        ? studyDates[
+            Math.min(studyDates.length - 1, Math.max(0, options.dayIndex - 1))
+          ]
+        : effectiveCurrentDate);
+
+    excludedDates.add(targetDate);
+    const nextAfterTarget = addDays(
+      targetDate >= activeStartDate ? targetDate : activeStartDate,
+      1,
+    );
+    const minShiftDate =
+      nextAfterTarget <= lastStudyDate ? nextAfterTarget : lastStudyDate;
+
+    let countForDay = 0;
+    for (const task of state.tasks) {
+      if (
+        task.status !== 'completed' &&
+        (task.scheduledDate === targetDate ||
+          (options.dayIndex !== undefined &&
+            task.dayIndex === options.dayIndex))
+      ) {
+        explicitDelayedIds.add(task.id);
+        explicitTargetMinDate.set(task.id, minShiftDate);
+        countForDay += 1;
+      }
+    }
+    if (countForDay > 0) {
+      actionDetails.push(
+        `تم ترحيل ${countForDay} مهام غير مكتملة من يوم ${formatArabicDate(targetDate)} إلى الأيام المتبقية.`,
+      );
+    }
+  }
+
+  // Detect any overdue incomplete tasks strictly before effectiveCurrentDate
+  let overdueCount = 0;
+  for (const task of state.tasks) {
+    if (
+      task.status !== 'completed' &&
+      task.scheduledDate < effectiveCurrentDate
+    ) {
+      overdueCount += 1;
+      if (!explicitTargetMinDate.has(task.id)) {
+        explicitTargetMinDate.set(task.id, activeStartDate);
+      }
+      explicitDelayedIds.add(task.id);
+    }
+  }
+  if (overdueCount > 0 && mode !== 'delay_day') {
+    actionDetails.push(
+      `تم اكتشاف ${overdueCount} مهام متأخرة قبل ${formatArabicDate(effectiveCurrentDate)} وترحيلها تلقائياً.`,
+    );
+  }
+
+  // Convert current state.tasks into CandidateTask[] preserving resource track info & order
+  const candidates: CandidateTask[] = state.tasks.map((task) => {
+    const res = task.resourceId ? resourcesById.get(task.resourceId) : undefined;
+    const isExplicit = explicitDelayedIds.has(task.id);
+    const minDate =
+      explicitTargetMinDate.get(task.id) ??
+      (task.scheduledDate < activeStartDate
+        ? activeStartDate
+        : task.scheduledDate);
+
+    let nextStatus = task.status;
+    let nextDelayCount = task.delayCount ?? 0;
+    let origDate = task.originalScheduledDate;
+
+    if (isExplicit && task.status !== 'completed') {
+      origDate = origDate ?? task.scheduledDate;
+      nextDelayCount += 1;
+      if (task.status !== 'in_progress') {
+        nextStatus = 'delayed';
+      }
+    }
+
+    const episodeItems =
+      res && task.kind === 'playlist_slice'
+        ? getSelectedEpisodes(res, task.episodeRange)
+        : undefined;
+
+    return {
+      nominalDay: task.dayIndex,
+      preferredSlot: task.slot,
+      minDate,
+      isOptionalTrack:
+        res?.track === 'optional' ||
+        (!task.id.startsWith('task-quiz-quiz-day') &&
+          task.kind === 'quiz' &&
+          task.priority === 'normal'),
+      episodeItems,
+      task: {
+        ...task,
+        status: nextStatus,
+        delayCount: nextDelayCount || undefined,
+        originalScheduledDate: origDate,
+      },
+    };
+  });
+
+  const packed = packCandidatesAcrossDays(
+    candidates,
+    studyDates,
+    activeStartDate,
+    settings,
+    resourcesById,
+    state.watchedEpisodes,
+    true,
+    excludedDates,
+  );
+
+  // Compute exact shiftedTasksCount (tasks whose scheduledDate or status changed to delayed)
+  let shiftedTasksCount = 0;
+  for (const nextTask of packed.placedTasks) {
+    const prev = previousById.get(nextTask.id);
+    if (!prev) continue;
+    if (
+      prev.scheduledDate !== nextTask.scheduledDate ||
+      (explicitDelayedIds.has(nextTask.id) && prev.status !== 'completed')
+    ) {
+      shiftedTasksCount += 1;
+    }
+  }
+
+  const allDetails = [...actionDetails, ...packed.detailsAr];
+
+  let rescheduleSummary: string;
+  if (shiftedTasksCount === 0 && packed.trimmedTasksCount === 0) {
+    rescheduleSummary =
+      'جدولك متوازن تماماً حالياً ولا توجد مهام متأخرة تحتاج لإعادة توزيع.';
+  } else {
+    const parts: string[] = [];
+    if (options.reasonAr) {
+      parts.push(`السبب: ${options.reasonAr}.`);
+    }
+    if (shiftedTasksCount > 0) {
+      parts.push(
+        `تمت إعادة جدولة ${shiftedTasksCount} مهمة بنجاح عبر الأيام المتبقية قبل المقابلة (${formatArabicDate(settings.interviewDate)}).`,
+      );
+    }
+    if (packed.compressionMode) {
+      parts.push(
+        `تم تفعيل وضع الضغط الطارئ: تم الاحتفاظ بجميع مهام المقابلة الحرجة والاختبارات، وتقليص/إلغاء ${packed.trimmedTasksCount} مهمة اختيارية أو فرعية لتتناسب مع الساعات المتبقية (${settings.dailyHours} ساعات/يوم بحد أقصى ${Math.round(settings.dailyHours * OVER_CAPACITY_FACTOR * 10) / 10} ساعة).`,
+      );
+    } else {
+      parts.push(
+        `تم توزيع الحمل الدراسي بتوازن دون تجاوز حد الـ ١٥٪ الإضافي من ساعاتك اليومية (${settings.dailyHours} ساعات/يوم).`,
+      );
+    }
+    if (packed.overCapacityWarning) {
+      parts.push(
+        'تنبيه: الوقت المتبقي ضيق جداً مقارنة بالمهام الحرجة المتبقية — يُنصح بزيادة الساعات اليومية مؤقتاً أو التركيز على الملخصات الحرجة فقط.',
+      );
+    }
+    rescheduleSummary = parts.join(' ');
+  }
+
+  const logEntry: RescheduleLogEntry = {
+    id: `resched-${Date.now()}-${state.rescheduleHistory.length + 1}`,
+    timestamp: new Date().toISOString(),
+    trigger: mode,
+    summaryAr: rescheduleSummary,
+    detailsAr: allDetails,
+    shiftedTasksCount,
+    trimmedTasksCount: packed.trimmedTasksCount,
+    compressionMode: packed.compressionMode,
+    overCapacityWarning: packed.overCapacityWarning,
+  };
+
+  const nextState: AppState = {
+    ...state,
+    settings,
+    tasks: packed.placedTasks,
+    lastReschedule: logEntry,
+    rescheduleHistory: [logEntry, ...state.rescheduleHistory].slice(0, 25),
+    updatedAt: new Date().toISOString(),
+  };
+
+  return {
+    state: nextState,
+    shiftedTasksCount,
+    trimmedTasksCount: packed.trimmedTasksCount,
+    compressionMode: packed.compressionMode,
+    overCapacityWarning: packed.overCapacityWarning,
+    rescheduleSummary,
+    detailsAr: allDetails,
+  };
+}
+
+export function updateSettingsAndRebalance(
+  state: AppState,
+  nextSettingsPatch: Partial<UserSettings>,
+): RescheduleResult {
+  const mergedSettings = normalizeUserSettings({
+    ...state.settings,
+    ...nextSettingsPatch,
+    slotWeights: {
+      morning1:
+        nextSettingsPatch.slotWeights?.morning1 ??
+        state.settings.slotWeights?.morning1 ??
+        105,
+      morning2:
+        nextSettingsPatch.slotWeights?.morning2 ??
+        state.settings.slotWeights?.morning2 ??
+        105,
+      evening1:
+        nextSettingsPatch.slotWeights?.evening1 ??
+        state.settings.slotWeights?.evening1 ??
+        105,
+      evening2:
+        nextSettingsPatch.slotWeights?.evening2 ??
+        state.settings.slotWeights?.evening2 ??
+        105,
+    },
+    playlistLimits: {
+      ...state.settings.playlistLimits,
+      ...(nextSettingsPatch.playlistLimits ?? {}),
+    },
+    videoTimeLimits: {
+      ...state.settings.videoTimeLimits,
+      ...(nextSettingsPatch.videoTimeLimits ?? {}),
+    },
+  });
+
+  const harvested = harvestCompletionState(
+    state.tasks,
+    state.watchedEpisodes,
+    state.watchedSegments,
+    state.quizProgress,
+  );
+  const syncedWatchedEpisodes = serializeEpisodeSets(
+    harvested.watchedEpisodesMap,
+  );
+  const syncedWatchedSegments = serializeSegmentSets(
+    harvested.watchedSegmentsMap,
+  );
+
+  const studyDates = getStudyDates(
+    mergedSettings.startDate,
+    mergedSettings.interviewDate,
+  );
+  const allResources = getAllAvailableResources(state.customResources);
+  const resourcesById = new Map(allResources.map((r) => [r.id, r]));
+
+  const candidates = buildCandidateTasks(
+    mergedSettings,
+    studyDates,
+    state.customResources,
+    state.tasks,
+    syncedWatchedEpisodes,
+    syncedWatchedSegments,
+    state.quizProgress,
+  );
+
+  const activeStartDate =
+    mergedSettings.currentDate > studyDates[0]
+      ? mergedSettings.currentDate
+      : studyDates[0];
+
+  const packed = packCandidatesAcrossDays(
+    candidates,
+    studyDates,
+    activeStartDate,
+    mergedSettings,
+    resourcesById,
+    syncedWatchedEpisodes,
+    true,
+  );
+
+  const prevDates = new Map(state.tasks.map((t) => [t.id, t.scheduledDate]));
+  let shiftedTasksCount = 0;
+  for (const task of packed.placedTasks) {
+    const oldDate = prevDates.get(task.id);
+    if (oldDate && oldDate !== task.scheduledDate) {
+      shiftedTasksCount += 1;
+    }
+  }
+
+  const summaryParts = [
+    `تم تحديث الخطة الدراسية (${studyDates.length} أيام · ${mergedSettings.dailyHours} ساعات/يوم) مع الحفاظ على جميع الحلقات والمهام المكتملة.`,
+  ];
+  if (packed.compressionMode) {
+    summaryParts.push(
+      `تم تفعيل الضغط الذكي وتقليص ${packed.trimmedTasksCount} عنصر غير حرج لتناسب الخطة الموعد الجديد.`,
+    );
+  }
+  if (packed.overCapacityWarning) {
+    summaryParts.push(
+      'تنبيه: المهام الحرجة المتبقية تتجاوز السعة المريحة — راجع ساعات الدراسة اليومية.',
+    );
+  }
+
+  const summary = summaryParts.join(' ');
+  const logEntry: RescheduleLogEntry = {
+    id: `settings-${Date.now()}-${state.rescheduleHistory.length + 1}`,
+    timestamp: new Date().toISOString(),
+    trigger: 'settings_change',
+    summaryAr: summary,
+    detailsAr: packed.detailsAr,
+    shiftedTasksCount,
+    trimmedTasksCount: packed.trimmedTasksCount,
+    compressionMode: packed.compressionMode,
+    overCapacityWarning: packed.overCapacityWarning,
+  };
+
+  return {
+    state: {
+      ...state,
+      settings: mergedSettings,
+      tasks: packed.placedTasks,
+      watchedEpisodes: syncedWatchedEpisodes,
+      watchedSegments: syncedWatchedSegments,
+      lastReschedule: logEntry,
+      rescheduleHistory: [logEntry, ...state.rescheduleHistory].slice(0, 25),
+      updatedAt: new Date().toISOString(),
+    },
+    shiftedTasksCount,
+    trimmedTasksCount: packed.trimmedTasksCount,
+    compressionMode: packed.compressionMode,
+    overCapacityWarning: packed.overCapacityWarning,
+    rescheduleSummary: summary,
+    detailsAr: packed.detailsAr,
+  };
+}
+
+export function updatePlaylistLimit(
+  state: AppState,
+  resourceId: string,
+  range: EpisodeRange,
+  options?: { activateTrack?: boolean },
+): RescheduleResult {
+  const cleanedRange: EpisodeRange = {
+    startEpisode: Math.max(1, range.startEpisode),
+    endEpisode: Math.max(Math.max(1, range.startEpisode), range.endEpisode),
+    ...(range.selectedEpisodes && range.selectedEpisodes.length > 0
+      ? { selectedEpisodes: [...range.selectedEpisodes] }
+      : {}),
+  };
+
+  const activeTrackIds =
+    options?.activateTrack && !state.settings.activeTrackIds.includes(resourceId)
+      ? [...state.settings.activeTrackIds, resourceId]
+      : state.settings.activeTrackIds;
+
+  return updateSettingsAndRebalance(state, {
+    activeTrackIds,
+    playlistLimits: {
+      ...state.settings.playlistLimits,
+      [resourceId]: cleanedRange,
+    },
+  });
+}
+
+export function updateVideoTimeLimit(
+  state: AppState,
+  resourceId: string,
+  timeRange: VideoTimeRange,
+  options?: { activateTrack?: boolean },
+): RescheduleResult {
+  const activeTrackIds =
+    options?.activateTrack && !state.settings.activeTrackIds.includes(resourceId)
+      ? [...state.settings.activeTrackIds, resourceId]
+      : state.settings.activeTrackIds;
+
+  return updateSettingsAndRebalance(state, {
+    activeTrackIds,
+    videoTimeLimits: {
+      ...state.settings.videoTimeLimits,
+      [resourceId]: timeRange,
+    },
+  });
+}
+
+// ===========================================================================
+// Task, Episode, Segment, Quiz & Custom Resource Mutations
+// ===========================================================================
+
+export function toggleTaskStatus(
+  state: AppState,
+  taskId: string,
+  forcedStatus?: TaskStatus,
+): AppState {
+  const target = state.tasks.find((t) => t.id === taskId);
+  if (!target) return state;
+
+  const nextStatus: TaskStatus =
+    forcedStatus ?? (target.status === 'completed' ? 'pending' : 'completed');
+
+  const watchedEpisodes = { ...state.watchedEpisodes };
+  const watchedSegments = { ...state.watchedSegments };
+
+  let nextCompletedEpisodes = [...target.completedEpisodes];
+  let nextCompletedMinutes = target.completedMinutes;
+
+  if (nextStatus === 'completed') {
+    nextCompletedMinutes = target.estMinutes;
+    if (
+      target.kind === 'playlist_slice' &&
+      target.resourceId &&
+      target.episodeRange
+    ) {
+      const sliceIndices =
+        target.episodeRange.selectedEpisodes ??
+        Array.from(
+          {
+            length: Math.max(
+              0,
+              target.episodeRange.endEpisode -
+                target.episodeRange.startEpisode +
+                1,
+            ),
+          },
+          (_, i) => target.episodeRange!.startEpisode + i,
+        );
+      nextCompletedEpisodes = sliceIndices;
+      const prevSet = new Set(watchedEpisodes[target.resourceId] ?? []);
+      for (const ep of sliceIndices) prevSet.add(ep);
+      watchedEpisodes[target.resourceId] = Array.from(prevSet).sort(
+        (a, b) => a - b,
+      );
+    }
+    if (target.resourceId && target.videoSegment?.segmentId) {
+      const segSet = new Set(watchedSegments[target.resourceId] ?? []);
+      segSet.add(target.videoSegment.segmentId);
+      watchedSegments[target.resourceId] = Array.from(segSet);
+    }
+  } else if (nextStatus === 'pending') {
+    nextCompletedMinutes = 0;
+    if (
+      target.kind === 'playlist_slice' &&
+      target.resourceId &&
+      target.episodeRange
+    ) {
+      const sliceIndices = new Set(
+        target.episodeRange.selectedEpisodes ??
+          Array.from(
+            {
+              length: Math.max(
+                0,
+                target.episodeRange.endEpisode -
+                  target.episodeRange.startEpisode +
+                  1,
+              ),
+            },
+            (_, i) => target.episodeRange!.startEpisode + i,
+          ),
+      );
+      nextCompletedEpisodes = [];
+      watchedEpisodes[target.resourceId] = (
+        watchedEpisodes[target.resourceId] ?? []
+      ).filter((ep) => !sliceIndices.has(ep));
+    }
+    if (target.resourceId && target.videoSegment?.segmentId) {
+      watchedSegments[target.resourceId] = (
+        watchedSegments[target.resourceId] ?? []
+      ).filter((segId) => segId !== target.videoSegment!.segmentId);
+    }
+  }
+
+  const updatedTasks = state.tasks.map((t) =>
+    t.id === taskId
+      ? {
+          ...t,
+          status: nextStatus,
+          completedEpisodes: nextCompletedEpisodes,
+          completedMinutes: nextCompletedMinutes,
+        }
+      : t,
+  );
+
+  return {
+    ...state,
+    tasks: updatedTasks,
+    watchedEpisodes,
+    watchedSegments,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function toggleEpisodeWatched(
+  state: AppState,
+  resourceId: string,
+  episodeIndex: number,
+  forcedWatched?: boolean,
+): AppState {
+  const currentSet = new Set(state.watchedEpisodes[resourceId] ?? []);
+  const shouldMark =
+    forcedWatched !== undefined ? forcedWatched : !currentSet.has(episodeIndex);
+
+  if (shouldMark) {
+    currentSet.add(episodeIndex);
+  } else {
+    currentSet.delete(episodeIndex);
+  }
+
+  const nextWatched = {
+    ...state.watchedEpisodes,
+    [resourceId]: Array.from(currentSet).sort((a, b) => a - b),
+  };
+
+  const res = getResourceById(resourceId, state.customResources);
+  const epDurationMap = new Map(
+    (res?.episodes ?? []).map((e) => [e.index, e.estMinutes || 12]),
+  );
+
+  const updatedTasks = state.tasks.map((task) => {
+    if (task.resourceId !== resourceId || task.kind !== 'playlist_slice') {
+      return task;
+    }
+    const sliceEps =
+      task.episodeRange?.selectedEpisodes ??
+      (task.episodeRange
+        ? Array.from(
+            {
+              length: Math.max(
+                0,
+                task.episodeRange.endEpisode -
+                  task.episodeRange.startEpisode +
+                  1,
+              ),
+            },
+            (_, i) => task.episodeRange!.startEpisode + i,
+          )
+        : []);
+    if (sliceEps.length === 0) return task;
+
+    const completedEps = sliceEps.filter((idx) => currentSet.has(idx));
+    const completedMinutes = completedEps.reduce(
+      (sum, idx) => sum + (epDurationMap.get(idx) ?? 12),
+      0,
+    );
+    const status: TaskStatus =
+      completedEps.length >= sliceEps.length
+        ? 'completed'
+        : completedEps.length > 0
+          ? 'in_progress'
+          : task.status === 'delayed'
+            ? 'delayed'
+            : 'pending';
+
+    return {
+      ...task,
+      completedEpisodes: completedEps,
+      completedMinutes:
+        status === 'completed'
+          ? task.estMinutes
+          : Math.min(task.estMinutes, completedMinutes),
+      status,
+    };
+  });
+
+  return {
+    ...state,
+    watchedEpisodes: nextWatched,
+    tasks: updatedTasks,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function markSegmentWatched(
+  state: AppState,
+  resourceId: string,
+  segmentId: string,
+  watched: boolean = true,
+): AppState {
+  const segSet = new Set(state.watchedSegments[resourceId] ?? []);
+  if (watched) {
+    segSet.add(segmentId);
+  } else {
+    segSet.delete(segmentId);
+  }
+
+  const nextSegments = {
+    ...state.watchedSegments,
+    [resourceId]: Array.from(segSet),
+  };
+
+  const updatedTasks = state.tasks.map((t) => {
+    if (t.resourceId !== resourceId || t.videoSegment?.segmentId !== segmentId) {
+      return t;
+    }
+    return {
+      ...t,
+      status: watched ? ('completed' as TaskStatus) : ('pending' as TaskStatus),
+      completedMinutes: watched ? t.estMinutes : 0,
+    };
+  });
+
+  return {
+    ...state,
+    watchedSegments: nextSegments,
+    tasks: updatedTasks,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function recordQuizResult(
+  state: AppState,
+  progress: QuizProgress,
+): AppState {
+  const prev = state.quizProgress[progress.quizId];
+  const mergedProgress: QuizProgress = {
+    ...progress,
+    bestScorePct: Math.max(prev?.bestScorePct ?? 0, progress.bestScorePct),
+    attemptsCount: Math.max(
+      (prev?.attemptsCount ?? 0) + 1,
+      progress.attemptsCount,
+    ),
+    completed: Boolean(prev?.completed || progress.completed),
+    selfRatings: {
+      ...(prev?.selfRatings ?? {}),
+      ...(progress.selfRatings ?? {}),
+    },
+    savedResponses: {
+      ...(prev?.savedResponses ?? {}),
+      ...(progress.savedResponses ?? {}),
+    },
+  };
+
+  const updatedTasks = state.tasks.map((task) => {
+    if (task.kind === 'quiz' && task.quizId === progress.quizId) {
+      return {
+        ...task,
+        status: mergedProgress.completed
+          ? ('completed' as TaskStatus)
+          : ('in_progress' as TaskStatus),
+        completedMinutes: mergedProgress.completed ? task.estMinutes : 0,
+      };
+    }
+    return task;
+  });
+
+  return {
+    ...state,
+    quizProgress: {
+      ...state.quizProgress,
+      [progress.quizId]: mergedProgress,
+    },
+    tasks: updatedTasks,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function addCustomResource(
+  state: AppState,
+  resource: VideoResource,
+  options?: { scheduleImmediately?: boolean },
+): RescheduleResult {
+  const normalizedResource: VideoResource = {
+    ...resource,
+    track: resource.track ?? 'custom',
+    isCustom: true,
+  };
+  const scheduleImmediately = options?.scheduleImmediately ?? true;
+
+  const existingIdx = state.customResources.findIndex(
+    (r) => r.id === normalizedResource.id,
+  );
+  const nextCustomResources =
+    existingIdx >= 0
+      ? state.customResources.map((r, i) =>
+          i === existingIdx ? normalizedResource : r,
+        )
+      : [...state.customResources, normalizedResource];
+
+  const activeTrackIds = scheduleImmediately
+    ? Array.from(
+        new Set([...state.settings.activeTrackIds, normalizedResource.id]),
+      )
+    : state.settings.activeTrackIds;
+
+  const playlistLimits = { ...state.settings.playlistLimits };
+  if (
+    normalizedResource.kind === 'playlist' &&
+    normalizedResource.defaultRange &&
+    !playlistLimits[normalizedResource.id]
+  ) {
+    playlistLimits[normalizedResource.id] = normalizedResource.defaultRange;
+  }
+
+  return updateSettingsAndRebalance(
+    {
+      ...state,
+      customResources: nextCustomResources,
+    },
+    {
+      activeTrackIds,
+      playlistLimits,
+    },
+  );
+}
+
+export function removeCustomResource(
+  state: AppState,
+  resourceId: string,
+): RescheduleResult {
+  const nextCustom = state.customResources.filter((r) => r.id !== resourceId);
+  const nextActive = state.settings.activeTrackIds.filter(
+    (id) => id !== resourceId,
+  );
+  return updateSettingsAndRebalance(
+    {
+      ...state,
+      customResources: nextCustom,
+    },
+    {
+      activeTrackIds: nextActive,
+    },
+  );
+}
+
+// ===========================================================================
+// Read Projections & Dashboard Analytics
+// ===========================================================================
+
+export function getDaySummaries(state: AppState): DaySummary[] {
+  const studyDates = getStudyDates(
+    state.settings.startDate,
+    state.settings.interviewDate,
+  );
+  const currentDate = state.settings.currentDate;
+  const tasksByDate = new Map<string, StudyTask[]>();
+
+  for (const d of studyDates) {
+    tasksByDate.set(d, []);
+  }
+  for (const task of state.tasks) {
+    if (!tasksByDate.has(task.scheduledDate)) {
+      tasksByDate.set(task.scheduledDate, []);
+    }
+    tasksByDate.get(task.scheduledDate)!.push(task);
+  }
+
+  const sortedDates = Array.from(tasksByDate.keys()).sort();
+
+  return sortedDates.map((date, idx) => {
+    const tasks = sortTasksChronologically(tasksByDate.get(date) ?? []);
+    const totalMinutes = tasks.reduce((sum, t) => sum + t.estMinutes, 0);
+    const completedMinutes = tasks.reduce(
+      (sum, t) =>
+        sum + (t.status === 'completed' ? t.estMinutes : t.completedMinutes),
+      0,
+    );
+    const hasDelayed = tasks.some(
+      (t) =>
+        t.status === 'delayed' ||
+        (t.status !== 'completed' && date < currentDate),
+    );
+    const dayIdx = tasks[0]?.dayIndex ?? idx + 1;
+
+    return {
+      dayIndex: dayIdx,
+      date,
+      dayNameAr: getArabicDayName(date),
+      tasks,
+      totalMinutes,
+      completedMinutes,
+      isToday: date === currentDate,
+      isPast: date < currentDate,
+      hasDelayed,
+    };
+  });
+}
+
+export function getScheduleMetrics(state: AppState): ScheduleMetrics {
+  const currentDate = state.settings.currentDate;
+  const totalTasks = state.tasks.length;
+  const completedTasks = state.tasks.filter(
+    (t) => t.status === 'completed',
+  ).length;
+  const inProgressTasks = state.tasks.filter(
+    (t) => t.status === 'in_progress',
+  ).length;
+  const delayedTasks = state.tasks.filter(
+    (t) => t.status === 'delayed',
+  ).length;
+  const overdueTasks = state.tasks.filter(
+    (t) => t.status !== 'completed' && t.scheduledDate < currentDate,
+  ).length;
+
+  const totalMinutes = state.tasks.reduce((sum, t) => sum + t.estMinutes, 0);
+  const completedMinutes = state.tasks.reduce(
+    (sum, t) =>
+      sum + (t.status === 'completed' ? t.estMinutes : t.completedMinutes),
+    0,
+  );
+
+  const completionPct =
+    totalMinutes > 0
+      ? Math.round((completedMinutes / totalMinutes) * 100)
+      : totalTasks > 0
+        ? Math.round((completedTasks / totalTasks) * 100)
+        : 0;
+
+  const daysUntilInterview = Math.max(
+    0,
+    diffDays(currentDate, state.settings.interviewDate),
+  );
+
+  const quizEntries = Object.values(state.quizProgress);
+  const completedQuizzes = quizEntries.filter((q) => q.completed);
+  const scoredQuizzes = quizEntries.filter((q) => q.attemptsCount > 0);
+  const averageQuizScorePct =
+    scoredQuizzes.length > 0
+      ? Math.round(
+          scoredQuizzes.reduce((sum, q) => sum + q.bestScorePct, 0) /
+            scoredQuizzes.length,
+        )
+      : 0;
+
+  return {
+    totalTasks,
+    completedTasks,
+    inProgressTasks,
+    delayedTasks,
+    overdueTasks,
+    totalMinutes,
+    completedMinutes,
+    completionPct,
+    daysUntilInterview,
+    averageQuizScorePct,
+    completedQuizzesCount: completedQuizzes.length,
+    totalQuizzesCount: QUIZZES.length,
+    dailyCapacityMinutes: getDailyCapacityMinutes(state.settings.dailyHours),
+    maxDailyCapacityMinutes: getMaxDailyCapacityMinutes(
+      state.settings.dailyHours,
+    ),
+  };
+}

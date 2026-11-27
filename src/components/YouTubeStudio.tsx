@@ -1,0 +1,1554 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Film,
+  GraduationCap,
+  Link2,
+  ListVideo,
+  Play,
+  PlusCircle,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Timer,
+} from 'lucide-react';
+import type {
+  EpisodeRange,
+  PlaylistEpisode,
+  StudyTask,
+  UserSettings,
+  VideoResource,
+  VideoSegment,
+  VideoTimeRange,
+} from '@/types/coach';
+import {
+  CURRICULUM_RESOURCES,
+  buildYouTubeEmbedUrl,
+  buildYouTubeWatchUrl,
+  getResourceById,
+  getSelectedEpisodes,
+} from '@/data/curriculum';
+import { QUIZZES, getQuizzesForResource } from '@/data/quizzes';
+
+export interface YouTubeStudioProps {
+  /** Combined curriculum + custom resources; falls back to CURRICULUM_RESOURCES if omitted */
+  resources?: VideoResource[];
+  activeResourceId?: string;
+  activeTask?: StudyTask;
+  /** Optional full task list so Studio can match pending tasks when browsing freely */
+  tasks?: StudyTask[];
+  settings: UserSettings;
+  watchedEpisodes: Record<string, number[]>;
+  watchedSegments: Record<string, string[]>;
+  onSelectResource?: (resourceId: string) => void;
+  onSelectQuiz?: (quizId: string) => void;
+  onUpdatePlaylistLimit: (resourceId: string, range: EpisodeRange) => void;
+  onUpdateVideoTimeLimit: (resourceId: string, range: VideoTimeRange) => void;
+  onToggleEpisodeWatched: (resourceId: string, episodeIndex: number, watched?: boolean) => void;
+  onToggleSegmentWatched: (resourceId: string, segmentId: string, watched?: boolean) => void;
+  onCompleteTask?: (taskId: string) => void;
+  onDelayTask?: (taskId: string, reasonAr?: string) => void;
+  onAddCustomResource?: (resource: VideoResource) => void;
+  onClose?: () => void;
+}
+
+interface ParsedYouTubeTarget {
+  kind: 'video' | 'playlist';
+  videoId?: string;
+  playlistId?: string;
+  startSec?: number;
+  canonicalUrl: string;
+}
+
+function parseYouTubeTimestamp(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  const match = trimmed.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i);
+  if (!match) return undefined;
+  const hours = Number(match[1] ?? 0);
+  const minutes = Number(match[2] ?? 0);
+  const seconds = Number(match[3] ?? 0);
+  const total = hours * 3600 + minutes * 60 + seconds;
+  return total > 0 ? total : undefined;
+}
+
+/**
+ * Parses a YouTube video URL, short link, embed URL, playlist URL, or raw ID.
+ */
+export function parseYouTubeUrl(input: string): ParsedYouTubeTarget | null {
+  const raw = input.trim();
+  if (!raw) return null;
+
+  if (/^[A-Za-z0-9_-]{11}$/.test(raw)) {
+    return {
+      kind: 'video',
+      videoId: raw,
+      canonicalUrl: `https://www.youtube.com/watch?v=${raw}`,
+    };
+  }
+
+  if (/^(PL|UU|OL|RD)[A-Za-z0-9_-]{10,}$/.test(raw)) {
+    return {
+      kind: 'playlist',
+      playlistId: raw,
+      canonicalUrl: `https://www.youtube.com/playlist?list=${raw}`,
+    };
+  }
+
+  const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const url = new URL(normalized);
+    const host = url.hostname.replace(/^www\./i, '').toLowerCase();
+    const isYouTube =
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'music.youtube.com' ||
+      host === 'youtu.be' ||
+      host === 'youtube-nocookie.com';
+
+    if (!isYouTube) return null;
+
+    const listId = url.searchParams.get('list')?.trim() || undefined;
+    const startSec = parseYouTubeTimestamp(
+      url.searchParams.get('t') ?? url.searchParams.get('start'),
+    );
+
+    if (host === 'youtu.be') {
+      const vid = url.pathname.split('/').filter(Boolean)[0];
+      if (vid && /^[A-Za-z0-9_-]{11}$/.test(vid)) {
+        return {
+          kind: listId ? 'playlist' : 'video',
+          videoId: vid,
+          playlistId: listId,
+          startSec,
+          canonicalUrl: listId
+            ? `https://www.youtube.com/watch?v=${vid}&list=${listId}`
+            : `https://www.youtube.com/watch?v=${vid}`,
+        };
+      }
+      return null;
+    }
+
+    const vParam = url.searchParams.get('v')?.trim();
+    if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) {
+      if (url.pathname.includes('/playlist') && listId) {
+        return {
+          kind: 'playlist',
+          playlistId: listId,
+          videoId: vParam,
+          canonicalUrl: `https://www.youtube.com/playlist?list=${listId}`,
+        };
+      }
+      return {
+        kind: listId && !url.searchParams.has('t') && url.pathname === '/playlist' ? 'playlist' : 'video',
+        videoId: vParam,
+        playlistId: listId,
+        startSec,
+        canonicalUrl: listId
+          ? `https://www.youtube.com/watch?v=${vParam}&list=${listId}`
+          : `https://www.youtube.com/watch?v=${vParam}`,
+      };
+    }
+
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (parts[0] === 'playlist' && listId) {
+      return {
+        kind: 'playlist',
+        playlistId: listId,
+        canonicalUrl: `https://www.youtube.com/playlist?list=${listId}`,
+      };
+    }
+
+    if ((parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'live') && parts[1]) {
+      const vid = parts[1];
+      if (vid === 'videoseries' && listId) {
+        return {
+          kind: 'playlist',
+          playlistId: listId,
+          canonicalUrl: `https://www.youtube.com/playlist?list=${listId}`,
+        };
+      }
+      if (/^[A-Za-z0-9_-]{11}$/.test(vid)) {
+        return {
+          kind: 'video',
+          videoId: vid,
+          playlistId: listId,
+          startSec,
+          canonicalUrl: `https://www.youtube.com/watch?v=${vid}`,
+        };
+      }
+    }
+
+    if (listId) {
+      return {
+        kind: 'playlist',
+        playlistId: listId,
+        canonicalUrl: `https://www.youtube.com/playlist?list=${listId}`,
+      };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function formatSecondsHMS(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hrs > 0) {
+    return `${hrs}:${pad(mins)}:${pad(secs)}`;
+  }
+  return `${pad(mins)}:${pad(secs)}`;
+}
+
+type TrackFilter = 'all' | 'recommended' | 'optional' | 'custom';
+
+export function YouTubeStudio({
+  resources,
+  activeResourceId,
+  activeTask,
+  tasks,
+  settings,
+  watchedEpisodes,
+  watchedSegments,
+  onSelectResource,
+  onSelectQuiz,
+  onUpdatePlaylistLimit,
+  onUpdateVideoTimeLimit,
+  onToggleEpisodeWatched,
+  onToggleSegmentWatched,
+  onCompleteTask,
+  onDelayTask,
+  onAddCustomResource,
+  onClose,
+}: YouTubeStudioProps) {
+  const catalog = useMemo(() => {
+    const base = resources && resources.length > 0 ? resources : CURRICULUM_RESOURCES;
+    const seen = new Set<string>();
+    const deduped: VideoResource[] = [];
+    for (const item of base) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        deduped.push(item);
+      }
+    }
+    return deduped;
+  }, [resources]);
+
+  const resolvedResourceId =
+    activeResourceId ?? activeTask?.resourceId ?? catalog[0]?.id ?? '';
+
+  const [internalResourceId, setInternalResourceId] = useState<string>(resolvedResourceId);
+  const [previewResource, setPreviewResource] = useState<VideoResource | null>(null);
+  const [trackFilter, setTrackFilter] = useState<TrackFilter>('all');
+
+  // Paste URL state
+  const [pasteUrl, setPasteUrl] = useState('');
+  const [pasteTitleAr, setPasteTitleAr] = useState('');
+  const [pasteErrorAr, setPasteErrorAr] = useState<string | null>(null);
+  const [actionBannerAr, setActionBannerAr] = useState<string | null>(null);
+
+  // Sync external activeResourceId or activeTask
+  useEffect(() => {
+    if (activeResourceId) {
+      setInternalResourceId(activeResourceId);
+      setPreviewResource(null);
+    } else if (activeTask?.resourceId) {
+      setInternalResourceId(activeTask.resourceId);
+      setPreviewResource(null);
+    }
+  }, [activeResourceId, activeTask?.resourceId]);
+
+  const activeResource: VideoResource | undefined = useMemo(() => {
+    if (previewResource) return previewResource;
+    const idToFind = activeResourceId ?? internalResourceId;
+    return (
+      catalog.find((r) => r.id === idToFind) ??
+      getResourceById(idToFind, catalog) ??
+      catalog[0]
+    );
+  }, [previewResource, activeResourceId, internalResourceId, catalog]);
+
+  // Resolve matching StudyTask if activeTask wasn't directly supplied
+  const matchedTask: StudyTask | undefined = useMemo(() => {
+    if (activeTask) return activeTask;
+    if (!tasks || !activeResource) return undefined;
+    return (
+      tasks.find(
+        (t) =>
+          t.resourceId === activeResource.id &&
+          (t.status === 'pending' || t.status === 'in_progress' || t.status === 'delayed'),
+      ) ?? tasks.find((t) => t.resourceId === activeResource.id)
+    );
+  }, [activeTask, tasks, activeResource]);
+
+  // Playlist episode selection state
+  const effectivePlaylistRange: EpisodeRange | undefined = useMemo(() => {
+    if (!activeResource || activeResource.kind !== 'playlist') return undefined;
+    return (
+      settings.playlistLimits[activeResource.id] ??
+      activeTask?.episodeRange ??
+      activeResource.defaultRange ?? {
+        startEpisode: 1,
+        endEpisode: activeResource.episodes?.length ?? 1,
+      }
+    );
+  }, [activeResource, settings.playlistLimits, activeTask?.episodeRange]);
+
+  const activeEpisodes: PlaylistEpisode[] = useMemo(() => {
+    if (!activeResource || activeResource.kind !== 'playlist') return [];
+    return getSelectedEpisodes(activeResource, effectivePlaylistRange);
+  }, [activeResource, effectivePlaylistRange]);
+
+  const [selectedEpisodeIndex, setSelectedEpisodeIndex] = useState<number | null>(null);
+  const [showAllPlaylistEpisodes, setShowAllPlaylistEpisodes] = useState(false);
+
+  // Reset selected episode when resource or range changes
+  useEffect(() => {
+    if (!activeResource || activeResource.kind !== 'playlist') {
+      setSelectedEpisodeIndex(null);
+      return;
+    }
+    const watched = new Set(watchedEpisodes[activeResource.id] ?? []);
+    const firstUnwatched =
+      activeEpisodes.find((ep) => !watched.has(ep.index)) ??
+      activeEpisodes[0] ??
+      activeResource.episodes?.[0];
+    setSelectedEpisodeIndex(firstUnwatched ? firstUnwatched.index : null);
+  }, [activeResource?.id, effectivePlaylistRange?.startEpisode, effectivePlaylistRange?.endEpisode]);
+
+  const currentEpisode: PlaylistEpisode | undefined = useMemo(() => {
+    if (!activeResource || activeResource.kind !== 'playlist') return undefined;
+    const allEps = activeResource.episodes ?? [];
+    return (
+      allEps.find((ep) => ep.index === selectedEpisodeIndex) ??
+      activeEpisodes[0] ??
+      allEps[0]
+    );
+  }, [activeResource, selectedEpisodeIndex, activeEpisodes]);
+
+  // Single-video time range state (respects activeTask.videoSegment when opening a specific chunk)
+  const [taskScopedTimeRange, setTaskScopedTimeRange] = useState<VideoTimeRange | undefined>(
+    activeTask?.videoSegment,
+  );
+
+  useEffect(() => {
+    setTaskScopedTimeRange(activeTask?.videoSegment);
+  }, [activeTask?.id]);
+
+  const effectiveTimeRange: VideoTimeRange | undefined = useMemo(() => {
+    if (!activeResource || activeResource.kind !== 'video') return undefined;
+    if (
+      taskScopedTimeRange &&
+      activeTask?.resourceId === activeResource.id
+    ) {
+      return taskScopedTimeRange;
+    }
+    const saved = settings.videoTimeLimits[activeResource.id];
+    if (saved) return saved;
+    if (typeof activeResource.startSec === 'number') {
+      return {
+        startSec: activeResource.startSec,
+        endSec: activeResource.endSec ?? activeResource.durationSec ?? activeResource.startSec + 2700,
+        segmentId: activeResource.segments?.[0]?.id,
+        titleAr: activeResource.segments?.[0]?.titleAr,
+      };
+    }
+    return undefined;
+  }, [activeResource, taskScopedTimeRange, activeTask?.resourceId, settings.videoTimeLimits]);
+
+  const [customStartMin, setCustomStartMin] = useState<string>('0');
+  const [customEndMin, setCustomEndMin] = useState<string>('45');
+
+  useEffect(() => {
+    if (!activeResource || activeResource.kind !== 'video') return;
+    const startSec = effectiveTimeRange?.startSec ?? 0;
+    const defaultEnd =
+      effectiveTimeRange?.endSec ??
+      activeResource.durationSec ??
+      Math.max(startSec + (activeResource.estMinutes || 30) * 60, 1800);
+    setCustomStartMin(String(Math.floor(startSec / 60)));
+    setCustomEndMin(String(Math.max(Math.floor(startSec / 60) + 1, Math.ceil(defaultEnd / 60))));
+  }, [activeResource?.id, effectiveTimeRange?.startSec, effectiveTimeRange?.endSec]);
+
+  // Range inputs local string state for smooth typing & arrow stepping
+  const [rangeStartText, setRangeStartText] = useState<string>('1');
+  const [rangeEndText, setRangeEndText] = useState<string>('5');
+
+  useEffect(() => {
+    if (!activeResource || activeResource.kind !== 'playlist') return;
+    const total = activeResource.episodes?.length ?? 1;
+    const s = Math.max(1, Math.min(total, effectivePlaylistRange?.startEpisode ?? 1));
+    const e = Math.max(s, Math.min(total, effectivePlaylistRange?.endEpisode ?? total));
+    setRangeStartText(String(s));
+    setRangeEndText(String(e));
+  }, [
+    activeResource?.id,
+    effectivePlaylistRange?.startEpisode,
+    effectivePlaylistRange?.endEpisode,
+    activeResource?.episodes?.length,
+  ]);
+
+  const filteredCatalog = useMemo(() => {
+    return catalog.filter((res) => {
+      if (trackFilter === 'all') return true;
+      if (trackFilter === 'recommended') return res.track !== 'optional' && !res.isCustom && res.track !== 'custom';
+      if (trackFilter === 'optional') return res.track === 'optional';
+      return res.isCustom || res.track === 'custom';
+    });
+  }, [catalog, trackFilter]);
+
+  const linkedQuiz = useMemo(() => {
+    if (!activeResource) return undefined;
+    if (activeResource.linkedQuizId) {
+      const found = QUIZZES.find((q) => q.id === activeResource.linkedQuizId);
+      if (found) return found;
+    }
+    return getQuizzesForResource(activeResource.id)[0];
+  }, [activeResource]);
+
+  if (!activeResource) {
+    return (
+      <div className="studio-card p-6 text-center" role="status">
+        <p className="text-ink-muted">لا توجد موارد فيديو متاحة حالياً.</p>
+      </div>
+    );
+  }
+
+  // Build iframe & fallback watch URLs
+  const embedUrl =
+    activeResource.kind === 'playlist'
+      ? buildYouTubeEmbedUrl(activeResource, { episode: currentEpisode })
+      : buildYouTubeEmbedUrl(activeResource, {
+          startSec: effectiveTimeRange?.startSec,
+          endSec: effectiveTimeRange?.endSec,
+        });
+
+  const watchUrl =
+    activeResource.kind === 'playlist'
+      ? buildYouTubeWatchUrl(activeResource, { episode: currentEpisode })
+      : buildYouTubeWatchUrl(activeResource, {
+          startSec: effectiveTimeRange?.startSec,
+        });
+
+  const watchedEpSet = new Set(watchedEpisodes[activeResource.id] ?? []);
+  const watchedSegSet = new Set(watchedSegments[activeResource.id] ?? []);
+
+  const playlistSliceWatchedCount = activeEpisodes.filter((ep) =>
+    watchedEpSet.has(ep.index),
+  ).length;
+  const playlistSliceProgressPct =
+    activeEpisodes.length > 0
+      ? Math.round((playlistSliceWatchedCount / activeEpisodes.length) * 100)
+      : 0;
+
+  const segmentsList: VideoSegment[] = activeResource.segments ?? [];
+  const segmentsWatchedCount = segmentsList.filter((s) => watchedSegSet.has(s.id)).length;
+  const segmentsProgressPct =
+    segmentsList.length > 0
+      ? Math.round((segmentsWatchedCount / segmentsList.length) * 100)
+      : 0;
+
+  const isCuratedMode = Boolean(
+    effectivePlaylistRange?.selectedEpisodes &&
+      effectivePlaylistRange.selectedEpisodes.length > 0,
+  );
+
+  const handleSelectResource = (id: string) => {
+    setPreviewResource(null);
+    setInternalResourceId(id);
+    setActionBannerAr(null);
+    onSelectResource?.(id);
+  };
+
+  const handleApplyPlaylistRange = (nextStart: number, nextEnd: number) => {
+    if (!activeResource || activeResource.kind !== 'playlist') return;
+    const total = activeResource.episodes?.length ?? 1;
+    const clampedStart = Math.max(1, Math.min(total, nextStart));
+    const clampedEnd = Math.max(clampedStart, Math.min(total, nextEnd));
+    setRangeStartText(String(clampedStart));
+    setRangeEndText(String(clampedEnd));
+
+    if (previewResource) {
+      setPreviewResource({
+        ...previewResource,
+        defaultRange: { startEpisode: clampedStart, endEpisode: clampedEnd },
+      });
+    } else {
+      onUpdatePlaylistLimit(activeResource.id, {
+        startEpisode: clampedStart,
+        endEpisode: clampedEnd,
+      });
+    }
+    setActionBannerAr(
+      `تم ضبط نطاق المشاهدة من الحلقة ${clampedStart} إلى الحلقة ${clampedEnd} (${clampedEnd - clampedStart + 1} حلقات).`,
+    );
+  };
+
+  const handleRestoreCuratedEpisodes = () => {
+    if (!activeResource?.recommendedEpisodes?.length) return;
+    const recs = [...activeResource.recommendedEpisodes].sort((a, b) => a - b);
+    onUpdatePlaylistLimit(activeResource.id, {
+      startEpisode: recs[0],
+      endEpisode: recs[recs.length - 1],
+      selectedEpisodes: recs,
+    });
+    setActionBannerAr(`تم تفعيل الحلقات المنتقاة الموصى بها (${recs.length} حلقات مركّزة).`);
+  };
+
+  const handleToggleCuratedEpisode = (epIndex: number) => {
+    if (!activeResource || activeResource.kind !== 'playlist') return;
+    const currentList = effectivePlaylistRange?.selectedEpisodes ?? [];
+    const exists = currentList.includes(epIndex);
+    const updated = exists
+      ? currentList.filter((i) => i !== epIndex)
+      : [...currentList, epIndex].sort((a, b) => a - b);
+
+    if (updated.length === 0) return;
+    onUpdatePlaylistLimit(activeResource.id, {
+      startEpisode: updated[0],
+      endEpisode: updated[updated.length - 1],
+      selectedEpisodes: updated,
+    });
+  };
+
+  const handleSelectSegment = (seg: VideoSegment) => {
+    if (!activeResource) return;
+    const nextRange: VideoTimeRange = {
+      startSec: seg.startSec,
+      endSec: seg.endSec,
+      segmentId: seg.id,
+      titleAr: seg.titleAr,
+    };
+    setTaskScopedTimeRange(nextRange);
+    if (previewResource) {
+      setPreviewResource({ ...previewResource, startSec: seg.startSec, endSec: seg.endSec });
+    } else {
+      onUpdateVideoTimeLimit(activeResource.id, nextRange);
+    }
+    setActionBannerAr(`تم الانتقال إلى: ${seg.titleAr}`);
+  };
+
+  const handleApplyCustomTimeRange = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!activeResource || activeResource.kind !== 'video') return;
+    const parsedStart = Math.max(0, Math.floor(Number(customStartMin) || 0));
+    const parsedEnd = Math.max(parsedStart + 1, Math.floor(Number(customEndMin) || parsedStart + 30));
+    const maxSec = activeResource.durationSec;
+    const startSec = maxSec ? Math.min(parsedStart * 60, Math.max(0, maxSec - 60)) : parsedStart * 60;
+    const endSec = maxSec ? Math.min(parsedEnd * 60, maxSec) : parsedEnd * 60;
+
+    const nextRange: VideoTimeRange = {
+      startSec,
+      endSec,
+      titleAr: `مقطع مخصص (${Math.floor(startSec / 60)}–${Math.ceil(endSec / 60)} دقيقة)`,
+    };
+
+    setTaskScopedTimeRange(nextRange);
+    if (previewResource) {
+      setPreviewResource({ ...previewResource, startSec, endSec });
+    } else {
+      onUpdateVideoTimeLimit(activeResource.id, nextRange);
+    }
+    setActionBannerAr(
+      `تم ضبط الفيديو من الدقيقة ${Math.floor(startSec / 60)} إلى الدقيقة ${Math.ceil(endSec / 60)}.`,
+    );
+  };
+
+  const handleQuickChunkMinutes = (minutes: number) => {
+    const startM = Math.max(0, Math.floor(Number(customStartMin) || 0));
+    const endM = startM + minutes;
+    setCustomEndMin(String(endM));
+    if (!activeResource || activeResource.kind !== 'video') return;
+    const startSec = startM * 60;
+    const endSec = activeResource.durationSec
+      ? Math.min(endM * 60, activeResource.durationSec)
+      : endM * 60;
+
+    const nextRange: VideoTimeRange = {
+      startSec,
+      endSec,
+      titleAr: `مقطع ${minutes} دقيقة (من الدقيقة ${startM})`,
+    };
+    setTaskScopedTimeRange(nextRange);
+    if (previewResource) {
+      setPreviewResource({ ...previewResource, startSec, endSec });
+    } else {
+      onUpdateVideoTimeLimit(activeResource.id, nextRange);
+    }
+    setActionBannerAr(`تم ضبط مقطع ${minutes} دقيقة بدءاً من الدقيقة ${startM}.`);
+  };
+
+  const handleResetVideoRange = () => {
+    if (!activeResource || activeResource.kind !== 'video') return;
+    const startSec = activeResource.startSec ?? 0;
+    const endSec = activeResource.endSec ?? activeResource.durationSec ?? startSec + 2700;
+    const nextRange: VideoTimeRange = {
+      startSec,
+      endSec,
+      segmentId: activeResource.segments?.[0]?.id,
+      titleAr: activeResource.segments?.[0]?.titleAr,
+    };
+    setTaskScopedTimeRange(nextRange);
+    onUpdateVideoTimeLimit(activeResource.id, nextRange);
+    setActionBannerAr('تمت إعادة النطاق الزمني إلى الإعداد الافتراضي.');
+  };
+
+  const handleMarkWatchedAndComplete = () => {
+    if (activeResource.kind === 'playlist' && currentEpisode) {
+      onToggleEpisodeWatched(activeResource.id, currentEpisode.index, true);
+    } else if (activeResource.kind === 'video' && effectiveTimeRange?.segmentId) {
+      onToggleSegmentWatched(activeResource.id, effectiveTimeRange.segmentId, true);
+    }
+    if (matchedTask && onCompleteTask) {
+      onCompleteTask(matchedTask.id);
+      setActionBannerAr('تم تسجيل إنهاء المشاهدة وإكمال الجلسة بنجاح! يمكنك الآن اختبار نفسك.');
+    } else {
+      setActionBannerAr('تم تسجيل تقدمك في المشاهدة! جرّب الاختبار التفاعلي لتثبيت المعلومات.');
+    }
+  };
+
+  const handleDelayAction = () => {
+    if (matchedTask && onDelayTask) {
+      onDelayTask(matchedTask.id, 'تأجيل سريع من استوديو المشاهدة');
+      setActionBannerAr('تم تسجيل التأخير وإعادة جدولة الجلسات تلقائياً بما يناسب وقتك.');
+    } else {
+      setActionBannerAr(
+        'هذا المورد غير مرتبط بجلسة مجدولة حالياً — يمكنك تفعيله في الخطة أو تأجيل أي جلسة من الجدول اليومي.',
+      );
+    }
+  };
+
+  const buildCustomResourceFromInput = (): VideoResource | null => {
+    const parsed = parseYouTubeUrl(pasteUrl);
+    if (!parsed) {
+      setPasteErrorAr(
+        'الرابط غير صالح. الصق رابط فيديو YouTube (مثل watch?v=...) أو رابط قائمة تشغيل (playlist?list=...).',
+      );
+      return null;
+    }
+    setPasteErrorAr(null);
+    const titleFallback =
+      parsed.kind === 'playlist'
+        ? `قائمة يوتيوب مخصصة (${parsed.playlistId?.slice(0, 10) ?? ''})`
+        : `فيديو يوتيوب مخصص (${parsed.videoId ?? ''})`;
+
+    return {
+      id: `custom-${parsed.videoId ?? parsed.playlistId ?? Date.now()}`,
+      kind: parsed.kind,
+      track: 'custom',
+      isCustom: true,
+      titleAr: pasteTitleAr.trim() || titleFallback,
+      channel: 'مصدر مضاف يدوياً',
+      category: 'custom',
+      descriptionAr: 'مورد يوتيوب مضاف للمعاينة والتعلم المباشر داخل الاستوديو.',
+      youtubeUrl: parsed.canonicalUrl,
+      videoId: parsed.videoId,
+      playlistId: parsed.playlistId,
+      startSec: parsed.startSec,
+      estMinutes: 30,
+      priority: 'normal',
+    };
+  };
+
+  const handlePreviewUrl = () => {
+    const built = buildCustomResourceFromInput();
+    if (!built) return;
+    setPreviewResource({ ...built, id: `preview-${Date.now()}` });
+    setActionBannerAr('تم تحميل الرابط للمعاينة الفورية داخل المشغل.');
+  };
+
+  const handleSaveCustomUrl = () => {
+    const built = buildCustomResourceFromInput();
+    if (!built) return;
+    if (onAddCustomResource) {
+      onAddCustomResource(built);
+      setPreviewResource(null);
+      setInternalResourceId(built.id);
+      onSelectResource?.(built.id);
+      setPasteUrl('');
+      setPasteTitleAr('');
+      setActionBannerAr('تمت إضافة المورد إلى مكتبتك الخاصة والجدول!');
+    } else {
+      setPreviewResource(built);
+      setActionBannerAr('تم تحميل المورد للمعاينة داخل الاستوديو.');
+    }
+  };
+
+  const displayedPlaylistEpisodes = showAllPlaylistEpisodes
+    ? activeResource.episodes ?? []
+    : activeEpisodes;
+
+  const isRecommended = activeResource.track !== 'optional' && !activeResource.isCustom;
+
+  return (
+    <section
+      aria-label="استوديو المشاهدة والتدريب التفاعلي"
+      className="space-y-5"
+    >
+      {/* Top Bar: Resource Selector + Custom URL Quick Adder */}
+      <div className="studio-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary-tint text-primary">
+              <Film className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="text-lg font-bold text-ink">
+                استوديو المشاهدة الذكي (<bdi dir="ltr">YouTube Studio</bdi>)
+              </h2>
+              <p className="text-sm text-ink-muted">
+                شغّل دروس المقابلة أو مقاطعك الزمنية وقوائم التشغيل مع متابعة التقدم وإعادة الجدولة الفورية
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onClose ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="studio-btn studio-btn-ghost text-sm"
+              >
+                العودة إلى الجدول
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Filter pills */}
+        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="تصفية مسارات الفيديو">
+          {(
+            [
+              { id: 'all', label: `الكل (${catalog.length})` },
+              {
+                id: 'recommended',
+                label: `الخطة الذهبية الموصى بها (${catalog.filter((r) => r.track !== 'optional' && !r.isCustom && r.track !== 'custom').length})`,
+              },
+              {
+                id: 'optional',
+                label: `مسارات التأسيس الاختيارية (${catalog.filter((r) => r.track === 'optional').length})`,
+              },
+              {
+                id: 'custom',
+                label: `مواردي المضافة (${catalog.filter((r) => r.isCustom || r.track === 'custom').length})`,
+              },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={trackFilter === tab.id}
+              onClick={() => setTrackFilter(tab.id)}
+              className={`studio-btn text-xs sm:text-sm py-1.5 px-3 ${
+                trackFilter === tab.id ? 'is-selected' : ''
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Horizontal resource cards strip */}
+        <div className="flex gap-2.5 overflow-x-auto pb-1">
+          {filteredCatalog.length === 0 ? (
+            <div className="w-full rounded-xl border border-dashed border-border-strong bg-surface-muted/60 px-4 py-3 text-sm text-ink-muted">
+              لا توجد موارد في هذا التصنيف حالياً. يمكنك لصق أي رابط يوتيوب أدناه لإضافته فوراً.
+            </div>
+          ) : (
+            filteredCatalog.map((res) => {
+              const selected = !previewResource && activeResource.id === res.id;
+              return (
+                <button
+                  key={res.id}
+                  type="button"
+                  onClick={() => handleSelectResource(res.id)}
+                  aria-pressed={selected}
+                  className={`studio-card studio-card-interactive shrink-0 w-64 p-3 text-start flex flex-col justify-between gap-2 ${
+                    selected ? 'is-selected' : ''
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span
+                      className={`studio-badge ${
+                        res.track === 'optional'
+                          ? 'bg-warning-tint text-warning border-warning-border'
+                          : res.isCustom
+                            ? 'bg-slate-tint text-slate-accent border-border-strong'
+                            : 'bg-primary-tint text-primary border-primary-border'
+                      }`}
+                    >
+                      {res.track === 'optional'
+                        ? 'مسار اختياري'
+                        : res.isCustom
+                          ? 'رابط مخصص'
+                          : 'موصى به'}
+                    </span>
+                    <span className="text-xs font-semibold text-ink-subtle tabular-nums">
+                      {res.estMinutes} د
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-ink line-clamp-2 leading-snug">
+                      {res.titleAr}
+                    </p>
+                    <p className="text-xs text-ink-subtle mt-1 truncate">
+                      {res.channel} · {res.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو'}
+                    </p>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Paste ANY YouTube video or playlist URL */}
+        <div className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3.5 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-bold text-ink">
+            <Link2 className="h-4 w-4 text-primary" aria-hidden="true" />
+            <span>الصق أي رابط فيديو أو قائمة تشغيل يوتيوب للمعاينة أو الإضافة الفورية:</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+            <div className="md:col-span-5">
+              <input
+                type="url"
+                dir="ltr"
+                value={pasteUrl}
+                onChange={(e) => {
+                  setPasteUrl(e.target.value);
+                  if (pasteErrorAr) setPasteErrorAr(null);
+                }}
+                placeholder="https://www.youtube.com/watch?v=... or playlist?list=..."
+                aria-label="رابط فيديو أو قائمة تشغيل يوتيوب"
+                className="studio-input text-sm"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <input
+                type="text"
+                value={pasteTitleAr}
+                onChange={(e) => setPasteTitleAr(e.target.value)}
+                placeholder="اسم المورد (اختياري)"
+                aria-label="اسم المورد بالعربية"
+                className="studio-input text-sm"
+              />
+            </div>
+            <div className="md:col-span-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handlePreviewUrl}
+                className="studio-btn text-xs sm:text-sm flex-1"
+              >
+                <Play className="h-4 w-4" aria-hidden="true" />
+                <span>معاينة فورية</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveCustomUrl}
+                className="studio-btn studio-btn-primary text-xs sm:text-sm flex-1"
+              >
+                <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                <span>إضافة للموارد</span>
+              </button>
+            </div>
+          </div>
+          {pasteErrorAr ? (
+            <p className="text-xs font-semibold text-danger" role="alert">
+              {pasteErrorAr}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Feedback Banner */}
+      {actionBannerAr ? (
+        <div
+          role="status"
+          className="rounded-xl border border-primary-border bg-primary-tint px-4 py-3 text-sm font-semibold text-primary flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{actionBannerAr}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionBannerAr(null)}
+            className="text-xs underline hover:no-underline"
+          >
+            إخفاء
+          </button>
+        </div>
+      ) : null}
+
+      {/* Main Split Grid: Player Column + Controls / Playlist / Segments Column */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Video Player & Action Bar (7 cols on large) */}
+        <div className="lg:col-span-7 space-y-4">
+          <div className="studio-card overflow-hidden">
+            {/* Header Info */}
+            <div className="p-4 sm:p-5 border-b border-border-hairline space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`studio-badge ${
+                      isRecommended
+                        ? 'bg-primary-tint text-primary border-primary-border'
+                        : 'bg-warning-tint text-warning border-warning-border'
+                    }`}
+                  >
+                    {previewResource
+                      ? 'معاينة رابط مباشر'
+                      : isRecommended
+                        ? 'المسار الذهبي الموصى به'
+                        : activeResource.isCustom
+                          ? 'مورد مضاف'
+                          : 'مسار اختياري قابل للتخصيص'}
+                  </span>
+                  <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline">
+                    {activeResource.channel}
+                  </span>
+                  {matchedTask ? (
+                    <span className="studio-badge bg-slate-tint text-slate-accent border-border-strong tabular-nums">
+                      جلسة مجدولة · {matchedTask.scheduledDate}
+                    </span>
+                  ) : null}
+                </div>
+                <span className="text-xs font-bold text-ink-subtle tabular-nums flex items-center gap-1">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{activeResource.estMinutes} دقيقة تقريباً</span>
+                </span>
+              </div>
+
+              <h3 className="text-lg sm:text-xl font-bold text-ink leading-snug">
+                {activeResource.titleAr}
+              </h3>
+              {activeResource.titleEn ? (
+                <p className="text-xs sm:text-sm text-ink-subtle">
+                  <bdi dir="ltr">{activeResource.titleEn}</bdi>
+                </p>
+              ) : null}
+              <p className="text-sm text-ink-muted">{activeResource.descriptionAr}</p>
+              {activeResource.whyRecommendedAr ? (
+                <div className="rounded-lg bg-surface-muted/80 border border-border-hairline px-3 py-2 text-xs sm:text-sm text-ink">
+                  <span className="font-bold text-primary">لماذا هذا الاختيار؟ </span>
+                  {activeResource.whyRecommendedAr}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Embedded YouTube Player */}
+            <div className="relative aspect-video w-full bg-slate-950">
+              <iframe
+                key={embedUrl}
+                src={embedUrl}
+                title={activeResource.titleAr}
+                className="h-full w-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            </div>
+
+            {/* Player Footer Controls: Watch status, Delay, Quiz, Open in YouTube */}
+            <div className="p-4 bg-surface-muted/40 border-t border-border-hairline space-y-3">
+              {/* Active Segment / Episode summary bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                {activeResource.kind === 'playlist' && currentEpisode ? (
+                  <div className="flex items-center gap-2">
+                    <ListVideo className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                    <span>
+                      تشاهد الآن: <strong className="text-ink">الحلقة {currentEpisode.index}</strong> —{' '}
+                      {currentEpisode.titleAr ?? currentEpisode.title}
+                    </span>
+                  </div>
+                ) : effectiveTimeRange ? (
+                  <div className="flex items-center gap-2">
+                    <Timer className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                    <span>
+                      النطاق الزمني النشط:{' '}
+                      <bdi dir="ltr" className="font-bold text-ink tabular-nums">
+                        {formatSecondsHMS(effectiveTimeRange.startSec)} →{' '}
+                        {formatSecondsHMS(effectiveTimeRange.endSec)}
+                      </bdi>
+                      {effectiveTimeRange.titleAr ? ` (${effectiveTimeRange.titleAr})` : ''}
+                    </span>
+                  </div>
+                ) : (
+                  <span>فيديو كامل جاهز للمشاهدة المباشرة</span>
+                )}
+
+                <a
+                  href={watchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-bold text-primary hover:underline"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>فتح في يوتيوب</span>
+                </a>
+              </div>
+
+              {/* Action Buttons Row */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleMarkWatchedAndComplete}
+                  className="studio-btn studio-btn-primary text-sm flex-1 min-w-[10rem]"
+                >
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  <span>أنهيت المشاهدة</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDelayAction}
+                  className="studio-btn studio-btn-warning text-sm flex-1 min-w-[11rem]"
+                >
+                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                  <span>تأخرت في هذا الفيديو / أجّل الموعد</span>
+                </button>
+
+                {linkedQuiz && onSelectQuiz ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectQuiz(linkedQuiz.id)}
+                    className={`studio-btn text-sm ${
+                      playlistSliceWatchedCount > 0 || segmentsWatchedCount > 0
+                        ? 'is-selected'
+                        : ''
+                    }`}
+                  >
+                    <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                    <span>اختبرني على هذا الجزء</span>
+                  </button>
+                ) : null}
+              </div>
+
+              <p className="text-[11px] text-ink-subtle">
+                ملاحظة: إذا منع صاحب الفيديو التشغيل المضمّن داخل الصفحة، اضغط على «فتح في يوتيوب» لمشاهدته في تبويب جديد ثم عد لتسجيل التقدم وحل الاختبار.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Right/End Side Panel: Playlist Range & Checklist OR Single Video Timestamp / Segment Controls */}
+        <div className="lg:col-span-5 space-y-4">
+          {activeResource.kind === 'playlist' &&
+          activeResource.episodes &&
+          activeResource.episodes.length > 0 ? (
+            <div className="studio-card p-4 sm:p-5 space-y-4">
+              {/* Episode Range Limit Editor */}
+              <div className="space-y-3 border-b border-border-hairline pb-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <SlidersHorizontal className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <h4 className="text-base font-bold text-ink">حد الحلقات القابل للتخصيص</h4>
+                  </div>
+                  <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+                    {activeEpisodes.length} / {activeResource.episodes.length} حلقة
+                  </span>
+                </div>
+
+                {activeResource.recommendedEpisodes && activeResource.recommendedEpisodes.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRestoreCuratedEpisodes}
+                      aria-pressed={isCuratedMode}
+                      className={`studio-btn text-xs py-1.5 px-3 ${
+                        isCuratedMode ? 'is-selected' : ''
+                      }`}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>الحلقات المنتقاة ({activeResource.recommendedEpisodes.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleApplyPlaylistRange(
+                          Number(rangeStartText) || 1,
+                          Number(rangeEndText) || activeResource.episodes?.length || 1,
+                        )
+                      }
+                      aria-pressed={!isCuratedMode}
+                      className={`studio-btn text-xs py-1.5 px-3 ${
+                        !isCuratedMode ? 'is-selected' : ''
+                      }`}
+                    >
+                      <span>نطاق متسلسل (من — إلى)</span>
+                    </button>
+                  </div>
+                ) : null}
+
+                {/* Sequential From -> To Controls */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const totalEps = activeResource.episodes?.length ?? 1;
+                    const s = Number.parseInt(rangeStartText, 10);
+                    const endVal = Number.parseInt(rangeEndText, 10);
+                    const safeStart = Number.isFinite(s) && s >= 1 ? Math.min(s, totalEps) : 1;
+                    const safeEnd =
+                      Number.isFinite(endVal) && endVal >= 1
+                        ? Math.min(endVal, totalEps)
+                        : totalEps;
+                    handleApplyPlaylistRange(Math.min(safeStart, safeEnd), safeEnd);
+                  }}
+                  className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 items-end"
+                >
+                  <div>
+                    <label
+                      htmlFor="ep-range-start"
+                      className="block text-xs font-bold text-ink-muted mb-1"
+                    >
+                      من الحلقة
+                    </label>
+                    <input
+                      id="ep-range-start"
+                      type="number"
+                      min={1}
+                      max={activeResource.episodes.length}
+                      value={rangeStartText}
+                      onChange={(e) => {
+                        const rawVal = e.target.value;
+                        setRangeStartText(rawVal);
+                        if (!rawVal.trim()) return;
+                        const parsed = Number(rawVal);
+                        const endParsed = Number(rangeEndText);
+                        const totalEps = activeResource.episodes?.length ?? 1;
+                        if (
+                          Number.isInteger(parsed) &&
+                          parsed >= 1 &&
+                          parsed <= totalEps &&
+                          Number.isInteger(endParsed) &&
+                          parsed <= endParsed
+                        ) {
+                          handleApplyPlaylistRange(parsed, endParsed);
+                        }
+                      }}
+                      className="studio-input text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="ep-range-end"
+                      className="block text-xs font-bold text-ink-muted mb-1"
+                    >
+                      إلى الحلقة
+                    </label>
+                    <input
+                      id="ep-range-end"
+                      type="number"
+                      min={1}
+                      max={activeResource.episodes.length}
+                      value={rangeEndText}
+                      onChange={(e) => {
+                        const rawVal = e.target.value;
+                        setRangeEndText(rawVal);
+                        if (!rawVal.trim()) return;
+                        const parsed = Number(rawVal);
+                        const startParsed = Number(rangeStartText);
+                        const totalEps = activeResource.episodes?.length ?? 1;
+                        if (
+                          Number.isInteger(parsed) &&
+                          parsed >= 1 &&
+                          parsed <= totalEps &&
+                          Number.isInteger(startParsed) &&
+                          parsed >= startParsed
+                        ) {
+                          handleApplyPlaylistRange(startParsed, parsed);
+                        }
+                      }}
+                      className="studio-input text-sm tabular-nums"
+                    />
+                  </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <button
+                      type="submit"
+                      className="studio-btn studio-btn-primary text-xs w-full"
+                    >
+                      تطبيق الحد
+                    </button>
+                  </div>
+                </form>
+
+                {/* Curated quick episode selector chips */}
+                {isCuratedMode && activeResource.recommendedEpisodes ? (
+                  <div className="space-y-1.5">
+                    <p className="text-xs text-ink-subtle">
+                      اضغط لتضمين أو استبعاد أي حلقة من الحلقات المنتقاة:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeResource.recommendedEpisodes.map((idx) => {
+                        const included = effectivePlaylistRange?.selectedEpisodes?.includes(idx);
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => handleToggleCuratedEpisode(idx)}
+                            aria-pressed={Boolean(included)}
+                            className={`studio-btn text-xs py-1 px-2.5 tabular-nums ${
+                              included ? 'is-selected' : ''
+                            }`}
+                          >
+                            حلقة {idx}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Progress Bar for current episode slice */}
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-ink-muted">تقدم النطاق الحالي (تمت المشاهدة)</span>
+                    <span className="text-primary tabular-nums">
+                      {playlistSliceWatchedCount} / {activeEpisodes.length} ({playlistSliceProgressPct}%)
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={playlistSliceProgressPct}
+                    aria-label="نسبة الحلقات المشاهدة في النطاق"
+                    className="h-2.5 w-full overflow-hidden rounded-full bg-surface-subtle"
+                  >
+                    <div
+                      className="h-full rounded-full bg-primary transition-all duration-300"
+                      style={{ width: `${playlistSliceProgressPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Episode Checklist */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h5 className="text-sm font-bold text-ink">قائمة الحلقات</h5>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllPlaylistEpisodes((prev) => !prev)}
+                    className="text-xs font-bold text-primary hover:underline"
+                  >
+                    {showAllPlaylistEpisodes
+                      ? `عرض النطاق المحدد فقط (${activeEpisodes.length})`
+                      : `عرض كل الحلقات (${activeResource.episodes.length})`}
+                  </button>
+                </div>
+
+                <ul className="max-h-[28rem] overflow-y-auto space-y-2 pe-1">
+                  {displayedPlaylistEpisodes.map((ep) => {
+                    const isPlaying = currentEpisode?.index === ep.index;
+                    const isWatched = watchedEpSet.has(ep.index);
+                    const inActiveSlice = activeEpisodes.some((a) => a.index === ep.index);
+                    return (
+                      <li
+                        key={ep.index}
+                        className={`studio-card p-3 flex items-start justify-between gap-2.5 ${
+                          isPlaying
+                            ? 'is-selected'
+                            : isWatched
+                              ? 'is-completed'
+                              : !inActiveSlice
+                                ? 'opacity-65'
+                                : ''
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedEpisodeIndex(ep.index)}
+                          className="flex-1 text-start flex items-start gap-2.5 min-w-0"
+                        >
+                          <span
+                            className={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold tabular-nums ${
+                              isPlaying
+                                ? 'bg-primary text-primary-foreground'
+                                : 'bg-surface-muted text-ink'
+                            }`}
+                          >
+                            {ep.index}
+                          </span>
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-xs sm:text-sm font-bold text-ink leading-snug">
+                              {ep.titleAr ?? ep.title}
+                            </p>
+                            {ep.titleAr && ep.title !== ep.titleAr ? (
+                              <p className="text-[11px] text-ink-subtle truncate">{ep.title}</p>
+                            ) : null}
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-subtle tabular-nums">
+                              <span>{ep.estMinutes} د</span>
+                              {ep.isHighYield ? (
+                                <span className="text-primary font-bold">عالية الأهمية</span>
+                              ) : null}
+                              {!inActiveSlice ? <span>خارج الحد الحالي</span> : null}
+                            </div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onToggleEpisodeWatched(activeResource.id, ep.index)}
+                          aria-pressed={isWatched}
+                          aria-label={
+                            isWatched
+                              ? `إلغاء تحديد الحلقة ${ep.index} كمشاهدة`
+                              : `تحديد الحلقة ${ep.index} كتمت مشاهدتها`
+                          }
+                          className={`studio-btn shrink-0 text-xs py-1.5 px-2.5 ${
+                            isWatched ? 'is-selected' : ''
+                          }`}
+                        >
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{isWatched ? 'تمت' : 'تمت المشاهدة'}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                {linkedQuiz && onSelectQuiz ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectQuiz(linkedQuiz.id)}
+                    className="studio-btn studio-btn-primary w-full text-sm mt-2"
+                  >
+                    <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                    <span>اختبرني على هذا الجزء ({linkedQuiz.titleAr})</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : activeResource.kind === 'playlist' ? (
+            <div className="studio-card p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <ListVideo className="h-4 w-4 text-primary" aria-hidden="true" />
+                <h4 className="text-base font-bold text-ink">قائمة تشغيل يوتيوب مخصصة</h4>
+              </div>
+              <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+                هذه القائمة مضافة مباشرة من رابط يوتيوب؛ يمكنك تصفح الحلقات والتنقل بينها عبر أيقونة القائمة داخل نافذة المشغل، أو فتحها بالكامل في يوتيوب.
+              </p>
+              <a
+                href={watchUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-btn studio-btn-primary text-sm w-full"
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                <span>فتح قائمة التشغيل في يوتيوب</span>
+              </a>
+            </div>
+          ) : (
+            /* Single Video Panel: Custom Timestamp Range + Mega-Video Chapters/Segments */
+            <div className="studio-card p-4 sm:p-5 space-y-4">
+              <div className="space-y-3 border-b border-border-hairline pb-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Timer className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <h4 className="text-base font-bold text-ink">تحديد نطاق زمني مخصص (بالدقائق)</h4>
+                  </div>
+                  {activeResource.durationSec ? (
+                    <span className="text-xs font-bold text-ink-subtle tabular-nums">
+                      المدة الكلية:{' '}
+                      <bdi dir="ltr">{formatSecondsHMS(activeResource.durationSec)}</bdi>
+                    </span>
+                  ) : null}
+                </div>
+
+                <form onSubmit={handleApplyCustomTimeRange} className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="video-start-min"
+                        className="block text-xs font-bold text-ink-muted mb-1"
+                      >
+                        دقيقة البداية
+                      </label>
+                      <input
+                        id="video-start-min"
+                        type="number"
+                        min={0}
+                        value={customStartMin}
+                        onChange={(e) => setCustomStartMin(e.target.value)}
+                        className="studio-input text-sm tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="video-end-min"
+                        className="block text-xs font-bold text-ink-muted mb-1"
+                      >
+                        دقيقة النهاية
+                      </label>
+                      <input
+                        id="video-end-min"
+                        type="number"
+                        min={1}
+                        value={customEndMin}
+                        onChange={(e) => setCustomEndMin(e.target.value)}
+                        className="studio-input text-sm tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      className="studio-btn studio-btn-primary text-xs sm:text-sm flex-1"
+                    >
+                      تطبيق النطاق الزمني
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickChunkMinutes(45)}
+                      className="studio-btn text-xs py-1.5 px-2.5 tabular-nums"
+                    >
+                      +45 د
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickChunkMinutes(60)}
+                      className="studio-btn text-xs py-1.5 px-2.5 tabular-nums"
+                    >
+                      +60 د
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetVideoRange}
+                      aria-label="إعادة ضبط النطاق الزمني"
+                      className="studio-btn studio-btn-ghost text-xs py-1.5 px-2"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* Segments List (for 100-hour video 5CiVaKCswRw or any segmented video) */}
+              {segmentsList.length > 0 ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BookOpen className="h-4 w-4 text-primary" aria-hidden="true" />
+                      <h5 className="text-sm font-bold text-ink">فصول ومقاطع الفيديو ({segmentsList.length})</h5>
+                    </div>
+                    <span className="text-xs font-bold text-primary tabular-nums">
+                      {segmentsWatchedCount} / {segmentsList.length} ({segmentsProgressPct}%)
+                    </span>
+                  </div>
+
+                  <div
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={segmentsProgressPct}
+                    aria-label="تقدم مقاطع الفيديو"
+                    className="h-2.5 w-full overflow-hidden rounded-full bg-surface-subtle"
+                  >
+                    <div
+                      className="h-full rounded-full bg-primary transition-all duration-300"
+                      style={{ width: `${segmentsProgressPct}%` }}
+                    />
+                  </div>
+
+                  <ul className="max-h-[26rem] overflow-y-auto space-y-2 pe-1">
+                    {segmentsList.map((seg) => {
+                      const isActiveSeg =
+                        effectiveTimeRange?.segmentId === seg.id ||
+                        (effectiveTimeRange?.startSec === seg.startSec &&
+                          effectiveTimeRange?.endSec === seg.endSec);
+                      const isWatched = watchedSegSet.has(seg.id);
+                      return (
+                        <li
+                          key={seg.id}
+                          className={`studio-card p-3 flex items-start justify-between gap-2.5 ${
+                            isActiveSeg ? 'is-selected' : isWatched ? 'is-completed' : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectSegment(seg)}
+                            className="flex-1 text-start space-y-1 min-w-0"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="studio-badge bg-surface-muted text-ink border-border-hairline tabular-nums">
+                                <bdi dir="ltr">
+                                  {formatSecondsHMS(seg.startSec)} – {formatSecondsHMS(seg.endSec)}
+                                </bdi>
+                              </span>
+                              {seg.focusTagAr ? (
+                                <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                                  {seg.focusTagAr}
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="text-xs sm:text-sm font-bold text-ink leading-snug">
+                              {seg.titleAr}
+                            </p>
+                            {seg.descriptionAr ? (
+                              <p className="text-[11px] text-ink-muted line-clamp-2">
+                                {seg.descriptionAr}
+                              </p>
+                            ) : null}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onToggleSegmentWatched(activeResource.id, seg.id)}
+                            aria-pressed={isWatched}
+                            className={`studio-btn shrink-0 text-xs py-1.5 px-2.5 ${
+                              isWatched ? 'is-selected' : ''
+                            }`}
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{isWatched ? 'تمت' : 'تمت المشاهدة'}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-surface-muted/60 border border-border-hairline p-3.5 space-y-2 text-xs sm:text-sm text-ink-muted">
+                  <p className="font-bold text-ink">نصيحة المشاهدة الفعّالة للمقابلة:</p>
+                  <ul className="list-disc ps-5 space-y-1">
+                    <li>شاهد المقطع مع تدوين ٣ جمل جاهزة بصوت مسموع (لا تكتفِ بالقراءة الصامتة).</li>
+                    <li>أوقف الفيديو بعد كل سؤال وحاول الإجابة خلال ٤٥ ثانية قبل سماع الإجابة النموذجية.</li>
+                    <li>بعد الانتهاء، اضغط «اختبرني على هذا الجزء» لترسيخ التراكيب والقواعد فوراً.</li>
+                  </ul>
+                </div>
+              )}
+
+              {linkedQuiz && onSelectQuiz ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectQuiz(linkedQuiz.id)}
+                  className="studio-btn studio-btn-primary w-full text-sm"
+                >
+                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                  <span>اختبرني على هذا الجزء ({linkedQuiz.titleAr})</span>
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default YouTubeStudio;

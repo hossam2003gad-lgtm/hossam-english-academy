@@ -1,0 +1,638 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
+import type {
+  AppState,
+  DaySummary,
+  EpisodeRange,
+  QuizProgress,
+  RescheduleResult,
+  StudyTask,
+  UserSettings,
+  VideoResource,
+  VideoTimeRange,
+} from '@/types/coach';
+import { CURRICULUM_RESOURCES } from '@/data/curriculum';
+import { QUIZZES } from '@/data/quizzes';
+import { isSupabaseConfigured } from '@/lib/supabase';
+import {
+  getCurrentSession,
+  onCloudAuthStateChange,
+  pullCloudState,
+  pushCloudState,
+  reconcileStates,
+  signInWithEmail,
+  signOutCloud,
+  signUpWithEmail,
+  type CloudAuthResult,
+  type CloudSignOutResult,
+  type PushCloudStateResult,
+} from '@/utils/cloudSync';
+import {
+  addCustomResource,
+  getDaySummaries,
+  getScheduleMetrics,
+  markSegmentWatched,
+  recordQuizResult,
+  removeCustomResource,
+  rescheduleOnDelay,
+  toggleEpisodeWatched,
+  toggleTaskStatus,
+  updatePlaylistLimit,
+  updateSettingsAndRebalance,
+  updateVideoTimeLimit,
+} from '@/utils/scheduler';
+import {
+  importBackupJson,
+  loadAppState,
+  resetAppState,
+  saveAppState,
+  type ImportBackupResult,
+} from '@/utils/storage';
+import {
+  HeaderStats,
+  type ActiveTab,
+  type CloudSyncStatus,
+} from '@/components/HeaderStats';
+import { ScheduleTimeline } from '@/components/ScheduleTimeline';
+import { SetupModal, type SetupSection } from '@/components/SetupModal';
+import { YouTubeStudio } from '@/components/YouTubeStudio';
+import { QuizEngine } from '@/components/QuizEngine';
+
+export function App() {
+  const [state, setState] = useState<AppState>(() => loadAppState());
+  const [activeTab, setActiveTab] = useState<ActiveTab>('timeline');
+  const [studioResourceId, setStudioResourceId] = useState<string | undefined>(
+    undefined,
+  );
+  const [studioTaskId, setStudioTaskId] = useState<string | undefined>(undefined);
+  const [activeQuizId, setActiveQuizId] = useState<string | undefined>(
+    QUIZZES[0]?.id,
+  );
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupSection, setSetupSection] = useState<SetupSection>('general');
+  const [showRescheduleBanner, setShowRescheduleBanner] = useState(false);
+
+  // Supabase Cloud Sync State
+  const [cloudConfigVersion, setCloudConfigVersion] = useState(0);
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() =>
+    isSupabaseConfigured() ? 'ready' : 'local',
+  );
+  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(null);
+
+  const latestStateRef = useRef(state);
+  latestStateRef.current = state;
+  const skipNextPushRef = useRef(false);
+  const syncedUserIdRef = useRef<string | null>(null);
+
+  // Persist every state change in localStorage
+  useEffect(() => {
+    saveAppState(state);
+  }, [state]);
+
+  const performPullAndReconcile = useCallback(
+    async (
+      userId: string,
+    ): Promise<{ ok: boolean; summaryAr?: string; errorAr?: string }> => {
+      setCloudSyncStatus('syncing');
+      const pulled = await pullCloudState(userId);
+      if (!pulled.ok) {
+        setCloudSyncStatus('error');
+        return { ok: false, errorAr: pulled.errorAr };
+      }
+
+      if (pulled.notFound || !pulled.state) {
+        const pushed = await pushCloudState(userId, latestStateRef.current);
+        if (!pushed.ok) {
+          setCloudSyncStatus('error');
+          return { ok: false, errorAr: pushed.errorAr };
+        }
+        setCloudSyncStatus('synced');
+        setCloudLastSyncedAt(pushed.updatedAt ?? new Date().toISOString());
+        return {
+          ok: true,
+          summaryAr: 'تم رفع خطتك المحلية إلى السحابة وإنشاء نسختك السحابية الأولى.',
+        };
+      }
+
+      const reconciled = reconcileStates(
+        latestStateRef.current,
+        pulled.state,
+        pulled.updatedAt,
+      );
+
+      if (reconciled.winner === 'cloud') {
+        skipNextPushRef.current = true;
+        setState(reconciled.state);
+        setCloudSyncStatus('synced');
+        setCloudLastSyncedAt(pulled.updatedAt ?? reconciled.state.updatedAt);
+        return { ok: true, summaryAr: reconciled.summaryAr };
+      }
+
+      if (reconciled.winner === 'merged') {
+        setState(reconciled.state);
+      }
+
+      const pushed = await pushCloudState(userId, reconciled.state);
+      if (!pushed.ok) {
+        setCloudSyncStatus('error');
+        return { ok: false, errorAr: pushed.errorAr };
+      }
+
+      setCloudSyncStatus('synced');
+      setCloudLastSyncedAt(pushed.updatedAt ?? new Date().toISOString());
+      return { ok: true, summaryAr: reconciled.summaryAr };
+    },
+    [],
+  );
+
+  // Initialize Supabase session on mount & when config updates
+  useEffect(() => {
+    if (!isSupabaseConfigured()) {
+      syncedUserIdRef.current = null;
+      setCloudUser(null);
+      setCloudSyncStatus('local');
+      return;
+    }
+
+    let cancelled = false;
+    setCloudSyncStatus((prev) => (prev === 'local' ? 'ready' : prev));
+
+    void getCurrentSession().then((res) => {
+      if (cancelled) return;
+      if (res.ok && res.user) {
+        setCloudUser(res.user);
+        if (syncedUserIdRef.current !== res.user.id) {
+          syncedUserIdRef.current = res.user.id;
+          void performPullAndReconcile(res.user.id);
+        }
+      } else {
+        syncedUserIdRef.current = null;
+        setCloudUser(null);
+        setCloudSyncStatus('ready');
+      }
+    });
+
+    const unsubscribe = onCloudAuthStateChange((_session, user) => {
+      if (cancelled) return;
+      if (!user) {
+        syncedUserIdRef.current = null;
+        setCloudUser(null);
+        setCloudSyncStatus(isSupabaseConfigured() ? 'ready' : 'local');
+        return;
+      }
+      setCloudUser(user);
+      if (syncedUserIdRef.current !== user.id) {
+        syncedUserIdRef.current = user.id;
+        void performPullAndReconcile(user.id);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [cloudConfigVersion, performPullAndReconcile]);
+
+  // Debounced auto-push to Supabase whenever local state mutates while signed in
+  useEffect(() => {
+    if (!cloudUser || !isSupabaseConfigured()) return;
+
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false;
+      return;
+    }
+
+    const userId = cloudUser.id;
+    const timerId = window.setTimeout(() => {
+      setCloudSyncStatus('syncing');
+      void pushCloudState(userId, latestStateRef.current).then((res) => {
+        if (res.ok) {
+          setCloudSyncStatus('synced');
+          setCloudLastSyncedAt(res.updatedAt ?? new Date().toISOString());
+        } else {
+          setCloudSyncStatus('error');
+        }
+      });
+    }, 1200);
+
+    return () => window.clearTimeout(timerId);
+  }, [state, cloudUser, cloudConfigVersion]);
+
+  const allResources = useMemo(() => {
+    const byId = new Map<string, VideoResource>();
+    for (const r of CURRICULUM_RESOURCES) byId.set(r.id, r);
+    for (const r of state.customResources) byId.set(r.id, r);
+    return Array.from(byId.values());
+  }, [state.customResources]);
+
+  const daySummaries = useMemo(() => getDaySummaries(state), [state]);
+  const metrics = useMemo(() => getScheduleMetrics(state), [state]);
+
+  const activeStudioTask = useMemo(
+    () => state.tasks.find((t) => t.id === studioTaskId),
+    [state.tasks, studioTaskId],
+  );
+
+  const applyRescheduleOutcome = (result: RescheduleResult): RescheduleResult => {
+    setState(result.state);
+    setShowRescheduleBanner(true);
+    return result;
+  };
+
+  // Date Simulation & Delay Handlers
+  const handleChangeSimulatedDate = (isoDate: string) => {
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        currentDate: isoDate,
+      },
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleConfirmTomorrowStart = () => {
+    const result = updateSettingsAndRebalance(state, {
+      currentDate: '2026-11-28',
+      startDate:
+        state.settings.startDate > '2026-11-28'
+          ? '2026-11-28'
+          : state.settings.startDate,
+    });
+    setState({
+      ...result.state,
+      lastReschedule: {
+        ...(result.state.lastReschedule ?? {
+          id: `confirm-start-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          trigger: 'settings_change',
+          detailsAr: [],
+          shiftedTasksCount: 0,
+          trimmedTasksCount: 0,
+          compressionMode: false,
+          overCapacityWarning: false,
+        }),
+        summaryAr:
+          'تم تأكيد انطلاق الخطة غداً السبت ٢٨ نوفمبر ٢٠٢٦! اليوم الأول نشط وجاهز لبدء الصباح ١.',
+      },
+    });
+    setShowRescheduleBanner(true);
+  };
+
+  const handleHeaderReschedule = (mode: 'auto_overdue' | 'simulate_delay') => {
+    if (mode === 'auto_overdue' || metrics.overdueTasks > 0) {
+      applyRescheduleOutcome(
+        rescheduleOnDelay(state, {
+          mode: 'auto_overdue',
+          reasonAr: 'معالجة المهام المتأخرة عن التاريخ النشط',
+        }),
+      );
+      return;
+    }
+
+    const firstIncompleteDay = daySummaries.find((d) =>
+      d.tasks.some((t) => t.status !== 'completed'),
+    );
+    if (firstIncompleteDay) {
+      applyRescheduleOutcome(
+        rescheduleOnDelay(state, {
+          mode: 'delay_day',
+          dayIndex: firstIncompleteDay.dayIndex,
+          date: firstIncompleteDay.date,
+          reasonAr: `محاكاة تأجيل اليوم ${firstIncompleteDay.dayIndex} وإعادة التوازن`,
+        }),
+      );
+    } else {
+      applyRescheduleOutcome(rescheduleOnDelay(state, { mode: 'auto_overdue' }));
+    }
+  };
+
+  // Timeline & Task Mutations
+  const handleToggleTaskStatus = (taskId: string) => {
+    setState((prev) => toggleTaskStatus(prev, taskId));
+  };
+
+  const handleDelayTask = (taskId: string, reasonAr?: string) => {
+    applyRescheduleOutcome(
+      rescheduleOnDelay(state, {
+        mode: 'delay_task',
+        taskId,
+        reasonAr: reasonAr ?? 'تأجيل الجلسة من الجدول اليومي',
+      }),
+    );
+  };
+
+  const handleDelayDay = (day: DaySummary) => {
+    applyRescheduleOutcome(
+      rescheduleOnDelay(state, {
+        mode: 'delay_day',
+        dayIndex: day.dayIndex,
+        date: day.date,
+        reasonAr: `تأجيل المهام المتبقية في اليوم ${day.dayIndex}`,
+      }),
+    );
+  };
+
+  const handleOpenVideoTask = (task: StudyTask) => {
+    setStudioResourceId(task.resourceId);
+    setStudioTaskId(task.id);
+    setActiveTab('studio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleQuickOpenResource = (resourceId: string) => {
+    setStudioResourceId(resourceId);
+    setStudioTaskId(undefined);
+    setActiveTab('studio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenQuizTask = (quizId: string) => {
+    setActiveQuizId(quizId);
+    setActiveTab('quiz');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // YouTube Studio & Quiz Callbacks
+  const handleUpdatePlaylistLimit = (
+    resourceId: string,
+    range: EpisodeRange,
+    options?: { activateTrack?: boolean },
+  ): RescheduleResult => {
+    const result = updatePlaylistLimit(state, resourceId, range, options);
+    return applyRescheduleOutcome(result);
+  };
+
+  const handleUpdateVideoTimeLimit = (
+    resourceId: string,
+    range: VideoTimeRange,
+    options?: { activateTrack?: boolean },
+  ): RescheduleResult => {
+    const result = updateVideoTimeLimit(state, resourceId, range, options);
+    return applyRescheduleOutcome(result);
+  };
+
+  const handleToggleEpisodeWatched = (
+    resourceId: string,
+    episodeIndex: number,
+    watched?: boolean,
+  ) => {
+    setState((prev) => toggleEpisodeWatched(prev, resourceId, episodeIndex, watched));
+  };
+
+  const handleToggleSegmentWatched = (
+    resourceId: string,
+    segmentId: string,
+    watched?: boolean,
+  ) => {
+    setState((prev) => markSegmentWatched(prev, resourceId, segmentId, watched ?? true));
+  };
+
+  const handleCompleteTask = (taskId: string) => {
+    setState((prev) => toggleTaskStatus(prev, taskId, 'completed'));
+  };
+
+  const handleAddCustomResource = (
+    resource: VideoResource,
+    options?: { scheduleImmediately?: boolean },
+  ): RescheduleResult => {
+    const result = addCustomResource(state, resource, options);
+    return applyRescheduleOutcome(result);
+  };
+
+  const handleRemoveCustomResource = (resourceId: string): RescheduleResult => {
+    const result = removeCustomResource(state, resourceId);
+    return applyRescheduleOutcome(result);
+  };
+
+  const handleSaveQuizProgress = (progress: QuizProgress) => {
+    setState((prev) => recordQuizResult(prev, progress));
+  };
+
+  const handleCompleteLinkedQuizTask = (quizId: string) => {
+    setState((prev) => {
+      let next = prev;
+      for (const t of prev.tasks) {
+        if (t.kind === 'quiz' && t.quizId === quizId && t.status !== 'completed') {
+          next = toggleTaskStatus(next, t.id, 'completed');
+        }
+      }
+      return next;
+    });
+  };
+
+  // Setup Modal Handlers
+  const handleOpenSetup = (section: SetupSection = 'general') => {
+    setSetupSection(section);
+    setSetupOpen(true);
+  };
+
+  const handleApplySettings = (patch: Partial<UserSettings>): RescheduleResult => {
+    const result = updateSettingsAndRebalance(state, patch);
+    return applyRescheduleOutcome(result);
+  };
+
+  const handleImportBackup = (jsonText: string): ImportBackupResult => {
+    const res = importBackupJson(jsonText);
+    if (res.ok) {
+      setState(res.state);
+      setShowRescheduleBanner(false);
+    }
+    return res;
+  };
+
+  const handleResetAll = () => {
+    const fresh = resetAppState();
+    setState(fresh);
+    setStudioResourceId(undefined);
+    setStudioTaskId(undefined);
+    setActiveQuizId(QUIZZES[0]?.id);
+    setShowRescheduleBanner(false);
+  };
+
+  // Cloud Sync UI Handlers
+  const handleCloudConfigUpdated = () => {
+    syncedUserIdRef.current = null;
+    setCloudConfigVersion((v) => v + 1);
+  };
+
+  const handleCloudSignIn = async (
+    email: string,
+    password: string,
+  ): Promise<CloudAuthResult> => {
+    const res = await signInWithEmail(email, password);
+    if (res.ok && res.user) {
+      syncedUserIdRef.current = res.user.id;
+      setCloudUser(res.user);
+      const syncRes = await performPullAndReconcile(res.user.id);
+      return {
+        ...res,
+        messageAr: syncRes.ok
+          ? syncRes.summaryAr ?? res.messageAr
+          : syncRes.errorAr ?? res.messageAr,
+      };
+    }
+    return res;
+  };
+
+  const handleCloudSignUp = async (
+    email: string,
+    password: string,
+  ): Promise<CloudAuthResult> => {
+    const res = await signUpWithEmail(email, password);
+    if (res.ok && res.session && res.user) {
+      syncedUserIdRef.current = res.user.id;
+      setCloudUser(res.user);
+      const pushed = await pushCloudState(res.user.id, latestStateRef.current);
+      if (pushed.ok) {
+        setCloudSyncStatus('synced');
+        setCloudLastSyncedAt(pushed.updatedAt ?? new Date().toISOString());
+      }
+    }
+    return res;
+  };
+
+  const handleCloudSignOut = async (): Promise<CloudSignOutResult> => {
+    const res = await signOutCloud();
+    if (res.ok) {
+      syncedUserIdRef.current = null;
+      setCloudUser(null);
+      setCloudSyncStatus(isSupabaseConfigured() ? 'ready' : 'local');
+    }
+    return res;
+  };
+
+  const handleCloudPushNow = async (): Promise<PushCloudStateResult> => {
+    if (!cloudUser) {
+      return { ok: false, errorAr: 'يرجى تسجيل الدخول أولاً.' };
+    }
+    setCloudSyncStatus('syncing');
+    const res = await pushCloudState(cloudUser.id, latestStateRef.current);
+    if (res.ok) {
+      setCloudSyncStatus('synced');
+      setCloudLastSyncedAt(res.updatedAt ?? new Date().toISOString());
+    } else {
+      setCloudSyncStatus('error');
+    }
+    return res;
+  };
+
+  const handleCloudPullNow = async (): Promise<{
+    ok: boolean;
+    summaryAr?: string;
+    errorAr?: string;
+  }> => {
+    if (!cloudUser) {
+      return { ok: false, errorAr: 'يرجى تسجيل الدخول أولاً.' };
+    }
+    return performPullAndReconcile(cloudUser.id);
+  };
+
+  return (
+    <div dir="rtl" className="min-h-dvh flex flex-col bg-canvas text-ink">
+      <HeaderStats
+        settings={state.settings}
+        metrics={metrics}
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        onOpenSetup={() => handleOpenSetup('general')}
+        onOpenCloudSetup={() => handleOpenSetup('cloud')}
+        cloudUserEmail={cloudUser?.email ?? null}
+        cloudSyncStatus={cloudSyncStatus}
+        onChangeSimulatedDate={handleChangeSimulatedDate}
+        onConfirmTomorrowStart={handleConfirmTomorrowStart}
+        onRescheduleDelay={handleHeaderReschedule}
+      />
+
+      <main className="studio-container flex-1 py-5 sm:py-6">
+        {activeTab === 'timeline' ? (
+          <ScheduleTimeline
+            state={state}
+            resources={allResources}
+            daySummaries={daySummaries}
+            lastReschedule={state.lastReschedule}
+            showBanner={showRescheduleBanner}
+            onDismissBanner={() => setShowRescheduleBanner(false)}
+            onOpenVideoTask={handleOpenVideoTask}
+            onOpenQuizTask={(quizId) => handleOpenQuizTask(quizId)}
+            onToggleTaskStatus={handleToggleTaskStatus}
+            onDelayTask={(taskId) => handleDelayTask(taskId)}
+            onDelayDay={handleDelayDay}
+            onOpenSetup={handleOpenSetup}
+            onQuickOpenResource={handleQuickOpenResource}
+          />
+        ) : null}
+
+        {activeTab === 'studio' ? (
+          <YouTubeStudio
+            resources={allResources}
+            activeResourceId={studioResourceId}
+            activeTask={activeStudioTask}
+            tasks={state.tasks}
+            settings={state.settings}
+            watchedEpisodes={state.watchedEpisodes}
+            watchedSegments={state.watchedSegments}
+            onSelectResource={(resId) => {
+              setStudioResourceId(resId);
+              setStudioTaskId(undefined);
+            }}
+            onSelectQuiz={(quizId) => handleOpenQuizTask(quizId)}
+            onUpdatePlaylistLimit={(resId, range) =>
+              handleUpdatePlaylistLimit(resId, range)
+            }
+            onUpdateVideoTimeLimit={(resId, range) =>
+              handleUpdateVideoTimeLimit(resId, range)
+            }
+            onToggleEpisodeWatched={handleToggleEpisodeWatched}
+            onToggleSegmentWatched={handleToggleSegmentWatched}
+            onCompleteTask={handleCompleteTask}
+            onDelayTask={(taskId, reason) => handleDelayTask(taskId, reason)}
+            onAddCustomResource={(res) =>
+              handleAddCustomResource(res, { scheduleImmediately: true })
+            }
+            onClose={() => setActiveTab('timeline')}
+          />
+        ) : null}
+
+        {activeTab === 'quiz' ? (
+          <QuizEngine
+            quizzes={QUIZZES}
+            activeQuizId={activeQuizId}
+            quizProgress={state.quizProgress}
+            onSelectQuiz={(quizId) => setActiveQuizId(quizId)}
+            onSaveQuizProgress={handleSaveQuizProgress}
+            onCompleteLinkedTask={handleCompleteLinkedQuizTask}
+            onClose={() => setActiveTab('timeline')}
+          />
+        ) : null}
+      </main>
+
+      <SetupModal
+        isOpen={setupOpen}
+        initialSection={setupSection}
+        state={state}
+        onClose={() => setSetupOpen(false)}
+        onApplySettings={handleApplySettings}
+        onUpdatePlaylistLimit={handleUpdatePlaylistLimit}
+        onUpdateVideoTimeLimit={handleUpdateVideoTimeLimit}
+        onAddCustomResource={handleAddCustomResource}
+        onRemoveCustomResource={handleRemoveCustomResource}
+        onImportBackup={handleImportBackup}
+        onResetAll={handleResetAll}
+        cloudUserEmail={cloudUser?.email ?? null}
+        cloudSyncStatus={cloudSyncStatus}
+        cloudLastSyncedAt={cloudLastSyncedAt}
+        cloudConfigVersion={cloudConfigVersion}
+        onCloudConfigUpdated={handleCloudConfigUpdated}
+        onCloudSignIn={handleCloudSignIn}
+        onCloudSignUp={handleCloudSignUp}
+        onCloudSignOut={handleCloudSignOut}
+        onCloudPushNow={handleCloudPushNow}
+        onCloudPullNow={handleCloudPullNow}
+      />
+    </div>
+  );
+}
+
+export default App;

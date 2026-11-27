@@ -1,0 +1,585 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CURRICULUM_RESOURCES,
+  DEFAULT_USER_SETTINGS,
+} from '@/data/curriculum';
+import {
+  addCustomResource,
+  createInitialAppState,
+  generateSchedule,
+  getDaySummaries,
+  getMaxDailyCapacityMinutes,
+  getScheduleMetrics,
+  getSlotCapacities,
+  getStudyDates,
+  markSegmentWatched,
+  recordQuizResult,
+  rescheduleOnDelay,
+  toggleEpisodeWatched,
+  toggleTaskStatus,
+  updatePlaylistLimit,
+  updateSettingsAndRebalance,
+  updateVideoTimeLimit,
+} from '@/utils/scheduler';
+import {
+  STORAGE_KEY,
+  exportBackupJson,
+  importBackupJson,
+  loadAppState,
+  resetAppState,
+  saveAppState,
+  type StorageLike,
+} from '@/utils/storage';
+import type { AppState, VideoResource } from '@/types/coach';
+
+function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
+  const store = new Map<string, string>();
+  return {
+    store,
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, val) => {
+      store.set(key, val);
+    },
+    removeItem: (key) => {
+      store.delete(key);
+    },
+  };
+}
+
+describe('Date helpers & slot capacities', () => {
+  it('builds study dates from startDate up to the day before interviewDate', () => {
+    const dates = getStudyDates('2026-11-28', '2026-12-05');
+    expect(dates).toEqual([
+      '2026-11-28',
+      '2026-11-29',
+      '2026-11-30',
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04',
+    ]);
+  });
+
+  it('scales slot capacities proportionally when dailyHours changes', () => {
+    const caps4h = getSlotCapacities(4);
+    expect(
+      caps4h.morning1 + caps4h.morning2 + caps4h.evening1 + caps4h.evening2,
+    ).toBe(240);
+
+    const capsCustom = getSlotCapacities(6, {
+      morning1: 60,
+      morning2: 60,
+      evening1: 120,
+      evening2: 120,
+    });
+    expect(capsCustom).toEqual({
+      morning1: 60,
+      morning2: 60,
+      evening1: 120,
+      evening2: 120,
+    });
+  });
+});
+
+describe('Initial schedule generation', () => {
+  it('generates a balanced 7-day plan matching 7 dailyHours and recommended tracks only', () => {
+    const state = createInitialAppState();
+    const summaries = getDaySummaries(state);
+
+    expect(summaries).toHaveLength(7);
+    expect(summaries[0].date).toBe('2026-11-28');
+    expect(summaries[0].dayNameAr).toBe('السبت');
+    expect(summaries[6].date).toBe('2026-12-04');
+    expect(summaries[6].dayNameAr).toBe('الجمعة');
+
+    // Every day uses all 4 slots and fits comfortably within 7 hours (420 min)
+    for (const day of summaries) {
+      expect(day.totalMinutes).toBeGreaterThan(0);
+      expect(day.totalMinutes).toBeLessThanOrEqual(420);
+      const slots = new Set(day.tasks.map((t) => t.slot));
+      expect(slots.has('morning1')).toBe(true);
+      expect(slots.has('morning2')).toBe(true);
+      expect(slots.has('evening1')).toBe(true);
+      expect(slots.has('evening2')).toBe(true);
+    }
+
+    // Optional tracks (100h video, full 40-ep Murad, airport conversation) are excluded by default
+    const resourceIds = new Set(state.tasks.map((t) => t.resourceId));
+    expect(resourceIds.has('res-clinic-basics')).toBe(true);
+    expect(resourceIds.has('res-murad-highyield')).toBe(true);
+    expect(resourceIds.has('res-zamerican-listening')).toBe(true);
+    expect(resourceIds.has('res-ahmad-yaghi-100h')).toBe(false);
+    expect(resourceIds.has('res-murad-l2-full')).toBe(false);
+    expect(resourceIds.has('res-zamerican-conversation')).toBe(false);
+  });
+
+  it('adapts proportionally when the user has fewer or more days before interviewDate', () => {
+    const shortTasks = generateSchedule({
+      ...DEFAULT_USER_SETTINGS,
+      startDate: '2026-12-02',
+      interviewDate: '2026-12-05',
+    });
+    const shortDates = new Set(shortTasks.map((t) => t.scheduledDate));
+    expect(
+      Array.from(shortDates).every(
+        (d) => d >= '2026-12-02' && d <= '2026-12-04',
+      ),
+    ).toBe(true);
+
+    const longTasks = generateSchedule({
+      ...DEFAULT_USER_SETTINGS,
+      startDate: '2026-11-28',
+      interviewDate: '2026-12-08',
+    });
+    const longDates = new Set(longTasks.map((t) => t.scheduledDate));
+    expect(longDates.has('2026-12-07')).toBe(true);
+    expect(longDates.has('2026-12-08')).toBe(false);
+  });
+});
+
+describe('Playlist episode limits & video timestamp ranges', () => {
+  it('updates playlist limit from 8 episodes down to 5 and up to 15 while preserving completed episodes', () => {
+    let state = createInitialAppState({
+      activeTrackIds: [
+        ...DEFAULT_USER_SETTINGS.activeTrackIds,
+        'res-murad-l2-full',
+      ],
+    });
+
+    // Default limit on res-murad-l2-full is 3..10 (8 episodes)
+    const initialEpisodes = state.tasks
+      .filter((t) => t.resourceId === 'res-murad-l2-full')
+      .flatMap((t) => t.episodeRange?.selectedEpisodes ?? []);
+    expect(initialEpisodes).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
+
+    // Watch episodes 3, 4, 5 (and episode 6 partial)
+    state = toggleEpisodeWatched(state, 'res-murad-l2-full', 3, true);
+    state = toggleEpisodeWatched(state, 'res-murad-l2-full', 4, true);
+    state = toggleEpisodeWatched(state, 'res-murad-l2-full', 5, true);
+
+    // Shrink from 8 episodes (3..10) down to 5 episodes (3..7)
+    const shrunk = updatePlaylistLimit(state, 'res-murad-l2-full', {
+      startEpisode: 3,
+      endEpisode: 7,
+    });
+    state = shrunk.state;
+
+    const shrunkSlices = state.tasks.filter(
+      (t) => t.resourceId === 'res-murad-l2-full',
+    );
+    const shrunkEps = shrunkSlices.flatMap(
+      (t) => t.episodeRange?.selectedEpisodes ?? [],
+    );
+    expect(shrunkEps).toEqual([3, 4, 5, 6, 7]);
+    const completedAfterShrink = shrunkSlices.flatMap(
+      (t) => t.completedEpisodes,
+    );
+    expect(completedAfterShrink).toEqual([3, 4, 5]);
+    expect(shrunkSlices[0].status).toBe('completed');
+
+    // Expand up to 15 episodes (3..17)
+    const expanded = updatePlaylistLimit(state, 'res-murad-l2-full', {
+      startEpisode: 3,
+      endEpisode: 17,
+    });
+    state = expanded.state;
+
+    const expandedSlices = state.tasks.filter(
+      (t) => t.resourceId === 'res-murad-l2-full',
+    );
+    const expandedEps = expandedSlices.flatMap(
+      (t) => t.episodeRange?.selectedEpisodes ?? [],
+    );
+    expect(expandedEps).toHaveLength(15);
+    expect(expandedEps[0]).toBe(3);
+    expect(expandedEps[expandedEps.length - 1]).toBe(17);
+
+    // Completed episodes [3, 4, 5] MUST remain preserved!
+    expect(state.watchedEpisodes['res-murad-l2-full']).toEqual([3, 4, 5]);
+    expect(expandedSlices.flatMap((t) => t.completedEpisodes)).toEqual([
+      3, 4, 5,
+    ]);
+  });
+
+  it('respects video timestamp startSec..endSec limits and preserves watched segments', () => {
+    let state = createInitialAppState({
+      activeTrackIds: [
+        ...DEFAULT_USER_SETTINGS.activeTrackIds,
+        'res-ahmad-yaghi-100h',
+      ],
+    });
+
+    const ahmadTask = state.tasks.find(
+      (t) => t.resourceId === 'res-ahmad-yaghi-100h',
+    );
+    expect(ahmadTask).toBeDefined();
+    expect(ahmadTask?.videoSegment?.startSec).toBe(35920);
+    expect(ahmadTask?.videoSegment?.endSec).toBe(39220);
+    expect(ahmadTask?.estMinutes).toBe(55);
+
+    // Mark segment watched, then switch to another segment and switch back
+    state = markSegmentWatched(
+      state,
+      'res-ahmad-yaghi-100h',
+      'ay-speaking-a1',
+      true,
+    );
+    expect(
+      state.tasks.find((t) => t.resourceId === 'res-ahmad-yaghi-100h')?.status,
+    ).toBe('completed');
+
+    const updated = updateVideoTimeLimit(state, 'res-ahmad-yaghi-100h', {
+      startSec: 130898,
+      endSec: 134498,
+      segmentId: 'ay-sentence-analysis',
+      titleAr: 'تحليل الجملة: كيف تركب جملة سليمة بلا تردد (60 دقيقة)',
+    });
+    const newTask = updated.state.tasks.find(
+      (t) => t.resourceId === 'res-ahmad-yaghi-100h',
+    );
+    expect(newTask?.estMinutes).toBe(60);
+    expect(newTask?.videoSegment?.startSec).toBe(130898);
+    expect(newTask?.status).toBe('pending');
+    expect(updated.state.watchedSegments['res-ahmad-yaghi-100h']).toContain(
+      'ay-speaking-a1',
+    );
+  });
+});
+
+describe('Smart Delay & Auto-Rescheduler', () => {
+  it('delays a single task forward without exceeding dailyHours * 1.15', () => {
+    const initial = createInitialAppState();
+    const targetTask = initial.tasks.find(
+      (t) => t.dayIndex === 1 && t.kind === 'practice',
+    )!;
+    expect(targetTask.scheduledDate).toBe('2026-11-28');
+
+    const result = rescheduleOnDelay(initial, {
+      mode: 'delay_task',
+      taskId: targetTask.id,
+      reasonAr: 'ظرف عائلي طارئ',
+    });
+
+    expect(result.shiftedTasksCount).toBeGreaterThanOrEqual(1);
+    expect(result.compressionMode).toBe(false);
+    expect(result.overCapacityWarning).toBe(false);
+    expect(result.rescheduleSummary).toContain('السبب: ظرف عائلي طارئ');
+
+    const moved = result.state.tasks.find((t) => t.id === targetTask.id)!;
+    expect(moved.scheduledDate > '2026-11-28').toBe(true);
+    expect(moved.status).toBe('delayed');
+    expect(moved.delayCount).toBe(1);
+    expect(moved.originalScheduledDate).toBe('2026-11-28');
+
+    const maxAllowed = getMaxDailyCapacityMinutes(
+      result.state.settings.dailyHours,
+    );
+    for (const day of getDaySummaries(result.state)) {
+      expect(day.totalMinutes).toBeLessThanOrEqual(maxAllowed);
+    }
+  });
+
+  it('shifts an entire missed day onto remaining days within 1.15x daily capacity', () => {
+    const initial = createInitialAppState();
+    const day1Count = initial.tasks.filter(
+      (t) => t.scheduledDate === '2026-11-28',
+    ).length;
+    expect(day1Count).toBeGreaterThan(0);
+
+    const result = rescheduleOnDelay(initial, {
+      mode: 'delay_day',
+      dayIndex: 1,
+      date: '2026-11-28',
+    });
+
+    expect(result.shiftedTasksCount).toBeGreaterThanOrEqual(day1Count);
+    expect(result.compressionMode).toBe(false);
+    expect(result.overCapacityWarning).toBe(false);
+
+    // No incomplete tasks remain on 2026-11-28
+    const remainingOnDay1 = result.state.tasks.filter(
+      (t) => t.scheduledDate === '2026-11-28' && t.status !== 'completed',
+    );
+    expect(remainingOnDay1).toHaveLength(0);
+
+    // All remaining days respect dailyHours * 1.15
+    const maxAllowed = getMaxDailyCapacityMinutes(
+      result.state.settings.dailyHours,
+    );
+    for (const day of getDaySummaries(result.state)) {
+      if (day.date > '2026-11-28') {
+        expect(day.totalMinutes).toBeLessThanOrEqual(maxAllowed);
+      }
+    }
+  });
+
+  it('auto-detects overdue incomplete tasks prior to currentDate while keeping completed ones in place', () => {
+    let state = createInitialAppState();
+    const day1Tasks = state.tasks.filter((t) => t.dayIndex === 1);
+    // Complete first task on Day 1, leave the rest incomplete
+    state = toggleTaskStatus(state, day1Tasks[0].id, 'completed');
+
+    // Simulate moving clock forward to Day 3 (2026-11-30)
+    const result = rescheduleOnDelay(state, {
+      mode: 'auto_overdue',
+      currentDate: '2026-11-30',
+    });
+
+    expect(result.shiftedTasksCount).toBeGreaterThan(0);
+    expect(result.state.settings.currentDate).toBe('2026-11-30');
+    expect(result.rescheduleSummary).toContain('إعادة جدولة');
+
+    // Completed task stays on 2026-11-28
+    const keptCompleted = result.state.tasks.find(
+      (t) => t.id === day1Tasks[0].id,
+    )!;
+    expect(keptCompleted.status).toBe('completed');
+    expect(keptCompleted.scheduledDate).toBe('2026-11-28');
+
+    // Zero incomplete tasks remain prior to 2026-11-30
+    const overdueAfter = result.state.tasks.filter(
+      (t) => t.status !== 'completed' && t.scheduledDate < '2026-11-30',
+    );
+    expect(overdueAfter).toHaveLength(0);
+  });
+
+  it('activates Emergency Compression Mode near interviewDate, preserving critical tasks & quizzes and trimming optional/normal load', () => {
+    // Enable all optional tracks + simulate reaching 2026-12-03 (only 2 days left!) with nothing completed
+    const state = createInitialAppState({
+      activeTrackIds: CURRICULUM_RESOURCES.map((r) => r.id),
+      currentDate: '2026-11-28',
+    });
+
+    const criticalIdsBefore = state.tasks
+      .filter((t) => t.priority === 'critical' || t.kind === 'quiz')
+      .filter((t) => t.id.startsWith('task-quiz-quiz-day') || t.priority === 'critical')
+      .map((t) => t.id);
+
+    const result = rescheduleOnDelay(state, {
+      mode: 'auto_overdue',
+      currentDate: '2026-12-03',
+    });
+
+    expect(result.compressionMode).toBe(true);
+    expect(result.trimmedTasksCount).toBeGreaterThan(0);
+    expect(result.rescheduleSummary).toContain('وضع الضغط الطارئ');
+
+    const remainingIds = new Set(result.state.tasks.map((t) => t.id));
+    // Every single critical task & all 7 core daily quizzes MUST survive compression
+    for (const id of criticalIdsBefore) {
+      expect(remainingIds.has(id)).toBe(true);
+    }
+
+    // Optional tracks like the 100h video & airport conversation should have been trimmed first
+    expect(remainingIds.has('task-vid-res-ahmad-yaghi-100h')).toBe(false);
+  });
+
+  it('raises overCapacityWarning when even critical tasks exceed remaining dailyHours * 1.15', () => {
+    const state = createInitialAppState({
+      dailyHours: 1.5, // 90m/day, max 104m/day
+      currentDate: '2026-12-04', // Last day before interview!
+    });
+
+    const result = rescheduleOnDelay(state, {
+      mode: 'auto_overdue',
+      currentDate: '2026-12-04',
+    });
+
+    expect(result.compressionMode).toBe(true);
+    expect(result.overCapacityWarning).toBe(true);
+    expect(result.rescheduleSummary).toContain('تنبيه');
+  });
+
+  it('handles delaying a task on the final study day and sequential multi-day delays cleanly', () => {
+    const initial = createInitialAppState();
+    const lastDayTask = initial.tasks.find(
+      (t) => t.scheduledDate === '2026-12-04' && t.kind === 'practice',
+    )!;
+
+    const finalDayDelay = rescheduleOnDelay(initial, {
+      mode: 'delay_task',
+      taskId: lastDayTask.id,
+    });
+    const stayed = finalDayDelay.state.tasks.find(
+      (t) => t.id === lastDayTask.id,
+    )!;
+    expect(stayed.scheduledDate).toBe('2026-12-04');
+    expect(stayed.status).toBe('delayed');
+    expect(stayed.delayCount).toBe(1);
+
+    // Sequential multi-day delays: miss Day 1, then advance to Day 3 and miss Day 3
+    const afterDay1 = rescheduleOnDelay(initial, {
+      mode: 'delay_day',
+      dayIndex: 1,
+      date: '2026-11-28',
+    });
+    const afterDay3 = rescheduleOnDelay(afterDay1.state, {
+      mode: 'delay_day',
+      dayIndex: 3,
+      date: '2026-11-30',
+      currentDate: '2026-11-30',
+    });
+    expect(afterDay3.compressionMode).toBe(true);
+    expect(afterDay3.trimmedTasksCount).toBeGreaterThan(0);
+    expect(afterDay3.state.rescheduleHistory.length).toBe(2);
+    expect(
+      afterDay3.state.tasks.filter(
+        (t) => t.status !== 'completed' && t.scheduledDate < '2026-12-01',
+      ),
+    ).toHaveLength(0);
+  });
+});
+
+describe('Partial progress, quizzes, custom resources, and metrics', () => {
+  it('preserves partial episode & quiz progress across settings rebalance', () => {
+    let state = createInitialAppState();
+    const muradSlice1 = state.tasks.find(
+      (t) => t.resourceId === 'res-murad-highyield' && t.kind === 'playlist_slice',
+    )!;
+    const firstEp = muradSlice1.episodeRange!.selectedEpisodes![0];
+
+    state = toggleEpisodeWatched(state, 'res-murad-highyield', firstEp, true);
+    const partialSlice = state.tasks.find((t) => t.id === muradSlice1.id)!;
+    expect(partialSlice.status).toBe('in_progress');
+    expect(partialSlice.completedEpisodes).toEqual([firstEp]);
+    expect(partialSlice.completedMinutes).toBeGreaterThan(0);
+
+    state = recordQuizResult(state, {
+      quizId: 'quiz-day1-interview-foundations',
+      completed: true,
+      bestScorePct: 88,
+      lastScorePct: 88,
+      attemptsCount: 1,
+      lastAttemptAt: '2026-11-28T20:00:00Z',
+      wrongQuestionIds: ['q1-4'],
+    });
+
+    const quizTask = state.tasks.find(
+      (t) => t.quizId === 'quiz-day1-interview-foundations' && t.kind === 'quiz',
+    )!;
+    expect(quizTask.status).toBe('completed');
+
+    // Change dailyHours and verify partial episodes & quiz completion survive
+    const rebalanced = updateSettingsAndRebalance(state, { dailyHours: 8 });
+    const afterMurad = rebalanced.state.tasks.find(
+      (t) => t.id === muradSlice1.id,
+    )!;
+    expect(afterMurad.completedEpisodes).toContain(firstEp);
+    expect(afterMurad.status).toBe('in_progress');
+
+    const afterQuiz = rebalanced.state.tasks.find((t) => t.id === quizTask.id)!;
+    expect(afterQuiz.status).toBe('completed');
+
+    const metrics = getScheduleMetrics(rebalanced.state);
+    expect(metrics.averageQuizScorePct).toBe(88);
+    expect(metrics.completedQuizzesCount).toBe(1);
+    expect(metrics.daysUntilInterview).toBe(8);
+  });
+
+  it('adds a custom YouTube video and schedules it cleanly', () => {
+    const state = createInitialAppState();
+    const customVideo: VideoResource = {
+      id: 'custom-vid-1',
+      kind: 'video',
+      track: 'custom',
+      titleAr: 'فيديو إضافي مخصص للمقابلة التقنية',
+      channel: 'Custom Channel',
+      category: 'custom',
+      descriptionAr: 'فيديو أضافه المستخدم للمراجعة.',
+      youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      videoId: 'dQw4w9WgXcQ',
+      estMinutes: 15,
+      dayHint: 3,
+      slotHint: 'evening2',
+      priority: 'high',
+    };
+
+    const res = addCustomResource(state, customVideo);
+    expect(res.state.customResources).toHaveLength(1);
+    expect(res.state.settings.activeTrackIds).toContain('custom-vid-1');
+    expect(
+      res.state.tasks.some((t) => t.resourceId === 'custom-vid-1'),
+    ).toBe(true);
+  });
+
+  it('overrides curated selectedEpisodes on res-murad-highyield when user sets contiguous start..end range', () => {
+    let state = createInitialAppState();
+    state = toggleEpisodeWatched(state, 'res-murad-highyield', 3, true);
+    state = toggleEpisodeWatched(state, 'res-murad-highyield', 6, true);
+
+    const updated = updatePlaylistLimit(state, 'res-murad-highyield', {
+      startEpisode: 3,
+      endEpisode: 7,
+    });
+    const eps = updated.state.tasks
+      .filter((t) => t.resourceId === 'res-murad-highyield')
+      .flatMap((t) => t.episodeRange?.selectedEpisodes ?? []);
+    expect(eps).toEqual([3, 4, 5, 6, 7]);
+    const completed = updated.state.tasks
+      .filter((t) => t.resourceId === 'res-murad-highyield')
+      .flatMap((t) => t.completedEpisodes);
+    expect(completed).toEqual([3, 6]);
+  });
+});
+
+describe('Storage & Backup JSON persistence', () => {
+  it('saves, loads, and resets AppState in localStorage safely', () => {
+    const storage = createMemoryStorage();
+    let state: AppState = createInitialAppState({ studentName: 'سارة' });
+    state = toggleTaskStatus(state, state.tasks[0].id, 'completed');
+
+    expect(saveAppState(state, storage)).toBe(true);
+    expect(storage.store.has(STORAGE_KEY)).toBe(true);
+
+    const loaded = loadAppState(storage);
+    expect(loaded.settings.studentName).toBe('سارة');
+    expect(loaded.tasks[0].status).toBe('completed');
+
+    // Corrupted JSON gracefully falls back to clean default state
+    storage.setItem(STORAGE_KEY, '{corrupted json');
+    const fallback = loadAppState(storage);
+    expect(fallback.tasks.length).toBeGreaterThan(0);
+    expect(fallback.settings.startDate).toBe('2026-11-28');
+
+    const reset = resetAppState(storage);
+    expect(reset.tasks.every((t) => t.status === 'pending')).toBe(true);
+  });
+
+  it('exports and imports backup JSON with validation', () => {
+    const storage = createMemoryStorage();
+    let state = createInitialAppState({ dailyHours: 6 });
+    state = toggleEpisodeWatched(state, 'res-zamerican-listening', 2, true);
+    state = recordQuizResult(state, {
+      quizId: 'quiz-day2-self-intro-strengths',
+      completed: true,
+      bestScorePct: 92,
+      lastScorePct: 92,
+      attemptsCount: 1,
+      lastAttemptAt: '2026-11-29T18:00:00Z',
+      wrongQuestionIds: [],
+    });
+
+    const json = exportBackupJson(state);
+    const imported = importBackupJson(json, storage);
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.state.settings.dailyHours).toBe(6);
+      expect(imported.state.watchedEpisodes['res-zamerican-listening']).toEqual([
+        2,
+      ]);
+      expect(
+        imported.state.quizProgress['quiz-day2-self-intro-strengths']
+          .bestScorePct,
+      ).toBe(92);
+    }
+
+    const badJson = importBackupJson('not json', storage);
+    expect(badJson.ok).toBe(false);
+    if (!badJson.ok) {
+      expect(badJson.errorAr).toContain('صيغة JSON');
+    }
+
+    const emptyJson = importBackupJson('   ', storage);
+    expect(emptyJson.ok).toBe(false);
+  });
+});

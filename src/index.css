@@ -1,0 +1,470 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   Editorial Studio Design Tokens — Warm Ivory & Deep Emerald / Slate
+   Strict RTL/LTR Engineering: CSS Logical Properties ONLY
+   ========================================================================== */
+
+:root {
+  --canvas: #faf8f4;
+  --surface: #ffffff;
+  --surface-muted: #f3efe6;
+  --surface-subtle: #ebe5d8;
+
+  --ink: #16201d;
+  --ink-muted: #4a5853;
+  --ink-subtle: #697671;
+
+  --primary: #0e5a47;
+  --primary-hover: #0a4637;
+  --primary-active: #08372b;
+  --primary-foreground: #faf8f4;
+  --primary-tint: #e7f3ef;
+  --primary-border: #9fd0c2;
+
+  --slate-accent: #1e293b;
+  --slate-tint: #eef2f6;
+
+  --warning: #b45309;
+  --warning-hover: #92400e;
+  --warning-tint: #fef3c7;
+  --warning-border: #f59e0b;
+
+  --danger: #b91c1c;
+  --danger-hover: #991b1b;
+  --danger-tint: #fee2e2;
+  --danger-border: #fca5a5;
+
+  --success: #15803d;
+  --success-tint: #dcfce7;
+  --success-border: #86efac;
+
+  --border-hairline: #e4ddd0;
+  --border-strong: #cfc5b4;
+  --focus-ring: #0e5a47;
+
+  --shadow-card: 0 1px 2px rgba(22, 32, 29, 0.05), 0 4px 14px rgba(22, 32, 29, 0.03);
+  --shadow-card-hover: 0 4px 12px rgba(22, 32, 29, 0.08), 0 10px 24px rgba(14, 90, 71, 0.06);
+  --shadow-modal: 0 20px 50px rgba(22, 32, 29, 0.18);
+
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-subtle: var(--ink-subtle);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-tint: var(--primary-tint);
+  --color-primary-border: var(--primary-border);
+  --color-slate-accent: var(--slate-accent);
+  --color-slate-tint: var(--slate-tint);
+  --color-warning: var(--warning);
+  --color-warning-tint: var(--warning-tint);
+  --color-warning-border: var(--warning-border);
+  --color-danger: var(--danger);
+  --color-danger-tint: var(--danger-tint);
+  --color-danger-border: var(--danger-border);
+  --color-success: var(--success);
+  --color-success-tint: var(--success-tint);
+  --color-success-border: var(--success-border);
+  --color-border-hairline: var(--border-hairline);
+  --color-border-strong: var(--border-strong);
+  --font-sans: "Cairo", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-latin: "Inter", "Cairo", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    direction: rtl;
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: "Cairo", "Inter", system-ui, -apple-system, sans-serif;
+    line-height: 1.7;
+    letter-spacing: 0;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--canvas);
+    color: var(--ink);
+    font-family: "Cairo", "Inter", system-ui, -apple-system, sans-serif;
+    line-height: 1.7;
+    letter-spacing: 0;
+    overflow-x: hidden;
+  }
+
+  /* Strictly zero letter-spacing on Arabic headings/body; only Latin LTR segments use slight negative tracking */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  p,
+  span,
+  label,
+  button,
+  li {
+    letter-spacing: 0;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    color: var(--ink);
+    line-height: 1.45;
+  }
+
+  bdi,
+  [dir="ltr"],
+  .ltr-isolate {
+    direction: ltr;
+    unicode-bidi: isolate;
+    font-family: "Inter", "Cairo", system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.01em;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [tabindex] {
+    outline-offset: 2px;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    color: var(--ink);
+  }
+}
+
+/* ==========================================================================
+   Tabular Numerals & Editorial Typography Utilities
+   ========================================================================== */
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.font-latin {
+  font-family: "Inter", "Cairo", system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+.studio-container {
+  width: 100%;
+  max-width: 82rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+}
+
+@media (min-width: 640px) {
+  .studio-container {
+    padding-inline: 1.5rem;
+  }
+}
+
+/* ==========================================================================
+   7-State Interactive Button System
+   States: 1.default 2.hover 3.focus-visible 4.active 5.selected 6.disabled 7.loading
+   ========================================================================== */
+
+.studio-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding-block: 0.6rem;
+  padding-inline: 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 0.925rem;
+  line-height: 1.5;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    transform 100ms ease;
+}
+
+/* 2. Hover */
+.studio-btn:hover:not(:disabled):not([aria-disabled="true"]):not([data-loading="true"]) {
+  background-color: var(--surface-muted);
+  border-color: var(--ink-subtle);
+}
+
+/* 3. Focus Visible */
+.studio-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(14, 90, 71, 0.14);
+}
+
+/* 4. Active */
+.studio-btn:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px);
+}
+
+/* 5. Selected / Pressed */
+.studio-btn[aria-pressed="true"],
+.studio-btn[aria-selected="true"],
+.studio-btn.is-selected {
+  background-color: var(--primary-tint);
+  border-color: var(--primary);
+  color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+/* 6. Disabled */
+.studio-btn:disabled,
+.studio-btn[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: not-allowed;
+  background-color: var(--surface-muted);
+  color: var(--ink-subtle);
+  border-color: var(--border-hairline);
+  box-shadow: none;
+  transform: none;
+}
+
+/* 7. Loading / Busy */
+.studio-btn[data-loading="true"],
+.studio-btn.is-loading {
+  cursor: progress;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+/* Primary variant */
+.studio-btn-primary {
+  background-color: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.studio-btn-primary:hover:not(:disabled):not([aria-disabled="true"]):not([data-loading="true"]) {
+  background-color: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.studio-btn-primary:active:not(:disabled):not([aria-disabled="true"]) {
+  background-color: var(--primary-active);
+}
+
+.studio-btn-primary.is-selected,
+.studio-btn-primary[aria-pressed="true"] {
+  background-color: var(--primary-active);
+  border-color: var(--ink);
+  color: var(--primary-foreground);
+}
+
+/* Warning / Delay variant */
+.studio-btn-warning {
+  background-color: var(--warning-tint);
+  border-color: var(--warning-border);
+  color: var(--warning-hover);
+}
+
+.studio-btn-warning:hover:not(:disabled):not([aria-disabled="true"]):not([data-loading="true"]) {
+  background-color: #fde68a;
+  border-color: var(--warning);
+}
+
+/* Danger variant */
+.studio-btn-danger {
+  background-color: var(--danger-tint);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.studio-btn-danger:hover:not(:disabled):not([aria-disabled="true"]):not([data-loading="true"]) {
+  background-color: #fecaca;
+  border-color: var(--danger);
+}
+
+/* Ghost variant */
+.studio-btn-ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--ink-muted);
+}
+
+.studio-btn-ghost:hover:not(:disabled):not([aria-disabled="true"]):not([data-loading="true"]) {
+  background-color: var(--surface-muted);
+  border-color: var(--border-hairline);
+  color: var(--ink);
+}
+
+/* ==========================================================================
+   7-State Interactive Card & Surface System
+   States: 1.default 2.hover 3.focus-visible 4.active 5.selected 6.disabled 7.delayed/loading
+   ========================================================================== */
+
+.studio-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 140ms ease;
+}
+
+.studio-card-interactive {
+  cursor: pointer;
+}
+
+/* 2. Hover */
+.studio-card-interactive:hover:not([aria-disabled="true"]):not(.is-disabled) {
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-card-hover);
+}
+
+/* 3. Focus Visible */
+.studio-card-interactive:focus-visible,
+.studio-card-interactive:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(14, 90, 71, 0.14);
+}
+
+/* 4. Active */
+.studio-card-interactive:active:not([aria-disabled="true"]):not(.is-disabled) {
+  transform: translateY(1px);
+}
+
+/* 5. Selected */
+.studio-card.is-selected,
+.studio-card[data-selected="true"] {
+  background-color: #f7fbf9;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary), var(--shadow-card-hover);
+}
+
+/* 6. Disabled */
+.studio-card.is-disabled,
+.studio-card[aria-disabled="true"] {
+  opacity: 0.58;
+  background-color: var(--surface-muted);
+  border-color: var(--border-hairline);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* 7. Delayed / Loading Attention State */
+.studio-card.is-delayed,
+.studio-card[data-state="delayed"] {
+  border-inline-start: 4px solid var(--warning);
+  background-color: #fffdf7;
+}
+
+.studio-card.is-completed,
+.studio-card[data-state="completed"] {
+  border-inline-start: 4px solid var(--success);
+  background-color: #fafdfb;
+}
+
+.studio-card.is-loading,
+.studio-card[data-loading="true"] {
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   Form Inputs & Badges (Logical Properties Only)
+   ========================================================================== */
+
+.studio-input {
+  width: 100%;
+  padding-block: 0.6rem;
+  padding-inline: 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.studio-input:hover:not(:disabled) {
+  border-color: var(--ink-subtle);
+}
+
+.studio-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(14, 90, 71, 0.14);
+}
+
+.studio-input:disabled {
+  background-color: var(--surface-muted);
+  color: var(--ink-subtle);
+  cursor: not-allowed;
+}
+
+.studio-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-block: 0.2rem;
+  padding-inline: 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.4;
+  border: 1px solid transparent;
+}
+
+/* Directional icon helper for RTL mirroring when needed */
+.rtl-flip {
+  transform: scaleX(-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
