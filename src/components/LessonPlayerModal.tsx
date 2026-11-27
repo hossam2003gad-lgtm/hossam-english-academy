@@ -23,6 +23,7 @@ import type {
   AppState,
   AudioSettings,
   InteractiveLesson,
+  LessonDraftProgress,
   VideoResource,
 } from '@/types/coach';
 import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
@@ -47,7 +48,12 @@ export interface LessonPlayerModalProps {
   completedLessonIds: string[];
   masteredVocabIds: string[];
   aiVerifiedLessons?: Record<string, AiLessonVerification>;
+  lessonDraft?: LessonDraftProgress;
   strictStepLock?: boolean;
+  onSaveLessonDraft?: (
+    lessonId: string,
+    draftPatch: Partial<LessonDraftProgress>,
+  ) => void;
   onToggleLessonCompleted: (lessonId: string) => void;
   onToggleVocabMastered: (vocabId: string) => void;
   onRecordPronunciationScore: (drillId: string, scorePct: number) => void;
@@ -72,7 +78,9 @@ export function LessonPlayerModal({
   completedLessonIds,
   masteredVocabIds,
   aiVerifiedLessons,
+  lessonDraft,
   strictStepLock = true,
+  onSaveLessonDraft,
   onToggleLessonCompleted,
   onToggleVocabMastered,
   onRecordPronunciationScore,
@@ -116,6 +124,7 @@ export function LessonPlayerModal({
   const [aiVerificationResult, setAiVerificationResult] =
     useState<AiLessonVerification | null>(null);
   const [showAiSample, setShowAiSample] = useState(false);
+  const [showAiRuleHint, setShowAiRuleHint] = useState(false);
   const [celebrateUnlock, setCelebrateUnlock] = useState(false);
 
   const voicePreference = audio.voicePreference ?? 'female';
@@ -126,53 +135,121 @@ export function LessonPlayerModal({
   const verifiedMap = aiVerifiedLessons ?? state?.aiVerifiedLessons ?? {};
   const existingVerification = lesson ? verifiedMap[lesson.id] : undefined;
 
+  const latestDraftSnapshotRef = useRef<{
+    lessonId: string | null;
+    dictationInput: string;
+    aiAnswerInput: string;
+    step: LessonStep;
+    dirtyText: boolean;
+  }>({
+    lessonId: null,
+    dictationInput: '',
+    aiAnswerInput: '',
+    step: 1,
+    dirtyText: false,
+  });
+
+  useEffect(() => {
+    latestDraftSnapshotRef.current.lessonId = lesson?.id ?? null;
+    latestDraftSnapshotRef.current.dictationInput = dictationInput;
+    latestDraftSnapshotRef.current.aiAnswerInput = aiAnswerInput;
+    latestDraftSnapshotRef.current.step = step;
+  }, [lesson?.id, dictationInput, aiAnswerInput, step]);
+
   useEffect(() => {
     if (!isOpen || !lesson) return;
     const savedVerif = verifiedMap[lesson.id];
+    const savedDraft = state?.lessonDrafts?.[lesson.id] ?? lessonDraft;
     const alreadyPassed = Boolean(savedVerif?.passed);
 
-    setStep(1);
+    const initHeard = savedDraft?.heardVocabIds ?? [];
+    const initTapSolved = alreadyPassed || Boolean(savedDraft?.tapSolved);
+    const initAudioSolved =
+      alreadyPassed ||
+      !lesson.audioMatchTask ||
+      Boolean(savedDraft?.audioMatchSolved);
+    const initVideoConfirmed =
+      alreadyPassed || Boolean(savedDraft?.videoTakeawaysConfirmed);
+    const initPracticed = savedDraft?.practicedPhraseIndices ?? [];
+    const initDictationSolved =
+      alreadyPassed || Boolean(savedDraft?.dictationSolved);
+
+    const masteredNow = new Set(masteredVocabIds);
+    const heardNow = new Set(initHeard);
+    const allCardsDone =
+      lesson.vocabCards.length === 0 ||
+      lesson.vocabCards.every(
+        (c) => masteredNow.has(c.id) || heardNow.has(c.id),
+      );
+    const canReview = !strictStepLock || alreadyPassed;
+    const canStep2 = canReview || (allCardsDone && initTapSolved && initAudioSolved);
+    const canStep3 = canReview || (canStep2 && initVideoConfirmed);
+    const canStep4 =
+      canReview ||
+      (canStep3 && initPracticed.length > 0 && initDictationSolved);
+
+    let initialStep: LessonStep = savedDraft?.lastStep ?? 1;
+    if (initialStep === 4 && !canStep4) initialStep = canStep3 ? 3 : canStep2 ? 2 : 1;
+    if (initialStep === 3 && !canStep3) initialStep = canStep2 ? 2 : 1;
+    if (initialStep === 2 && !canStep2) initialStep = 1;
+
+    setStep(initialStep);
     setStepNoticeAr(null);
-    setHeardVocabIds([]);
+    setHeardVocabIds(initHeard);
     setSelectedWordIndices([]);
-    setTapChecked(alreadyPassed ? true : null);
+    setTapChecked(initTapSolved ? true : null);
     setAudioMatchChoice(
-      alreadyPassed && lesson.audioMatchTask
+      initAudioSolved && lesson.audioMatchTask
         ? lesson.audioMatchTask.correctIndex
         : null,
     );
-    setAudioMatchSolved(alreadyPassed || !lesson.audioMatchTask);
-    setVideoTakeawaysConfirmed(alreadyPassed);
-    setPracticedPhraseIndices([]);
-    setDictationInput(alreadyPassed ? lesson.dictationSentenceEn : '');
-    setDictationChecked(alreadyPassed ? true : null);
+    setAudioMatchSolved(initAudioSolved);
+    setVideoTakeawaysConfirmed(initVideoConfirmed);
+    setPracticedPhraseIndices(initPracticed);
+    setDictationInput(
+      savedDraft?.dictationInput ||
+        (alreadyPassed ? lesson.dictationSentenceEn : ''),
+    );
+    setDictationChecked(initDictationSolved ? true : null);
     setShowDictationHint(false);
     setListeningPhraseIdx(null);
     setMicResults({});
     setMicNoticeAr(null);
-    setAiAnswerInput(savedVerif?.studentAnswerEn ?? '');
+    setAiAnswerInput(
+      savedVerif?.studentAnswerEn || savedDraft?.aiAnswerInput || '',
+    );
     setAiUsedMic(false);
     setAiListeningMic(false);
     setAiSubmitting(false);
     setAiVerificationResult(savedVerif ?? null);
     setShowAiSample(false);
+    setShowAiRuleHint(false);
     setCelebrateUnlock(false);
 
-    prevStep2UnlockedRef.current = alreadyPassed;
-    prevStep3UnlockedRef.current = alreadyPassed;
-    prevStep4UnlockedRef.current = alreadyPassed;
+    latestDraftSnapshotRef.current.dirtyText = false;
+    prevStep2UnlockedRef.current = canStep2;
+    prevStep3UnlockedRef.current = canStep3;
+    prevStep4UnlockedRef.current = canStep4;
   }, [isOpen, lesson?.id]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        const snap = latestDraftSnapshotRef.current;
+        if (snap.lessonId && snap.dirtyText && onSaveLessonDraft) {
+          onSaveLessonDraft(snap.lessonId, {
+            dictationInput: snap.dictationInput,
+            aiAnswerInput: snap.aiAnswerInput,
+            lastStep: snap.step,
+          });
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, onSaveLessonDraft]);
 
   const effectiveState = useMemo<AppState>(() => {
     if (state) return state;
@@ -275,14 +352,45 @@ export function LessonPlayerModal({
     return step4Unlocked;
   };
 
+  const persistDraft = (patch: Partial<LessonDraftProgress>) => {
+    if (!onSaveLessonDraft) return;
+    onSaveLessonDraft(lesson.id, {
+      ...patch,
+      lastStep: patch.lastStep ?? step,
+    });
+  };
+
+  const handleCloseModal = () => {
+    if (latestDraftSnapshotRef.current.dirtyText) {
+      persistDraft({
+        dictationInput,
+        aiAnswerInput,
+        lastStep: step,
+      });
+    } else if (onSaveLessonDraft && (heardVocabIds.length > 0 || tapChecked || videoTakeawaysConfirmed || practicedPhraseIndices.length > 0 || dictationChecked)) {
+      persistDraft({ lastStep: step });
+    }
+    onClose();
+  };
+
   const markVocabHeard = (cardId: string) => {
-    setHeardVocabIds((prev) => (prev.includes(cardId) ? prev : [...prev, cardId]));
+    const next = heardVocabIds.includes(cardId)
+      ? heardVocabIds
+      : [...heardVocabIds, cardId];
+    setHeardVocabIds(next);
+    if (next !== heardVocabIds) {
+      persistDraft({ heardVocabIds: next });
+    }
   };
 
   const markPhrasePracticed = (idx: number) => {
-    setPracticedPhraseIndices((prev) =>
-      prev.includes(idx) ? prev : [...prev, idx],
-    );
+    const next = practicedPhraseIndices.includes(idx)
+      ? practicedPhraseIndices
+      : [...practicedPhraseIndices, idx];
+    setPracticedPhraseIndices(next);
+    if (next !== practicedPhraseIndices) {
+      persistDraft({ practicedPhraseIndices: next });
+    }
   };
 
   const speakWithFemaleVoice = (text: string, customRate?: number) => {
@@ -322,6 +430,7 @@ export function LessonPlayerModal({
     setTapChecked(ok);
     playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
     if (ok) {
+      persistDraft({ tapSolved: true });
       speakWithFemaleVoice(lesson.tapBuilderTask.targetSentenceEn);
     }
   };
@@ -332,6 +441,9 @@ export function LessonPlayerModal({
     const ok = optionIdx === lesson.audioMatchTask.correctIndex;
     setAudioMatchSolved(ok);
     playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
+    if (ok) {
+      persistDraft({ audioMatchSolved: true });
+    }
   };
 
   const startMicCheck = (phraseIdx: number, targetEn: string) => {
@@ -418,6 +530,8 @@ export function LessonPlayerModal({
     const user = normalizeSpeechWords(dictationInput).join(' ');
     const ok = target === user;
     setDictationChecked(ok);
+    latestDraftSnapshotRef.current.dirtyText = false;
+    persistDraft({ dictationInput, dictationSolved: ok });
     playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
   };
 
@@ -433,6 +547,8 @@ export function LessonPlayerModal({
         state: effectiveState,
       });
       setAiVerificationResult(verification);
+      latestDraftSnapshotRef.current.dirtyText = false;
+      persistDraft({ aiAnswerInput, lastStep: 4 });
       if (verification.passed) {
         const handler = onRecordAiVerification ?? onSaveAiVerification;
         if (handler) {
@@ -464,6 +580,7 @@ export function LessonPlayerModal({
     }
     setStepNoticeAr(null);
     setStep(targetStep);
+    persistDraft({ lastStep: targetStep });
   };
 
   const getNextStepRequirementHintAr = (): string | null => {
@@ -529,7 +646,7 @@ export function LessonPlayerModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             aria-label="إغلاق نافذة الدرس"
             className="studio-btn studio-btn-ghost p-2 rounded-xl shrink-0"
           >
@@ -700,12 +817,9 @@ export function LessonPlayerModal({
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <p
-                              dir="ltr"
-                              className="text-base font-extrabold text-ink font-latin"
-                            >
-                              {card.wordEn}
+                          <div className="min-w-0 flex-1 text-start">
+                            <p className="text-base font-extrabold text-ink font-latin break-words">
+                              <bdi dir="ltr">{card.wordEn}</bdi>
                             </p>
                             <p className="text-xs text-primary font-semibold mt-0.5">
                               النطق: {card.phoneticAr}
@@ -793,9 +907,24 @@ export function LessonPlayerModal({
                       </span>
                     ) : null}
                   </div>
-                  <p className="text-xs sm:text-sm text-ink-muted">
-                    {lesson.tapBuilderTask.promptAr}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs sm:text-sm text-ink-muted">
+                      {lesson.tapBuilderTask.promptAr}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakWithFemaleVoice(
+                          lesson.tapBuilderTask!.targetSentenceEn,
+                          0.7,
+                        )
+                      }
+                      className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <span>اسمع الجملة للمساعدة (0.7x)</span>
+                    </button>
+                  </div>
 
                   {/* Built Answer Tray */}
                   <div
@@ -1013,6 +1142,12 @@ export function LessonPlayerModal({
                     <button
                       type="button"
                       onClick={() => {
+                        persistDraft({
+                          lastStep: 2,
+                          videoTakeawaysConfirmed,
+                          dictationInput,
+                          aiAnswerInput,
+                        });
                         onClose();
                         onOpenResourceVideo(linkedResource.id);
                       }}
@@ -1064,6 +1199,7 @@ export function LessonPlayerModal({
                   type="button"
                   onClick={() => {
                     setVideoTakeawaysConfirmed(true);
+                    persistDraft({ videoTakeawaysConfirmed: true, lastStep: 2 });
                     playFeedbackTone('step', audio.soundEffects);
                   }}
                   aria-pressed={videoTakeawaysConfirmed}
@@ -1288,7 +1424,14 @@ export function LessonPlayerModal({
                     value={dictationInput}
                     onChange={(e) => {
                       setDictationInput(e.target.value);
+                      latestDraftSnapshotRef.current.dirtyText = true;
                       setDictationChecked(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && dictationInput.trim()) {
+                        e.preventDefault();
+                        handleCheckDictation();
+                      }
                     }}
                     placeholder="Write the English sentence you hear..."
                     className="studio-input flex-1 text-start font-latin"
@@ -1316,8 +1459,38 @@ export function LessonPlayerModal({
                         ممتاز! كتبت الجملة الإنجليزية بدقة ١٠٠٪ ✅
                       </p>
                     ) : (
-                      <div className="space-y-1">
-                        <p className="font-bold">قريبة جداً! الجملة الكاملة هي:</p>
+                      <div className="space-y-2">
+                        <p className="font-bold">قريبة جداً! قارن كلماتك بالجملة الصحيحة:</p>
+                        <div dir="ltr" className="flex flex-wrap items-center gap-1.5">
+                          {(() => {
+                            const expected = normalizeSpeechWords(
+                              lesson.dictationSentenceEn,
+                            );
+                            const actualCounts = new Map<string, number>();
+                            for (const w of normalizeSpeechWords(dictationInput)) {
+                              actualCounts.set(w, (actualCounts.get(w) ?? 0) + 1);
+                            }
+                            return expected.map((word, idx) => {
+                              const rem = actualCounts.get(word) ?? 0;
+                              const matched = rem > 0;
+                              if (matched) {
+                                actualCounts.set(word, rem - 1);
+                              }
+                              return (
+                                <span
+                                  key={`${word}-${idx}`}
+                                  className={`px-2 py-0.5 rounded-lg border font-latin font-bold text-xs ${
+                                    matched
+                                      ? 'border-success-border bg-success-tint text-success'
+                                      : 'border-danger-border bg-danger-tint text-danger'
+                                  }`}
+                                >
+                                  {matched ? '✓' : '✗'} {word}
+                                </span>
+                              );
+                            });
+                          })()}
+                        </div>
                         <p dir="ltr" className="font-latin font-bold text-ink">
                           {lesson.dictationSentenceEn}
                         </p>
@@ -1340,6 +1513,11 @@ export function LessonPlayerModal({
                 <button
                   type="button"
                   onClick={() => {
+                    persistDraft({
+                      lastStep: step,
+                      dictationInput,
+                      aiAnswerInput,
+                    });
                     onClose();
                     onOpenAiWithLesson(lesson);
                   }}
@@ -1400,7 +1578,7 @@ export function LessonPlayerModal({
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => setShowAiSample((prev) => !prev)}
@@ -1411,6 +1589,16 @@ export function LessonPlayerModal({
                       {showAiSample ? 'إخفاء المثال المساعد' : 'عرض مثال استرشادي'}
                     </span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAiRuleHint((prev) => !prev)}
+                    className="studio-btn studio-btn-ghost py-1 px-2 text-xs text-ink-muted"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span>
+                      {showAiRuleHint ? 'إخفاء القاعدة' : 'تذكير سريع بالقاعدة'}
+                    </span>
+                  </button>
                 </div>
 
                 {showAiSample ? (
@@ -1419,6 +1607,46 @@ export function LessonPlayerModal({
                     <p dir="ltr" className="font-latin font-semibold text-ink">
                       {lesson.aiVerificationSampleEn}
                     </p>
+                  </div>
+                ) : null}
+
+                {showAiRuleHint ? (
+                  <div className="rounded-xl border border-primary-border bg-surface p-3 text-xs space-y-1.5">
+                    <p className="font-extrabold text-primary">
+                      {lesson.ruleTitleAr}
+                    </p>
+                    <p className="text-ink-muted leading-relaxed">
+                      {lesson.ruleExplanationAr}
+                    </p>
+                    <p dir="ltr" className="font-latin font-bold text-ink">
+                      ✓ {lesson.correctFormEn}
+                    </p>
+                  </div>
+                ) : null}
+
+                {lesson.vocabCards.length > 0 ? (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] font-bold text-ink-muted">
+                      كلمات مساعدة من الدرس (اضغط لإدراجها في إجابتك):
+                    </p>
+                    <div dir="ltr" className="flex flex-wrap items-center gap-1.5">
+                      {lesson.vocabCards.slice(0, 6).map((card) => (
+                        <button
+                          key={`ai-chip-${card.id}`}
+                          type="button"
+                          onClick={() => {
+                            const nextVal = aiAnswerInput.trim()
+                              ? `${aiAnswerInput.trimEnd()} ${card.wordEn}`
+                              : card.wordEn;
+                            setAiAnswerInput(nextVal);
+                            latestDraftSnapshotRef.current.dirtyText = true;
+                          }}
+                          className="studio-btn py-1 px-2.5 text-xs font-latin font-semibold"
+                        >
+                          + {card.wordEn}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : null}
 
@@ -1436,6 +1664,7 @@ export function LessonPlayerModal({
                     value={aiAnswerInput}
                     onChange={(e) => {
                       setAiAnswerInput(e.target.value);
+                      latestDraftSnapshotRef.current.dirtyText = true;
                       setAiUsedMic(false);
                     }}
                     placeholder="Write your English answer here..."
@@ -1619,9 +1848,12 @@ export function LessonPlayerModal({
           <button
             type="button"
             disabled={step === 1}
-            onClick={() =>
-              setStep((prev) => (prev > 1 ? ((prev - 1) as LessonStep) : prev))
-            }
+            onClick={() => {
+              const prevStep: LessonStep =
+                step > 1 ? ((step - 1) as LessonStep) : 1;
+              setStep(prevStep);
+              persistDraft({ lastStep: prevStep });
+            }}
             className="studio-btn py-2 px-4 text-xs sm:text-sm"
           >
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -1655,7 +1887,7 @@ export function LessonPlayerModal({
           ) : (
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCloseModal}
               className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
             >
               <span>إغلاق والعودة للخطة</span>

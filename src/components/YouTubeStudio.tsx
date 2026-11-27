@@ -1058,7 +1058,10 @@ export function YouTubeStudio({
                     <h4 className="text-base font-bold text-ink">حد الحلقات القابل للتخصيص</h4>
                   </div>
                   <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
-                    {activeEpisodes.length} / {activeResource.episodes.length} حلقة
+                    <bdi dir="ltr">
+                      {activeEpisodes.length} / {activeResource.episodes.length}
+                    </bdi>{' '}
+                    حلقة
                   </span>
                 </div>
 
@@ -1217,7 +1220,10 @@ export function YouTubeStudio({
                   <div className="flex items-center justify-between text-xs font-bold">
                     <span className="text-ink-muted">تقدم النطاق الحالي (تمت المشاهدة)</span>
                     <span className="text-primary tabular-nums">
-                      {playlistSliceWatchedCount} / {activeEpisodes.length} ({playlistSliceProgressPct}%)
+                      <bdi dir="ltr">
+                        {playlistSliceWatchedCount} / {activeEpisodes.length}
+                      </bdi>{' '}
+                      (<bdi dir="ltr">{playlistSliceProgressPct}%</bdi>)
                     </span>
                   </div>
                   <div
@@ -1447,7 +1453,10 @@ export function YouTubeStudio({
                       <h5 className="text-sm font-bold text-ink">فصول ومقاطع الفيديو ({segmentsList.length})</h5>
                     </div>
                     <span className="text-xs font-bold text-primary tabular-nums">
-                      {segmentsWatchedCount} / {segmentsList.length} ({segmentsProgressPct}%)
+                      <bdi dir="ltr">
+                        {segmentsWatchedCount} / {segmentsList.length}
+                      </bdi>{' '}
+                      (<bdi dir="ltr">{segmentsProgressPct}%</bdi>)
                     </span>
                   </div>
 

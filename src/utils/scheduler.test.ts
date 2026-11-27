@@ -21,6 +21,7 @@ import {
   recordPronunciationScore,
   recordQuizResult,
   rescheduleOnDelay,
+  saveLessonDraft,
   toggleEpisodeWatched,
   toggleLessonCompleted,
   toggleStrictStepLock,
@@ -882,5 +883,56 @@ describe('V4 sequential step-locking, AI lesson verification, and CEFR progress'
     expect(reconciled.state.aiVerifiedLessons?.[INTERACTIVE_LESSONS[0].id]?.passed).toBe(true);
     expect(reconciled.state.aiVerifiedLessons?.[INTERACTIVE_LESSONS[1].id]?.passed).toBe(true);
     expect(isLessonUnlocked(reconciled.state, 3)).toBe(true);
+  });
+
+  it('persists lessonDrafts across storage and cloudSync merge, and keeps frontier unlockedStepNumber accurate during temporary free-browse', () => {
+    const storage = createMemoryStorage();
+    let local = createInitialAppState();
+    const step1Id = INTERACTIVE_LESSONS[0].id;
+    const step2Id = INTERACTIVE_LESSONS[1].id;
+
+    // Track frontier step even when strictStepLock is temporarily disabled
+    local = toggleStrictStepLock(local, false);
+    expect(isLessonUnlocked(local, 12)).toBe(true);
+    expect(getLearnerProgressReport(local).unlockedStepNumber).toBe(1);
+
+    local = recordAiLessonVerification(local, {
+      lessonId: step1Id,
+      passed: true,
+      scorePct: 88,
+      feedbackAr: 'ممتاز',
+      studentAnswerEn: INTERACTIVE_LESSONS[0].aiVerificationSampleEn,
+      verifiedAt: '2026-11-28T10:00:00Z',
+    });
+    expect(getLearnerProgressReport(local).unlockedStepNumber).toBe(2);
+
+    // Save Step 2 in-progress draft (e.g. before jumping to YouTube Studio)
+    local = saveLessonDraft(local, step2Id, {
+      heardVocabIds: ['v-1', 'v-2'],
+      tapSolved: true,
+      audioMatchSolved: true,
+      lastStep: 2,
+      dictationInput: 'Excuse me',
+    });
+    saveAppState(local, storage);
+
+    const loaded = loadAppState(storage);
+    expect(loaded.lessonDrafts?.[step2Id]?.tapSolved).toBe(true);
+    expect(loaded.lessonDrafts?.[step2Id]?.lastStep).toBe(2);
+    expect(loaded.lessonDrafts?.[step2Id]?.heardVocabIds).toEqual(['v-1', 'v-2']);
+
+    let peer = createInitialAppState();
+    peer = saveLessonDraft(peer, step2Id, {
+      heardVocabIds: ['v-2', 'v-3'],
+      videoTakeawaysConfirmed: true,
+      lastStep: 3,
+      aiAnswerInput: 'Excuse me, thank you.',
+    });
+    const reconciled = reconcileStates(loaded, peer, peer.updatedAt);
+    const mergedDraft = reconciled.state.lessonDrafts?.[step2Id];
+    expect(mergedDraft?.tapSolved).toBe(true);
+    expect(mergedDraft?.videoTakeawaysConfirmed).toBe(true);
+    expect(mergedDraft?.heardVocabIds.sort()).toEqual(['v-1', 'v-2', 'v-3']);
+    expect(mergedDraft?.lastStep).toBe(3);
   });
 });

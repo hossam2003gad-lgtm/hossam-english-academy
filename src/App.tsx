@@ -9,6 +9,7 @@ import type {
   DaySummary,
   EpisodeRange,
   InteractiveLesson,
+  LessonDraftProgress,
   QuizProgress,
   RescheduleResult,
   StudyTask,
@@ -48,6 +49,7 @@ import {
   recordQuizResult,
   removeCustomResource,
   rescheduleOnDelay,
+  saveLessonDraft,
   toggleEpisodeWatched,
   toggleLessonCompleted,
   toggleStrictStepLock,
@@ -446,6 +448,13 @@ export function App() {
 
   const handleToggleStrictStepLock = (enabled?: boolean) => {
     setState((prev) => toggleStrictStepLock(prev, enabled));
+  };
+
+  const handleSaveLessonDraft = (
+    lessonId: string,
+    draftPatch: Partial<LessonDraftProgress>,
+  ) => {
+    setState((prev) => saveLessonDraft(prev, lessonId, draftPatch));
   };
 
   const handleOpenAiInfo = () => {
@@ -894,7 +903,13 @@ export function App() {
         completedLessonIds={state.completedLessonIds ?? []}
         masteredVocabIds={state.masteredVocabIds ?? []}
         aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
+        lessonDraft={
+          activeLessonModal
+            ? state.lessonDrafts?.[activeLessonModal.id]
+            : undefined
+        }
         strictStepLock={state.strictStepLock ?? true}
+        onSaveLessonDraft={handleSaveLessonDraft}
         onToggleLessonCompleted={handleToggleLessonCompleted}
         onToggleVocabMastered={handleToggleVocabMastered}
         onRecordPronunciationScore={handleRecordPronunciationScore}

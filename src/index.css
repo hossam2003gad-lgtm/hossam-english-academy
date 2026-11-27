@@ -170,6 +170,7 @@
    Tabular Numerals & Editorial Typography Utilities
    ========================================================================== */
 
+@layer components {
 .tabular-nums {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
@@ -456,6 +457,7 @@
 /* Directional icon helper for RTL mirroring when needed */
 .rtl-flip {
   transform: scaleX(-1);
+}
 }
 
 @media (prefers-reduced-motion: reduce) {

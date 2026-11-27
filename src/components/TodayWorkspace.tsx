@@ -123,6 +123,9 @@ export function TodayWorkspace({
   const activePace = state.settings.pacePreset ?? 'balanced';
 
   const [lockedToastAr, setLockedToastAr] = useState<string | null>(null);
+  const [pathStageFilter, setPathStageFilter] = useState<
+    'active_stage' | 'all' | CefrLevel
+  >('active_stage');
 
   const effectiveState = useMemo<AppState>(
     () => ({
@@ -169,6 +172,19 @@ export function TodayWorkspace({
       getLessonForDay(activeDayNumber)
     );
   }, [report.unlockedStepNumber, activeDayNumber]);
+
+  const focusedPathStage: CefrLevel | 'all' =
+    pathStageFilter === 'active_stage'
+      ? activeUnlockedLesson.cefrLevel
+      : pathStageFilter;
+
+  const lessonsByStage = useMemo(() => {
+    const stages: CefrLevel[] = ['A0', 'A1', 'A2', 'B1'];
+    return stages.map((level) => ({
+      level,
+      items: orderedLessons.filter((l) => l.cefrLevel === level),
+    }));
+  }, [orderedLessons]);
 
   const completedLessonsSet = useMemo(
     () => new Set(state.completedLessonIds ?? []),
@@ -351,65 +367,79 @@ export function TodayWorkspace({
 
           <div className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3.5 space-y-1">
             <p className="text-[11px] font-semibold text-ink-muted">
-              الخطوات الموثقة بالـ AI
+              الخطوات الموثقة وإنجاز الخطة
             </p>
             <p className="text-lg sm:text-xl font-extrabold text-ink tabular-nums">
               <bdi dir="ltr">
                 {report.verifiedStepsCount} / {report.totalStepsCount}
               </bdi>
+              <span className="text-xs font-bold text-primary ms-2">
+                (<bdi dir="ltr">{metrics.completionPct}%</bdi>)
+              </span>
             </p>
             <p className="text-[11px] text-ink-muted tabular-nums">
-              المفتوح الآن: خطوة <bdi dir="ltr">{report.unlockedStepNumber}</bdi>
+              المهام: <bdi dir="ltr">{metrics.completedTasks} / {metrics.totalTasks}</bdi> · متبقي{' '}
+              <bdi dir="ltr">{metrics.daysRemaining ?? metrics.daysUntilInterview}</bdi> ي
             </p>
           </div>
         </div>
 
         {/* 4 Compact CEFR Level Mastery Bars (A0, A1, A2, B1) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-          {report.cefrBreakdown.map((stat) => (
-            <div
-              key={stat.level}
-              className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`studio-badge text-[10px] py-0.5 px-2 ${CEFR_BADGE_STYLES[stat.level]}`}
-                  >
-                    <bdi dir="ltr">{stat.level}</bdi>
-                  </span>
-                  <span className="text-xs font-bold text-ink">
-                    {CEFR_SHORT_LABELS[stat.level]}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+          {report.cefrBreakdown.map((stat) => {
+            const isStageFocused =
+              focusedPathStage === 'all' || focusedPathStage === stat.level;
+            return (
+              <button
+                key={stat.level}
+                type="button"
+                onClick={() => setPathStageFilter(stat.level)}
+                className={`rounded-xl border p-3 space-y-2 text-start transition-colors cursor-pointer ${
+                  isStageFocused
+                    ? 'border-primary-border bg-primary-tint/20'
+                    : 'border-border-hairline bg-surface-muted/40 hover:border-primary/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`studio-badge text-[10px] py-0.5 px-2 ${CEFR_BADGE_STYLES[stat.level]}`}
+                    >
+                      <bdi dir="ltr">{stat.level}</bdi>
+                    </span>
+                    <span className="text-xs font-bold text-ink">
+                      {CEFR_SHORT_LABELS[stat.level]}
+                    </span>
+                  </div>
+                  <span className="text-xs font-extrabold text-primary tabular-nums">
+                    <bdi dir="ltr">{stat.completionPct}%</bdi>
                   </span>
                 </div>
-                <span className="text-xs font-extrabold text-primary tabular-nums">
-                  <bdi dir="ltr">{stat.completionPct}%</bdi>
-                </span>
-              </div>
 
-              <div
-                role="progressbar"
-                aria-label={`تقدم مستوى ${stat.level}`}
-                aria-valuenow={stat.completionPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden"
-              >
                 <div
-                  className="h-full rounded-full bg-primary transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, stat.completionPct))}%` }}
-                />
-              </div>
+                  role="progressbar"
+                  aria-label={`تقدم مستوى ${stat.level}`}
+                  aria-valuenow={stat.completionPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden"
+                >
+                  <div
+                    className="h-full rounded-full bg-primary transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.max(0, stat.completionPct))}%` }}
+                  />
+                </div>
 
-              <p className="text-[11px] text-ink-muted tabular-nums">
-                منجز:{' '}
-                <bdi dir="ltr">
-                  {stat.completedLessons} / {stat.totalLessons}
-                </bdi>{' '}
-                دروس
-              </p>
-            </div>
-          ))}
+                <p className="text-[11px] text-ink-muted tabular-nums">
+                  منجز:{' '}
+                  <bdi dir="ltr">
+                    {stat.completedLessons} / {stat.totalLessons}
+                  </bdi>{' '}
+                  دروس
+                </p>
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -484,142 +514,350 @@ export function TodayWorkspace({
           </div>
         ) : null}
 
-        {/* Sequential Connected Step Nodes */}
-        <ol className="relative space-y-3.5 before:content-[''] before:absolute before:top-6 before:bottom-6 before:start-5 sm:before:start-6 before:w-0.5 before:bg-border-hairline">
-          {orderedLessons.map((lesson) => {
-            const verification = verifiedMap[lesson.id];
-            const isVerifiedPassed = Boolean(verification?.passed);
-            const isCompleted = completedLessonsSet.has(lesson.id) || isVerifiedPassed;
-            const unlocked = isLessonUnlocked(effectiveState, lesson.orderIndex);
-            const isActiveNext = unlocked && !isCompleted;
-
+        {/* Stage Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['A0', 'A1', 'A2', 'B1'] as CefrLevel[]).map((level) => {
+            const isExpanded = focusedPathStage === level;
+            const stageStat = report.cefrBreakdown.find((s) => s.level === level);
             return (
-              <li
-                key={lesson.id}
-                data-lesson-id={lesson.id}
-                data-order-index={lesson.orderIndex}
-                data-step-state={
-                  isCompleted ? 'completed' : isActiveNext ? 'active' : 'locked'
-                }
-                onClick={() => {
-                  if (!unlocked) {
-                    handleLockedStepClick(lesson);
-                  }
-                }}
-                className={`relative ps-12 sm:ps-14`}
+              <button
+                key={`stage-tab-${level}`}
+                type="button"
+                aria-pressed={isExpanded}
+                onClick={() => setPathStageFilter(level)}
+                className={`studio-btn py-1.5 px-3 text-xs ${
+                  isExpanded ? 'is-selected' : ''
+                }`}
               >
-                {/* Node Indicator Circle on the Vertical Trail */}
-                <span
-                  aria-hidden="true"
-                  className={`absolute start-1 sm:start-2 top-5 flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-extrabold tabular-nums transition-colors ${
-                    isCompleted
-                      ? 'bg-success text-white border-success'
-                      : isActiveNext
-                        ? 'bg-primary text-primary-foreground border-primary ring-4 ring-primary/20'
-                        : 'bg-surface-muted text-ink-subtle border-border-strong'
-                  }`}
-                >
-                  {isCompleted ? (
-                    <CheckCircle2 className="h-4 w-4" />
-                  ) : !unlocked ? (
-                    <Lock className="h-3.5 w-3.5" />
-                  ) : (
-                    <bdi dir="ltr">{lesson.orderIndex}</bdi>
-                  )}
-                </span>
-
-                {/* Step Card */}
-                <div
-                  className={`rounded-2xl border p-4 transition-all ${
-                    isCompleted
-                      ? 'border-success-border bg-success-tint/25'
-                      : isActiveNext
-                        ? 'border-primary bg-primary-tint/25 ring-2 ring-primary/25 shadow-sm'
-                        : 'border-border-hairline bg-surface-muted/65 opacity-85 cursor-pointer'
-                  }`}
-                >
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span
-                          className={`studio-badge ${CEFR_BADGE_STYLES[lesson.cefrLevel]}`}
-                        >
-                          <bdi dir="ltr">{lesson.cefrLevel}</bdi>
-                        </span>
-                        <span className="studio-badge bg-surface text-ink-muted border-border-hairline tabular-nums">
-                          الخطوة <bdi dir="ltr">{lesson.orderIndex} / 12</bdi> · اليوم{' '}
-                          <bdi dir="ltr">{lesson.dayNumber}</bdi>
-                        </span>
-
-                        {isCompleted ? (
-                          <span className="studio-badge bg-success text-white border-success tabular-nums">
-                            ✅ منجز بنجاح
-                            {verification ? (
-                              <>
-                                {' '}
-                                · نتيجة AI:{' '}
-                                <bdi dir="ltr">{verification.scorePct}%</bdi>
-                              </>
-                            ) : null}
-                          </span>
-                        ) : isActiveNext ? (
-                          <span className="studio-badge bg-primary text-primary-foreground border-primary">
-                            ▶ خطوتك الآن — مفتوح
-                          </span>
-                        ) : (
-                          <span className="studio-badge bg-surface-muted text-ink-muted border-border-strong">
-                            🔒 مقفل — أنجز ونجح في الخطوة السابقة أولاً
-                          </span>
-                        )}
-                      </div>
-
-                      <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                        {lesson.titleAr}
-                      </h4>
-                      <p className="text-xs text-ink-muted leading-relaxed">
-                        {lesson.goalAr}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {unlocked ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenLessonModal(lesson);
-                          }}
-                          className={`studio-btn py-2 px-4 text-xs sm:text-sm ${
-                            isActiveNext ? 'studio-btn-primary' : ''
-                          }`}
-                        >
-                          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>
-                            {isCompleted ? 'مراجعة الدرس ✓' : 'ابدأ الخطوة الآن'}
-                          </span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled
-                          aria-disabled="true"
-                          data-locked="true"
-                          title={`مقفل حتى اجتياز الخطوة ${lesson.orderIndex - 1} باختبار AI`}
-                          className="studio-btn py-2 px-4 text-xs sm:text-sm"
-                        >
-                          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>
-                            مقفل — أنجز الخطوة <bdi dir="ltr">{lesson.orderIndex - 1}</bdi>
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </li>
+                <bdi dir="ltr">{level}</bdi>
+                <span>· {CEFR_SHORT_LABELS[level]}</span>
+                {stageStat ? (
+                  <span className="opacity-75 tabular-nums">
+                    (<bdi dir="ltr">{stageStat.completedLessons}/{stageStat.totalLessons}</bdi>)
+                  </span>
+                ) : null}
+              </button>
             );
           })}
-        </ol>
+          <button
+            type="button"
+            aria-pressed={focusedPathStage === 'all'}
+            onClick={() =>
+              setPathStageFilter((prev) =>
+                prev === 'all' ? 'active_stage' : 'all',
+              )
+            }
+            className={`studio-btn py-1.5 px-3 text-xs ms-auto ${
+              focusedPathStage === 'all' ? 'is-selected' : 'studio-btn-ghost'
+            }`}
+          >
+            {focusedPathStage === 'all'
+              ? 'التركيز على المرحلة الحالية'
+              : 'عرض الـ 12 خطوة بالتفصيل'}
+          </button>
+        </div>
+
+        {/* Sequential Connected Step Nodes Grouped by CEFR Phase */}
+        <div className="space-y-4">
+          {lessonsByStage.map(({ level, items }) => {
+            const stageExpanded =
+              focusedPathStage === 'all' || focusedPathStage === level;
+            const stageStat = report.cefrBreakdown.find((s) => s.level === level);
+            return (
+              <div
+                key={`group-${level}`}
+                className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 transition-colors ${
+                  stageExpanded
+                    ? 'border-primary-border/60 bg-surface'
+                    : 'border-border-hairline bg-surface-muted/35'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`studio-badge text-xs ${CEFR_BADGE_STYLES[level]}`}
+                    >
+                      <bdi dir="ltr">{level}</bdi>
+                    </span>
+                    <span className="text-xs sm:text-sm font-extrabold text-ink">
+                      مرحلة {CEFR_SHORT_LABELS[level]}
+                    </span>
+                    {stageStat ? (
+                      <span className="text-[11px] text-ink-muted tabular-nums">
+                        (<bdi dir="ltr">{stageStat.completedLessons} / {stageStat.totalLessons}</bdi> منجز)
+                      </span>
+                    ) : null}
+                  </div>
+                  {!stageExpanded ? (
+                    <button
+                      type="button"
+                      onClick={() => setPathStageFilter(level)}
+                      className="studio-btn studio-btn-ghost py-1 px-2.5 text-[11px] text-primary"
+                    >
+                      توسيع مرحلة <bdi dir="ltr">{level}</bdi>
+                    </button>
+                  ) : null}
+                </div>
+
+                <ol
+                  className={
+                    stageExpanded
+                      ? "relative space-y-3 before:content-[''] before:absolute before:top-6 before:bottom-6 before:start-5 sm:before:start-6 before:w-0.5 before:bg-border-hairline"
+                      : 'grid grid-cols-1 md:grid-cols-3 gap-2.5'
+                  }
+                >
+                  {items.map((lesson) => {
+                    const verification = verifiedMap[lesson.id];
+                    const isVerifiedPassed = Boolean(verification?.passed);
+                    const isCompleted =
+                      completedLessonsSet.has(lesson.id) || isVerifiedPassed;
+                    const unlocked = isLessonUnlocked(
+                      effectiveState,
+                      lesson.orderIndex,
+                    );
+                    const isFrontierStep =
+                      lesson.orderIndex === report.unlockedStepNumber;
+                    const isActiveNext =
+                      unlocked && !isCompleted && isFrontierStep;
+                    const isFreeBrowse =
+                      unlocked && !isCompleted && !isActiveNext;
+
+                    if (!stageExpanded) {
+                      return (
+                        <li
+                          key={lesson.id}
+                          data-lesson-id={lesson.id}
+                          data-order-index={lesson.orderIndex}
+                          data-step-state={
+                            isCompleted
+                              ? 'completed'
+                              : isActiveNext
+                                ? 'active'
+                                : isFreeBrowse
+                                  ? 'browse'
+                                  : 'locked'
+                          }
+                          onClick={() => {
+                            if (!unlocked) {
+                              handleLockedStepClick(lesson);
+                            }
+                          }}
+                          className={`rounded-xl border p-3 flex flex-col justify-between gap-2 transition-colors ${
+                            isCompleted
+                              ? 'border-success-border bg-success-tint/25'
+                              : isActiveNext
+                                ? 'border-primary bg-primary-tint/25'
+                                : isFreeBrowse
+                                  ? 'border-border-strong bg-surface'
+                                  : 'border-border-hairline bg-surface-muted/65 opacity-85 cursor-pointer'
+                          }`}
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-extrabold text-ink-muted tabular-nums">
+                                خطوة <bdi dir="ltr">{lesson.orderIndex}</bdi>
+                              </span>
+                              {isCompleted ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 text-success" />
+                              ) : !unlocked ? (
+                                <Lock className="h-3.5 w-3.5 text-ink-subtle" />
+                              ) : isActiveNext ? (
+                                <span className="text-[10px] font-bold text-primary">
+                                  مفتوح الآن
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-bold text-warning-hover">
+                                  تصفح حر
+                                </span>
+                              )}
+                            </div>
+                            <h4 className="text-xs font-extrabold text-ink leading-snug">
+                              {lesson.titleAr}
+                            </h4>
+                          </div>
+                          {unlocked ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenLessonModal(lesson);
+                              }}
+                              className={`studio-btn py-1 px-2.5 text-[11px] w-full ${
+                                isActiveNext ? 'studio-btn-primary' : ''
+                              }`}
+                            >
+                              {isCompleted
+                                ? 'مراجعة ✓'
+                                : isFreeBrowse
+                                  ? 'تصفح الخطوة'
+                                  : 'ابدأ الآن'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              aria-disabled="true"
+                              data-locked="true"
+                              title={`مقفل حتى اجتياز الخطوة ${lesson.orderIndex - 1} باختبار AI`}
+                              className="studio-btn py-1 px-2.5 text-[11px] w-full"
+                            >
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                              <span>مقفل (<bdi dir="ltr">{lesson.orderIndex - 1}</bdi>)</span>
+                            </button>
+                          )}
+                        </li>
+                      );
+                    }
+
+                    return (
+                      <li
+                        key={lesson.id}
+                        data-lesson-id={lesson.id}
+                        data-order-index={lesson.orderIndex}
+                        data-step-state={
+                          isCompleted
+                            ? 'completed'
+                            : isActiveNext
+                              ? 'active'
+                              : isFreeBrowse
+                                ? 'browse'
+                                : 'locked'
+                        }
+                        onClick={() => {
+                          if (!unlocked) {
+                            handleLockedStepClick(lesson);
+                          }
+                        }}
+                        className="relative ps-12 sm:ps-14"
+                      >
+                        {/* Node Indicator Circle on the Vertical Trail */}
+                        <span
+                          aria-hidden="true"
+                          className={`absolute start-1 sm:start-2 top-5 flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-extrabold tabular-nums transition-colors ${
+                            isCompleted
+                              ? 'bg-success text-white border-success'
+                              : isActiveNext
+                                ? 'bg-primary text-primary-foreground border-primary ring-4 ring-primary/20'
+                                : isFreeBrowse
+                                  ? 'bg-warning-tint text-warning border-warning-border'
+                                  : 'bg-surface-muted text-ink-subtle border-border-strong'
+                          }`}
+                        >
+                          {isCompleted ? (
+                            <CheckCircle2 className="h-4 w-4" />
+                          ) : !unlocked ? (
+                            <Lock className="h-3.5 w-3.5" />
+                          ) : (
+                            <bdi dir="ltr">{lesson.orderIndex}</bdi>
+                          )}
+                        </span>
+
+                        {/* Step Card */}
+                        <div
+                          className={`rounded-2xl border p-4 transition-all ${
+                            isCompleted
+                              ? 'border-success-border bg-success-tint/25'
+                              : isActiveNext
+                                ? 'border-primary bg-primary-tint/25 ring-2 ring-primary/25 shadow-sm'
+                                : isFreeBrowse
+                                  ? 'border-border-strong bg-surface'
+                                  : 'border-border-hairline bg-surface-muted/65 opacity-85 cursor-pointer'
+                          }`}
+                        >
+                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                            <div className="space-y-1.5 min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                <span
+                                  className={`studio-badge ${CEFR_BADGE_STYLES[lesson.cefrLevel]}`}
+                                >
+                                  <bdi dir="ltr">{lesson.cefrLevel}</bdi>
+                                </span>
+                                <span className="studio-badge bg-surface text-ink-muted border-border-hairline tabular-nums">
+                                  الخطوة <bdi dir="ltr">{lesson.orderIndex} / 12</bdi> · اليوم{' '}
+                                  <bdi dir="ltr">{lesson.dayNumber}</bdi>
+                                </span>
+
+                                {isCompleted ? (
+                                  <span className="studio-badge bg-success text-white border-success tabular-nums">
+                                    ✅ منجز بنجاح
+                                    {verification ? (
+                                      <>
+                                        {' '}
+                                        · نتيجة AI:{' '}
+                                        <bdi dir="ltr">{verification.scorePct}%</bdi>
+                                      </>
+                                    ) : null}
+                                  </span>
+                                ) : isActiveNext ? (
+                                  <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                                    ▶ خطوتك الآن — مفتوح
+                                  </span>
+                                ) : isFreeBrowse ? (
+                                  <span className="studio-badge bg-warning-tint text-warning border-warning-border">
+                                    🔓 متاح للتصفح الحر (الفتح المؤقت)
+                                  </span>
+                                ) : (
+                                  <span className="studio-badge bg-surface-muted text-ink-muted border-border-strong">
+                                    🔒 مقفل — أنجز ونجح في الخطوة السابقة أولاً
+                                  </span>
+                                )}
+                              </div>
+
+                              <h4 className="text-sm sm:text-base font-extrabold text-ink">
+                                {lesson.titleAr}
+                              </h4>
+                              <p className="text-xs text-ink-muted leading-relaxed">
+                                {lesson.goalAr}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {unlocked ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenLessonModal(lesson);
+                                  }}
+                                  className={`studio-btn py-2 px-4 text-xs sm:text-sm ${
+                                    isActiveNext ? 'studio-btn-primary' : ''
+                                  }`}
+                                >
+                                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>
+                                    {isCompleted
+                                      ? 'مراجعة الدرس ✓'
+                                      : isFreeBrowse
+                                        ? 'تصفح الخطوة'
+                                        : 'ابدأ الخطوة الآن'}
+                                  </span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  aria-disabled="true"
+                                  data-locked="true"
+                                  title={`مقفل حتى اجتياز الخطوة ${lesson.orderIndex - 1} باختبار AI`}
+                                  className="studio-btn py-2 px-4 text-xs sm:text-sm"
+                                >
+                                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>
+                                    مقفل — أنجز الخطوة <bdi dir="ltr">{lesson.orderIndex - 1}</bdi>
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            );
+          })}
+        </div>
       </section>
 
       {/* 4. Female Voice Studio Quick Bar + Pace Switcher + Quick Vocab Review */}
@@ -796,8 +1034,8 @@ export function TodayWorkspace({
                     متبقي للمراجعة: <bdi dir="ltr">{unmasteredVocabCount}</bdi> عبارة
                   </span>
                 </div>
-                <p className="text-base font-extrabold text-ink font-latin" dir="ltr">
-                  {nextVocabToReview.wordEn}{' '}
+                <p className="text-base font-extrabold text-ink font-latin text-start">
+                  <bdi dir="ltr">{nextVocabToReview.wordEn}</bdi>{' '}
                   <span className="text-xs font-normal text-primary ms-2">
                     ({nextVocabToReview.phoneticAr})
                   </span>
@@ -865,7 +1103,8 @@ export function TodayWorkspace({
                 <span>مخصص لعملك اليومي</span>
               </span>
               <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[11px]">
-                النسب % · التداول <bdi dir="ltr">XAUUSD</bdi> · <bdi dir="ltr">AI</bdi> · البرمجة · الشبكات
+                النسب <bdi dir="ltr">%</bdi> · التداول <bdi dir="ltr">XAUUSD</bdi> ·{' '}
+                <bdi dir="ltr">AI</bdi> · البرمجة · الشبكات
               </span>
             </div>
             <h3 className="text-base font-extrabold text-ink">
@@ -883,7 +1122,9 @@ export function TodayWorkspace({
               className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
             >
               <Briefcase className="h-4 w-4" aria-hidden="true" />
-              <span>افتح شغلي والنسب %</span>
+              <span>
+                افتح شغلي والنسب <bdi dir="ltr">%</bdi>
+              </span>
             </button>
             <button
               type="button"
@@ -891,7 +1132,9 @@ export function TodayWorkspace({
               className="studio-btn py-2 px-3.5 text-xs sm:text-sm"
             >
               <GraduationCap className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>اختبار النسب %</span>
+              <span>
+                اختبار النسب <bdi dir="ltr">%</bdi>
+              </span>
             </button>
           </div>
         </section>

@@ -320,7 +320,7 @@ export function PronunciationLab({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto md:min-w-[22rem]">
             <select
               id="female-voice-select"
               value={audio.preferredVoiceName ?? ''}
@@ -330,7 +330,7 @@ export function PronunciationLab({
                   preferredVoiceName: e.target.value || undefined,
                 })
               }
-              className="studio-input w-full sm:w-72 text-xs py-2"
+              className="studio-input flex-1 min-w-0 text-xs py-2"
             >
               <option value="">
                 تلقائي (أفضل صوت فتاة{' '}
@@ -881,6 +881,12 @@ export function PronunciationLab({
                 setDictInput(e.target.value);
                 setDictFeedback(null);
               }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && dictInput.trim()) {
+                  e.preventDefault();
+                  handleCheckDictation();
+                }
+              }}
               placeholder="Type the exact sentence you heard..."
               className="studio-input flex-1 text-start font-latin"
             />
@@ -896,7 +902,7 @@ export function PronunciationLab({
 
           {dictFeedback !== null ? (
             <div
-              className={`rounded-xl border p-4 text-sm space-y-1 ${
+              className={`rounded-xl border p-4 text-sm space-y-2 ${
                 dictFeedback
                   ? 'border-success-border bg-success-tint text-success'
                   : 'border-warning-border bg-warning-tint text-ink'
@@ -908,12 +914,42 @@ export function PronunciationLab({
                   <span>إجابة نموذجية ١٠٠٪ يا حسام!</span>
                 </p>
               ) : (
-                <>
-                  <p className="font-bold">النص الصحيح للجملة هو:</p>
+                <div className="space-y-2">
+                  <p className="font-bold">قارن إجابتك بالجملة الصحيحة:</p>
+                  <div dir="ltr" className="flex flex-wrap items-center gap-1.5">
+                    {(() => {
+                      const expected = normalizeSpeechWords(
+                        currentDictation.sentenceEn,
+                      );
+                      const actualCounts = new Map<string, number>();
+                      for (const w of normalizeSpeechWords(dictInput)) {
+                        actualCounts.set(w, (actualCounts.get(w) ?? 0) + 1);
+                      }
+                      return expected.map((word, idx) => {
+                        const rem = actualCounts.get(word) ?? 0;
+                        const matched = rem > 0;
+                        if (matched) {
+                          actualCounts.set(word, rem - 1);
+                        }
+                        return (
+                          <span
+                            key={`${word}-${idx}`}
+                            className={`px-2 py-0.5 rounded-lg border font-latin font-bold text-xs ${
+                              matched
+                                ? 'border-success-border bg-success-tint text-success'
+                                : 'border-danger-border bg-danger-tint text-danger'
+                            }`}
+                          >
+                            {matched ? '✓' : '✗'} {word}
+                          </span>
+                        );
+                      });
+                    })()}
+                  </div>
                   <p dir="ltr" className="font-latin font-extrabold text-ink">
                     {currentDictation.sentenceEn}
                   </p>
-                </>
+                </div>
               )}
             </div>
           ) : null}

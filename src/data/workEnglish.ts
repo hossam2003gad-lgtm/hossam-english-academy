@@ -124,19 +124,52 @@ export interface SpokenPercentageBreakdown {
   isValid: boolean;
 }
 
+const ARABIC_DIGIT_MAP: Record<string, string> = {
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+  '۰': '0',
+  '۱': '1',
+  '۲': '2',
+  '۳': '3',
+  '۴': '4',
+  '۵': '5',
+  '۶': '6',
+  '۷': '7',
+  '۸': '8',
+  '۹': '9',
+};
+
+export function normalizeLocalizedNumberString(raw: string): string {
+  return raw
+    .replace(/[٠-٩۰-۹]/g, (ch) => ARABIC_DIGIT_MAP[ch] ?? ch)
+    .replace(/٫/g, '.')
+    .replace(/٬/g, '')
+    .replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '')
+    .replace(/٪/g, '%')
+    .replace(/[−–—]/g, '-');
+}
+
 /**
- * Converts a numeric or string percentage (e.g. 0.25, "12.5%", "-4.2")
+ * Converts a numeric or string percentage (e.g. 0.25, "12.5%", "١٢٫٥٪", "-4.2")
  * into natural spoken English ("twelve point five percent").
  */
 export function formatPercentageInEnglish(
   rawInput: string | number,
 ): SpokenPercentageBreakdown {
-  const cleaned = String(rawInput)
+  const cleaned = normalizeLocalizedNumberString(String(rawInput))
     .replace(/%/g, '')
-    .replace(/,/g, '')
+    .replace(/^\+/, '')
     .trim();
 
-  if (!cleaned || !/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
+  if (!cleaned || !/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) {
     return {
       displayPct: '0%',
       spokenEn: 'zero percent',
@@ -155,10 +188,16 @@ export function formatPercentageInEnglish(
     };
   }
 
-  const isNegative = cleaned.startsWith('-') && parsedNum !== 0;
-  const unsigned = cleaned.replace(/^-/, '');
+  const normalizedCleaned = cleaned.startsWith('.')
+    ? `0${cleaned}`
+    : cleaned.startsWith('-.')
+      ? `-0${cleaned.slice(1)}`
+      : cleaned;
+
+  const isNegative = normalizedCleaned.startsWith('-') && parsedNum !== 0;
+  const unsigned = normalizedCleaned.replace(/^-/, '');
   const [intStr, decStr] = unsigned.split('.');
-  const intVal = Number.parseInt(intStr, 10) || 0;
+  const intVal = Number.parseInt(intStr || '0', 10) || 0;
   const intWords = wholeNumberToWords(intVal);
 
   let spokenCore = intWords;
@@ -173,11 +212,11 @@ export function formatPercentageInEnglish(
       .join(' ');
     spokenCore = `${intWords} point ${digitWords}`;
     tipAr =
-      'الأرقام بعد الفاصلة العشرية تُقرأ رقماً رقماً بعد كلمة point (مثلاً 0.25% = zero point two five percent).';
+      'الأرقام بعد الفاصلة العشرية تُقرأ رقماً رقماً بعد كلمة point — فمثلاً النسبة العشرية 0.25% تُقرأ: zero point two five percent.';
   }
 
   const spokenEn = `${isNegative ? 'minus ' : ''}${spokenCore} percent`;
-  const displayPct = `${cleaned}%`;
+  const displayPct = `${normalizedCleaned}%`;
 
   if (isNegative) {
     tipAr =
@@ -190,6 +229,38 @@ export function formatPercentageInEnglish(
     tipAr,
     isValid: true,
   };
+}
+
+/**
+ * Expands numeric percentages (e.g. 2.5% / ٢٫٥٪), ratios (1:3), and standalone
+ * numbers/decimals into their English word equivalents for dictation grading.
+ */
+export function expandSpokenNumbersAndPercentages(raw: string): string {
+  const normalized = normalizeLocalizedNumberString(raw);
+  const withRatios = normalized.replace(/\b(\d+)\s*:\s*(\d+)\b/g, '$1 to $2');
+  const withPercentages = withRatios.replace(
+    /(-?(?:\d+(?:\.\d+)?|\.\d+))\s*%/g,
+    (match, numStr: string) => {
+      const parsed = formatPercentageInEnglish(numStr);
+      return parsed.isValid ? ` ${parsed.spokenEn} ` : match;
+    },
+  );
+  return withPercentages.replace(
+    /(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)(?![A-Za-z0-9_])/g,
+    (match, numStr: string) => {
+      const [intPart, decPart] = numStr.split('.');
+      const intVal = Number.parseInt(intPart, 10);
+      if (!Number.isFinite(intVal) || intVal > 999999) return match;
+      const intWords = wholeNumberToWords(intVal);
+      if (!decPart) return intWords;
+      const digitWords = decPart
+        .slice(0, 4)
+        .split('')
+        .map((d) => ONES_WORDS[Number.parseInt(d, 10)] ?? 'zero')
+        .join(' ');
+      return `${intWords} point ${digitWords}`;
+    },
+  );
 }
 
 export const PERCENTAGE_PATTERNS: PercentagePatternItem[] = [
@@ -239,9 +310,9 @@ export const PERCENTAGE_PATTERNS: PercentagePatternItem[] = [
     spokenEn: 'down by three point five percent',
     phoneticAr: 'داون باي ثري پوينت فايف پيرسِنت',
     meaningAr: 'انخفض بنسبة ٣٫٥٪',
-    domainTagAr: 'السوق والزمن',
-    exampleEn: 'Latency dropped by thirty-five percent after caching responses.',
-    exampleAr: 'انخفض زمن الاستجابة بنسبة ٣٥٪ بعد تفعيل التخزين المؤقت.',
+    domainTagAr: 'السوق والأداء',
+    exampleEn: 'Drawdown dropped by three point five percent after adding risk filters.',
+    exampleAr: 'انخفض التراجع بنسبة ٣٫٥٪ بعد إضافة فلاتر المخاطرة.',
   },
   {
     id: 'pct-6',
@@ -396,6 +467,8 @@ export const WORK_TERM_ITEMS: WorkTermItem[] = [
       'Drawdown يقيس نسبة التراجع من أعلى قمة ربح. Circuit breaker يوقف التداول تلقائياً عند تجاوز الحد (مثل 3% يومياً).',
     exampleEn: 'The drawdown circuit breaker pauses trading if daily loss hits three percent.',
     exampleAr: 'يوقف قاطع المخاطرة التداول إذا وصلت الخسارة اليومية إلى ٣٪.',
+    commonMistakeEn: 'Drawdown dropped 3 percents today.',
+    correctFormEn: 'Drawdown increased by 3 percent today.',
     cefrHint: 'B1',
   },
   {
@@ -408,6 +481,8 @@ export const WORK_TERM_ITEMS: WorkTermItem[] = [
       'فعل التنفيذ الشائع: "set a stop loss" أو "move stop loss to breakeven" (نقل الوقف لنقطة الدخول).',
     exampleEn: 'Always set your stop loss before opening any XAUUSD position.',
     exampleAr: 'ضع وقف الخسارة دائماً قبل فتح أي صفقة على الذهب.',
+    commonMistakeEn: 'I put stop loss in breakeven.',
+    correctFormEn: 'I moved my stop loss to breakeven.',
     cefrHint: 'A1',
   },
   {
@@ -420,6 +495,8 @@ export const WORK_TERM_ITEMS: WorkTermItem[] = [
       'يساعد على قياس Win Rate و Profit Factor قبل المخاطرة برأس مال حقيقي.',
     exampleEn: 'Backtesting over five years showed a sixty-two percent win rate.',
     exampleAr: 'أظهر الاختبار التاريخي لخمس سنوات نسبة ربح ٦٢٪.',
+    commonMistakeEn: 'We run a backtesting on gold.',
+    correctFormEn: 'We run a backtest on XAUUSD.',
     cefrHint: 'A2',
   },
   {
@@ -460,6 +537,8 @@ export const WORK_TERM_ITEMS: WorkTermItem[] = [
       'System prompt يحدد دور النموذج وقواعده الدائمة، بينما User prompt هو الطلب الحالي.',
     exampleEn: 'Clear system prompts reduce AI formatting errors by eighty percent.',
     exampleAr: 'تقلل تعليمات النظام الواضحة أخطاء تنسيق الذكاء الاصطناعي بنسبة ٨٠٪.',
+    commonMistakeEn: 'Give me a code without explain.',
+    correctFormEn: 'Return clean code only, without extra explanation.',
     cefrHint: 'A2',
   },
   {
@@ -560,6 +639,8 @@ export const WORK_TERM_ITEMS: WorkTermItem[] = [
       '200 نجاح، 401 غير مصرح (مفتاح ناقص)، 404 غير موجود، 429 طلبات كثيرة، 500/502 خطأ خادم.',
     exampleEn: 'A 429 status code means we hit the upstream API rate limit.',
     exampleAr: 'الرمز 429 يعني أننا وصلنا إلى حد الطلبات لدى المزود.',
+    commonMistakeEn: 'The server happened error 502.',
+    correctFormEn: 'The server returned a 502 Bad Gateway error.',
     cefrHint: 'A2',
   },
   {
@@ -672,6 +753,8 @@ export const WORK_TERM_ITEMS: WorkTermItem[] = [
       'وضع Full (Strict) SSL مع Authenticated Origin Pulls يمنع تخطي Cloudflare والوصول المباشر للسيرفر.',
     exampleEn: 'Cloudflare WAF mitigated ninety-eight percent of bot traffic at the edge.',
     exampleAr: 'صد جدار Cloudflare WAF ٩٨٪ من حركة البوتات على الحافة.',
+    commonMistakeEn: 'Open port 443 to everyone in firewall.',
+    correctFormEn: 'Restrict port 443 to Cloudflare IP ranges only.',
     cefrHint: 'B1',
   },
   {
@@ -812,4 +895,77 @@ export function getWorkTermsAsVocabCards(): VocabCard[] {
     lessonDay: 15 + (idx % 14),
     domain: item.domain,
   }));
+}
+
+export interface WorkPercentageContextExample {
+  domain: Exclude<WorkDomainId, 'percentages'>;
+  labelAr: string;
+  writtenEn: string;
+  spokenEn: string;
+  meaningAr: string;
+}
+
+export function buildWorkPercentageContextSentences(
+  breakdown: SpokenPercentageBreakdown,
+): WorkPercentageContextExample[] {
+  const display = breakdown.isValid ? breakdown.displayPct : '12.5%';
+  const spoken = breakdown.isValid ? breakdown.spokenEn : 'twelve point five percent';
+  const isNeg = display.startsWith('-');
+  const absDisplay = display.replace(/^-/, '');
+  const absSpoken = spoken.replace(/^minus\s+/, '');
+
+  return [
+    {
+      domain: 'trading',
+      labelAr: 'التداول والذهب XAUUSD',
+      writtenEn: isNeg
+        ? `XAUUSD account return changed by ${display} (${absDisplay} drawdown) this week.`
+        : `Our XAUUSD strategy achieved a ${display} win rate during backtesting.`,
+      spokenEn: isNeg
+        ? `Gold account return changed by ${spoken}, a ${absSpoken} drawdown this week.`
+        : `Our gold strategy achieved a ${spoken} win rate during backtesting.`,
+      meaningAr: isNeg
+        ? `تغير عائد حساب الذهب بنسبة ${display} (تراجع ${absDisplay}) هذا الأسبوع.`
+        : `حققت استراتيجية الذهب نسبة ربح ${display} أثناء الاختبار التاريخي.`,
+    },
+    {
+      domain: 'ai',
+      labelAr: 'الذكاء الاصطناعي AI',
+      writtenEn: isNeg
+        ? `Structured system prompts reduced hallucination errors by ${absDisplay}.`
+        : `Grounding the model on verified data raised answer accuracy to ${display}.`,
+      spokenEn: isNeg
+        ? `Structured system prompts reduced hallucination errors by ${absSpoken}.`
+        : `Grounding the model on verified data raised answer accuracy to ${spoken}.`,
+      meaningAr: isNeg
+        ? `قللت تعليمات النظام المنظمة أخطاء الهلوسة بنسبة ${absDisplay}.`
+        : `رفع ربط النموذج ببيانات موثقة دقة الإجابات إلى ${display}.`,
+    },
+    {
+      domain: 'programming',
+      labelAr: 'البرمجة والـ APIs',
+      writtenEn: isNeg
+        ? `Async FastAPI endpoints lowered request latency by ${absDisplay}.`
+        : `Automated Vitest unit tests reached a ${display} pass rate before deploy.`,
+      spokenEn: isNeg
+        ? `Async FastAPI endpoints lowered request latency by ${absSpoken}.`
+        : `Automated unit tests reached a ${spoken} pass rate before deploy.`,
+      meaningAr: isNeg
+        ? `خفضت نقاط نهاية FastAPI غير المتزامنة زمن الاستجابة بنسبة ${absDisplay}.`
+        : `حققت اختبارات الوحدة الآلية نسبة نجاح ${display} قبل النشر.`,
+    },
+    {
+      domain: 'networking',
+      labelAr: 'الشبكات والسيرفرات',
+      writtenEn: isNeg
+        ? `Cloudflare WAF blocked malicious traffic, cutting origin load by ${absDisplay}.`
+        : `The Linux VPS behind Nginx and Cloudflare kept ${display} uptime.`,
+      spokenEn: isNeg
+        ? `Cloudflare WAF blocked malicious traffic, cutting origin load by ${absSpoken}.`
+        : `The Linux server behind Nginx and Cloudflare kept ${spoken} uptime.`,
+      meaningAr: isNeg
+        ? `صد جدار Cloudflare WAF الطلبات الضارة وخفف حمل السيرفر بنسبة ${absDisplay}.`
+        : `حافظ خادم Linux خلف Nginx و Cloudflare على جاهزية تشغيل ${display}.`,
+    },
+  ];
 }

@@ -4,10 +4,12 @@ import { getSupabaseClient } from '@/lib/supabase';
 import {
   generateSchedule,
   normalizeUserSettings,
+  sanitizeLessonDrafts,
 } from '@/utils/scheduler';
 import type {
   AiLessonVerification,
   AppState,
+  LessonDraftProgress,
   QuizProgress,
   RescheduleLogEntry,
   StudyTask,
@@ -182,6 +184,7 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
       };
     }
   }
+  const lessonDrafts = sanitizeLessonDrafts(raw.lessonDrafts);
   const strictStepLock =
     typeof raw.strictStepLock === 'boolean' ? raw.strictStepLock : true;
   const xpPoints =
@@ -209,6 +212,7 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
     masteredVocabIds,
     pronunciationScores,
     aiVerifiedLessons,
+    lessonDrafts,
     strictStepLock,
     xpPoints,
     updatedAt:
@@ -241,6 +245,7 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if ((state.masteredVocabIds?.length ?? 0) > 0) return true;
   if (Object.keys(state.pronunciationScores ?? {}).length > 0) return true;
   if (Object.keys(state.aiVerifiedLessons ?? {}).length > 0) return true;
+  if (Object.keys(state.lessonDrafts ?? {}).length > 0) return true;
   if (state.strictStepLock === false) return true;
   if ((state.xpPoints ?? 0) > 0) return true;
   if (
@@ -925,6 +930,42 @@ export function reconcileStates(
     }
   }
 
+  const mergedLessonDrafts: Record<string, LessonDraftProgress> = {};
+  for (const key of new Set([
+    ...Object.keys(primary.lessonDrafts ?? {}),
+    ...Object.keys(secondary.lessonDrafts ?? {}),
+  ])) {
+    const p = primary.lessonDrafts?.[key];
+    const s = secondary.lessonDrafts?.[key];
+    if (p && !s) {
+      mergedLessonDrafts[key] = p;
+    } else if (!p && s) {
+      mergedLessonDrafts[key] = s;
+    } else if (p && s) {
+      const pTime = Date.parse(p.updatedAt || '') || 0;
+      const sTime = Date.parse(s.updatedAt || '') || 0;
+      const newer = pTime >= sTime ? p : s;
+      const older = pTime >= sTime ? s : p;
+      mergedLessonDrafts[key] = {
+        heardVocabIds: Array.from(
+          new Set([...p.heardVocabIds, ...s.heardVocabIds]),
+        ),
+        tapSolved: p.tapSolved || s.tapSolved,
+        audioMatchSolved: p.audioMatchSolved || s.audioMatchSolved,
+        videoTakeawaysConfirmed:
+          p.videoTakeawaysConfirmed || s.videoTakeawaysConfirmed,
+        practicedPhraseIndices: Array.from(
+          new Set([...p.practicedPhraseIndices, ...s.practicedPhraseIndices]),
+        ),
+        dictationInput: newer.dictationInput || older.dictationInput,
+        dictationSolved: p.dictationSolved || s.dictationSolved,
+        aiAnswerInput: newer.aiAnswerInput || older.aiAnswerInput,
+        lastStep: Math.max(p.lastStep, s.lastStep) as 1 | 2 | 3 | 4,
+        updatedAt: newer.updatedAt || older.updatedAt,
+      };
+    }
+  }
+
   const secondaryTasksById = new Map(
     secondary.tasks.map((task) => [task.id, task]),
   );
@@ -1036,6 +1077,7 @@ export function reconcileStates(
     masteredVocabIds: mergedMasteredVocab,
     pronunciationScores: mergedPronunciationScores,
     aiVerifiedLessons: mergedAiVerifiedLessons,
+    lessonDrafts: mergedLessonDrafts,
     strictStepLock: primary.strictStepLock ?? secondary.strictStepLock ?? true,
     xpPoints: mergedXpPoints,
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),

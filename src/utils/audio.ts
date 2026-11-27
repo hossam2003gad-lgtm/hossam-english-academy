@@ -1,4 +1,5 @@
 import type { AudioAccent, AudioSpeed } from '@/types/coach';
+import { expandSpokenNumbersAndPercentages } from '@/data/workEnglish';
 
 export type VoicePreference = 'female' | 'auto';
 
@@ -408,7 +409,8 @@ const CONTRACTION_EXPANSIONS: Array<[RegExp, string]> = [
 ];
 
 export function normalizeSpeechWords(text: string): string[] {
-  let clean = text.toLowerCase().replace(/[’‘]/g, "'");
+  const expanded = expandSpokenNumbersAndPercentages(text);
+  let clean = expanded.toLowerCase().replace(/[’‘]/g, "'");
   for (const [pattern, replacement] of CONTRACTION_EXPANSIONS) {
     clean = clean.replace(pattern, replacement);
   }

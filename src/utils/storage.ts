@@ -5,6 +5,7 @@ import {
   createInitialAppState,
   generateSchedule,
   normalizeUserSettings,
+  sanitizeLessonDrafts,
 } from '@/utils/scheduler';
 import type {
   AiChatMessage,
@@ -160,6 +161,8 @@ function hydrateAppState(raw: unknown): AppState | null {
     }
   }
 
+  const lessonDrafts = sanitizeLessonDrafts(raw.lessonDrafts);
+
   const strictStepLock =
     typeof raw.strictStepLock === 'boolean' ? raw.strictStepLock : true;
 
@@ -201,6 +204,7 @@ function hydrateAppState(raw: unknown): AppState | null {
     masteredVocabIds,
     pronunciationScores,
     aiVerifiedLessons,
+    lessonDrafts,
     strictStepLock,
     xpPoints,
     updatedAt:

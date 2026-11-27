@@ -28,6 +28,7 @@ import {
   WORK_DOMAINS_META,
   WORK_PHRASE_TEMPLATES,
   WORK_TERM_ITEMS,
+  buildWorkPercentageContextSentences,
   formatPercentageInEnglish,
   getWorkTermsByDomain,
 } from '@/data/workEnglish';
@@ -77,10 +78,18 @@ export function WorkEnglishHub({
   onOpenAiWithContext,
 }: WorkEnglishHubProps) {
   const [rawPctInput, setRawPctInput] = useState<string>('12.5');
+  const [selectedPctDomain, setSelectedPctDomain] = useState<
+    Exclude<WorkDomainId, 'percentages'>
+  >('trading');
   const [selectedDomain, setSelectedDomain] = useState<WorkDomainId | 'all'>(
     'all',
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [quickRecallOpen, setQuickRecallOpen] = useState(false);
+  const [quickRecallRound, setQuickRecallRound] = useState(0);
+  const [quickRecallChoiceId, setQuickRecallChoiceId] = useState<string | null>(
+    null,
+  );
   const [listeningId, setListeningId] = useState<string | null>(null);
   const [micNoticeAr, setMicNoticeAr] = useState<string | null>(null);
   const [micResults, setMicResults] = useState<
@@ -102,6 +111,18 @@ export function WorkEnglishHub({
   const pctBreakdown = useMemo(
     () => formatPercentageInEnglish(rawPctInput),
     [rawPctInput],
+  );
+
+  const pctContextSentences = useMemo(
+    () => buildWorkPercentageContextSentences(pctBreakdown),
+    [pctBreakdown],
+  );
+
+  const activePctContext = useMemo(
+    () =>
+      pctContextSentences.find((c) => c.domain === selectedPctDomain) ??
+      pctContextSentences[0],
+    [pctContextSentences, selectedPctDomain],
   );
 
   const masteredSet = useMemo(
@@ -146,6 +167,26 @@ export function WorkEnglishHub({
     if (selectedDomain === 'all') return WORK_PHRASE_TEMPLATES;
     return WORK_PHRASE_TEMPLATES.filter((p) => p.domain === selectedDomain);
   }, [selectedDomain]);
+
+  const quickRecallQuestion = useMemo(() => {
+    const activePool =
+      filteredTerms.length > 0 ? filteredTerms : WORK_TERM_ITEMS;
+    const target = activePool[quickRecallRound % activePool.length];
+    const distractorSource = WORK_TERM_ITEMS.filter((t) => t.id !== target.id);
+    const distractors = [0, 1, 2].map(
+      (offset) =>
+        distractorSource[
+          (quickRecallRound * 5 + offset * 7) % distractorSource.length
+        ],
+    );
+    const options = [target, ...distractors];
+    const rotateBy = quickRecallRound % options.length;
+    const rotated = [
+      ...options.slice(rotateBy),
+      ...options.slice(0, rotateBy),
+    ];
+    return { target, options: rotated };
+  }, [filteredTerms, quickRecallRound]);
 
   const speakText = (text: string, customRate?: number) => {
     speakEnglish(text, {
@@ -275,12 +316,12 @@ export function WorkEnglishHub({
             </div>
 
             <h2 className="text-xl sm:text-2xl font-extrabold text-ink">
-              إنجليزية النسب المئوية (%) ومصطلحات شغلك اليومي
+              إنجليزية النسب المئوية (<bdi dir="ltr">%</bdi>) ومصطلحات شغلك اليومي
             </h2>
             <p className="text-sm text-ink-muted leading-relaxed">
               تعلّم قراءة النسب والأرقام والتعامل بالإنجليزية العملية في مجالاتك مباشرة —{' '}
               <strong className="text-ink">
-                التداول والذهب XAUUSD · الذكاء الاصطناعي والـ AI · البرمجة والـ APIs · الشبكات والسيرفرات
+                التداول والذهب <bdi dir="ltr">XAUUSD</bdi> · الذكاء الاصطناعي والـ <bdi dir="ltr">AI</bdi> · البرمجة والـ <bdi dir="ltr">APIs</bdi> · الشبكات والسيرفرات
               </strong>{' '}
               — بالتوازي مع خطتك الأساسية من الصفر بدون إقفال أو تأخير.
             </p>
@@ -293,7 +334,9 @@ export function WorkEnglishHub({
               className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
             >
               <GraduationCap className="h-4 w-4" aria-hidden="true" />
-              <span>اختبار النسب المئوية %</span>
+              <span>
+                اختبار النسب المئوية <bdi dir="ltr">%</bdi>
+              </span>
             </button>
             <button
               type="button"
@@ -330,11 +373,12 @@ export function WorkEnglishHub({
           <div>
             <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
               <Percent className="h-5 w-5 text-primary" aria-hidden="true" />
-              <span>١) قارئ النسب المئوية الفوري — كيف تقرأ أي نسبة % بالإنجليزية؟</span>
+              <span>١) قارئ النسب المئوية الفوري — كيف تقرأ أي نسبة <bdi dir="ltr">%</bdi> بالإنجليزية؟</span>
             </h3>
             <p className="text-xs sm:text-sm text-ink-muted">
               اكتب أي نسبة (مثل <bdi dir="ltr">0.25</bdi> أو <bdi dir="ltr">68</bdi> أو{' '}
-              <bdi dir="ltr">99.9</bdi> أو <bdi dir="ltr">-4.2</bdi>) أو اختر من الأمثلة السريعة لتسمعها وتنطقها بدقة.
+              <bdi dir="ltr">99.9</bdi> أو <bdi dir="ltr">-4.2</bdi> أو حتى بالعربية{' '}
+              <bdi dir="ltr">١٢٫٥٪</bdi>) أو اختر من الأمثلة السريعة لتسمعها وتنطقها داخل جملة من شغلك.
             </p>
           </div>
         </div>
@@ -400,6 +444,24 @@ export function WorkEnglishHub({
                   <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>اسمع النطق الطبيعي</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleMicPractice('pct-reader', pctBreakdown.spokenEn)}
+                  className={`studio-btn py-1.5 px-3 text-xs ${
+                    listeningId === 'pct-reader'
+                      ? 'bg-danger text-white border-danger'
+                      : ''
+                  }`}
+                >
+                  {listeningId === 'pct-reader' ? (
+                    <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  )}
+                  <span>
+                    {listeningId === 'pct-reader' ? 'تحدث الآن...' : 'انطق النسبة'}
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -413,6 +475,104 @@ export function WorkEnglishHub({
             <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
               💡 {pctBreakdown.tipAr}
             </p>
+
+            {micResults['pct-reader'] ? (
+              <p className="text-xs font-bold text-primary">
+                <bdi dir="ltr">{micResults['pct-reader'].accuracyPct}%</bdi> —{' '}
+                {micResults['pct-reader'].feedbackAr}
+              </p>
+            ) : null}
+
+            {/* Live Work-Context Sentence for Current Percentage */}
+            {activePctContext ? (
+              <div className="rounded-xl border border-border-hairline bg-surface p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-primary">
+                    جملة فورية من شغلك بهذه النسبة (<bdi dir="ltr">{pctBreakdown.displayPct}</bdi>):
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {pctContextSentences.map((ctx) => (
+                      <button
+                        key={ctx.domain}
+                        type="button"
+                        aria-pressed={selectedPctDomain === ctx.domain}
+                        onClick={() => setSelectedPctDomain(ctx.domain)}
+                        className={`studio-btn py-1 px-2 text-[11px] ${
+                          selectedPctDomain === ctx.domain ? 'is-selected' : ''
+                        }`}
+                      >
+                        {ctx.labelAr}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p
+                  dir="ltr"
+                  data-testid="percentage-context-sentence"
+                  className="text-xs sm:text-sm font-bold text-ink font-latin"
+                >
+                  {activePctContext.writtenEn}
+                </p>
+                <p className="text-xs text-ink-muted">{activePctContext.meaningAr}</p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => speakText(activePctContext.spokenEn, 0.7)}
+                    className="studio-btn py-1 px-2.5 text-[11px]"
+                  >
+                    <Volume2 className="h-3 w-3" aria-hidden="true" />
+                    <span>0.7x</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => speakText(activePctContext.spokenEn)}
+                    className="studio-btn py-1 px-2.5 text-[11px]"
+                  >
+                    <Volume2 className="h-3 w-3 text-primary" aria-hidden="true" />
+                    <span>اسمع الجملة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleMicPractice(
+                        `pct-ctx-${activePctContext.domain}`,
+                        activePctContext.spokenEn,
+                      )
+                    }
+                    className={`studio-btn py-1 px-2.5 text-[11px] ${
+                      listeningId === `pct-ctx-${activePctContext.domain}`
+                        ? 'bg-danger text-white border-danger'
+                        : ''
+                    }`}
+                  >
+                    <Mic className="h-3 w-3 text-primary" aria-hidden="true" />
+                    <span>انطق الجملة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAskAiOnTopic(
+                        `نطق واستخدام ${pctBreakdown.displayPct} في ${activePctContext.labelAr}`,
+                        activePctContext.writtenEn,
+                        `Help Hossam use and pronounce ${pctBreakdown.spokenEn} in real work: ${activePctContext.writtenEn}`,
+                      )
+                    }
+                    className="studio-btn py-1 px-2.5 text-[11px]"
+                  >
+                    <Bot className="h-3 w-3 text-primary" aria-hidden="true" />
+                    <span>اسأل AI</span>
+                  </button>
+                </div>
+                {micResults[`pct-ctx-${activePctContext.domain}`] ? (
+                  <p className="text-[11px] font-bold text-primary">
+                    <bdi dir="ltr">
+                      {micResults[`pct-ctx-${activePctContext.domain}`].accuracyPct}%
+                    </bdi>{' '}
+                    — {micResults[`pct-ctx-${activePctContext.domain}`].feedbackAr}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -469,20 +629,138 @@ export function WorkEnglishHub({
             </p>
           </div>
 
-          <div className="relative w-full md:w-72">
-            <Search
-              className="h-4 w-4 text-ink-subtle absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث عن مصطلح أو معنى..."
-              className="studio-input pr-9 text-xs sm:text-sm"
-            />
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 md:w-64">
+              <Search
+                className="h-4 w-4 text-ink-subtle absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث عن مصطلح أو معنى..."
+                className="studio-input ps-9 text-xs sm:text-sm"
+              />
+            </div>
+            <button
+              type="button"
+              aria-expanded={quickRecallOpen}
+              onClick={() => {
+                setQuickRecallOpen((prev) => !prev);
+                setQuickRecallChoiceId(null);
+              }}
+              className={`studio-btn py-2 px-3 text-xs shrink-0 ${
+                quickRecallOpen ? 'is-selected' : 'studio-btn-primary'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>تحدي التثبيت السريع</span>
+            </button>
           </div>
         </div>
+
+        {/* Interactive Quick Recall Flash Quiz */}
+        {quickRecallOpen ? (
+          <div
+            data-testid="work-quick-recall"
+            className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 sm:p-5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
+                اختبار استرجاع سريع للمصطلحات
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => speakText(quickRecallQuestion.target.termEn)}
+                  className="studio-btn py-1 px-2.5 text-xs"
+                >
+                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>اسمع المصطلح</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickRecallRound((prev) => prev + 1);
+                    setQuickRecallChoiceId(null);
+                  }}
+                  className="studio-btn py-1 px-2.5 text-xs"
+                >
+                  <span>مصطلح آخر</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-ink-muted">
+                اختر المعنى العربي الصحيح لهذا المصطلح:
+              </p>
+              <p dir="ltr" className="text-lg font-extrabold text-ink font-latin">
+                {quickRecallQuestion.target.termEn}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {quickRecallQuestion.options.map((opt) => {
+                const chosen = quickRecallChoiceId === opt.id;
+                const isTarget = opt.id === quickRecallQuestion.target.id;
+                const answered = quickRecallChoiceId !== null;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setQuickRecallChoiceId(opt.id);
+                      playFeedbackTone(
+                        isTarget ? 'success' : 'error',
+                        audio.soundEffects,
+                      );
+                    }}
+                    className={`studio-btn justify-start text-start py-2 px-3 text-xs ${
+                      answered
+                        ? isTarget
+                          ? 'border-success bg-success-tint text-success'
+                          : chosen
+                            ? 'border-danger bg-danger-tint text-danger'
+                            : ''
+                        : ''
+                    }`}
+                  >
+                    {opt.meaningAr}
+                  </button>
+                );
+              })}
+            </div>
+
+            {quickRecallChoiceId !== null ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <p className="font-bold text-ink">
+                  {quickRecallChoiceId === quickRecallQuestion.target.id
+                    ? '✅ إجابة صحيحة! '
+                    : `💡 الإجابة الصحيحة: ${quickRecallQuestion.target.meaningAr} — `}
+                  <bdi dir="ltr" className="font-latin text-primary">
+                    {quickRecallQuestion.target.exampleEn}
+                  </bdi>
+                </p>
+                {!masteredSet.has(`vocab-${quickRecallQuestion.target.id}`) ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onToggleVocabMastered(
+                        `vocab-${quickRecallQuestion.target.id}`,
+                      )
+                    }
+                    className="studio-btn py-1 px-2.5 text-xs"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                    <span>تثبيت في المحفوظات ✓</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Domain Filter Pills */}
         <div className="flex flex-wrap items-center gap-2">
@@ -581,7 +859,7 @@ export function WorkEnglishHub({
                       <p className="text-[11px] font-semibold text-primary">
                         {item.phoneticAr}
                         {item.ipa ? (
-                          <span dir="ltr" className="text-ink-subtle font-latin mr-2">
+                          <span dir="ltr" className="text-ink-subtle font-latin ms-2">
                             {item.ipa}
                           </span>
                         ) : null}
@@ -617,6 +895,23 @@ export function WorkEnglishHub({
                     </p>
                     <p className="text-[11px] text-ink-muted">{item.exampleAr}</p>
                   </div>
+
+                  {item.commonMistakeEn && item.correctFormEn ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                      <div className="rounded-lg border border-danger-border bg-danger-tint/35 px-2.5 py-1.5">
+                        <span className="font-bold text-danger">✗ خطأ شائع: </span>
+                        <bdi dir="ltr" className="font-latin font-semibold text-ink">
+                          {item.commonMistakeEn}
+                        </bdi>
+                      </div>
+                      <div className="rounded-lg border border-success-border bg-success-tint/35 px-2.5 py-1.5">
+                        <span className="font-bold text-success">✓ الصحيح: </span>
+                        <bdi dir="ltr" className="font-latin font-semibold text-ink">
+                          {item.correctFormEn}
+                        </bdi>
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
@@ -681,31 +976,80 @@ export function WorkEnglishHub({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {filteredTemplates.map((tpl) => (
-            <article
-              key={tpl.id}
-              className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-4 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold text-primary">
-                  {tpl.scenarioAr}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => speakText(tpl.templateEn)}
-                  className="studio-btn py-1 px-2.5 text-xs"
-                >
-                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  <span>اسمع الجملة</span>
-                </button>
-              </div>
-              <p dir="ltr" className="text-sm font-bold text-ink font-latin">
-                {tpl.templateEn}
-              </p>
-              <p className="text-xs text-ink-muted">{tpl.meaningAr}</p>
-              <p className="text-[11px] text-primary font-semibold">{tpl.phoneticAr}</p>
-            </article>
-          ))}
+          {filteredTemplates.map((tpl) => {
+            const isListeningTpl = listeningId === tpl.id;
+            const tplEval = micResults[tpl.id];
+            return (
+              <article
+                key={tpl.id}
+                className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-primary">
+                    {tpl.scenarioAr}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => speakText(tpl.templateEn, 0.7)}
+                      className="studio-btn py-1 px-2 text-xs"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>0.7x</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => speakText(tpl.templateEn)}
+                      className="studio-btn py-1 px-2.5 text-xs"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <span>اسمع</span>
+                    </button>
+                  </div>
+                </div>
+                <p dir="ltr" className="text-sm font-bold text-ink font-latin">
+                  {tpl.templateEn}
+                </p>
+                <p className="text-xs text-ink-muted">{tpl.meaningAr}</p>
+                <p className="text-[11px] text-primary font-semibold">{tpl.phoneticAr}</p>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleMicPractice(tpl.id, tpl.templateEn)}
+                    className={`studio-btn py-1 px-2.5 text-xs ${
+                      isListeningTpl ? 'bg-danger text-white border-danger' : ''
+                    }`}
+                  >
+                    {isListeningTpl ? (
+                      <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Mic className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    )}
+                    <span>{isListeningTpl ? 'تحدث الآن...' : 'انطق الجملة'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleAskAiOnTopic(
+                        tpl.scenarioAr,
+                        tpl.templateEn,
+                        `Help Hossam practice and expand this work phrase: "${tpl.templateEn}" (${tpl.meaningAr}).`,
+                      )
+                    }
+                    className="studio-btn py-1 px-2.5 text-xs"
+                  >
+                    <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span>درّبني بالـ AI</span>
+                  </button>
+                </div>
+                {tplEval ? (
+                  <p className="text-xs font-bold text-primary">
+                    <bdi dir="ltr">{tplEval.accuracyPct}%</bdi> — {tplEval.feedbackAr}
+                  </p>
+                ) : null}
+              </article>
+            );
+          })}
         </div>
       </section>
 

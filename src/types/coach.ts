@@ -545,6 +545,19 @@ export interface DaySummary {
   hasDelayed: boolean;
 }
 
+export interface LessonDraftProgress {
+  heardVocabIds: string[];
+  tapSolved: boolean;
+  audioMatchSolved: boolean;
+  videoTakeawaysConfirmed: boolean;
+  practicedPhraseIndices: number[];
+  dictationInput: string;
+  dictationSolved: boolean;
+  aiAnswerInput: string;
+  lastStep: 1 | 2 | 3 | 4;
+  updatedAt: string;
+}
+
 export interface AppState {
   version: number;
   settings: UserSettings;
@@ -561,6 +574,8 @@ export interface AppState {
   aiChatHistory?: AiChatMessage[];
   /** Mastered interactive lesson IDs */
   completedLessonIds?: string[];
+  /** In-progress per-lesson step progress so closing/switching to video never loses work */
+  lessonDrafts?: Record<string, LessonDraftProgress>;
   /** Mastered vocabulary card IDs */
   masteredVocabIds?: string[];
   /** Best speech recognition pronunciation scores (0-100) keyed by phrase/drill id */

@@ -500,7 +500,7 @@ export function ScheduleTimeline({
       </section>
 
       {/* Filter Strip & Quick Day Jump */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div className="studio-card p-3.5 space-y-3">
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="تصفية المهام">
           {(
             [
@@ -524,18 +524,18 @@ export function ScheduleTimeline({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-bold text-ink-muted">انتقال سريع:</span>
+        <div className="flex flex-wrap items-center gap-1 pt-2 border-t border-border-hairline">
+          <span className="text-xs font-bold text-ink-muted me-1">انتقال سريع للأيام:</span>
           {daySummaries.map((day) => (
             <button
               key={day.date}
               type="button"
               onClick={() => scrollToDay(day.dayIndex)}
-              className={`studio-btn text-xs py-1 px-2.5 tabular-nums ${
+              className={`studio-btn text-[11px] py-1 px-2 tabular-nums ${
                 day.isToday ? 'studio-btn-primary' : ''
               }`}
             >
-              ي{day.dayIndex}
+              ي<bdi dir="ltr">{day.dayIndex}</bdi>
             </button>
           ))}
         </div>
@@ -702,7 +702,10 @@ export function ScheduleTimeline({
                       <div className="flex items-center justify-between text-xs font-bold text-ink-muted tabular-nums">
                         <span>العبء المنجز</span>
                         <span>
-                          {day.completedMinutes} / {day.totalMinutes} د ({dayProgressPct}%)
+                          <bdi dir="ltr">
+                            {day.completedMinutes} / {day.totalMinutes}
+                          </bdi>{' '}
+                          د (<bdi dir="ltr">{dayProgressPct}%</bdi>)
                         </span>
                       </div>
                       <div

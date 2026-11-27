@@ -22,6 +22,7 @@ import type {
   EpisodeRange,
   LearnerProgressReport,
   LearningGoal,
+  LessonDraftProgress,
   PlaylistEpisode,
   Quiz,
   QuizProgress,
@@ -1388,6 +1389,7 @@ export function createInitialAppState(
     masteredVocabIds: [],
     pronunciationScores: {},
     aiVerifiedLessons: {},
+    lessonDrafts: {},
     strictStepLock: true,
     xpPoints: 0,
     updatedAt: new Date().toISOString(),
@@ -2528,9 +2530,11 @@ export function getLearnerProgressReport(
     Boolean(verifiedMap[l.id]?.passed),
   ).length;
 
+  const strictStateForFrontier: AppState =
+    state.strictStepLock === false ? { ...state, strictStepLock: true } : state;
   let unlockedStepNumber = 1;
   for (const lesson of orderedLessons) {
-    if (isLessonUnlocked(state, lesson.orderIndex)) {
+    if (isLessonUnlocked(strictStateForFrontier, lesson.orderIndex)) {
       unlockedStepNumber = lesson.orderIndex;
     }
   }
@@ -2648,5 +2652,100 @@ export function getLearnerProgressReport(
     averageAiVerificationScorePct,
     averagePronunciationScorePct,
     xpPoints: state.xpPoints ?? 0,
+  };
+}
+
+export function sanitizeLessonDrafts(
+  raw: unknown,
+): Record<string, LessonDraftProgress> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result: Record<string, LessonDraftProgress> = {};
+  for (const [lessonId, val] of Object.entries(
+    raw as Record<string, unknown>,
+  )) {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+    const rawStep = rec.lastStep;
+    const lastStep: 1 | 2 | 3 | 4 =
+      rawStep === 2 || rawStep === 3 || rawStep === 4 ? rawStep : 1;
+    result[lessonId] = {
+      heardVocabIds: Array.isArray(rec.heardVocabIds)
+        ? Array.from(
+            new Set(
+              rec.heardVocabIds.filter((v): v is string => typeof v === 'string'),
+            ),
+          )
+        : [],
+      tapSolved: Boolean(rec.tapSolved),
+      audioMatchSolved: Boolean(rec.audioMatchSolved),
+      videoTakeawaysConfirmed: Boolean(rec.videoTakeawaysConfirmed),
+      practicedPhraseIndices: Array.isArray(rec.practicedPhraseIndices)
+        ? Array.from(
+            new Set(
+              rec.practicedPhraseIndices.filter(
+                (v): v is number =>
+                  typeof v === 'number' && Number.isInteger(v) && v >= 0,
+              ),
+            ),
+          )
+        : [],
+      dictationInput:
+        typeof rec.dictationInput === 'string' ? rec.dictationInput : '',
+      dictationSolved: Boolean(rec.dictationSolved),
+      aiAnswerInput:
+        typeof rec.aiAnswerInput === 'string' ? rec.aiAnswerInput : '',
+      lastStep,
+      updatedAt:
+        typeof rec.updatedAt === 'string'
+          ? rec.updatedAt
+          : new Date().toISOString(),
+    };
+  }
+  return result;
+}
+
+export function saveLessonDraft(
+  state: AppState,
+  lessonId: string,
+  draftPatch: Partial<LessonDraftProgress>,
+): AppState {
+  const canonicalId = getLessonById(lessonId)?.id ?? lessonId;
+  const prevMap = state.lessonDrafts ?? {};
+  const existing = prevMap[canonicalId] ?? {
+    heardVocabIds: [],
+    tapSolved: false,
+    audioMatchSolved: false,
+    videoTakeawaysConfirmed: false,
+    practicedPhraseIndices: [],
+    dictationInput: '',
+    dictationSolved: false,
+    aiAnswerInput: '',
+    lastStep: 1 as const,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const nextDraft: LessonDraftProgress = {
+    ...existing,
+    ...draftPatch,
+    heardVocabIds: Array.from(
+      new Set(draftPatch.heardVocabIds ?? existing.heardVocabIds),
+    ),
+    practicedPhraseIndices: Array.from(
+      new Set(
+        draftPatch.practicedPhraseIndices ?? existing.practicedPhraseIndices,
+      ),
+    ),
+    updatedAt: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    lessonDrafts: {
+      ...prevMap,
+      [canonicalId]: nextDraft,
+    },
+    updatedAt: nextDraft.updatedAt,
   };
 }

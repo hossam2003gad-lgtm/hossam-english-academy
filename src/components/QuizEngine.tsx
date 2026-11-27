@@ -625,9 +625,11 @@ export function QuizEngine({
             <div className="rounded-xl border border-border-hairline bg-surface-muted/70 px-3.5 py-2 text-start">
               <div className="text-[11px] font-semibold text-ink-subtle">النتيجة المباشرة</div>
               <div className="text-base font-extrabold text-primary tabular-nums">
-                {correctCount} / {activeQuestions.length}{' '}
+                <bdi dir="ltr">
+                  {correctCount} / {activeQuestions.length}
+                </bdi>{' '}
                 <span className="text-xs font-bold text-ink-muted">
-                  ({answeredCount > 0 ? `${liveScorePct}% من ${answeredCount} مجاب` : '0%'})
+                  ({answeredCount > 0 ? <><bdi dir="ltr">{liveScorePct}%</bdi> من <bdi dir="ltr">{answeredCount}</bdi> مجاب</> : <bdi dir="ltr">0%</bdi>})
                 </span>
               </div>
             </div>
@@ -964,6 +966,17 @@ export function QuizEngine({
                   value={draftText}
                   disabled={Boolean(currentAttempt?.answered)}
                   onChange={(e) => setDraftText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' &&
+                      !e.shiftKey &&
+                      !currentAttempt?.answered &&
+                      draftText.trim()
+                    ) {
+                      e.preventDefault();
+                      handleCheckFix(currentQuestion);
+                    }
+                  }}
                   placeholder="Type the corrected English sentence..."
                   className="studio-input text-sm sm:text-base font-latin text-start"
                 />
@@ -1090,6 +1103,16 @@ export function QuizEngine({
                   disabled={Boolean(currentAttempt?.answered)}
                   value={draftText}
                   onChange={(e) => setDraftText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' &&
+                      !currentAttempt?.answered &&
+                      (draftSlots.some(Boolean) || draftText.trim())
+                    ) {
+                      e.preventDefault();
+                      handleCheckFill(currentQuestion);
+                    }
+                  }}
                   placeholder={draftSlots.filter(Boolean).join(' ') || 'Type missing words...'}
                   className="studio-input text-sm font-latin text-start"
                 />
@@ -1105,11 +1128,28 @@ export function QuizEngine({
                   تحقق من الإجابة
                 </button>
               ) : (
-                <div className="rounded-xl border border-success-border bg-success-tint/50 p-3.5 space-y-1">
+                <div className="rounded-xl border border-success-border bg-success-tint/50 p-3.5 space-y-1.5">
                   <span className="text-xs font-bold text-success block">الإجابة الصحيحة:</span>
-                  <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin text-start">
-                    <bdi dir="ltr">{currentQuestion.correctAnswer}</bdi>
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin text-start">
+                      <bdi dir="ltr">{currentQuestion.correctAnswer}</bdi>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakEnglish(currentQuestion.correctAnswer, {
+                          accent: effectiveAudio.accent,
+                          rate: effectiveAudio.rate,
+                          voicePreference,
+                          preferredVoiceName: effectiveAudio.preferredVoiceName,
+                        })
+                      }
+                      className="studio-btn text-xs py-1 px-2.5 shrink-0"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <span>اسمع الإجابة</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

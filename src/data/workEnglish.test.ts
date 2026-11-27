@@ -4,9 +4,11 @@ import {
   WORK_DOMAINS_META,
   WORK_PHRASE_TEMPLATES,
   WORK_TERM_ITEMS,
+  buildWorkPercentageContextSentences,
   formatPercentageInEnglish,
   getWorkTermsAsVocabCards,
   getWorkTermsByDomain,
+  normalizeLocalizedNumberString,
 } from '@/data/workEnglish';
 import { CURRICULUM_RESOURCES } from '@/data/curriculum';
 import { INTERACTIVE_LESSONS, getAllVocabCards } from '@/data/lessons';
@@ -184,5 +186,33 @@ describe('Work English & Percentage Expressions', () => {
     });
     expect(netReply).toContain('Nginx');
     expect(netReply).toContain('Docker');
+  });
+
+  it('normalizes localized Arabic/English numbers and builds 4 work-domain percentage context sentences', () => {
+    expect(normalizeLocalizedNumberString('١٢٫٥٪')).toBe('12.5%');
+    expect(normalizeLocalizedNumberString('1,250')).toBe('1250');
+
+    const pct5 = PERCENTAGE_PATTERNS.find((p) => p.id === 'pct-5');
+    expect(pct5?.expressionEn).toContain('3.5%');
+    expect(pct5?.spokenEn).toContain('three point five percent');
+
+    const posExamples = buildWorkPercentageContextSentences(
+      formatPercentageInEnglish('12.5'),
+    );
+    expect(posExamples.map((e) => e.domain)).toEqual([
+      'trading',
+      'ai',
+      'programming',
+      'networking',
+    ]);
+    expect(posExamples[0].writtenEn).toContain('12.5%');
+    expect(posExamples[0].spokenEn).toContain('twelve point five percent');
+
+    const negExamples = buildWorkPercentageContextSentences(
+      formatPercentageInEnglish('-4.2'),
+    );
+    expect(negExamples[0].writtenEn).toContain('-4.2%');
+    expect(negExamples[0].writtenEn).toContain('drawdown');
+    expect(negExamples[0].spokenEn).toContain('minus four point two percent');
   });
 });

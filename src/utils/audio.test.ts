@@ -111,6 +111,51 @@ describe('Audio speech extraction & pronunciation evaluation', () => {
     const empty = evaluateSpokenTranscript('Hello Hossam', '');
     expect(empty.accuracyPct).toBe(0);
   });
+
+  it('equates Western and Arabic numeric percentages and ratios with spoken English words during dictation/speech scoring', () => {
+    const pctWestern = evaluateSpokenTranscript(
+      'I risk two point five percent per trade.',
+      'I risk 2.5% per trade',
+    );
+    expect(pctWestern.accuracyPct).toBe(100);
+
+    const pctArabic = evaluateSpokenTranscript(
+      'I risk two point five percent per trade.',
+      'I risk ٢٫٥٪ per trade',
+    );
+    expect(pctArabic.accuracyPct).toBe(100);
+
+    const ratioEval = evaluateSpokenTranscript(
+      'I use a one to three risk ratio.',
+      'I use a 1:3 risk ratio',
+    );
+    expect(ratioEval.accuracyPct).toBe(100);
+
+    const uptimeEval = evaluateSpokenTranscript(
+      'Ninety-nine point nine percent uptime',
+      '99.9% uptime',
+    );
+    expect(uptimeEval.accuracyPct).toBe(100);
+    expect(
+      evaluateSpokenTranscript('Ninety-nine point nine percent', '99.9%')
+        .accuracyPct,
+    ).toBe(100);
+
+    expect(normalizeSpeechWords('-4.2%')).toEqual([
+      'minus',
+      'four',
+      'point',
+      'two',
+      'percent',
+    ]);
+
+    // Grammar distinction: "percentage" should NOT falsely pass as "percent"
+    const wrongForm = evaluateSpokenTranscript(
+      'two point five percent',
+      '2.5 percentage',
+    );
+    expect(wrongForm.accuracyPct).toBeLessThan(100);
+  });
 });
 
 describe('Female English voice selection & male-voice exclusion', () => {

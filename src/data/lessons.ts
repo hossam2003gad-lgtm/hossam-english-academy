@@ -224,7 +224,7 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
     dictationSentenceEn: 'Hello, my name is Hossam and nice to meet you.',
     dictationHintAr: 'تحية تبدأ بـ Hello ثم My name is ... و nice to meet you.',
     aiVerificationPromptAr:
-      'ألقِ التحية على معلمك وعرّف نفسك باسمك في جملة أو جملتين إنجليزيتين بسيطتين (مثلاً: Good morning! My name is Hossam. Nice to meet you).',
+      'ألقِ التحية على معلمك وعرّف نفسك باسمك في جملة أو جملتين إنجليزيتين بسيطتين (مثال: Good morning! My name is Hossam. Nice to meet you).',
     aiVerificationPromptEn:
       'Greet your teacher politely and introduce your name in 1-2 simple English sentences.',
     aiVerificationSampleEn: 'Good morning! My name is Hossam. Nice to meet you.',

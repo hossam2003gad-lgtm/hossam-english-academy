@@ -239,7 +239,7 @@ export function AiTutorChat({
   const [mode, setMode] = useState<AiTutorMode>(aiSettings.defaultMode ?? 'daily_chat');
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const [showAiInfoCard, setShowAiInfoCard] = useState(true);
+  const [showAiInfoCard, setShowAiInfoCard] = useState(false);
   const [showProvidersDrawer, setShowProvidersDrawer] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState<string>(
@@ -518,7 +518,7 @@ export function AiTutorChat({
       <div
         id="ai-tutor-info-card"
         ref={aiInfoCardRef}
-        className="studio-card border-primary-border bg-primary-tint/45 p-4 sm:p-5 space-y-3"
+        className="studio-card border-primary-border bg-primary-tint/45 p-3.5 sm:p-4 space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1064,10 +1064,12 @@ export function AiTutorChat({
         </div>
 
         {/* Quick Starter Chips */}
-        <div className="space-y-1.5">
-          <span className="text-xs font-bold text-ink-subtle block">
-            اقتراحات بداية سريعة (اضغط للإرسال الفوري):
-          </span>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-ink-subtle">
+              اقتراحات بداية سريعة (اضغط للإرسال الفوري):
+            </span>
+          </div>
           <div className="flex flex-wrap gap-2">
             {activeLessonContext ? (
               <button
@@ -1086,19 +1088,32 @@ export function AiTutorChat({
               </button>
             ) : null}
 
-            {STARTER_CHIPS.map((chip) => (
+            {STARTER_CHIPS.slice(0, 4).map((chip) => (
               <button
                 key={chip.id}
                 type="button"
                 disabled={isSending}
                 onClick={() => handleSendMessage(chip.enPrompt, chip.mode)}
-                className="studio-btn text-xs py-1.5 px-3 flex items-center gap-2"
+                className="studio-btn text-xs py-1.5 px-3 flex items-center gap-1.5"
               >
                 <span>{chip.arLabel}</span>
-                <span className="text-ink-subtle hidden sm:inline">·</span>
-                <bdi dir="ltr" className="font-latin text-primary hidden sm:inline">
-                  {chip.enPrompt}
-                </bdi>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[11px] font-bold text-primary">
+              شغلك والنسب <bdi dir="ltr">%</bdi>:
+            </span>
+            {STARTER_CHIPS.slice(4).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                disabled={isSending}
+                onClick={() => handleSendMessage(chip.enPrompt, chip.mode)}
+                className="studio-btn bg-primary-tint/40 border-primary-border text-xs py-1 px-2.5 flex items-center gap-1.5"
+              >
+                <span>{chip.arLabel}</span>
               </button>
             ))}
           </div>
