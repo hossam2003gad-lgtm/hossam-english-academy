@@ -816,7 +816,7 @@ export function LessonPlayerModal({
     }
     if (!Ctor && !micMonitorRef.current.isSupported) {
       setMicNoticeAr(
-        'الميكروفون غير متاح في هذا المتصفح — يمكنك التحدث بصوت عالٍ ثم الضغط على «أتممت الاسترجاع الشفهي ✓».',
+        'الميكروفون غير متاح في هذا المتصفح — يمكنك التحدث بصوت عالٍ ثم الضغط على «أتممت الاسترجاع الشفهي ».',
       );
       return;
     }
@@ -997,7 +997,7 @@ export function LessonPlayerModal({
               </span>
               {isCompleted ? (
                 <span className="studio-badge bg-success text-white border-success">
-                  متقن ✓
+                  متقن
                 </span>
               ) : null}
             </div>
@@ -1249,7 +1249,7 @@ export function LessonPlayerModal({
                           </div>
                           {activeBundleItem?.focusSummaryAr ? (
                             <p className="text-xs text-ink-muted">
-                              🎯 {activeBundleItem.focusSummaryAr}
+                               {activeBundleItem.focusSummaryAr}
                             </p>
                           ) : null}
                         </div>
@@ -1310,7 +1310,7 @@ export function LessonPlayerModal({
                               </button>
                               {isPassed ? (
                                 <span className="studio-badge bg-success text-white border-success text-[10px]">
-                                  تم الاجتياز ✓
+                                  تم الاجتياز
                                 </span>
                               ) : null}
                             </div>
@@ -1352,7 +1352,7 @@ export function LessonPlayerModal({
 
                             {chosen !== undefined ? (
                               <p className="text-xs text-ink leading-relaxed pt-1 border-t border-border-hairline">
-                                💡 {cp.explanationAr}
+                                 {cp.explanationAr}
                               </p>
                             ) : null}
                           </div>
@@ -1375,7 +1375,7 @@ export function LessonPlayerModal({
                           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span>
                             {stage1Complete
-                              ? 'تم فتح ملف الدراسة التفاعلي ✓'
+                              ?'تم فتح ملف الدراسة التفاعلي'
                               : 'أنهيت المشاهدة وأؤكد فهمي'}
                           </span>
                         </button>
@@ -1458,7 +1458,7 @@ export function LessonPlayerModal({
                           isPrescribedBookRead ? 'is-selected' : 'bg-surface'
                         }`}
                       >
-                        <span>{isPrescribedBookRead ? 'قُرئ الكتاب ✓' : 'تمت قراءة الكتاب'}</span>
+                        <span>{isPrescribedBookRead ?'قُرئ الكتاب':'تمت قراءة الكتاب'}</span>
                       </button>
                     ) : null}
                   </div>
@@ -1469,7 +1469,7 @@ export function LessonPlayerModal({
                     role="status"
                     className="rounded-xl border border-success-border bg-success-tint/40 px-4 py-2.5 text-xs font-bold text-success"
                   >
-                    ✓ تم إنشاء وتحميل ملف الدراسة بصيغة PDF بنجاح (<bdi dir="ltr">{workbook?.lessonId}-workbook.pdf</bdi>)!
+                     تم إنشاء وتحميل ملف الدراسة بصيغة PDF بنجاح (<bdi dir="ltr">{workbook?.lessonId}-workbook.pdf</bdi>)!
                   </div>
                 ) : null}
 
@@ -1481,7 +1481,7 @@ export function LessonPlayerModal({
                   >
                     <summary className="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 min-h-[40px]">
                       <span className="text-sm sm:text-base font-extrabold text-ink">
-                        🔤 مستكشف الحروف التفاعلي (<bdi dir="ltr">A–Z</bdi>) — اضغط أي حرف لتسمع نطقه
+                         مستكشف الحروف التفاعلي (<bdi dir="ltr">A–Z</bdi>) — اضغط أي حرف لتسمع نطقه
                       </span>
                       <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
                         الحروف المتحركة: <bdi dir="ltr">A E I O U</bdi>
@@ -1601,7 +1601,7 @@ export function LessonPlayerModal({
                             {brilliantRule.translationAr}
                           </p>
                           <p className="text-xs text-ink-muted">
-                            💡 {brilliantRule.explanationAr} (<bdi dir="ltr" className="font-latin">{brilliantRule.explanationEn}</bdi>)
+                             {brilliantRule.explanationAr} (<bdi dir="ltr" className="font-latin">{brilliantRule.explanationEn}</bdi>)
                           </p>
                         </div>
                       ) : null}
@@ -1650,7 +1650,7 @@ export function LessonPlayerModal({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="rounded-xl border border-danger-border bg-danger-tint/40 p-3 space-y-1">
                         <span className="text-xs font-extrabold text-danger">
-                          ❌ خطأ شائع تجنّبه:
+                           خطأ شائع تجنّبه:
                         </span>
                         <p dir="ltr" className="text-sm font-bold font-latin text-ink">
                           {workbook.grammarSummary.commonMistake.wrongEn}
@@ -1661,7 +1661,7 @@ export function LessonPlayerModal({
                       </div>
                       <div className="rounded-xl border border-success-border bg-success-tint/40 p-3 space-y-1">
                         <span className="text-xs font-extrabold text-success">
-                          ✅ الصياغة السليمة:
+                           الصياغة السليمة:
                         </span>
                         <p dir="ltr" className="text-sm font-bold font-latin text-ink">
                           {workbook.grammarSummary.commonMistake.correctEn}
@@ -1835,7 +1835,7 @@ export function LessonPlayerModal({
                             >
                               <span>{item.word}</span>
                               <span className="text-[10px] opacity-75">{item.ipa}</span>
-                              {isSaved ? <span>✓</span> : null}
+                              {isSaved ? <span></span> : null}
                             </button>
                           );
                         })}
@@ -1887,7 +1887,7 @@ export function LessonPlayerModal({
                         {selectedWordPopup.arabicContrastTip ? (
                           <div className="rounded-xl border border-warning-border bg-warning-tint/40 p-3 text-xs space-y-0.5">
                             <p className="font-extrabold text-warning-hover">
-                              ⚠️ تنبيه مخرج الصوت العربي (<bdi dir="ltr">{selectedWordPopup.arabicContrastTip.pairLabel}</bdi>):
+                               تنبيه مخرج الصوت العربي (<bdi dir="ltr">{selectedWordPopup.arabicContrastTip.pairLabel}</bdi>):
                             </p>
                             <p className="text-ink">{selectedWordPopup.arabicContrastTip.tipAr}</p>
                           </div>
@@ -1929,7 +1929,7 @@ export function LessonPlayerModal({
                             <span>
                               {locallySavedFsrsIds[selectedWordPopup.id] ||
                               savedFsrsFrontSet.has(selectedWordPopup.word.trim().toLowerCase())
-                                ? 'محفوظ في ذاكرتي FSRS ✓'
+                                ?'محفوظ في ذاكرتي FSRS'
                                 : 'احفظ في ذاكرتي FSRS'}
                             </span>
                           </button>
@@ -1970,11 +1970,11 @@ export function LessonPlayerModal({
                         <section className="studio-card p-5 space-y-3.5 border-primary-border/70">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                              🧩 التدريب ١: بناء الجملة بالسحب أو النقر (<bdi dir="ltr">@dnd-kit Sentence Builder</bdi>)
+                               التدريب ١: بناء الجملة بالسحب أو النقر (<bdi dir="ltr">@dnd-kit Sentence Builder</bdi>)
                             </h4>
                             {solved ? (
                               <span className="studio-badge bg-success text-white border-success text-xs">
-                                صحيح ✓
+                                صحيح
                               </span>
                             ) : null}
                           </div>
@@ -2016,7 +2016,7 @@ export function LessonPlayerModal({
                               onClick={handleCheckSentenceBuilder}
                               className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
                             >
-                              تحقق من ترتيب الجملة ✓
+                              تحقق من ترتيب الجملة
                             </button>
                             <button
                               type="button"
@@ -2056,7 +2056,7 @@ export function LessonPlayerModal({
                               }`}
                             >
                               {builderLastChecked
-                                ? `✓ ممتاز! ${sbItem.targetSentenceEn}`
+                                ?`ممتاز! ${sbItem.targetSentenceEn}`
                                 : `حاول ترتيب الكلمات مجدداً — تلميح: ${sbItem.hintEn}`}
                             </p>
                           ) : null}
@@ -2068,7 +2068,7 @@ export function LessonPlayerModal({
                     <section className="studio-card p-5 space-y-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                          🎧 التدريب ٢: الإكمال السمعي (<bdi dir="ltr">Clozemaster Audio Cloze</bdi>)
+                           التدريب ٢: الإكمال السمعي (<bdi dir="ltr">Clozemaster Audio Cloze</bdi>)
                         </h4>
                         <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs tabular-nums">
                           {clozeSolvedCount} / {workbook.audioClozeItems.length}
@@ -2149,7 +2149,7 @@ export function LessonPlayerModal({
                         <h4 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-2">
                           <MessageSquare className="h-4 w-4 text-primary" aria-hidden="true" />
                           <span>
-                            💬 التدريب ٣: محادثة تفاعلية متشعبة (<bdi dir="ltr">Busuu Branching Chat</bdi>)
+                             التدريب ٣: محادثة تفاعلية متشعبة (<bdi dir="ltr">Busuu Branching Chat</bdi>)
                           </span>
                         </h4>
                         <span className="studio-badge bg-surface-muted text-ink border-border-hairline text-xs">
@@ -2249,7 +2249,7 @@ export function LessonPlayerModal({
                           );
                         })() : (
                           <div className="rounded-xl border border-success-border bg-success-tint/35 p-3 text-xs font-bold text-success flex items-center justify-between gap-2">
-                            <span>✓ أنهيت المحادثة التفاعلية المتشعبة بنجاح!</span>
+                            <span> أنهيت المحادثة التفاعلية المتشعبة بنجاح!</span>
                             <button
                               type="button"
                               onClick={() => {
@@ -2271,11 +2271,11 @@ export function LessonPlayerModal({
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                          🗣️ التدريب ٤: الاسترجاع السمعي وتقنية التظليل (<bdi dir="ltr">Pimsleur Recall + Shadowing</bdi>)
+                           التدريب ٤: الاسترجاع السمعي وتقنية التظليل (<bdi dir="ltr">Pimsleur Recall + Shadowing</bdi>)
                         </h4>
                         {pimsleurShadowSolved ? (
                           <span className="studio-badge bg-success text-white border-success text-xs">
-                            مكتمل ✓
+                            مكتمل
                           </span>
                         ) : null}
                       </div>
@@ -2288,7 +2288,7 @@ export function LessonPlayerModal({
                           Target: &ldquo;{workbook.pimsleurRecallPrompt.targetResponseEn}&rdquo;
                         </p>
                         <p className="text-xs text-ink-muted">
-                          💡 {workbook.pimsleurRecallPrompt.coachReminderAr}
+                           {workbook.pimsleurRecallPrompt.coachReminderAr}
                         </p>
                       </div>
 
@@ -2337,7 +2337,7 @@ export function LessonPlayerModal({
                           }`}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>أتممت الاسترجاع الشفهي ✓</span>
+                          <span>أتممت الاسترجاع الشفهي </span>
                         </button>
                       </div>
 
@@ -2345,7 +2345,7 @@ export function LessonPlayerModal({
                         <div className="rounded-xl border border-primary-border bg-primary-tint/30 p-3 space-y-1.5">
                           <div className="flex items-center justify-between text-xs font-bold text-primary">
                             <span>مستشعر الميكروفون يستمع لتظليلك...</span>
-                            <span>{micPeakPct >= 4 ? '✓ تم التقاط الصوت' : 'تحدث الآن...'}</span>
+                            <span>{micPeakPct >= 4 ?'تم التقاط الصوت':'تحدث الآن...'}</span>
                           </div>
                           <div className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden">
                             <div
@@ -2395,7 +2395,7 @@ export function LessonPlayerModal({
                                       : 'border-danger-border bg-danger-tint text-danger'
                                 }`}
                               >
-                                {wb.status === 'matched' ? `✓ ${wb.word}` : wb.status === 'close' ? `~ ${wb.word}` : `✗ ${wb.word}`}
+                                {wb.status ==='matched'?`${wb.word}`: wb.status ==='close'?`~ ${wb.word}`:`${wb.word}`}
                               </span>
                             ))}
                           </div>
@@ -2425,7 +2425,7 @@ export function LessonPlayerModal({
                     <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
                       {stage2Complete
-                        ? 'تم اعتماد كراسة الدرس بنجاح ✓'
+                        ?'تم اعتماد كراسة الدرس بنجاح'
                         : 'اعتماد إتقان كراسة الدرس'}
                     </span>
                   </button>
@@ -2515,7 +2515,7 @@ export function LessonPlayerModal({
                 {stage3Complete ? (
                   <div className="rounded-2xl border border-success-border bg-success-tint/40 p-4 flex flex-wrap items-center justify-between gap-3">
                     <p className="text-xs sm:text-sm font-extrabold text-success">
-                      🎉 ممتاز! اجتزت المناقشة السقراطية وتم فتح اختبار تقييم الدرس (المرحلة ٤)!
+                       ممتاز! اجتزت المناقشة السقراطية وتم فتح اختبار تقييم الدرس (المرحلة ٤)!
                     </p>
                     <button
                       type="button"
@@ -2557,16 +2557,16 @@ export function LessonPlayerModal({
                   <div className="rounded-xl border border-border-hairline bg-surface p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                     <div className="space-y-0.5">
                       <span className="font-bold text-ink-muted">١. الفيديوهات التفاعلية</span>
-                      <p className="font-extrabold text-success">مكتمل ✓</p>
+                      <p className="font-extrabold text-success">مكتمل </p>
                     </div>
                     <div className="space-y-0.5">
                       <span className="font-bold text-ink-muted">٢. كراسة الدراسة والـ PDF</span>
-                      <p className="font-extrabold text-success">مكتمل ✓</p>
+                      <p className="font-extrabold text-success">مكتمل </p>
                     </div>
                     <div className="space-y-0.5">
                       <span className="font-bold text-ink-muted">٣. المناقشة السقراطية</span>
                       <p className="font-extrabold text-success">
-                        {socraticEval ? `اجتياز (${socraticEval.scorePct}%) ✓` : 'مكتمل ✓'}
+                        {socraticEval ?`اجتياز (${socraticEval.scorePct}%)`:'مكتمل'}
                       </p>
                     </div>
                   </div>
@@ -2597,7 +2597,7 @@ export function LessonPlayerModal({
                         className="studio-btn min-h-[48px] px-5 text-sm bg-surface"
                       >
                         <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
-                        <span>توثيق إتمام الدرس ✓</span>
+                        <span>توثيق إتمام الدرس </span>
                       </button>
                     ) : null}
 

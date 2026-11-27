@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Award,
   Bot,
-  Brain,
   CalendarClock,
   CalendarDays,
   ChevronDown,
@@ -14,10 +13,8 @@ import {
   Compass,
   FastForward,
   Keyboard,
-  Lock,
   Moon,
   RefreshCw,
-  Shield,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -87,15 +84,6 @@ export interface HeaderStatsProps {
 
 const THEME_STORAGE_KEY = 'hossam-english-theme';
 
-const MOOD_META: Record<
-  DailyMood,
-  { emoji: string; labelAr: string; nextMood: DailyMood }
-> = {
-  energized: { emoji: '💪', labelAr: 'نشيط', nextMood: 'steady' },
-  steady: { emoji: '🙂', labelAr: 'عادي', nextMood: 'tired' },
-  tired: { emoji: '😴', labelAr: 'تعبان', nextMood: 'energized' },
-};
-
 const QUICK_SIMULATION_DATES: Array<{
   iso: string;
   labelAr: string;
@@ -162,7 +150,6 @@ export function HeaderStats({
   settings,
   metrics,
   progressReport,
-  strictStepLock = true,
   activeTab,
   onChangeTab,
   onOpenAiInfo,
@@ -176,37 +163,20 @@ export function HeaderStats({
   onChangeSimulatedDate,
   onConfirmTomorrowStart,
   onRescheduleDelay,
-  fsrsDueCount = 0,
-  streakDays = 0,
-  streakFreeze,
-  dailyMood,
   theme,
   onToggleTheme,
-  onChangeDailyMood,
-  onOpenFsrsReview,
 }: HeaderStatsProps) {
   const [simulatorOpen, setSimulatorOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [internalTheme, setInternalTheme] = useState<'light' | 'dark'>(readInitialTheme);
-  const [internalMood, setInternalMood] = useState<DailyMood>(
-    dailyMood ?? settings.dailyMood ?? 'steady',
-  );
 
   const resolvedTheme = theme ?? internalTheme;
-  const resolvedMood = dailyMood ?? settings.dailyMood ?? internalMood;
-  const moodMeta = MOOD_META[resolvedMood] ?? MOOD_META.steady;
 
   useEffect(() => {
     if (theme) {
       applyThemeToDocument(theme);
     }
   }, [theme]);
-
-  useEffect(() => {
-    if (dailyMood) {
-      setInternalMood(dailyMood);
-    }
-  }, [dailyMood]);
 
   const tabTrackRef = useRef<HTMLDivElement | null>(null);
   const toolsButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -331,10 +301,8 @@ export function HeaderStats({
   const goalLabel = LEARNING_GOAL_METADATA[resolvedGoal]?.shortAr ?? 'تعلم الإنجليزية';
   const displayName = settings.userName || settings.studentName || 'حسام';
   const cefrLevel = progressReport?.currentCefrLevel ?? 'A0';
-  const cefrLabelAr = progressReport?.currentCefrLabelAr ?? 'A0 · التأسيس من الصفر';
   const unlockedStepNumber = progressReport?.unlockedStepNumber ?? 1;
   const totalStepsCount = progressReport?.totalStepsCount ?? 12;
-  const availableFreezes = streakFreeze?.availableFreezes ?? 2;
   const voicePreference = settings.audio?.voicePreference ?? 'female';
   const neuralVoice = resolveNeuralFemaleVoice(
     settings.audio?.accent ?? 'en-US',
@@ -356,16 +324,10 @@ export function HeaderStats({
     onToggleTheme?.(nextTheme);
   };
 
-  const handleCycleMoodClick = () => {
-    const nextMood = moodMeta.nextMood;
-    setInternalMood(nextMood);
-    onChangeDailyMood?.(nextMood);
-  };
-
   return (
     <header className="md:sticky md:top-0 z-30 border-b border-border-hairline bg-surface/95 backdrop-blur-md">
       <div className="studio-container py-2.5 space-y-2.5">
-        {/* Row 1: Calm 3-Zone Top Bar — Brand | Status Pills + Controls | Tools Popover */}
+        {/* Row 1: Calm Minimal Top Bar — Brand | Status + 3 Controls */}
         <div className="relative flex flex-wrap items-center justify-between gap-2.5">
           {/* Zone 1 (Start in RTL): Brand */}
           <div className="flex items-center gap-2.5 min-w-0">
@@ -389,73 +351,18 @@ export function HeaderStats({
             </div>
           </div>
 
-          {/* Zone 2 (Middle/End in RTL): Compact Status Pills + Theme + Tour */}
-          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+          {/* Zone 2 & 3: Compact Level Indicator + ONLY 3 Clean Controls */}
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <div
               data-tour="header-status-pills"
-              className="flex flex-wrap items-center gap-1.5 sm:gap-2"
+              className="flex items-center gap-2"
             >
-              {/* CEFR + Step Pill */}
-              <button
-                type="button"
-                onClick={() => onChangeTab('today')}
-                title={
-                  strictStepLock
-                    ? `${cefrLabelAr} — نظام القفل المتسلسل مفعّل`
-                    : `${cefrLabelAr} — مسار ١٢ خطوة`
-                }
-                className="studio-btn min-h-[38px] py-1 px-2.5 sm:px-3 rounded-full text-xs font-bold bg-primary-tint text-primary border-primary-border tabular-nums"
-              >
-                {strictStepLock ? (
-                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                ) : null}
-                <span>
-                  <bdi dir="ltr">{cefrLevel}</bdi> ·{' '}
-                  <bdi dir="ltr">
-                    {unlockedStepNumber}/{totalStepsCount}
-                  </bdi>
-                </span>
-              </button>
-
-              {/* FSRS Due Badge */}
-              <button
-                type="button"
-                onClick={() => (onOpenFsrsReview ? onOpenFsrsReview() : onChangeTab('today'))}
-                title={`البطاقات المستحقة للمراجعة اليوم في نظام التكرار المتباعد FSRS: ${fsrsDueCount}`}
-                className={`studio-btn min-h-[38px] py-1 px-2.5 sm:px-3 rounded-full text-xs font-bold tabular-nums ${
-                  fsrsDueCount > 0
-                    ? 'bg-warning-tint text-warning-hover border-warning-border'
-                    : 'bg-surface-muted text-ink-muted border-border-strong'
-                }`}
-              >
-                <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  <bdi dir="ltr">FSRS</bdi> · <bdi dir="ltr">{fsrsDueCount}</bdi>
-                </span>
-              </button>
-
-              {/* Streak Freeze Shield Badge */}
-              <span
-                title={`سلسلة المواظبة: ${streakDays} يوم · دروع حماية السلسلة المتاحة: ${availableFreezes}`}
-                className="studio-badge min-h-[36px] px-2.5 py-1 bg-success-tint text-success border-success-border tabular-nums text-xs"
-              >
-                <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  <bdi dir="ltr">{streakDays}</bdi>ي · درع <bdi dir="ltr">{availableFreezes}</bdi>
-                </span>
+              <span className="hidden md:inline-flex items-center rounded-full border border-border-hairline bg-surface-muted px-3 py-1 text-xs font-bold text-ink-muted tabular-nums">
+                <bdi dir="ltr">{cefrLevel}</bdi> · درس{' '}
+                <bdi dir="ltr">
+                  {unlockedStepNumber}/{totalStepsCount}
+                </bdi>
               </span>
-
-              {/* Daily Mood Quick Badge */}
-              <button
-                type="button"
-                onClick={handleCycleMoodClick}
-                aria-label={`طاقة اليوم الحالية: ${moodMeta.labelAr} — اضغط للتبديل`}
-                title="تغيير مزاج وطاقة اليوم بسرعة"
-                className="studio-btn min-h-[38px] py-1 px-2.5 rounded-full text-xs font-bold bg-surface-muted text-ink border-border-strong"
-              >
-                <span aria-hidden="true">{moodMeta.emoji}</span>
-                <span className="hidden sm:inline">{moodMeta.labelAr}</span>
-              </button>
 
               {/* Light / Dark Focus Toggle */}
               <button
@@ -468,14 +375,14 @@ export function HeaderStats({
                     : 'التبديل إلى وضع التركيز الداكن'
                 }
                 title={resolvedTheme === 'dark' ? 'الوضع النهاري الهادئ' : 'وضع التركيز الليلي'}
-                className="studio-btn min-h-[38px] min-w-[38px] py-1 px-2.5 rounded-full text-xs font-bold"
+                className="studio-btn min-h-[38px] py-1 px-2.5 rounded-full text-xs font-bold"
               >
                 {resolvedTheme === 'dark' ? (
                   <Sun className="h-4 w-4 text-warning shrink-0" aria-hidden="true" />
                 ) : (
                   <Moon className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                 )}
-                <span className="hidden xl:inline">
+                <span className="hidden sm:inline">
                   {resolvedTheme === 'dark' ? 'نهاري' : 'داكن'}
                 </span>
               </button>
@@ -488,10 +395,10 @@ export function HeaderStats({
               aria-label="بدء جولة تعريفية تفاعلية للموقع"
               title="بدء جولة تعريفية تفاعلية للموقع"
               onClick={() => (onStartGuidedTour ?? startAppOnboardingTour)()}
-              className="studio-btn min-h-[40px] py-1.5 px-2.5 sm:px-3 text-xs border-primary-border bg-primary-tint text-primary whitespace-nowrap"
+              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint text-primary font-bold whitespace-nowrap"
             >
               <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">جولة إرشادية</span>
+              <span>جولة إرشادية</span>
             </button>
 
             {/* Zone 3: الإعدادات والأدوات Popover */}

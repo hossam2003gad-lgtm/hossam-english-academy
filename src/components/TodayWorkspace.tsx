@@ -1,8 +1,5 @@
 import { useMemo, useState, type CSSProperties } from 'react';
-import {
-  AnimatedProgressBar,
-  CountUpNumber,
-} from '@/components/MotionPrimitives';
+import { AnimatedProgressBar } from '@/components/MotionPrimitives';
 import {
   ArrowLeft,
   BookOpen,
@@ -13,20 +10,12 @@ import {
   Clock,
   FileText,
   Film,
-  Flame,
   GraduationCap,
-  HelpCircle,
-  Keyboard,
   Loader2,
   Lock,
-  MessageSquareHeart,
   PhoneCall,
   Play,
   RefreshCw,
-  Shield,
-  Sparkles,
-  Theater,
-  UserCheck,
 } from 'lucide-react';
 import type {
   AdaptivePlanAnalysis,
@@ -54,14 +43,11 @@ import {
 import {
   formatArabicDate,
   getArabicDayName,
-  getCurrentStreakDays,
   getDaySummaries,
-  getDueFsrsCards,
   getLearnerProgressReport,
   getScheduleMetrics,
 } from '@/utils/scheduler';
 import { playFeedbackTone } from '@/utils/audio';
-import { startAppOnboardingTour } from '@/utils/guidedTour';
 
 export interface TodayWorkspaceProps {
   state: AppState;
@@ -119,35 +105,6 @@ const CEFR_SHORT_LABELS: Record<CefrLevel, string> = {
   B1: 'طلاقة متوسطة',
 };
 
-const MOOD_OPTIONS: Array<{
-  id: DailyMood;
-  labelAr: string;
-  emoji: string;
-  coachAdaptationAr: string;
-}> = [
-  {
-    id: 'energized',
-    labelAr: 'نشيط 💪',
-    emoji: '💪',
-    coachAdaptationAr:
-      'طاقتك عالية اليوم! سأفتح لك تحديات التحدث الحر والتمثيل الحواري لتستثمر تركيزك الكامل.',
-  },
-  {
-    id: 'steady',
-    labelAr: 'عادي 🙂',
-    emoji: '🙂',
-    coachAdaptationAr:
-      'إيقاع متوازن ومريح: نمر عبر المراحل الأربع بهدوء مع تثبيت أهم مفردة وقاعدة في ذاكرتك.',
-  },
-  {
-    id: 'tired',
-    labelAr: 'تعبان 😴',
-    emoji: '😴',
-    coachAdaptationAr:
-      'لا بأس أبداً يا بطل — سنخفف الجلسة اليوم على استماع قصير ومراجعة لطيفة دون أي ضغط.',
-  },
-];
-
 export function TodayWorkspace({
   state,
   aiVerifiedLessons,
@@ -160,23 +117,14 @@ export function TodayWorkspace({
   onOpenTaskInStudio,
   onOpenQuiz,
   onOpenAiWithContext,
-  onOpenTypingLab,
   onOpenLessonsDirectory,
-  onOpenProfile,
   onOpenTimeline,
   onToggleTaskStatus,
   onDelayTask,
   learnerMemory,
-  fsrsDueCount,
   dailyMood,
-  streakDays,
-  streakFreeze,
   lessonGates,
-  onChangeDailyMood,
   onOpenLiveVoice,
-  onOpenRoleplay,
-  onOpenFsrsReview,
-  onOpenFreeBooks,
 }: TodayWorkspaceProps) {
   const effectiveMemory = learnerMemory ?? state.learnerMemory;
   const userName = effectiveMemory?.learnerName || state.settings.userName || 'حسام';
@@ -191,14 +139,9 @@ export function TodayWorkspace({
   const [isBrainThinking, setIsBrainThinking] = useState(false);
   const [brainActionErrorAr, setBrainActionErrorAr] = useState<string | null>(null);
   const [adaptiveAppliedNote, setAdaptiveAppliedNote] = useState<string | null>(null);
-  const [localMood, setLocalMood] = useState<DailyMood>(
-    dailyMood ?? state.dailyMood ?? state.settings.dailyMood ?? 'steady',
-  );
 
   const activeMood: DailyMood =
-    dailyMood ?? state.dailyMood ?? state.settings.dailyMood ?? localMood;
-  const activeMoodMeta =
-    MOOD_OPTIONS.find((m) => m.id === activeMood) ?? MOOD_OPTIONS[1];
+    dailyMood ?? state.dailyMood ?? state.settings.dailyMood ?? 'steady';
 
   const effectiveState = useMemo<AppState>(
     () => ({
@@ -217,25 +160,6 @@ export function TodayWorkspace({
   const daySummaries = useMemo(() => getDaySummaries(state), [state]);
   const effectiveAiBrainDecision =
     lastAiBrainDecision ?? effectiveState.lastAiBrainDecision;
-
-  const computedDueCount = useMemo(() => {
-    if (typeof fsrsDueCount === 'number') return fsrsDueCount;
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const dueCutoff =
-      state.settings.currentDate > todayIso
-        ? `${state.settings.currentDate}T23:59:59.999Z`
-        : new Date();
-    return getDueFsrsCards(state.fsrsCards ?? [], dueCutoff).length;
-  }, [fsrsDueCount, state.fsrsCards, state.settings.currentDate]);
-
-  const effectiveStreakDays = useMemo(
-    () =>
-      typeof streakDays === 'number'
-        ? streakDays
-        : getCurrentStreakDays(state, state.settings.currentDate),
-    [streakDays, state],
-  );
-  const effectiveFreeze = streakFreeze ?? state.streakFreeze;
 
   const activeDay = useMemo(() => {
     const exactToday = daySummaries.find((d) => d.isToday);
@@ -271,7 +195,6 @@ export function TodayWorkspace({
 
   const todayTasks = activeDay?.tasks ?? [];
 
-  // Sequential 4-stage lesson flow respecting optional lessonGates strict locks
   const activeGate =
     lessonGates?.[activeUnlockedLesson.id] ??
     state.lessonGates?.[activeUnlockedLesson.id];
@@ -365,112 +288,62 @@ export function TodayWorkspace({
   const totalSessionMinutes = lessonStages.reduce((sum, s) => sum + s.estMinutes, 0);
 
   const topRecurringError = effectiveMemory?.recurringErrors?.[0];
-  const personalInterestsLabel =
-    effectiveMemory?.interests?.slice(0, 3).join(' · ') ||
-    'XAUUSD trading · FastAPI & React · LLMs & AI';
-
-  const handleSelectMood = (mood: DailyMood) => {
-    setLocalMood(mood);
-    onChangeDailyMood?.(mood);
-  };
 
   return (
     <div className="space-y-6">
-      {/* 1. Primary 1-on-1 Hero Card & ONE Clear Primary CTA */}
+      {/* 1. Calm 1-on-1 Hero Card — Minimal Buttons, Zero Emojis, Clear Next Action */}
       <section
         data-tour="today-hero-card"
-        className="studio-card p-4 sm:p-6 bg-surface space-y-5"
+        className="studio-card p-5 sm:p-6 bg-surface"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2.5 max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="space-y-2 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
-                className={`studio-badge tabular-nums text-xs ${CEFR_BADGE_STYLES[report.currentCefrLevel]}`}
+                className={`studio-badge tabular-nums ${CEFR_BADGE_STYLES[report.currentCefrLevel]}`}
               >
                 <bdi dir="ltr">{report.currentCefrLevel}</bdi> · {CEFR_SHORT_LABELS[report.currentCefrLevel]}
               </span>
-              <span className="studio-badge bg-primary text-primary-foreground border-primary tabular-nums text-xs">
+              <span className="font-bold text-primary tabular-nums">
                 درسك الآن: خطوة <bdi dir="ltr">{report.unlockedStepNumber} / 12</bdi>
               </span>
               {activeDay ? (
-                <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums text-xs">
-                  {getArabicDayName(activeDay.date)} · <bdi dir="ltr">{formatArabicDate(activeDay.date)}</bdi>
-                </span>
-              ) : null}
-              <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums text-xs">
-                <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-                <span><CountUpNumber value={report.xpPoints} /> XP</span>
-              </span>
-              {effectiveFreeze ? (
-                <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums text-xs">
-                  <Shield className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>
-                    سلسلة <bdi dir="ltr">{effectiveStreakDays}</bdi>ي · درع <bdi dir="ltr">{effectiveFreeze.availableFreezes}</bdi>
-                  </span>
+                <span className="text-ink-muted tabular-nums">
+                  · {getArabicDayName(activeDay.date)} <bdi dir="ltr">{formatArabicDate(activeDay.date)}</bdi>
                 </span>
               ) : null}
             </div>
 
             <h2 className="text-xl sm:text-2xl font-extrabold text-ink leading-snug">
-              أهلاً {userName} — جلستك الفردية الآن ({activeMoodMeta.emoji})
+              أهلاً {userName} — جلستك الفردية الآن
             </h2>
             <p className="text-sm sm:text-base text-ink-muted leading-relaxed">
               <strong className="text-ink">{activeUnlockedLesson.titleAr}</strong> —{' '}
               {activeUnlockedLesson.goalAr}
             </p>
+            {topRecurringError || effectiveMemory?.lastCoachNoteAr ? (
+              <p className="text-xs text-primary font-semibold">
+                {effectiveMemory?.lastCoachNoteAr ??
+                  `تركيز اليوم: ${topRecurringError?.tag}`}
+              </p>
+            ) : null}
+          </div>
 
-            {/* Personalized Memory & FSRS Context Pill */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-surface-muted px-2.5 py-1 border border-border-hairline">
-                <MessageSquareHeart className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                <span>
-                  {effectiveMemory?.lastCoachNoteAr
-                    ? effectiveMemory.lastCoachNoteAr
-                    : topRecurringError
-                      ? `نركز اليوم على تثبيت: ${topRecurringError.tag}`
-                      : `مرتبط باهتماماتك: ${personalInterestsLabel}`}
-                </span>
-              </span>
-
+          {/* ONLY 2 Clear Primary Actions */}
+          <div className="flex flex-col items-stretch sm:items-end gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() =>
-                  onOpenFsrsReview
-                    ? onOpenFsrsReview()
-                    : onOpenLessonModal(activeUnlockedLesson, 2)
+                  onOpenLessonModal(activeUnlockedLesson, nextActiveStage.step)
                 }
-                className={`studio-btn min-h-[34px] py-1 px-2.5 text-xs rounded-lg ${
-                  computedDueCount > 0
-                    ? 'bg-warning-tint text-warning-hover border-warning-border'
-                    : ''
-                }`}
+                className="studio-btn studio-btn-primary min-h-[48px] px-6 py-3 text-sm sm:text-base shadow-sm"
               >
-                <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  مراجعة <bdi dir="ltr">FSRS</bdi>: <bdi dir="ltr">{computedDueCount}</bdi> بطاقات مستحقة
-                </span>
+                <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>ابدأ / واصل خطوتك التالية</span>
+                <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
               </button>
-            </div>
-          </div>
 
-          {/* Primary Single CTA + Live Voice & Roleplay Quick Buttons */}
-          <div className="flex flex-col items-stretch sm:items-end gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                onOpenLessonModal(activeUnlockedLesson, nextActiveStage.step)
-              }
-              className="studio-btn studio-btn-primary min-h-[50px] px-6 py-3 text-sm sm:text-base shadow-sm"
-            >
-              <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>ابدأ / واصل خطوتك التالية</span>
-              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-            </button>
-            <p className="text-xs text-ink-muted text-start sm:text-end">
-              الخطوة النشطة: <strong className="text-ink">{nextActiveStage.titleAr}</strong>
-            </p>
-
-            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() =>
@@ -478,84 +351,15 @@ export function TodayWorkspace({
                     ? onOpenLiveVoice()
                     : onOpenLessonModal(activeUnlockedLesson, 3)
                 }
-                className="studio-btn min-h-[42px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint text-primary"
+                className="studio-btn min-h-[48px] py-2.5 px-4 text-xs sm:text-sm border-primary-border bg-primary-tint text-primary"
               >
-                <PhoneCall className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>مكالمة صوتية حية</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenRoleplay
-                    ? onOpenRoleplay()
-                    : onOpenAiWithContext(prescribedVideo ?? null)
-                }
-                className="studio-btn min-h-[42px] py-1.5 px-3 text-xs"
-              >
-                <Theater className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                <span>مهمات المحادثة الواقعية</span>
-              </button>
-
-              {onOpenLessonsDirectory ? (
-                <button
-                  type="button"
-                  onClick={onOpenLessonsDirectory}
-                  className="studio-btn min-h-[42px] py-1.5 px-3 text-xs"
-                >
-                  <BookOpen className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                  <span>كل الدروس (12)</span>
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={() => startAppOnboardingTour()}
-                aria-label="شرح الشاشة والجولة الإرشادية"
-                className="studio-btn studio-btn-ghost min-h-[42px] py-1.5 px-3 text-xs"
-              >
-                <HelpCircle className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>؟ شرح الشاشة</span>
-              </button>
             </div>
-          </div>
-        </div>
-
-        {/* Daily Mood / Energy Check-In */}
-        <div
-          data-tour="today-mood-checkin"
-          className="rounded-2xl border border-border-hairline bg-surface-muted p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
-        >
-          <div className="space-y-0.5">
-            <p className="text-xs sm:text-sm font-extrabold text-ink">
-              كيف مزاجك وطاقتك اليوم يا {userName}؟
+            <p className="text-xs text-ink-muted text-start sm:text-end">
+              الخطوة النشطة: <strong className="text-ink">{nextActiveStage.titleAr}</strong>
             </p>
-            <p className="text-xs text-ink-muted leading-relaxed">
-              {activeMoodMeta.coachAdaptationAr}
-            </p>
-          </div>
-
-          <div
-            role="group"
-            aria-label="اختيار حالة الطاقة اليومية"
-            className="flex flex-wrap items-center gap-2 shrink-0"
-          >
-            {MOOD_OPTIONS.map((option) => {
-              const selected = activeMood === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => handleSelectMood(option.id)}
-                  className={`studio-btn min-h-[40px] py-1.5 px-3.5 text-xs font-bold ${
-                    selected ? 'is-selected' : ''
-                  }`}
-                >
-                  <span>{option.labelAr}</span>
-                </button>
-              );
-            })}
           </div>
         </div>
       </section>
@@ -626,9 +430,9 @@ export function TodayWorkspace({
                         }`}
                       >
                         {isDone ? (
-                          '✓ مُنجز'
+                          'مُنجز'
                         ) : isActive ? (
-                          '▶ متاح الآن'
+                          'متاح الآن'
                         ) : (
                           <>
                             <Lock className="h-3 w-3" aria-hidden="true" />
@@ -681,7 +485,7 @@ export function TodayWorkspace({
           })}
         </ol>
 
-        {/* Quick Reference Bar: Video/Book Prescription + Typing + Profile */}
+        {/* Minimal Accompanying Book + Syllabus Link */}
         <div
           data-tour="today-prescription-trio"
           className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-hairline text-xs text-ink-muted"
@@ -696,38 +500,16 @@ export function TodayWorkspace({
             </span>
           </span>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {onOpenFreeBooks ? (
-              <button
-                type="button"
-                onClick={onOpenFreeBooks}
-                className="studio-btn min-h-[38px] py-1 px-3 text-xs"
-              >
-                <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>الكتب المجانية PDF</span>
-              </button>
-            ) : null}
-            {onOpenTypingLab ? (
-              <button
-                type="button"
-                onClick={onOpenTypingLab}
-                className="studio-btn min-h-[38px] py-1 px-3 text-xs"
-              >
-                <Keyboard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>٢. الكيبورد السريع</span>
-              </button>
-            ) : null}
-            {onOpenProfile ? (
-              <button
-                type="button"
-                onClick={onOpenProfile}
-                className="studio-btn min-h-[38px] py-1 px-3 text-xs"
-              >
-                <UserCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>٣. تقدمي والامتحانات</span>
-              </button>
-            ) : null}
-          </div>
+          {onOpenLessonsDirectory ? (
+            <button
+              type="button"
+              onClick={onOpenLessonsDirectory}
+              className="studio-btn min-h-[36px] py-1 px-3 text-xs"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>تصفح الدروس (12)</span>
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -778,7 +560,7 @@ export function TodayWorkspace({
                         <span>{task.estMinutes} د</span>
                       </span>
                       {isCompleted ? (
-                        <span className="text-success font-bold">منجز ✓</span>
+                        <span className="text-success font-bold">منجز</span>
                       ) : null}
                     </div>
                     <p className="text-xs sm:text-sm font-bold text-ink line-clamp-2 leading-snug">
@@ -818,7 +600,7 @@ export function TodayWorkspace({
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isCompleted ? 'تراجع' : 'تم ✓'}</span>
+                      <span>{isCompleted ? 'تراجع' : 'تم'}</span>
                     </button>
                     {!isCompleted ? (
                       <button
@@ -845,14 +627,13 @@ export function TodayWorkspace({
           >
             <div className="space-y-1">
               <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>عقل واحد موحّد AI</span>
               </span>
               <h3 className="text-base font-extrabold text-ink">
                 اطلب من معلمك تعديل جلستك فوراً
               </h3>
               <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-                يحلّل درجات الاختبارات والنطق وحالتك اليومية ويُعدّل المهام تلقائياً.
+                يحلّل درجات الاختبارات والنطق ويُعدّل المهام تلقائياً.
               </p>
             </div>
 
@@ -955,7 +736,7 @@ export function TodayWorkspace({
                 className="rounded-xl border border-primary-border bg-surface p-3 text-xs space-y-1"
               >
                 <p className="font-extrabold text-primary">
-                  🧠 {effectiveAiBrainDecision.headlineAr}
+                  {effectiveAiBrainDecision.headlineAr}
                 </p>
                 <p className="text-ink-muted leading-relaxed">
                   {effectiveAiBrainDecision.reasoningAr}

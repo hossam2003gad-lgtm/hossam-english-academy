@@ -1533,7 +1533,7 @@ export function SetupModal({
                       </p>
                     </div>
                     <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs py-1.5 px-3 shrink-0">
-                      مفعّل دائماً ✓
+                      مفعّل دائماً
                     </span>
                   </div>
                 </div>

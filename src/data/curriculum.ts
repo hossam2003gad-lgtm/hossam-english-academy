@@ -2022,7 +2022,7 @@ export const DAY_THEMES: DayThemeMeta[] = [
   { dayIndex: 25, weekNumber: 4, titleAr: 'اليوم ٢٥ (B1) — التعامل الذكي مع المواقف الصعبة وسوء الفهم (Najim B1/B2)', goalAr: 'الاعتذار اللبق وتوضيح قصدك ببدائل ذكية (Paraphrasing).', focusBadgeAr: 'B1 · مواقف ذكية', quizId: 'quiz-day7-comprehensive-ai-review', lessonId: 'lesson-12-present-perfect-fluency' },
   { dayIndex: 26, weekNumber: 4, titleAr: 'اليوم ٢٦ (B1) — ماراثون تمثيل الأدوار (Roleplay): سفر، مطعم، وتعارف', goalAr: '٣ جلسات تمثيل أدوار حية بالصوت والميكروفون مع المعلم AI.', focusBadgeAr: 'B1 · تمثيل أدوار', quizId: 'quiz-zamerican-conversation-travel', lessonId: 'lesson-9-daily-errands' },
   { dayIndex: 27, weekNumber: 4, titleAr: 'اليوم ٢٧ (B1) — مراجعة الأخطاء الشائعة وتلميع النطق بصوت المعلمة', goalAr: 'مراجعة الكلمات والأصوات السابقة وتحقيق دقة عالية في المختبر الصوتي.', focusBadgeAr: 'B1 · مراجعة شاملة', quizId: 'quiz-phonetics-mastery', lessonId: 'lesson-1-alphabet-greetings' },
-  { dayIndex: 28, weekNumber: 4, titleAr: 'اليوم ٢٨ (B1) — التخرج والتقييم الشامل + خطة الانطلاق نحو B2', goalAr: 'محادثة مفتوحة ١٠ دقائق بالصوت مع AI + الاختبار الختامي الشامل.', focusBadgeAr: 'يوم التخرج B1 🌟', quizId: 'quiz-day7-comprehensive-ai-review', lessonId: 'lesson-12-present-perfect-fluency' },
+  { dayIndex: 28, weekNumber: 4, titleAr:'اليوم ٢٨ (B1) — التخرج والتقييم الشامل + خطة الانطلاق نحو B2', goalAr:'محادثة مفتوحة ١٠ دقائق بالصوت مع AI + الاختبار الختامي الشامل.', focusBadgeAr:'يوم التخرج B1', quizId:'quiz-day7-comprehensive-ai-review', lessonId:'lesson-12-present-perfect-fluency'},
 ];
 
 export function getDayThemeForDay(dayIndex: number): DayThemeMeta {

@@ -577,7 +577,7 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     videoTakeawaysAr: [
       'العبرة بالصوت الأول للكلمة وليس الحرف المكتوب (an hour لأن h صامت، و a university لأنها تبدأ بصوت y).',
       'الجمع المنتظم يأخذ s/es، وهناك جمع شاذ مهم مثل: man -> men، person -> people، child -> children.',
-      'لا تترك الاسم المفرد المعدود عارياً بدون أداة أو ضمير ملكية (I have book ❌ -> I have a book ✅).',
+      'لا تترك الاسم المفرد المعدود عارياً بدون أداة أو ضمير ملكية (I have book -> I have a book ).',
     ],
     linkedQuizId: 'quiz-day2-tenses-sentence-building',
   },
@@ -1398,7 +1398,7 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     videoTakeawaysAr: [
       'Have/Has + V3 = تجربة بدون ذكر وقت محدد أو أثر مستمر للآن.',
       'last week / yesterday / 2024 تجبرك على الماضي البسيط (watched، لا have watched).',
-      'الأفعال المهمة: take progress خطأ ❌ — الصحيح make progress ✅.',
+      'الأفعال المهمة: take progress خطأ — الصحيح make progress .',
     ],
     linkedQuizId: 'quiz-present-perfect-fluency',
   },

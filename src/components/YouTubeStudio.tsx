@@ -968,7 +968,7 @@ export function YouTubeStudio({
                         {book.descriptionAr}
                       </p>
                       <p className="text-xs font-semibold text-primary">
-                        📌 {book.chaptersHintAr}
+                         {book.chaptersHintAr}
                       </p>
                     </div>
 
@@ -991,7 +991,7 @@ export function YouTubeStudio({
                           }`}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>{isRead ? 'مقروء ✓' : 'تمت القراءة'}</span>
+                          <span>{isRead ?'مقروء':'تمت القراءة'}</span>
                         </button>
                       ) : null}
                     </div>
@@ -1254,7 +1254,7 @@ export function YouTubeStudio({
                 <div className="pt-2 space-y-2 border-t border-border-hairline">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-extrabold text-ink">
-                      🎬 حزمة الدرس <bdi dir="ltr">{linkedLessonForVideo.orderIndex}</bdi> (عربي تأسيسي + معلم أجنبي):
+                       حزمة الدرس <bdi dir="ltr">{linkedLessonForVideo.orderIndex}</bdi> (عربي تأسيسي + معلم أجنبي):
                     </span>
                     {activeBundleVideo ? (
                       <button
@@ -1430,7 +1430,7 @@ export function YouTubeStudio({
                             </button>
                             {isPassed ? (
                               <span className="studio-badge bg-success text-white border-success text-[10px]">
-                                مجتاز ✓
+                                مجتاز
                               </span>
                             ) : null}
                           </div>
@@ -1461,7 +1461,7 @@ export function YouTubeStudio({
                           </div>
                           {chosen !== undefined ? (
                             <p className="text-xs text-ink-muted pt-1 border-t border-border-hairline">
-                              💡 {cp.explanationAr}
+                               {cp.explanationAr}
                             </p>
                           ) : null}
                         </div>

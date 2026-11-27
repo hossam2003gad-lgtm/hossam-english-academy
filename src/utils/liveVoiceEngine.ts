@@ -1,5 +1,13 @@
 import type { LiveServerMessage, Session } from '@google/genai';
 import type {
+  Participant,
+  RemoteParticipant,
+  RemoteTrack,
+  RemoteTrackPublication,
+  Room,
+  TranscriptionSegment,
+} from 'livekit-client';
+import type {
   AiChatMessage,
   AiTutorMode,
   AppState,
@@ -23,7 +31,7 @@ import {
   stopSpeaking,
 } from '@/utils/audio';
 
-export type LiveVoiceTrack = 'gemini-live' | 'hybrid-vad';
+export type LiveVoiceTrack = 'livekit-webrtc' | 'gemini-live' | 'hybrid-vad';
 
 export type LiveVoicePhase =
   | 'idle'
@@ -55,6 +63,11 @@ export interface LiveVoiceCallConfig {
   fsrsDueWords?: string[];
   useLocalKokoro?: boolean;
   roleplayScenarioTitleEn?: string;
+  livekit?: {
+    url?: string;
+    apiKey?: string;
+    apiSecret?: string;
+  };
   onPhaseChange?: (phase: LiveVoicePhase) => void;
   onTrackChange?: (track: LiveVoiceTrack, labelAr: string) => void;
   onTranscriptChange?: (turns: LiveTranscriptTurn[]) => void;
@@ -84,6 +97,17 @@ interface LiveTokenApiResponse {
   configured?: boolean;
   token?: string;
   model?: string;
+  fallbackMode?: string;
+  errorAr?: string;
+}
+
+interface LiveKitTokenApiResponse {
+  ok?: boolean;
+  configured?: boolean;
+  url?: string;
+  token?: string;
+  roomName?: string;
+  identity?: string;
   fallbackMode?: string;
   errorAr?: string;
 }
@@ -285,6 +309,58 @@ export function extractArabicSupportLine(reply: string): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
+// LiveKit Turn-Detector & Backchannel Barge-In Guard (Unit-Testable)
+// ---------------------------------------------------------------------------
+
+const TRAILING_ELLIPSIS_RE = /(?:\.{2,}|…)\s*$/;
+const TRAILING_CONTINUATION_PUNCT_RE = /[,،;:\-—]\s*$/;
+const TERMINAL_SENTENCE_PUNCT_RE = /[.!?؟]\s*$/;
+const TRAILING_HESITATION_OR_CONNECTOR_RE =
+  /(?:^|\s)(?:i\s+mean|you\s+know|let\s+me(?:\s+(?:think|see|check))?|hold\s+on|how\s+(?:do|can)\s+i\s+say|what(?:'s|\s+is)\s+the\s+word|kind\s+of|sort\s+of|uh+|um+|erm+|er+|hmm+|actually|basically|literally|well|and|but|because|since|so|or|nor|yet|if|when|whenever|while|although|though|unless|until|then|that|which|who|where|to|for|with|without|about|from|into|onto|at|in|on|of|by|as|than|a|an|the|my|your|our|their|his|her|يعني|أقصد|اقصد|عشان|علشان|لأن|لان|بس|لو|لحظة|استنى|مش\s*عارف|و)\s*[,،;:\-—]*$/iu;
+
+/**
+ * Evaluates whether a partial learner transcript ends mid-thought (trailing filler,
+ * dangling connector/preposition, or ellipsis) and returns extra End-Of-Utterance
+ * grace delay in milliseconds (`1150ms` when unfinished vs `0ms` when complete).
+ */
+export function evaluateEndOfUtteranceGraceMs(partialText: string): number {
+  const trimmed = (partialText ?? '').trim();
+  if (!trimmed) return 0;
+
+  if (TRAILING_ELLIPSIS_RE.test(trimmed)) {
+    return 1150;
+  }
+
+  if (TRAILING_CONTINUATION_PUNCT_RE.test(trimmed)) {
+    return 1150;
+  }
+
+  if (TERMINAL_SENTENCE_PUNCT_RE.test(trimmed)) {
+    const withoutTerminal = trimmed.replace(TERMINAL_SENTENCE_PUNCT_RE, '').trim();
+    return TRAILING_HESITATION_OR_CONNECTOR_RE.test(withoutTerminal) ? 1150 : 0;
+  }
+
+  return TRAILING_HESITATION_OR_CONNECTOR_RE.test(trimmed) ? 1150 : 0;
+}
+
+/**
+ * Guards against false barge-in triggers from sub-threshold mic pops/noise
+ * (`durationMs < 180` with `< 2` meaningful alphanumeric characters), while allowing
+ * genuine spoken interruptions in `<50ms`.
+ */
+export function shouldAcceptBargeIn(spokenText: string, durationMs: number): boolean {
+  const trimmed = (spokenText ?? '').trim();
+  const safeDurationMs = Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0;
+  const meaningfulChars = trimmed.replace(/[^\p{L}\p{N}]/gu, '');
+
+  if (safeDurationMs < 180 && meaningfulChars.length < 2) {
+    return false;
+  }
+
+  return meaningfulChars.length >= 2 || safeDurationMs >= 180;
+}
+
+// ---------------------------------------------------------------------------
 // Runtime Opt-in Local Browser Kokoro TTS Loader (Zero Bundle Bloat)
 // ---------------------------------------------------------------------------
 
@@ -329,8 +405,57 @@ async function loadKokoroAtRuntime(): Promise<KokoroPipelineLike | null> {
 }
 
 // ---------------------------------------------------------------------------
-// Ephemeral Token & Whisper STT Helpers
+// Ephemeral Token, LiveKit Token & Whisper STT Helpers
 // ---------------------------------------------------------------------------
+
+async function fetchLiveKitToken(
+  config: LiveVoiceCallConfig,
+): Promise<LiveKitTokenApiResponse | null> {
+  if (typeof fetch !== 'function') return null;
+
+  try {
+    const controller =
+      typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
+    try {
+      const dailyMood =
+        config.dailyMood ??
+        config.state.dailyMood ??
+        config.state.settings.dailyMood ??
+        'steady';
+      const payload: Record<string, unknown> = {
+        learnerName: config.state.settings.userName || 'Hossam',
+        lessonId: config.lesson?.id ?? '',
+        dailyMood,
+        mode: config.mode ?? 'daily_chat',
+        roleplayScenarioTitleEn: config.roleplayScenarioTitleEn ?? '',
+        lessonTitleEn: config.lesson?.titleEn ?? '',
+        correctFormEn: config.lesson?.correctFormEn ?? '',
+      };
+      if (config.livekit?.url) payload.livekitUrl = config.livekit.url;
+      if (config.livekit?.apiKey) payload.livekitApiKey = config.livekit.apiKey;
+      if (config.livekit?.apiSecret) {
+        payload.livekitApiSecret = config.livekit.apiSecret;
+      }
+
+      const res = await fetch('/api/livekit-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller?.signal,
+      });
+      const contentType = res.headers?.get?.('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        return null;
+      }
+      return (await res.json()) as LiveKitTokenApiResponse;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
 
 async function fetchLiveEphemeralToken(
   userGeminiKey?: string,
@@ -418,7 +543,7 @@ async function transcribeWithGroqWhisper(
 }
 
 // ---------------------------------------------------------------------------
-// Live Voice Call Controller (Track 1 Gemini Live + Track 2 Free Hybrid VAD)
+// Live Voice Call Controller (Track 0 LiveKit + Track 1 Gemini Live + Track 2 VAD)
 // ---------------------------------------------------------------------------
 
 function createAudioContextSafe(sampleRate?: number): AudioContext | null {
@@ -486,6 +611,10 @@ export function createLiveVoiceController(
   let ttsAbortControllers = new Set<AbortController>();
   let isAiAudioPlaying = false;
 
+  // Track 0 (LiveKit WebRTC) resources
+  let livekitRoom: Room | null = null;
+  const livekitAudioElements = new Set<HTMLMediaElement>();
+
   // Track 1 (Gemini Live) resources
   let geminiSession: Session | null = null;
   let geminiMicCtx: AudioContext | null = null;
@@ -500,6 +629,10 @@ export function createLiveVoiceController(
   let rmsStream: MediaStream | null = null;
   let rmsCtx: AudioContext | null = null;
   let rmsTimer: ReturnType<typeof setInterval> | null = null;
+  let pendingEouTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingBufferedAudio: Float32Array[] = [];
+  let vadSpeechStartMs = 0;
+  let speechActivityStartMs = 0;
   let speechRec: {
     lang: string;
     continuous: boolean;
@@ -573,6 +706,18 @@ export function createLiveVoiceController(
     activeAudioNodes.clear();
 
     stopSpeaking();
+
+    if (activeTrack === 'livekit-webrtc' && livekitRoom) {
+      try {
+        const bytes = new TextEncoder().encode(JSON.stringify({ type: 'interrupt' }));
+        void livekitRoom.localParticipant.publishData(bytes, {
+          reliable: true,
+          topic: 'tutor-control',
+        });
+      } catch {
+        // Ignore transient data channel error
+      }
+    }
 
     if (activeStreamingAiTurnId) {
       const idx = transcript.findIndex((t) => t.id === activeStreamingAiTurnId);
@@ -1164,7 +1309,7 @@ export function createLiveVoiceController(
       }
 
       activeTrack = 'gemini-live';
-      config.onTrackChange?.('gemini-live', 'Gemini 3.8 Live (صوت ثنائي الاتجاه فوري)');
+      config.onTrackChange?.('gemini-live', 'Gemini 3.8 Live');
       setPhase(isMuted ? 'muted' : 'listening');
 
       // Send warm opening greeting turn from teacher
@@ -1188,10 +1333,44 @@ export function createLiveVoiceController(
   };
 
   // -------------------------------------------------------------------------
-  // Track 2 Starter: Free For Everyone Hybrid VAD + Whisper/WebSpeech + /api/tts + Kokoro
+  // Track 2 Starter: Free For Everyone Hybrid VAD + EOU + Whisper/WebSpeech + TTS
   // -------------------------------------------------------------------------
 
+  const concatFloat32Chunks = (chunks: Float32Array[]): Float32Array | undefined => {
+    if (chunks.length === 0) return undefined;
+    if (chunks.length === 1) return chunks[0];
+    const totalLength = chunks.reduce((sum, c) => sum + c.length, 0);
+    const merged = new Float32Array(totalLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return merged;
+  };
+
+  const clearPendingEouTimer = () => {
+    if (pendingEouTimer !== null) {
+      clearTimeout(pendingEouTimer);
+      pendingEouTimer = null;
+    }
+  };
+
+  const flushTrack2BufferedUtterance = () => {
+    clearPendingEouTimer();
+    const captured = speechRecTranscriptBuffer.trim();
+    speechRecTranscriptBuffer = '';
+    const mergedAudio = concatFloat32Chunks(pendingBufferedAudio);
+    pendingBufferedAudio = [];
+    if (captured || (mergedAudio && mergedAudio.length >= 3200)) {
+      void handleTrack2UserUtterance(captured, mergedAudio);
+    }
+  };
+
   const disposeTrack2 = async () => {
+    clearPendingEouTimer();
+    pendingBufferedAudio = [];
+
     if (rmsTimer !== null) {
       clearInterval(rmsTimer);
       rmsTimer = null;
@@ -1250,10 +1429,12 @@ export function createLiveVoiceController(
         if (combined) {
           speechRecTranscriptBuffer = combined;
           config.onLivePartialUserText?.(combined);
+          const eouGrace = evaluateEndOfUtteranceGraceMs(combined);
           config.onHesitationChange?.(
-            detectLearnerHesitation(combined, config.dailyMood),
+            eouGrace > 0 || detectLearnerHesitation(combined, config.dailyMood),
           );
-          if (isAiAudioPlaying) {
+          const speechDurMs = vadSpeechStartMs > 0 ? Date.now() - vadSpeechStartMs : 40;
+          if (isAiAudioPlaying && shouldAcceptBargeIn(combined, speechDurMs)) {
             interruptPlayback();
           }
         }
@@ -1317,6 +1498,7 @@ export function createLiveVoiceController(
       const buffer = new Uint8Array(analyser.fftSize);
 
       let speakingNow = false;
+      let rmsSpeechStartMs = 0;
       let lastSpeechMs = 0;
 
       rmsTimer = setInterval(() => {
@@ -1338,16 +1520,24 @@ export function createLiveVoiceController(
           lastSpeechMs = now;
           if (!speakingNow) {
             speakingNow = true;
-            if (isAiAudioPlaying) {
-              interruptPlayback();
-            }
+            rmsSpeechStartMs = now;
           }
-        } else if (speakingNow && now - lastSpeechMs > 1150) {
-          speakingNow = false;
-          const captured = speechRecTranscriptBuffer.trim();
-          speechRecTranscriptBuffer = '';
-          if (captured) {
-            void handleTrack2UserUtterance(captured);
+          if (
+            isAiAudioPlaying &&
+            shouldAcceptBargeIn(speechRecTranscriptBuffer, now - rmsSpeechStartMs)
+          ) {
+            interruptPlayback();
+          }
+        } else if (speakingNow) {
+          const graceMs = evaluateEndOfUtteranceGraceMs(speechRecTranscriptBuffer);
+          if (now - lastSpeechMs > 1150 + graceMs) {
+            speakingNow = false;
+            rmsSpeechStartMs = 0;
+            const captured = speechRecTranscriptBuffer.trim();
+            speechRecTranscriptBuffer = '';
+            if (captured) {
+              void handleTrack2UserUtterance(captured);
+            }
           }
         }
       }, 65);
@@ -1363,9 +1553,7 @@ export function createLiveVoiceController(
     activeTrack = 'hybrid-vad';
     config.onTrackChange?.(
       'hybrid-vad',
-      config.useLocalKokoro
-        ? 'الوضع المجاني الهجين (Silero VAD + Kokoro المحلي)'
-        : 'الوضع المجاني الهجين (VAD + Whisper/Speech + Neural TTS)',
+      'مكالمة مجانية + كاشف نهاية الجملة (EOU)',
     );
     setPhase(isMuted ? 'muted' : 'listening');
 
@@ -1398,21 +1586,58 @@ export function createLiveVoiceController(
             }),
           onFrameProcessed: (probs) => {
             if (stopped || isMuted) return;
-            const level = Math.min(100, Math.round((probs?.isSpeech ?? 0) * 95));
+            const speechProb = probs?.isSpeech ?? 0;
+            const level = Math.min(100, Math.round(speechProb * 95));
             config.onMicLevel?.(level);
+
+            const now = Date.now();
+            if (speechProb >= 0.6) {
+              if (speechActivityStartMs === 0) {
+                speechActivityStartMs = now;
+              }
+              if (
+                isAiAudioPlaying &&
+                shouldAcceptBargeIn(speechRecTranscriptBuffer, now - speechActivityStartMs)
+              ) {
+                interruptPlayback();
+              }
+            } else if (speechProb < 0.35) {
+              speechActivityStartMs = 0;
+            }
           },
           onSpeechStart: () => {
             if (stopped || isMuted) return;
-            // True <50ms client Barge-In when user begins speaking
-            if (isAiAudioPlaying) {
+            clearPendingEouTimer();
+            vadSpeechStartMs = Date.now();
+            if (
+              isAiAudioPlaying &&
+              shouldAcceptBargeIn(
+                speechRecTranscriptBuffer,
+                speechActivityStartMs > 0 ? Date.now() - speechActivityStartMs : 0,
+              )
+            ) {
               interruptPlayback();
             }
           },
           onSpeechEnd: (audio) => {
             if (stopped || isMuted) return;
+            vadSpeechStartMs = 0;
+            pendingBufferedAudio.push(audio);
             const captured = speechRecTranscriptBuffer.trim();
-            speechRecTranscriptBuffer = '';
-            void handleTrack2UserUtterance(captured, audio);
+            const graceMs = evaluateEndOfUtteranceGraceMs(captured);
+            config.onHesitationChange?.(
+              graceMs > 0 || detectLearnerHesitation(captured, config.dailyMood),
+            );
+
+            if (graceMs > 0) {
+              clearPendingEouTimer();
+              pendingEouTimer = setTimeout(() => {
+                pendingEouTimer = null;
+                flushTrack2BufferedUtterance();
+              }, graceMs);
+            } else {
+              flushTrack2BufferedUtterance();
+            }
           },
         });
 
@@ -1452,15 +1677,250 @@ export function createLiveVoiceController(
     }
   };
 
+  // -------------------------------------------------------------------------
+  // Track 0 Starter: LiveKit WebRTC Ultra-Low Latency Agent Room
+  // -------------------------------------------------------------------------
+
+  const disposeTrack0 = async () => {
+    for (const el of livekitAudioElements) {
+      try {
+        el.pause();
+        el.srcObject = null;
+        el.remove();
+      } catch {
+        // Ignore DOM cleanup errors
+      }
+    }
+    livekitAudioElements.clear();
+
+    const roomToClose = livekitRoom;
+    livekitRoom = null;
+    if (roomToClose) {
+      try {
+        roomToClose.removeAllListeners();
+        await roomToClose.disconnect(true);
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+  };
+
+  const tryStartTrack0LiveKit = async (): Promise<boolean> => {
+    const tokenRes = await fetchLiveKitToken(config);
+    if (!tokenRes?.ok || !tokenRes.configured || !tokenRes.token || !tokenRes.url) {
+      return false;
+    }
+
+    try {
+      const { Room, RoomEvent, Track } = await import('livekit-client');
+      if (stopped) return false;
+
+      const room = new Room({
+        adaptiveStream: true,
+        dynacast: true,
+      });
+      livekitRoom = room;
+
+      room.on(
+        RoomEvent.TrackSubscribed,
+        (
+          track: RemoteTrack,
+          _pub: RemoteTrackPublication,
+          _participant: RemoteParticipant,
+        ) => {
+          if (stopped || track.kind !== Track.Kind.Audio) return;
+          const el = track.attach();
+          el.autoplay = true;
+          el.setAttribute('playsinline', 'true');
+          el.style.display = 'none';
+          if (typeof document !== 'undefined' && document.body) {
+            document.body.appendChild(el);
+          }
+          livekitAudioElements.add(el);
+          void room.startAudio().catch(() => {});
+        },
+      );
+
+      room.on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
+        const detached = track.detach();
+        for (const el of detached) {
+          livekitAudioElements.delete(el);
+          try {
+            el.remove();
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
+      });
+
+      room.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+        if (stopped) return;
+        const localSpeaker = speakers.find(
+          (s) => s.identity === room.localParticipant.identity,
+        );
+        const remoteSpeaking = speakers.some(
+          (s) => s.identity !== room.localParticipant.identity,
+        );
+        isAiAudioPlaying = remoteSpeaking;
+        if (localSpeaker && !isMuted) {
+          const levelPct = Math.min(
+            100,
+            Math.round((localSpeaker.audioLevel ?? 0) * 100),
+          );
+          config.onMicLevel?.(Math.max(levelPct, 18));
+        } else {
+          config.onMicLevel?.(0);
+        }
+        if (remoteSpeaking) {
+          setPhase('speaking');
+        } else {
+          setPhase(isMuted ? 'muted' : 'listening');
+        }
+      });
+
+      room.on(
+        RoomEvent.TranscriptionReceived,
+        (segments: TranscriptionSegment[], participant?: Participant) => {
+          if (stopped) return;
+          const isLocal =
+            participant?.identity === room.localParticipant.identity;
+          for (const seg of segments) {
+            const segText = seg.text?.trim();
+            if (!segText) continue;
+            const turnId = `lk-${isLocal ? 'user' : 'ai'}-${seg.id}`;
+            upsertTurn({
+              id: turnId,
+              role: isLocal ? 'user' : 'assistant',
+              textEn: segText,
+              timestamp: new Date().toISOString(),
+              providerLabel: isLocal ? undefined : 'LiveKit WebRTC',
+              isStreaming: !seg.final,
+            });
+            if (isLocal) {
+              config.onLivePartialUserText?.(seg.final ? '' : segText);
+              const eouGrace = evaluateEndOfUtteranceGraceMs(segText);
+              config.onHesitationChange?.(
+                eouGrace > 0 || detectLearnerHesitation(segText, config.dailyMood),
+              );
+            } else {
+              config.onLivePartialAssistantText?.(seg.final ? '' : segText);
+            }
+          }
+        },
+      );
+
+      room.on(
+        RoomEvent.DataReceived,
+        (
+          payload: Uint8Array,
+          _participant?: RemoteParticipant,
+          _kind?: unknown,
+          topic?: string,
+        ) => {
+          if (stopped) return;
+          try {
+            const parsed = JSON.parse(new TextDecoder().decode(payload)) as {
+              type?: string;
+              role?: 'user' | 'assistant';
+              id?: string;
+              textEn?: string;
+              textAr?: string;
+              final?: boolean;
+              interrupted?: boolean;
+              hesitant?: boolean;
+              phase?: LiveVoicePhase;
+            };
+            if (parsed.type === 'barge_in') {
+              config.onBargeIn?.();
+              return;
+            }
+            if (parsed.type === 'hesitation') {
+              config.onHesitationChange?.(Boolean(parsed.hesitant));
+              return;
+            }
+            if (parsed.type === 'phase' && parsed.phase) {
+              setPhase(parsed.phase);
+              return;
+            }
+            if (
+              (parsed.type === 'transcript' || topic === 'lk.chat') &&
+              parsed.textEn?.trim()
+            ) {
+              const role = parsed.role === 'user' ? 'user' : 'assistant';
+              upsertTurn({
+                id: parsed.id || `lk-data-${role}-${Date.now()}`,
+                role,
+                textEn: parsed.textEn.trim(),
+                textAr: parsed.textAr?.trim() || undefined,
+                timestamp: new Date().toISOString(),
+                providerLabel: role === 'assistant' ? 'LiveKit WebRTC' : undefined,
+                isStreaming: parsed.final === false,
+                interrupted: parsed.interrupted,
+              });
+            }
+          } catch {
+            // Ignore non-JSON data payloads
+          }
+        },
+      );
+
+      room.on(RoomEvent.Disconnected, () => {
+        if (!stopped && livekitRoom === room) {
+          config.onNotice?.(
+            'انقطع اتصال LiveKit WebRTC — تم التبديل تلقائياً للوضع البديل الآمن.',
+          );
+          void disposeTrack0().then(async () => {
+            if (stopped) return;
+            const startedGemini = await tryStartTrack1GeminiLive();
+            if (!startedGemini && !stopped) {
+              await startTrack2HybridVad();
+            }
+          });
+        }
+      });
+
+      await room.connect(tokenRes.url, tokenRes.token);
+      if (stopped) {
+        await disposeTrack0();
+        return false;
+      }
+
+      await room.startAudio().catch(() => {});
+
+      try {
+        await room.localParticipant.setMicrophoneEnabled(true, {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        });
+      } catch {
+        config.onNotice?.(
+          'لم يتم منح إذن المايكروفون — يمكنك كتابة جملتك بالأسفل وسيرد المعلم عبر LiveKit WebRTC.',
+        );
+      }
+
+      activeTrack = 'livekit-webrtc';
+      config.onTrackChange?.('livekit-webrtc', 'LiveKit WebRTC Ultra-Low Latency');
+      setPhase(isMuted ? 'muted' : 'listening');
+      return true;
+    } catch {
+      await disposeTrack0();
+      return false;
+    }
+  };
+
   return {
     async start() {
       if (stopped) return;
       setPhase('connecting');
       config.onNotice?.(null);
 
-      const startedGemini = await tryStartTrack1GeminiLive();
-      if (!startedGemini && !stopped) {
-        await startTrack2HybridVad();
+      const startedLiveKit = await tryStartTrack0LiveKit();
+      if (!startedLiveKit && !stopped) {
+        const startedGemini = await tryStartTrack1GeminiLive();
+        if (!startedGemini && !stopped) {
+          await startTrack2HybridVad();
+        }
       }
     },
 
@@ -1468,6 +1928,7 @@ export function createLiveVoiceController(
       if (stopped) return [...transcript];
       stopped = true;
       interruptPlayback();
+      await disposeTrack0();
       disposeTrack1();
       await disposeTrack2();
       if (playbackCtx && playbackCtx.state !== 'closed') {
@@ -1486,6 +1947,16 @@ export function createLiveVoiceController(
 
     setMuted(muted: boolean) {
       isMuted = muted;
+      if (activeTrack === 'livekit-webrtc' && livekitRoom) {
+        void livekitRoom.localParticipant
+          .setMicrophoneEnabled(!muted, {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          })
+          .catch(() => {});
+      }
+
       if (muted) {
         config.onMicLevel?.(0);
         if (micVadInstance) {
@@ -1514,6 +1985,29 @@ export function createLiveVoiceController(
       const trimmed = text.trim();
       if (!trimmed || stopped) return;
       interruptPlayback();
+
+      if (activeTrack === 'livekit-webrtc' && livekitRoom) {
+        const turnId = `lk-text-${Date.now()}`;
+        upsertTurn({
+          id: turnId,
+          role: 'user',
+          textEn: trimmed,
+          timestamp: new Date().toISOString(),
+        });
+        try {
+          const bytes = new TextEncoder().encode(
+            JSON.stringify({ type: 'user_text', text: trimmed }),
+          );
+          await livekitRoom.localParticipant.publishData(bytes, {
+            reliable: true,
+            topic: 'tutor-chat',
+          });
+          setPhase('thinking');
+          return;
+        } catch {
+          // Fall back cleanly to Track 2 handler if WebRTC data channel fails
+        }
+      }
 
       if (activeTrack === 'gemini-live' && geminiSession) {
         const turnId = `gl-text-${Date.now()}`;

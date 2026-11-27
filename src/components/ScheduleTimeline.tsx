@@ -583,7 +583,7 @@ export function ScheduleTimeline({
                 className="studio-btn text-xs sm:text-sm py-2 px-3.5"
               >
                 <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>حدّث خطتي حسب مستواي الآن 🔄</span>
+                <span>حدّث خطتي حسب مستواي الآن </span>
               </button>
             ) : null}
 
@@ -614,7 +614,7 @@ export function ScheduleTimeline({
                 <span>
                   {isBrainThinking
                     ? 'العقل المفكر يحلّل...'
-                    : 'العقل المفكر AI 🧠 — عدّل خطتي بذكاء'}
+                    :'العقل المفكر AI — عدّل خطتي بذكاء'}
                 </span>
               </button>
             ) : null}
@@ -625,7 +625,7 @@ export function ScheduleTimeline({
           <div className="rounded-xl border border-primary-border bg-primary-tint/25 p-3 text-xs space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-extrabold text-primary">
-                🧠 {effectiveAiBrainDecision.headlineAr} ({effectiveAiBrainDecision.focusDomainAr})
+                 {effectiveAiBrainDecision.headlineAr} ({effectiveAiBrainDecision.focusDomainAr})
               </span>
               {effectiveAiBrainDecision.model ? (
                 <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[10px]">
@@ -1061,7 +1061,7 @@ export function ScheduleTimeline({
                                       </span>
                                       {task.id.startsWith('task-ai-') ? (
                                         <span className="studio-badge bg-primary text-primary-foreground border-primary">
-                                          العقل المفكر AI 🧠
+                                          العقل المفكر AI
                                         </span>
                                       ) : task.id.startsWith('task-adaptive-') ? (
                                         <span className="studio-badge bg-primary text-primary-foreground border-primary">
@@ -1126,7 +1126,7 @@ export function ScheduleTimeline({
                                                 className="flex items-center justify-between gap-2"
                                               >
                                                 <span className="truncate">
-                                                  {watched ? '✓ ' : '• '}ح{ep.index}:{' '}
+                                                  {watched ?'':'•'}ح{ep.index}:{''}
                                                   {ep.titleAr ?? ep.title}
                                                 </span>
                                                 <span className="shrink-0 tabular-nums">

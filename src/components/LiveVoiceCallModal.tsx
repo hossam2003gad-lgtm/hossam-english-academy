@@ -53,16 +53,36 @@ export interface LiveVoiceCallModalProps {
 
 const MOOD_LABEL_MAP: Record<DailyMood, { labelAr: string; badgeClass: string }> = {
   energized: {
-    labelAr: 'طاقة عالية 🚀',
+    labelAr:'طاقة عالية',
     badgeClass: 'bg-success-tint text-success border-success-border',
   },
   steady: {
-    labelAr: 'تركيز متوازن ✨',
+    labelAr:'تركيز متوازن',
     badgeClass: 'bg-primary-tint text-primary border-primary-border',
   },
   tired: {
-    labelAr: 'مزاج هادئ / مرهق 🌿',
+    labelAr:'مزاج هادئ / مرهق',
     badgeClass: 'bg-warning-tint text-warning-hover border-warning-border',
+  },
+};
+
+const TRACK_BADGE_META: Record<
+  LiveVoiceTrack,
+  { label: string; badgeClass: string; isLtr?: boolean }
+> = {
+  'livekit-webrtc': {
+    label: 'LiveKit WebRTC Ultra-Low Latency',
+    badgeClass: 'bg-success-tint text-success border-success-border',
+    isLtr: true,
+  },
+  'gemini-live': {
+    label: 'Gemini 3.8 Live',
+    badgeClass: 'bg-primary text-primary-foreground border-primary',
+    isLtr: true,
+  },
+  'hybrid-vad': {
+    label: 'مكالمة مجانية + كاشف نهاية الجملة (EOU)',
+    badgeClass: 'bg-primary-tint text-primary border-primary-border',
   },
 };
 
@@ -103,6 +123,9 @@ export function LiveVoiceCallModal({
   const dailyMood: DailyMood =
     state.dailyMood ?? state.settings.dailyMood ?? 'steady';
   const moodMeta = MOOD_LABEL_MAP[dailyMood];
+  const activeTrackMeta = TRACK_BADGE_META[track];
+  const activeBadgeText =
+    phase === 'connecting' ? trackLabelAr : activeTrackMeta.label;
 
   const fsrsDueWords = useMemo(
     () =>
@@ -271,14 +294,20 @@ export function LiveVoiceCallModal({
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
+                data-live-track={track}
+                title={trackLabelAr}
                 className={`studio-badge text-xs ${
-                  track === 'gemini-live'
-                    ? 'bg-primary text-primary-foreground border-primary'
-                    : 'bg-primary-tint text-primary border-primary-border'
+                  phase === 'connecting'
+                    ? 'bg-surface-muted text-ink border-border-hairline'
+                    : activeTrackMeta.badgeClass
                 }`}
               >
                 <Radio className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{trackLabelAr}</span>
+                {phase !== 'connecting' && activeTrackMeta.isLtr ? (
+                  <bdi dir="ltr">{activeBadgeText}</bdi>
+                ) : (
+                  <span>{activeBadgeText}</span>
+                )}
               </span>
               <span className={`studio-badge text-xs ${moodMeta.badgeClass}`}>
                 {moodMeta.labelAr}
@@ -453,13 +482,13 @@ export function LiveVoiceCallModal({
             >
               <span className="text-xs font-extrabold text-ink block">
                 {hesitant
-                  ? '🌿 لا تقلق من التردد يا حسام — خذ وقتك!'
-                  : '💡 تلميح التحدث الهادئ:'}
+                  ?'لا تقلق من التردد يا حسام — خذ وقتك!'
+                  :'تلميح التحدث الهادئ:'}
               </span>
               <p className="text-xs text-ink-muted leading-relaxed">
                 {hesitant
                   ? 'ابدأ بعبارة توقف طبيعية مثل "Let me think..." أو "Actually..." ثم قل جملة قصيرة من ٣–٥ كلمات.'
-                  : 'إذا سمعت تصحيحاً بسيطاً (❌ → ✅)، أعد نطق الجملة المصححة مرة واحدة بصوت مسموع لتثبيتها في ذاكرتك.'}
+                  :'إذا سمعت تصحيحاً بسيطاً (خطأ ← صحيح)، أعد نطق الجملة المصححة مرة واحدة بصوت مسموع لتثبيتها في ذاكرتك.'}
               </p>
             </div>
           </div>
@@ -496,7 +525,7 @@ export function LiveVoiceCallModal({
                         {isUser ? state.settings.userName || 'حسام' : 'المعلم الشخصي AI'}
                       </span>
                       {turn.interrupted ? (
-                        <span className="font-bold">[تمت المقاطعة ⚡]</span>
+                        <span className="font-bold">[تمت المقاطعة ]</span>
                       ) : turn.providerLabel ? (
                         <bdi dir="ltr">{turn.providerLabel}</bdi>
                       ) : null}
@@ -568,7 +597,7 @@ export function LiveVoiceCallModal({
                       : 'bg-warning text-white border-warning'
                   }`}
                 >
-                  {socraticSummary.passed ? 'اجتياز ناجح ✓' : 'تحتاج جولة إضافية'}
+                  {socraticSummary.passed ?'اجتياز ناجح':'تحتاج جولة إضافية'}
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-ink leading-relaxed">

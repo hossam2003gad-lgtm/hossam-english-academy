@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -8,11 +8,9 @@ import {
   EyeOff,
   Hand,
   HelpCircle,
-  Keyboard,
   RotateCcw,
   Volume2,
   X,
-  Zap,
 } from 'lucide-react';
 import type { AudioSettings, TypingLessonResult } from '@/types/coach';
 import {
@@ -32,11 +30,31 @@ import {
   type TypingTimedDurationSec,
 } from '@/data/typingLessons';
 import { playFeedbackTone, speakEnglish } from '@/utils/audio';
-import {
-  AnimatedProgressBar,
-  CountUpNumber,
-} from '@/components/MotionPrimitives';
-import { startTypingGuidedTour } from '@/utils/guidedTour';
+import { AnimatedProgressBar } from '@/components/MotionPrimitives';
+import { hasSeenGuidedTour, startTypingGuidedTour } from '@/utils/guidedTour';
+
+const FINGER_ZONE_META: Record<
+  FingerZoneId,
+  { hex: string; labelAr: string; homeKey: string }
+> = {
+  l_pinky: { hex: '#e11d48', labelAr: 'الخنصر الأيسر', homeKey: 'A' },
+  l_ring: { hex: '#d97706', labelAr: 'البنصر الأيسر', homeKey: 'S' },
+  l_middle: { hex: '#16a34a', labelAr: 'الوسطى اليسرى', homeKey: 'D' },
+  l_index: { hex: '#2563eb', labelAr: 'السبابة اليسرى', homeKey: 'F' },
+  thumbs: { hex: '#475569', labelAr: 'الإبهام', homeKey: 'Space' },
+  r_index: { hex: '#0d9488', labelAr: 'السبابة اليمنى', homeKey: 'J' },
+  r_middle: { hex: '#0284c7', labelAr: 'الوسطى اليمنى', homeKey: 'K' },
+  r_ring: { hex: '#4f46e5', labelAr: 'البنصر الأيمن', homeKey: 'L' },
+  r_pinky: { hex: '#9333ea', labelAr: 'الخنصر الأيمن', homeKey: ';' },
+};
+
+function getKeyZoneId(key: string): FingerZoneId | null {
+  if (key === 'L-Shift' || key === 'Tab' || key === 'Caps') return 'l_pinky';
+  if (key === 'R-Shift' || key === 'Enter' || key === 'Backspace') return 'r_pinky';
+  if (key === 'SPACE') return 'thumbs';
+  const info = getFingerGuideForChar(key);
+  return info ? info.fingerId : null;
+}
 
 export interface TypingSpeedLabProps {
   audio: AudioSettings;
@@ -85,307 +103,387 @@ function formatCompactFingerBadge(guide: FingerGuideInfo): string {
   return `${fingerLabel} ← ${keyText}`;
 }
 
-function HandsDiagramSvg({
+function AnimatedHandsGuideSvg({
   highlightedFingerId,
+  shiftFingerId,
+  targetKeyLabel,
   onSelectFinger,
 }: {
   highlightedFingerId: FingerZoneId | null;
+  shiftFingerId?: FingerZoneId | null;
+  targetKeyLabel?: string;
   onSelectFinger: (id: FingerZoneId) => void;
 }) {
+  const isActiveFinger = (id: FingerZoneId) =>
+    highlightedFingerId === id || shiftFingerId === id;
   const fingerFill = (id: FingerZoneId, defaultHex: string) =>
-    highlightedFingerId === id ? defaultHex : `${defaultHex}33`;
+    isActiveFinger(id) ? defaultHex : `${defaultHex}2e`;
   const fingerStroke = (id: FingerZoneId, defaultHex: string) =>
-    highlightedFingerId === id ? 'var(--ink)' : defaultHex;
+    isActiveFinger(id) ? 'var(--ink)' : defaultHex;
+  const fingerClass = (id: FingerZoneId) =>
+    isActiveFinger(id) ? 'cursor-pointer animate-finger-tap' : 'cursor-pointer transition-all';
+
+  const activeMeta = highlightedFingerId ? FINGER_ZONE_META[highlightedFingerId] : null;
+  const displayKey =
+    targetKeyLabel === ' ' || targetKeyLabel === 'SPACE' || targetKeyLabel === 'Space'
+      ? 'Space'
+      : targetKeyLabel || '';
 
   return (
     <div
+      data-tour="typing-hands-visual"
       dir="ltr"
-      aria-label="رسم توضيحي لموضع الأصابع العشرة على لوحة المفاتيح"
-      className="rounded-2xl border border-border-hairline bg-surface p-3 sm:p-4 flex flex-col items-center gap-2"
+      aria-label="صورة متحركة توضح كل إصبع وموضعه الصحيح على لوحة المفاتيح"
+      className="rounded-2xl border border-border-hairline bg-surface-muted/45 px-3 py-3 sm:px-5 sm:py-3.5 flex flex-col items-center gap-2"
     >
-      <div className="flex flex-wrap items-center justify-between w-full gap-2 text-xs text-ink-muted">
-        <span className="font-bold text-ink">
-          اضغط على أي إصبع لمعرفة حروفه على الكيبورد
-        </span>
-        <span className="font-latin font-semibold text-primary">
-          Home Row: A S D F — J K L ;
+      <div
+        dir="rtl"
+        className="flex flex-wrap items-center justify-between w-full gap-2 text-xs"
+      >
+        {activeMeta ? (
+          <div className="inline-flex items-center gap-2 font-bold text-ink">
+            <span
+              className="h-3 w-3 rounded-full shrink-0"
+              style={{ backgroundColor: activeMeta.hex }}
+              aria-hidden="true"
+            />
+            <span>
+              الإصبع المتحرك الآن: <strong className="text-primary">{activeMeta.labelAr}</strong>
+              {' · '}
+              مكانه الأساسي:{' '}
+              <bdi dir="ltr" className="font-mono text-ink">
+                {activeMeta.homeKey}
+              </bdi>
+              {displayKey && displayKey.toUpperCase() !== activeMeta.homeKey.toUpperCase() ? (
+                <>
+                  {' · '}ينتقل إلى:{' '}
+                  <bdi dir="ltr" className="font-mono text-primary font-extrabold">
+                    {displayKey}
+                  </bdi>
+                </>
+              ) : null}
+              {shiftFingerId ? (
+                <span className="text-warning-hover ms-1.5">
+                  (+ {FINGER_ZONE_META[shiftFingerId].labelAr} على Shift)
+                </span>
+              ) : null}
+            </span>
+          </div>
+        ) : (
+          <span className="font-bold text-ink">
+            ضع أصابعك على صف الارتكاز لتبدأ
+          </span>
+        )}
+        <span className="font-latin text-[11px] font-semibold text-ink-muted">
+          Home Row: A S D F — Space — J K L ;
         </span>
       </div>
 
       <svg
-        viewBox="0 0 640 190"
-        className="w-full max-w-2xl h-auto select-none"
+        viewBox="0 0 640 165"
+        className="w-full max-w-xl h-auto select-none"
         role="img"
-        aria-label="موضع اليدين اليسرى واليمنى على الكيبورد"
+        aria-label="الرسوم المتحركة لموضع الأصابع العشرة على لوحة المفاتيح"
       >
         {/* Left Hand Base */}
         <path
-          d="M 85 110 C 85 95, 195 95, 205 115 L 200 170 C 185 182, 105 182, 92 168 Z"
-          fill="var(--surface-muted)"
+          d="M 85 95 C 85 82, 195 82, 205 100 L 200 150 C 185 160, 105 160, 92 148 Z"
+          fill="var(--surface)"
           stroke="var(--border-strong)"
           strokeWidth="2"
         />
         {/* Left Pinky (A) */}
-        <g onClick={() => onSelectFinger('l_pinky')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('l_pinky')} className={fingerClass('l_pinky')}>
           <rect
             x="82"
-            y="45"
+            y="36"
             width="24"
-            height="68"
+            height="62"
             rx="12"
             fill={fingerFill('l_pinky', '#e11d48')}
             stroke={fingerStroke('l_pinky', '#e11d48')}
-            strokeWidth={highlightedFingerId === 'l_pinky' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('l_pinky') ? 2.5 : 1.5}
           />
+          {isActiveFinger('l_pinky') ? (
+            <circle cx="94" cy="24" r="5" fill="#e11d48" />
+          ) : null}
           <text
             x="94"
-            y="66"
+            y="56"
             textAnchor="middle"
             fontSize="11"
             fontWeight="800"
-            fill={highlightedFingerId === 'l_pinky' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('l_pinky') ? '#ffffff' : 'var(--ink)'}
           >
             A
           </text>
         </g>
         {/* Left Ring (S) */}
-        <g onClick={() => onSelectFinger('l_ring')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('l_ring')} className={fingerClass('l_ring')}>
           <rect
             x="112"
-            y="24"
+            y="18"
             width="25"
-            height="86"
+            height="78"
             rx="12"
             fill={fingerFill('l_ring', '#d97706')}
             stroke={fingerStroke('l_ring', '#d97706')}
-            strokeWidth={highlightedFingerId === 'l_ring' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('l_ring') ? 2.5 : 1.5}
           />
+          {isActiveFinger('l_ring') ? (
+            <circle cx="124.5" cy="8" r="5" fill="#d97706" />
+          ) : null}
           <text
             x="124.5"
-            y="47"
+            y="39"
             textAnchor="middle"
             fontSize="11"
             fontWeight="800"
-            fill={highlightedFingerId === 'l_ring' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('l_ring') ? '#ffffff' : 'var(--ink)'}
           >
             S
           </text>
         </g>
         {/* Left Middle (D) */}
-        <g onClick={() => onSelectFinger('l_middle')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('l_middle')} className={fingerClass('l_middle')}>
           <rect
             x="143"
-            y="14"
+            y="10"
             width="26"
-            height="94"
+            height="86"
             rx="13"
-            fill={fingerFill('l_middle', '#65a30d')}
-            stroke={fingerStroke('l_middle', '#65a30d')}
-            strokeWidth={highlightedFingerId === 'l_middle' ? 2.5 : 1.5}
+            fill={fingerFill('l_middle', '#16a34a')}
+            stroke={fingerStroke('l_middle', '#16a34a')}
+            strokeWidth={isActiveFinger('l_middle') ? 2.5 : 1.5}
           />
+          {isActiveFinger('l_middle') ? (
+            <circle cx="156" cy="4" r="4" fill="#16a34a" />
+          ) : null}
           <text
             x="156"
-            y="38"
+            y="32"
             textAnchor="middle"
             fontSize="11"
             fontWeight="800"
-            fill={highlightedFingerId === 'l_middle' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('l_middle') ? '#ffffff' : 'var(--ink)'}
           >
             D
           </text>
         </g>
         {/* Left Index (F + bump) */}
-        <g onClick={() => onSelectFinger('l_index')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('l_index')} className={fingerClass('l_index')}>
           <rect
             x="175"
-            y="26"
+            y="20"
             width="26"
-            height="84"
+            height="76"
             rx="13"
             fill={fingerFill('l_index', '#2563eb')}
             stroke={fingerStroke('l_index', '#2563eb')}
-            strokeWidth={highlightedFingerId === 'l_index' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('l_index') ? 2.5 : 1.5}
           />
+          {isActiveFinger('l_index') ? (
+            <circle cx="188" cy="10" r="5" fill="#2563eb" />
+          ) : null}
           <text
             x="188"
-            y="49"
+            y="42"
             textAnchor="middle"
             fontSize="12"
             fontWeight="800"
-            fill={highlightedFingerId === 'l_index' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('l_index') ? '#ffffff' : 'var(--ink)'}
           >
             F
           </text>
-          <line x1="181" y1="54" x2="195" y2="54" stroke="#2563eb" strokeWidth="2.5" />
+          <line x1="181" y1="47" x2="195" y2="47" stroke={isActiveFinger('l_index') ? '#ffffff' : '#2563eb'} strokeWidth="2.5" />
         </g>
         {/* Left Thumb (Space) */}
-        <g onClick={() => onSelectFinger('thumbs')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('thumbs')} className={fingerClass('thumbs')}>
           <rect
             x="212"
-            y="112"
+            y="98"
             width="52"
-            height="24"
-            rx="12"
-            transform="rotate(-14 238 124)"
+            height="22"
+            rx="11"
+            transform="rotate(-14 238 109)"
             fill={fingerFill('thumbs', '#475569')}
             stroke={fingerStroke('thumbs', '#475569')}
-            strokeWidth={highlightedFingerId === 'thumbs' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('thumbs') ? 2.5 : 1.5}
           />
           <text
             x="238"
-            y="128"
+            y="113"
             textAnchor="middle"
             fontSize="10"
             fontWeight="700"
-            fill={highlightedFingerId === 'thumbs' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('thumbs') ? '#ffffff' : 'var(--ink)'}
           >
             Space
           </text>
         </g>
-        <text x="148" y="152" textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--ink-muted)">
+        <text x="148" y="135" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--ink-muted)">
           Left Hand
         </text>
 
-        {/* Space Center Indicator */}
+        {/* Active Target Key Pill between Hands */}
         <rect
-          x="275"
-          y="152"
-          width="90"
-          height="20"
-          rx="6"
-          fill="var(--primary-tint)"
-          stroke="var(--primary-border)"
+          x="276"
+          y="128"
+          width="88"
+          height="24"
+          rx="8"
+          fill={activeMeta ? `${activeMeta.hex}22` : 'var(--primary-tint)'}
+          stroke={activeMeta ? activeMeta.hex : 'var(--primary-border)'}
           strokeWidth="1.5"
         />
-        <text x="320" y="166" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--primary)">
-          SPACEBAR
+        <text
+          x="320"
+          y="144"
+          textAnchor="middle"
+          fontSize="11"
+          fontWeight="800"
+          fill={activeMeta ? activeMeta.hex : 'var(--primary)'}
+        >
+          {displayKey ? `KEY: ${displayKey.toUpperCase()}` : 'READY'}
         </text>
 
         {/* Right Hand Base */}
         <path
-          d="M 435 115 C 445 95, 555 95, 555 110 L 548 168 C 535 182, 455 182, 440 170 Z"
-          fill="var(--surface-muted)"
+          d="M 435 100 C 445 82, 555 82, 555 95 L 548 148 C 535 160, 455 160, 440 150 Z"
+          fill="var(--surface)"
           stroke="var(--border-strong)"
           strokeWidth="2"
         />
         {/* Right Thumb (Space) */}
-        <g onClick={() => onSelectFinger('thumbs')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('thumbs')} className={fingerClass('thumbs')}>
           <rect
             x="376"
-            y="112"
+            y="98"
             width="52"
-            height="24"
-            rx="12"
-            transform="rotate(14 402 124)"
+            height="22"
+            rx="11"
+            transform="rotate(14 402 109)"
             fill={fingerFill('thumbs', '#475569')}
             stroke={fingerStroke('thumbs', '#475569')}
-            strokeWidth={highlightedFingerId === 'thumbs' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('thumbs') ? 2.5 : 1.5}
           />
           <text
             x="402"
-            y="128"
+            y="113"
             textAnchor="middle"
             fontSize="10"
             fontWeight="700"
-            fill={highlightedFingerId === 'thumbs' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('thumbs') ? '#ffffff' : 'var(--ink)'}
           >
             Space
           </text>
         </g>
         {/* Right Index (J + bump) */}
-        <g onClick={() => onSelectFinger('r_index')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('r_index')} className={fingerClass('r_index')}>
           <rect
             x="439"
-            y="26"
+            y="20"
             width="26"
-            height="84"
+            height="76"
             rx="13"
             fill={fingerFill('r_index', '#0d9488')}
             stroke={fingerStroke('r_index', '#0d9488')}
-            strokeWidth={highlightedFingerId === 'r_index' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('r_index') ? 2.5 : 1.5}
           />
+          {isActiveFinger('r_index') ? (
+            <circle cx="452" cy="10" r="5" fill="#0d9488" />
+          ) : null}
           <text
             x="452"
-            y="49"
+            y="42"
             textAnchor="middle"
             fontSize="12"
             fontWeight="800"
-            fill={highlightedFingerId === 'r_index' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('r_index') ? '#ffffff' : 'var(--ink)'}
           >
             J
           </text>
-          <line x1="445" y1="54" x2="459" y2="54" stroke="#0d9488" strokeWidth="2.5" />
+          <line x1="445" y1="47" x2="459" y2="47" stroke={isActiveFinger('r_index') ? '#ffffff' : '#0d9488'} strokeWidth="2.5" />
         </g>
         {/* Right Middle (K) */}
-        <g onClick={() => onSelectFinger('r_middle')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('r_middle')} className={fingerClass('r_middle')}>
           <rect
             x="471"
-            y="14"
+            y="10"
             width="26"
-            height="94"
+            height="86"
             rx="13"
             fill={fingerFill('r_middle', '#0284c7')}
             stroke={fingerStroke('r_middle', '#0284c7')}
-            strokeWidth={highlightedFingerId === 'r_middle' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('r_middle') ? 2.5 : 1.5}
           />
+          {isActiveFinger('r_middle') ? (
+            <circle cx="484" cy="4" r="4" fill="#0284c7" />
+          ) : null}
           <text
             x="484"
-            y="38"
+            y="32"
             textAnchor="middle"
             fontSize="11"
             fontWeight="800"
-            fill={highlightedFingerId === 'r_middle' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('r_middle') ? '#ffffff' : 'var(--ink)'}
           >
             K
           </text>
         </g>
         {/* Right Ring (L) */}
-        <g onClick={() => onSelectFinger('r_ring')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('r_ring')} className={fingerClass('r_ring')}>
           <rect
             x="503"
-            y="24"
+            y="18"
             width="25"
-            height="86"
+            height="78"
             rx="12"
             fill={fingerFill('r_ring', '#4f46e5')}
             stroke={fingerStroke('r_ring', '#4f46e5')}
-            strokeWidth={highlightedFingerId === 'r_ring' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('r_ring') ? 2.5 : 1.5}
           />
+          {isActiveFinger('r_ring') ? (
+            <circle cx="515.5" cy="8" r="5" fill="#4f46e5" />
+          ) : null}
           <text
             x="515.5"
-            y="47"
+            y="39"
             textAnchor="middle"
             fontSize="11"
             fontWeight="800"
-            fill={highlightedFingerId === 'r_ring' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('r_ring') ? '#ffffff' : 'var(--ink)'}
           >
             L
           </text>
         </g>
         {/* Right Pinky (;) */}
-        <g onClick={() => onSelectFinger('r_pinky')} className="cursor-pointer">
+        <g onClick={() => onSelectFinger('r_pinky')} className={fingerClass('r_pinky')}>
           <rect
             x="534"
-            y="45"
+            y="36"
             width="24"
-            height="68"
+            height="62"
             rx="12"
             fill={fingerFill('r_pinky', '#9333ea')}
             stroke={fingerStroke('r_pinky', '#9333ea')}
-            strokeWidth={highlightedFingerId === 'r_pinky' ? 2.5 : 1.5}
+            strokeWidth={isActiveFinger('r_pinky') ? 2.5 : 1.5}
           />
+          {isActiveFinger('r_pinky') ? (
+            <circle cx="546" cy="24" r="5" fill="#9333ea" />
+          ) : null}
           <text
             x="546"
-            y="66"
+            y="56"
             textAnchor="middle"
             fontSize="12"
             fontWeight="800"
-            fill={highlightedFingerId === 'r_pinky' ? '#ffffff' : 'var(--ink)'}
+            fill={isActiveFinger('r_pinky') ? '#ffffff' : 'var(--ink)'}
           >
             ;
           </text>
         </g>
-        <text x="492" y="152" textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--ink-muted)">
+        <text x="492" y="135" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="var(--ink-muted)">
           Right Hand
         </text>
       </svg>
@@ -459,6 +557,17 @@ export function TypingSpeedLab({
     }, 200);
     return () => clearInterval(interval);
   }, [startedAtMs, promptCompleted]);
+
+  // Auto-launch typing guided tour automatically once on first visit
+  useEffect(() => {
+    if (hasSeenGuidedTour('typing_lab')) return;
+    const timer = window.setTimeout(() => {
+      if (!hasSeenGuidedTour('typing_lab')) {
+        startTypingGuidedTour();
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Close fundamentals modal cleanly with Escape
   useEffect(() => {
@@ -673,75 +782,65 @@ export function TypingSpeedLab({
 
   return (
     <div data-tour="typing-workspace-root" className="space-y-4 sm:space-y-5">
-      {/* 1. Minimalist Top Bar: 12 Progressive Lesson Pills + Live WPM/Accuracy/Timer + Ergonomics Modal Button */}
+      {/* 1. Simplified Top Bar: Clean Stats + 12 Progressive Lesson Pills */}
       <section
         aria-label="شريط دروس الكتابة السريعة والقياسات المباشرة"
         className="studio-card p-3.5 sm:p-4 space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Brand + Compact Progress */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="studio-badge bg-primary text-primary-foreground border-primary">
-              <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>دوجو الكتابة السريعة</span>
+          {/* Clean Live Stats */}
+          <div className="flex items-center gap-2 text-xs sm:text-sm tabular-nums">
+            <span className="font-bold text-ink">
+              السرعة: <strong className="text-primary">{metrics.wpm} WPM</strong>
             </span>
-            <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums text-xs">
-              <bdi dir="ltr">
-                {completedCount} / {TYPING_LESSONS.length}
-              </bdi>
+            <span className="text-border-strong">|</span>
+            <span className="font-bold text-ink">
+              الدقة: <strong className="text-success">{metrics.accuracyPct}%</strong>
             </span>
-            {overallBestWpm > 0 ? (
-              <span className="studio-badge bg-surface-muted text-ink border-border-hairline tabular-nums text-xs">
-                الأعلى: <bdi dir="ltr">{overallBestWpm} WPM</bdi>
-              </span>
+            {remainingTimedSec !== null ? (
+              <>
+                <span className="text-border-strong">|</span>
+                <span
+                  className={`inline-flex items-center gap-1 font-extrabold ${
+                    remainingTimedSec <= 5 ? 'text-danger' : 'text-primary'
+                  }`}
+                >
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <bdi dir="ltr">{remainingTimedSec}s</bdi>
+                </span>
+              </>
             ) : null}
-          </div>
-
-          {/* Live Compact Metrics + Ergonomics Modal Trigger */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-xl border border-border-hairline bg-surface-muted/70 px-3 py-1.5 text-xs sm:text-sm tabular-nums">
-              <span className="text-ink-muted font-semibold">WPM</span>
-              <span className="font-extrabold text-primary">
-                <CountUpNumber value={metrics.wpm} />
-              </span>
-              <span className="text-border-strong mx-1">|</span>
-              <span className="text-ink-muted font-semibold">الدقة</span>
-              <span className="font-extrabold text-success">
-                <CountUpNumber value={metrics.accuracyPct} />%
-              </span>
-              {remainingTimedSec !== null ? (
+            <span className="hidden sm:inline text-ink-muted text-xs">
+              · مكتمل <bdi dir="ltr">{completedCount}/{TYPING_LESSONS.length}</bdi>
+              {overallBestWpm > 0 ? (
                 <>
-                  <span className="text-border-strong mx-1">|</span>
-                  <span
-                    className={`inline-flex items-center gap-1 font-extrabold ${
-                      remainingTimedSec <= 5 ? 'text-danger' : 'text-primary'
-                    }`}
-                  >
-                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                    <bdi dir="ltr">{remainingTimedSec}s</bdi>
-                  </span>
+                  {' '}
+                  (الأعلى <bdi dir="ltr">{overallBestWpm} WPM</bdi>)
                 </>
               ) : null}
-            </div>
+            </span>
+          </div>
 
+          {/* ONLY 2 Essential Controls: Hands Reference & Interactive Tour */}
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               data-tour="typing-ergonomics"
               onClick={() => setShowFundamentalsModal(true)}
-              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs font-bold bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
+              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs font-bold"
             >
-              <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>أساسيات الجلسة واليدين</span>
+              <HelpCircle className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+              <span>دليل الأصابع</span>
             </button>
 
             <button
               type="button"
               onClick={() => startTypingGuidedTour()}
               aria-label="جولة تعليم الكيبورد"
-              className="studio-btn studio-btn-ghost min-h-[40px] py-1.5 px-2.5 text-xs text-ink-muted"
+              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint text-primary font-bold"
             >
-              <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">جولة</span>
+              <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>جولة التعليم</span>
             </button>
           </div>
         </div>
@@ -973,22 +1072,16 @@ export function TypingSpeedLab({
           </p>
         </div>
 
-        {/* Completion Celebration Banner */}
+        {/* Slim 1-Line Completion Strip (No Clutter) */}
         {promptCompleted ? (
-          <div className="rounded-2xl border border-success-border bg-success-tint/45 p-4 flex flex-wrap items-center justify-between gap-3 animate-celebrate">
-            <div className="space-y-0.5">
-              <p className="text-sm sm:text-base font-extrabold text-success flex items-center gap-2">
-                <Zap className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>
-                  أحسنت يا حسام! السرعة{' '}
-                  <bdi dir="ltr">{metrics.wpm} WPM</bdi> · الدقة{' '}
-                  <bdi dir="ltr">{metrics.accuracyPct}%</bdi>
-                </span>
-              </p>
-              <p className="text-xs text-ink-muted">
-                تم حفظ النتيجة في ملفك وتحديث تقرير النمو الأسبوعي.
-              </p>
-            </div>
+          <div className="rounded-xl border border-success-border bg-success-tint/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <span className="text-xs sm:text-sm font-extrabold text-success inline-flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                اكتمل السطر — السرعة <bdi dir="ltr">{metrics.wpm} WPM</bdi> · الدقة{' '}
+                <bdi dir="ltr">{metrics.accuracyPct}%</bdi>
+              </span>
+            </span>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -999,9 +1092,9 @@ export function TypingSpeedLab({
                     timedDurationSec,
                   )
                 }
-                className="studio-btn min-h-[40px] py-1.5 px-3.5 text-xs"
+                className="studio-btn min-h-[38px] py-1 px-3 text-xs"
               >
-                إعادة لتحسين الرقم
+                إعادة
               </button>
               {!activeTimedPreset && safePromptIndex + 1 < activeLesson.prompts.length ? (
                 <button
@@ -1009,7 +1102,7 @@ export function TypingSpeedLab({
                   onClick={() =>
                     resetCurrentExercise(activeLesson.id, safePromptIndex + 1, null)
                   }
-                  className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-4 text-xs"
+                  className="studio-btn studio-btn-primary min-h-[38px] py-1 px-4 text-xs"
                 >
                   <span>السطر التالي</span>
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1018,7 +1111,7 @@ export function TypingSpeedLab({
                 <button
                   type="button"
                   onClick={() => resetCurrentExercise(nextLesson.id, 0)}
-                  className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-4 text-xs"
+                  className="studio-btn studio-btn-primary min-h-[38px] py-1 px-4 text-xs"
                 >
                   <span>الدرس التالي ({nextLesson.orderIndex})</span>
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1028,74 +1121,122 @@ export function TypingSpeedLab({
           </div>
         ) : null}
 
-        {/* Soft Bottom Keyboard Highlighting ONLY the Target Key (or Mental Recall Toggle) */}
+        {/* Animated 2-Hand Finger Visual + Color-Coded Finger-Zone Keyboard */}
         {showVisualKeyboard ? (
-          <div
-            data-tour="typing-keyboard"
-            dir="ltr"
-            aria-label="لوحة المفاتيح الهادئة — تضيء المفتاح المطلوب فقط"
-            className="studio-scroll-strip rounded-2xl border border-border-hairline bg-surface-muted/65 p-3 sm:p-4 space-y-1.5 animate-accordion-down"
-          >
-            {KEYBOARD_ROWS.map((row, rowIdx) => (
-              <div
-                key={rowIdx}
-                className="flex items-center justify-center gap-1 sm:gap-1.5 min-w-max"
-              >
-                {row.map((keyItem) => {
-                  const isShiftNeeded =
-                    !promptCompleted &&
-                    Boolean(neededShiftHand) &&
-                    ((keyItem.key === 'R-Shift' && neededShiftHand === 'right') ||
-                      (keyItem.key === 'L-Shift' && neededShiftHand === 'left'));
-                  const isTargetKey =
-                    !promptCompleted &&
-                    !keyItem.isDecorative &&
-                    fingerGuide?.baseKey === keyItem.key;
+          <div className="space-y-3">
+            <AnimatedHandsGuideSvg
+              highlightedFingerId={activeFingerHighlight}
+              shiftFingerId={
+                neededShiftHand === 'left'
+                  ? 'l_pinky'
+                  : neededShiftHand === 'right'
+                    ? 'r_pinky'
+                    : null
+              }
+              targetKeyLabel={fingerGuide?.baseKey ?? nextExpectedChar}
+              onSelectFinger={(id) =>
+                setInspectedFingerId((prev) => (prev === id ? null : id))
+              }
+            />
 
-                  return (
-                    <div
-                      key={keyItem.key}
-                      className={`relative flex flex-col items-center justify-center h-10 sm:h-11 rounded-lg border font-latin text-xs sm:text-sm font-bold transition-all ${
-                        keyItem.widthClass ?? 'w-8 sm:w-10'
-                      } ${
-                        isTargetKey
-                          ? 'bg-primary text-primary-foreground border-primary shadow-md scale-110 z-10 animate-soft-beacon'
-                          : isShiftNeeded
-                            ? 'bg-warning-tint text-warning-hover border-warning-border ring-2 ring-warning/35 scale-105'
-                            : keyItem.isDecorative
-                              ? 'bg-surface-muted text-ink-muted border-border-hairline'
-                              : 'bg-surface text-ink border-border-hairline'
-                      }`}
-                    >
-                      {keyItem.shiftLabel ? (
-                        <span
-                          className={`text-[11px] font-semibold leading-none ${
-                            isTargetKey ? 'text-primary-foreground' : 'text-ink-muted'
-                          }`}
-                        >
-                          {keyItem.shiftLabel}
+            <div
+              data-tour="typing-keyboard"
+              dir="ltr"
+              aria-label="لوحة المفاتيح الملوّنة بمناطق كل إصبع"
+              className="studio-scroll-strip rounded-2xl border border-border-hairline bg-surface-muted/65 p-3 sm:p-4 space-y-1.5"
+            >
+              {KEYBOARD_ROWS.map((row, rowIdx) => (
+                <div
+                  key={rowIdx}
+                  className="flex items-center justify-center gap-1 sm:gap-1.5 min-w-max"
+                >
+                  {row.map((keyItem) => {
+                    const isShiftNeeded =
+                      !promptCompleted &&
+                      Boolean(neededShiftHand) &&
+                      ((keyItem.key === 'R-Shift' && neededShiftHand === 'right') ||
+                        (keyItem.key === 'L-Shift' && neededShiftHand === 'left'));
+                    const isTargetKey =
+                      !promptCompleted &&
+                      !keyItem.isDecorative &&
+                      fingerGuide?.baseKey === keyItem.key;
+
+                    const keyZoneId = getKeyZoneId(keyItem.key);
+                    const zoneHex = keyZoneId ? FINGER_ZONE_META[keyZoneId].hex : undefined;
+                    const isZoneSelected = Boolean(
+                      inspectedFingerId && keyZoneId === inspectedFingerId,
+                    );
+
+                    const keyStyle: CSSProperties = isTargetKey && zoneHex
+                      ? {
+                          backgroundColor: zoneHex,
+                          borderColor: zoneHex,
+                          color: '#ffffff',
+                        }
+                      : isShiftNeeded && zoneHex
+                        ? {
+                            backgroundColor: `${zoneHex}24`,
+                            borderColor: zoneHex,
+                            color: 'var(--ink)',
+                          }
+                        : isZoneSelected && zoneHex
+                          ? {
+                              backgroundColor: `${zoneHex}18`,
+                              borderColor: zoneHex,
+                            }
+                          : zoneHex
+                            ? {
+                                borderTopColor: zoneHex,
+                                borderTopWidth: '3px',
+                              }
+                            : {};
+
+                    return (
+                      <div
+                        key={keyItem.key}
+                        style={keyStyle}
+                        className={`relative flex flex-col items-center justify-center h-10 sm:h-11 rounded-lg border font-latin text-xs sm:text-sm font-bold transition-all ${
+                          keyItem.widthClass ?? 'w-8 sm:w-10'
+                        } ${
+                          isTargetKey
+                            ? 'shadow-md scale-110 z-10 animate-soft-beacon'
+                            : isShiftNeeded
+                              ? 'ring-2 ring-warning/40 scale-105'
+                              : keyItem.isDecorative
+                                ? 'bg-surface-muted text-ink-muted border-border-hairline'
+                                : 'bg-surface text-ink border-border-hairline'
+                        }`}
+                      >
+                        {keyItem.shiftLabel ? (
+                          <span
+                            className={`text-[11px] font-semibold leading-none ${
+                              isTargetKey ? 'text-white' : 'text-ink-muted'
+                            }`}
+                          >
+                            {keyItem.shiftLabel}
+                          </span>
+                        ) : null}
+                        <span className="leading-none">
+                          {keyItem.key === 'SPACE'
+                            ? 'Space'
+                            : keyItem.key === 'L-Shift' || keyItem.key === 'R-Shift'
+                              ? 'Shift'
+                              : keyItem.key}
                         </span>
-                      ) : null}
-                      <span className="leading-none">
-                        {keyItem.key === 'SPACE'
-                          ? 'Space'
-                          : keyItem.key === 'L-Shift' || keyItem.key === 'R-Shift'
-                            ? 'Shift'
-                            : keyItem.key}
-                      </span>
-                      {keyItem.isHomeBump ? (
-                        <span
-                          aria-hidden="true"
-                          className={`mt-0.5 h-0.5 w-3.5 rounded-full ${
-                            isTargetKey ? 'bg-primary-foreground' : 'bg-ink-muted'
-                          }`}
-                        />
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+                        {keyItem.isHomeBump ? (
+                          <span
+                            aria-hidden="true"
+                            className={`mt-0.5 h-0.5 w-3.5 rounded-full ${
+                              isTargetKey ? 'bg-white' : 'bg-ink-muted'
+                            }`}
+                          />
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
           </div>
         ) : (
           <div className="rounded-xl border border-dashed border-border-strong bg-surface-muted/45 p-3.5 text-center text-xs font-medium text-ink-muted">
@@ -1152,9 +1293,17 @@ export function TypingSpeedLab({
               ))}
             </div>
 
-            {/* Interactive 2-Hand Resting Diagram */}
-            <HandsDiagramSvg
+            {/* Interactive Animated 2-Hand Resting Diagram */}
+            <AnimatedHandsGuideSvg
               highlightedFingerId={activeFingerHighlight}
+              shiftFingerId={
+                neededShiftHand === 'left'
+                  ? 'l_pinky'
+                  : neededShiftHand === 'right'
+                    ? 'r_pinky'
+                    : null
+              }
+              targetKeyLabel={fingerGuide?.baseKey ?? nextExpectedChar}
               onSelectFinger={(id) =>
                 setInspectedFingerId((prev) => (prev === id ? null : id))
               }

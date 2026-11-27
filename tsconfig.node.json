@@ -17,5 +17,6 @@
     "noUncheckedSideEffectImports": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "api/**/*.ts"]
+  "include": ["vite.config.ts", "api/**/*.ts"],
+  "exclude": ["livekit-agent", "dist", "node_modules"]
 }

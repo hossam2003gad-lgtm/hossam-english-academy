@@ -259,15 +259,15 @@ const STARTER_CHIPS: StarterChip[] = [
 
 const MOOD_BADGES: Record<DailyMood, { labelAr: string; cls: string }> = {
   energized: {
-    labelAr: 'المزاج: طاقة عالية 🚀',
+    labelAr:'المزاج: طاقة عالية',
     cls: 'bg-success-tint text-success border-success-border',
   },
   steady: {
-    labelAr: 'المزاج: تركيز متوازن ✨',
+    labelAr:'المزاج: تركيز متوازن',
     cls: 'bg-primary-tint text-primary border-primary-border',
   },
   tired: {
-    labelAr: 'المزاج: هادئ / متعب 🌿',
+    labelAr:'المزاج: هادئ / متعب',
     cls: 'bg-warning-tint text-warning-hover border-warning-border',
   },
 };
@@ -742,7 +742,7 @@ export function AiTutorChat({
         recentStudentLines
           ? `Student recent lines: "${recentStudentLines}".`
           : 'Student practiced opening lines.',
-        'Format briefly: (1) ✨ Native Upgrade sentence in English, (2) 💡 Why natives prefer it (1 Arabic sentence), (3) Answer -> Add -> Ask tip.',
+        'Format briefly: (1) Native Upgrade sentence in English, (2) Why natives prefer it (1 Arabic sentence), (3) Answer -> Add -> Ask tip.',
       ].join(' ');
 
       const res = await sendAiTutorMessage({
@@ -757,7 +757,7 @@ export function AiTutorChat({
 
       const replyText =
         res.reply ||
-        `✨ Native Upgrade: ${mission.sampleUpgradeEn}\n💡 ${mission.sampleUpgradeAr}`;
+        `Native Upgrade: ${mission.sampleUpgradeEn}\n ${mission.sampleUpgradeAr}`;
       setNativeUpgradeCard({
         missionTitleAr: mission.titleAr,
         upgradeReply: replyText,
@@ -889,7 +889,7 @@ export function AiTutorChat({
                 </span>
                 {lessonGate?.discussionPassed || socraticEval?.passed ? (
                   <span className="studio-badge bg-success-tint text-success border-success-border text-xs">
-                    ✓ تم اجتياز المناقشة
+                     تم اجتياز المناقشة
                   </span>
                 ) : null}
               </div>
@@ -1089,7 +1089,7 @@ export function AiTutorChat({
                         isSelected ? 'is-selected' : 'studio-btn-primary'
                       }`}
                     >
-                      {isSelected ? 'مُفعّل الآن ✓' : 'استخدم هذا المزود'}
+                      {isSelected ?'مُفعّل الآن':'استخدم هذا المزود'}
                     </button>
                   </div>
                 </div>
@@ -1263,7 +1263,7 @@ export function AiTutorChat({
               className="studio-btn studio-btn-primary text-xs sm:text-sm"
             >
               <PhoneCall className="h-4 w-4" aria-hidden="true" />
-              <span>ابدأ مكالمة صوتية حية 🎙️</span>
+              <span>ابدأ مكالمة صوتية حية </span>
             </button>
 
             <button
@@ -1309,7 +1309,7 @@ export function AiTutorChat({
               role="status"
               className="studio-badge bg-warning-tint text-warning-hover border-warning-border"
             >
-              🌿 تم رصد تردد — وضع التبسيط والتشجيع نشط
+               تم رصد تردد — وضع التبسيط والتشجيع نشط
             </span>
           ) : null}
           <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
@@ -1481,7 +1481,7 @@ export function AiTutorChat({
                             aria-label={`${savedCount} مفتاح محفوظ`}
                           >
                             <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                            <span>{savedCount > 1 ? savedCount : '✓'}</span>
+                            <span>{savedCount > 1 ? savedCount :''}</span>
                           </span>
                         ) : null}
                       </div>
@@ -1753,7 +1753,7 @@ export function AiTutorChat({
               }`}
             >
               <Headphones className="h-4 w-4" aria-hidden="true" />
-              <span>وضع الحوار الصوتي التفاعلي 🎙️</span>
+              <span>وضع الحوار الصوتي التفاعلي </span>
             </button>
 
             <button
@@ -1816,7 +1816,7 @@ export function AiTutorChat({
 
           {selectedMission ? (
             <p className="text-[11px] text-ink-muted">
-              🎯 تلميح المهمة: {selectedMission.hintAr}
+               تلميح المهمة: {selectedMission.hintAr}
             </p>
           ) : null}
 
@@ -1827,7 +1827,7 @@ export function AiTutorChat({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="studio-badge bg-success-tint text-success border-success-border text-xs">
-                  ✨ Native Upgrade Suggestion — {nativeUpgradeCard.missionTitleAr}
+                   Native Upgrade Suggestion — {nativeUpgradeCard.missionTitleAr}
                 </span>
                 {onAddFsrsCard && !nativeUpgradeCard.savedFsrs ? (
                   <button
@@ -1854,7 +1854,7 @@ export function AiTutorChat({
                   </button>
                 ) : nativeUpgradeCard.savedFsrs ? (
                   <span className="text-[11px] font-bold text-success">
-                    تم الحفظ في FSRS ✓
+                    تم الحفظ في FSRS
                   </span>
                 ) : null}
               </div>
@@ -1912,7 +1912,7 @@ export function AiTutorChat({
               <span>
                 {isBrainThinking
                   ? 'العقل المفكر يحلّل خطتك...'
-                  : 'العقل المفكر AI 🧠 — عدّل خطتي بذكاء'}
+                  :'العقل المفكر AI — عدّل خطتي بذكاء'}
               </span>
             </button>
           ) : null}
@@ -1924,7 +1924,7 @@ export function AiTutorChat({
             className="rounded-xl border border-primary-border bg-primary-tint/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
           >
             <span className="font-bold text-ink">
-              🎙️ الحوار الصوتي التفاعلي نشط بصوت{' '}
+               الحوار الصوتي التفاعلي نشط بصوت{''}
               <strong className="text-primary">
                 <bdi dir="ltr">{activeNeuralVoice.shortName}</bdi>
               </strong>{' '}
@@ -1947,7 +1947,7 @@ export function AiTutorChat({
                   isListening ? 'studio-btn-danger' : 'studio-btn-primary'
                 }`}
               >
-                {isListening ? 'إيقاف الاستماع' : 'تحدث الآن بالمايك 🎤'}
+                {isListening ?'إيقاف الاستماع':'تحدث الآن بالمايك'}
               </button>
             </div>
           </div>
@@ -1960,7 +1960,7 @@ export function AiTutorChat({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-extrabold text-success">
-                ✓ العقل المفكر عدّل خطتك: {brainDecisionBanner.headlineAr}
+                 العقل المفكر عدّل خطتك: {brainDecisionBanner.headlineAr}
               </span>
               <span className="studio-badge bg-surface text-ink border-border-hairline text-[10px]">
                 {brainDecisionBanner.focusDomainAr}
@@ -2118,7 +2118,7 @@ export function AiTutorChat({
                               }`}
                             >
                               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>{isSpeaking ? 'إيقاف الصوت' : 'استمع 🔊'}</span>
+                              <span>{isSpeaking ?'إيقاف الصوت':'استمع'}</span>
                             </button>
                           </>
                         ) : null}

@@ -289,7 +289,7 @@ export function LessonsDirectoryPage({
                   {isPassed ? (
                     <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums shrink-0">
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>متقن {verified?.scorePct ? `${verified.scorePct}%` : '✓'}</span>
+                      <span>متقن {verified?.scorePct ?`${verified.scorePct}%`:''}</span>
                     </span>
                   ) : isCurrent ? (
                     <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs shrink-0">
@@ -394,11 +394,11 @@ export function LessonsDirectoryPage({
                         onClick={() => onOpenCheckpointQuiz(checkpointAfter.id)}
                         className="studio-btn min-h-[32px] py-1 px-2.5 text-[11px] font-bold shrink-0"
                       >
-                        {checkpointPassed ? 'مراجعة ✓' : 'ابدأ التحقق'}
+                        {checkpointPassed ?'مراجعة':'ابدأ التحقق'}
                       </button>
                     ) : (
                       <span className="text-[11px] font-bold text-ink-muted shrink-0">
-                        {checkpointPassed ? 'مجتاز ✓' : 'تراكمي'}
+                        {checkpointPassed ?'مجتاز':'تراكمي'}
                       </span>
                     )}
                   </div>

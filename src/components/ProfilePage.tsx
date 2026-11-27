@@ -1138,7 +1138,7 @@ export function ProfilePage({
                         </p>
                         <p className="text-xs text-ink-muted tabular-nums">
                           <bdi dir="ltr">{wb.cefrLevel}</bdi> · <bdi dir="ltr">{wb.roleplayMission.domainTag}</bdi>{' '}
-                          {isDone ? '· متقن ✓' : ''}
+                          {isDone ?'· متقن':''}
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -1227,7 +1227,7 @@ export function ProfilePage({
                             : 'bg-warning-tint text-warning-hover border-warning-border'
                         }`}
                       >
-                        {check.scorePct}% {check.passed ? 'مفهوم ✓' : 'للمراجعة'}
+                        {check.scorePct}% {check.passed ?'مفهوم':'للمراجعة'}
                       </span>
                     </div>
                   ))}
@@ -1264,7 +1264,7 @@ export function ProfilePage({
                         }`}
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{isRead ? 'مقروء ✓' : 'علّم كمقروء'}</span>
+                        <span>{isRead ?'مقروء':'علّم كمقروء'}</span>
                       </button>
                     </div>
                   );

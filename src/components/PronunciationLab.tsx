@@ -158,7 +158,7 @@ function getElsaScoreTier(accuracyPct: number): {
 } {
   if (accuracyPct >= 85) {
     return {
-      labelAr: 'ممتاز (Green) ✓',
+      labelAr:'ممتاز (Green)',
       badgeCls: 'bg-success-tint text-success border-success-border',
       barCls: 'bg-success',
     };
@@ -564,7 +564,7 @@ export function PronunciationLab({
             </span>
             {diag.audioDetected || rec?.audioDetected ? (
               <span className="studio-badge bg-success-tint text-success border-success-border">
-                ✓ تم التقاط الصوت
+                 تم التقاط الصوت
               </span>
             ) : null}
           </div>
@@ -591,7 +591,7 @@ export function PronunciationLab({
           <div className="rounded-xl border border-primary-border bg-primary-tint/20 p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-extrabold text-primary">
-                👩 نموذج المعلمة (<bdi dir="ltr">{activeNeuralVoice.shortName}</bdi>)
+                 نموذج المعلمة (<bdi dir="ltr">{activeNeuralVoice.shortName}</bdi>)
               </span>
               <span className="text-[10px] text-ink-muted">المعيار الطبيعي</span>
             </div>
@@ -617,7 +617,7 @@ export function PronunciationLab({
           <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-extrabold text-ink">
-                🎧 تسجيلك الشخصي (Speechling Compare)
+                 تسجيلك الشخصي (Speechling Compare)
               </span>
               {rec?.peakLevelPct ? (
                 <span className="text-[10px] text-ink-muted tabular-nums">
@@ -670,10 +670,10 @@ export function PronunciationLab({
                   }`}
                 >
                   {wb.status === 'matched'
-                    ? `✓ ${wb.word}`
+                    ?`${wb.word}`
                     : wb.status === 'close'
                       ? `~ ${wb.word}${wb.heardWord ? ` (${wb.heardWord})` : ''}`
-                      : `✗ ${wb.word}`}
+                      :`${wb.word}`}
                 </span>
               ))}
             </div>
@@ -731,7 +731,7 @@ export function PronunciationLab({
                 className="studio-btn studio-btn-primary py-1.5 px-3 text-xs"
               >
                 <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>مكالمة صوتية حية 🎙️</span>
+                <span>مكالمة صوتية حية </span>
               </button>
             ) : null}
             {(['en-US', 'en-GB'] as AudioAccent[]).map((acc) => (
@@ -798,7 +798,7 @@ export function PronunciationLab({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-0.5">
               <p className="text-xs sm:text-sm font-extrabold text-ink">
-                🎙️ صوت المعلمة البشري الطبيعي (Neural Studio — أنثى دافئة ومريحة للأذن):
+                 صوت المعلمة البشري الطبيعي (Neural Studio — أنثى دافئة ومريحة للأذن):
               </p>
               <p className="text-xs text-ink-muted">
                 الصوت النشط الآن:{' '}
@@ -816,7 +816,7 @@ export function PronunciationLab({
               className="studio-btn studio-btn-primary py-2 px-3.5 text-xs shrink-0"
             >
               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>اسمع المعلمة 👩</span>
+              <span>اسمع المعلمة </span>
             </button>
           </div>
 
@@ -890,7 +890,7 @@ export function PronunciationLab({
         <div className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-bold text-ink">
-              🎧 محلل النطق الذكي (<bdi dir="ltr">ELSA + Speechling</bdi>) لأي جملة:
+               محلل النطق الذكي (<bdi dir="ltr">ELSA + Speechling</bdi>) لأي جملة:
             </p>
             <button
               type="button"
@@ -931,7 +931,7 @@ export function PronunciationLab({
               className="studio-btn studio-btn-primary py-2 px-3.5 text-xs"
             >
               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>اسمع المعلمة 👩</span>
+              <span>اسمع المعلمة </span>
             </button>
             <button
               type="button"
@@ -975,7 +975,7 @@ export function PronunciationLab({
                       : 'bg-surface text-ink-muted border-border-hairline'
                   }`}
                 >
-                  {micPeakPct >= 4 ? '✓ تم التقاط صوتك بنجاح' : 'تحدث الآن بوضوح...'}
+                  {micPeakPct >= 4 ?'تم التقاط صوتك بنجاح':'تحدث الآن بوضوح...'}
                 </span>
               </div>
               <div
@@ -1374,7 +1374,7 @@ export function PronunciationLab({
                         className="studio-btn py-1 px-2.5 text-xs"
                       >
                         <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>اسمع المعلمة 👩</span>
+                        <span>اسمع المعلمة </span>
                       </button>
                       <button
                         type="button"
@@ -1416,7 +1416,7 @@ export function PronunciationLab({
                                 : 'bg-surface text-ink-muted border-border-hairline'
                             }`}
                           >
-                            {micPeakPct >= 4 ? '✓ تم التقاط صوتك بنجاح' : 'تحدث الآن...'}
+                            {micPeakPct >= 4 ?'تم التقاط صوتك بنجاح':'تحدث الآن...'}
                           </span>
                         </div>
                         <div className="h-1.5 w-full rounded-full bg-surface-subtle overflow-hidden">
@@ -1542,7 +1542,7 @@ export function PronunciationLab({
                 }`}
               >
                 {dictFeedback
-                  ? '✓ إملاء مطابق ١٠٠٪!'
+                  ?'إملاء مطابق ١٠٠٪!'
                   : `الصواب: ${currentDictation.sentenceEn}`}
               </p>
             ) : null}
@@ -1702,7 +1702,7 @@ export function PronunciationLab({
                         }`}
                       >
                         <Plus className="h-3 w-3" aria-hidden="true" />
-                        <span>{isSavedFsrs ? 'FSRS ✓' : 'FSRS'}</span>
+                        <span>{isSavedFsrs ?'FSRS':'FSRS'}</span>
                       </button>
                     ) : null}
                   </div>
@@ -1835,7 +1835,7 @@ export function PronunciationLab({
                                 : 'border-danger-border bg-danger-tint text-danger'
                             }`}
                           >
-                            {matched ? '✓' : '✗'} {word}
+                            {matched ?'':''} {word}
                           </span>
                         );
                       });

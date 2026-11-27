@@ -8,7 +8,7 @@ export type GuidedTourScope =
   | 'typing_lab'
   | 'media_studio';
 
-export const GUIDED_TOUR_STORAGE_KEY = 'english-interview-coach:guided-tours:v1';
+export const GUIDED_TOUR_STORAGE_KEY = 'english-interview-coach:guided-tours:v2';
 
 type GuidedTourSeenMap = Partial<Record<GuidedTourScope, boolean>>;
 
@@ -92,9 +92,9 @@ function getAppOnboardingSteps(): DriveStep[] {
     {
       element: '[data-tour="header-status-pills"]',
       popover: {
-        title: 'مؤشرات مستواك والذاكرة والتركيز',
+        title: 'ملخص مستواك والوضع النهاري والليلي',
         description:
-          'تابع مستواك CEFR، البطاقات المستحقة في نظام FSRS، درع حماية السلسلة (Streak Freeze)، وحالتك اليومية مع التبديل السريع بين الوضع النهاري والليلي.',
+          'يعرض مستواك الحالي وخطوتك في المسار مع زر تبديل هادئ بين الوضع النهاري والداكن.',
         side: 'bottom',
         align: 'center',
       },
@@ -102,9 +102,9 @@ function getAppOnboardingSteps(): DriveStep[] {
     {
       element: '[data-tour="header-nav-tabs"]',
       popover: {
-        title: 'تنقل هادئ عبر ٣ أقسام رئيسية',
+        title: '٣ أقسام رئيسية فقط بدون زحام',
         description:
-          'تم تبسيط المنصة في ٣ تبويبات واضحة: ١. حصتي الآن (جلسة معلمك الشخصي)، ٢. الكيبورد السريع، و ٣. تقدمي والامتحانات الشاملة.',
+          'المنصة مبسطة في ٣ أقسام واضحة: ١. حصتي الآن (درسك الفردي)، ٢. الكيبورد السريع، و ٣. تقدمي والامتحانات الشاملة.',
         side: 'bottom',
         align: 'center',
       },
@@ -112,19 +112,9 @@ function getAppOnboardingSteps(): DriveStep[] {
     {
       element: '[data-tour="today-hero-card"]',
       popover: {
-        title: 'بطاقة حصتك الشخصية الآن',
+        title: 'بطاقة جلستك الآن',
         description:
-          'زر واحد واضح لبدء أو مواصلة خطوتك التالية مع معلمك الشخصي، مع وصول فوري للمكالمة الصوتية الحية ومهمات المحادثة الواقعية.',
-        side: 'bottom',
-        align: 'center',
-      },
-    },
-    {
-      element: '[data-tour="today-mood-checkin"]',
-      popover: {
-        title: 'مقياس طاقتك اليومي',
-        description:
-          'اختر حالتك اليوم (نشيط 💪، عادي 🙂، تعبان 😴) ليكيّف المعلم الذكي إيقاع الحصة وتوصياته وفق تركيزك الفعلي.',
+          'ابدأ خطوتك التالية أو ادخل المكالمة الصوتية الحية مع معلمك بضغطة واحدة.',
         side: 'bottom',
         align: 'center',
       },
@@ -134,7 +124,7 @@ function getAppOnboardingSteps(): DriveStep[] {
       popover: {
         title: 'مسار الدرس المتسلسل (٤ مراحل)',
         description:
-          'كل درس يتدرج بالترتيب: ١. حزمة الفيديوهات التفاعلية ← ٢. ملف الدراسة والـ PDF ← ٣. مناقشة ومكالمة حية مع المعلم ← ٤. تقييم الدرس.',
+          'كل درس يتدرج بالترتيب: ١. حزمة الفيديوهات التفاعلية ← ٢. ملف الدراسة والـ PDF ← ٣. المناقشة والمكالمة الحية ← ٤. تقييم الدرس.',
         side: 'top',
         align: 'center',
       },
@@ -144,7 +134,7 @@ function getAppOnboardingSteps(): DriveStep[] {
       popover: {
         title: 'العقل المفكر الموحّد AI',
         description:
-          'موجّه ذكي واحد يضبط جدولك ويراجع أخطاءك المتكررة ويقترح تدريبات مخصصة بناءً على مستواك واهتماماتك.',
+          'موجّه ذكي واحد يضبط جدولك ويراجع أخطاءك المتكررة ويقترح تدريبات مخصصة بناءً على مستواك.',
         side: 'top',
         align: 'center',
       },
@@ -152,9 +142,9 @@ function getAppOnboardingSteps(): DriveStep[] {
     {
       element: '[data-tour="header-tour-launcher"]',
       popover: {
-        title: 'أعد الجولة في أي وقت',
+        title: 'أعد الجولة الإرشادية في أي وقت',
         description:
-          'يمكنك إعادة تشغيل هذه الجولة الإرشادية في أي وقت بضغطة واحدة من هنا.',
+          'يمكنك إعادة تشغيل هذا الشرح التفاعلي للموقع في أي وقت بضغطة واحدة من هنا.',
         side: 'bottom',
         align: 'center',
       },
@@ -347,19 +337,19 @@ function getTypingLabSteps(): DriveStep[] {
     {
       element: '[data-tour="typing-workspace-root"]',
       popover: {
-        title: 'معمل الكيبورد السريع (١٢ درساً متدرجاً)',
+        title: 'تدريب الكيبورد السريع (١٢ درساً متدرجاً)',
         description:
-          'رحلة متدرجة تبدأ من حرفين في كل خطوة (F & J ثم صف الارتكاز) وتصل بك للكتابة السريعة باللمس مع أوضاع التوقيت ١٥/٣٠/٦٠ ثانية.',
+          'تبدأ من حرفين في كل خطوة (F و J ثم صف الارتكاز) وتصل للكتابة السريعة باللمس مع اختبارات التوقيت ١٥ و٣٠ و٦٠ ثانية.',
         side: 'bottom',
         align: 'center',
       },
     },
     {
-      element: '[data-tour="typing-ergonomics"]',
+      element: '[data-tour="typing-hands-visual"]',
       popover: {
-        title: 'وضعية الأصابع الصحيحة',
+        title: 'صورة الأصابع المتحركة ومكان كل إصبع',
         description:
-          'تعرّف على موضع الأصابع الصحيح ونتوءات F و J على لوحة المفاتيح لتصل لسرعة الكتابة باللمس دون النظر للأزرار.',
+          'يوضح الرسم المتحرك هنا أي إصبع تستخدمه الآن ومكانه الأساسي، مع لون موحّد يربط كل إصبع بأزراره على لوحة المفاتيح.',
         side: 'bottom',
         align: 'center',
       },
@@ -367,9 +357,9 @@ function getTypingLabSteps(): DriveStep[] {
     {
       element: '[data-tour="typing-arena"]',
       popover: {
-        title: 'ساحة التمرين والسرعة اللحظية',
+        title: 'سطر التمرين والسرعة المباشرة',
         description:
-          'اكتب الجمل والكلمات الإنجليزية المعروضة هنا مباشرة مع قياس سرعتك (WPM) ودقتك ونبض الحرف المطلوب.',
+          'اكتب الأحرف والكلمات المعروضة مباشرة لتسجيل سرعتك WPM ودقتك لحظة بلحظة.',
         side: 'bottom',
         align: 'center',
       },
@@ -377,9 +367,9 @@ function getTypingLabSteps(): DriveStep[] {
     {
       element: '[data-tour="typing-keyboard"]',
       popover: {
-        title: 'لوحة المفاتيح الإرشادية',
+        title: 'لوحة المفاتيح الملوّنة لكل إصبع',
         description:
-          'يرشدك التظليل التفاعلي للحرف التالي والإصبع المخصص له (بما في ذلك Left/Right Shift) لتثبيت الذاكرة الحركية.',
+          'كل عمود أزرار يحمل لون إصبعه الخاص ويضيء المفتاح المطلوب ومفتاح Shift المقابل عند الحاجة.',
         side: 'top',
         align: 'center',
       },
@@ -525,7 +515,7 @@ function launchScopedTour(
     popoverClass: 'hossam-driver-popover',
     nextBtnText: 'التالي ←',
     prevBtnText: '→ السابق',
-    doneBtnText: 'تم فهمت ✓',
+    doneBtnText:'تم فهمت',
     progressText: '{{current}} من {{total}}',
     closeBtnLabel: 'إغلاق الجولة',
     steps: mountedSteps,

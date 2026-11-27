@@ -6,6 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import chatHandler from './api/chat.ts';
 import ttsHandler from './api/tts.ts';
 import { mintLiveTokenHandler } from './api/live-token.ts';
+import { mintLiveKitTokenHandler } from './api/livekit-token.ts';
 
 function createVercelResponseAdapter(res: ServerResponse) {
   const adapter = {
@@ -48,8 +49,9 @@ function createLocalApiMiddleware(): Connect.NextHandleFunction {
     const isChat = reqUrl.startsWith('/api/chat');
     const isTts = reqUrl.startsWith('/api/tts');
     const isLiveToken = reqUrl.startsWith('/api/live-token');
+    const isLiveKitToken = reqUrl.startsWith('/api/livekit-token');
 
-    if (!isChat && !isTts && !isLiveToken) {
+    if (!isChat && !isTts && !isLiveToken && !isLiveKitToken) {
       next();
       return;
     }
@@ -61,6 +63,16 @@ function createLocalApiMiddleware(): Connect.NextHandleFunction {
       if (isTts) {
         await ttsHandler(
           { method: req.method, url: reqUrl, body: rawBody },
+          vercelRes,
+        );
+      } else if (isLiveKitToken) {
+        await mintLiveKitTokenHandler(
+          {
+            method: req.method,
+            body: rawBody,
+            headers: req.headers,
+            socket: req.socket,
+          },
           vercelRes,
         );
       } else if (isLiveToken) {

@@ -90,7 +90,7 @@ export const TUTOR_AFFECTIVE_SKILLS: TutorAffectiveSkillSpec[] = [
     id: 'gentle_recast_coach',
     titleEn: 'Gentle Recast Coach',
     directive:
-      'Recast slips naturally in context (❌ -> ✅) with 1 concise Arabic contrast tip instead of overwhelming error lists.',
+      'Recast slips naturally in context (خطأ ← صحيح) with 1 concise Arabic contrast tip instead of overwhelming error lists.',
   },
   {
     id: 'native_dialogue_strategist',
@@ -516,9 +516,9 @@ export function buildUnifiedTutorSystemPrompt(
 
   const modeDirectives: Record<AiTutorMode, string> = {
     daily_chat:
-      'Mode: Personal Conversational Voice Teacher. Be warm, thoughtful, and truly engaging like a human tutor. Structure your reply cleanly: (1) Natural spoken English reply (2–3 crisp A2-B1 sentences reacting specifically to what Hossam said — great for voice dialogue!), (2) Only if Hossam made a grammar/wording slip, show "❌ -> ✅" + 1-sentence Arabic tip, (3) Close with ONE genuine follow-up question in English + tiny Arabic cue using Answer -> Add -> Ask.',
+      'Mode: Personal Conversational Voice Teacher. Be warm, thoughtful, and truly engaging like a human tutor. Structure your reply cleanly: (1) Natural spoken English reply (2–3 crisp A2-B1 sentences reacting specifically to what Hossam said — great for voice dialogue!), (2) Only if Hossam made a grammar/wording slip, show "خطأ ← صحيح" + 1-sentence Arabic tip, (3) Close with ONE genuine follow-up question in English + tiny Arabic cue using Answer -> Add -> Ask.',
     grammar_fix:
-      'Mode: Sentence Correction & Coach. Check Hossam’s sentence closely. Reply with: (1) ✅ Natural corrected English sentence, (2) 💡 Clear Arabic explanation of why, (3) Repeat-after-me similar example + prompt to write 1 new sentence.',
+      'Mode: Sentence Correction & Coach. Check Hossam’s sentence closely. Reply with: (1) Natural corrected English sentence, (2) Clear Arabic explanation of why, (3) Repeat-after-me similar example + prompt to write 1 new sentence.',
     lesson_quiz:
       'Mode: Interactive 1-Question Mini-Test. Give Hossam ONE practical question (MCQ, fill-in-the-blank, or translate into English) at A2-B1 level, or grade his previous answer warmly with Arabic feedback and ask the next question.',
     roleplay:
@@ -705,13 +705,13 @@ export function generateLocalCoachReply(options: {
       const explanations = grammarHits
         .map(
           (hit, idx) =>
-            `${idx + 1}) ❌ "${hit.wrongExample}" ← ✅ "${hit.fixedExample}"\n   💡 ${hit.explanationAr}`,
+            `${idx + 1}) "${hit.wrongExample}" ← "${hit.fixedExample}"\n ${hit.explanationAr}`,
         )
         .join('\n');
 
       return [
         `أهلاً يا ${userName}! راجعت جملتك وإليك الصياغة الطبيعية الصحيحة:`,
-        `✅ ${cleanedSentence}`,
+        `${cleanedSentence}`,
         '',
         explanations,
         '',
@@ -721,7 +721,7 @@ export function generateLocalCoachReply(options: {
 
     return [
       `جملتك سليمة ومفهومة جداً يا ${userName}: "${trimmed}"`,
-      '💡 لتصبح الجملة أكثر طبيعية، جرب إضافة رابط بسيط مثل "Actually," أو "In my opinion,". ',
+      'لتصبح الجملة أكثر طبيعية، جرب إضافة رابط بسيط مثل "Actually," أو "In my opinion,".',
       'Can you write one more sentence using a Past Simple verb (went, watched, learned)?',
     ].join('\n');
   }
@@ -739,7 +739,7 @@ export function generateLocalCoachReply(options: {
         sampleQuestion.type === 'mcq'
           ? `Options: ${sampleQuestion.options.map((opt, i) => `${i + 1}) ${opt}`).join(' | ')}`
           : 'Write your full English answer below and I will grade it!',
-        `💡 تلميح بالعربي: ${sampleQuestion.hintAr ?? sampleQuestion.promptAr}`,
+        `تلميح بالعربي: ${sampleQuestion.hintAr ?? sampleQuestion.promptAr}`,
       ].join('\n');
     }
   }
@@ -747,22 +747,22 @@ export function generateLocalCoachReply(options: {
   if (mode === 'roleplay') {
     if (/coffee|cafe|wifi|wi-fi|قهوة|مقهى/i.test(trimmed)) {
       return [
-        `☕ Welcome to Sunny Café, ${userName}! What can I get for you today? Hot or iced?`,
+        `Welcome to Sunny Café, ${userName}! What can I get for you today? Hot or iced?`,
         '',
-        '💡 جرب الرد بـ: "Could I have a medium iced latte, please? Also, what is the Wi-Fi password?"',
+        'جرب الرد بـ: "Could I have a medium iced latte, please? Also, what is the Wi-Fi password?"',
       ].join('\n');
     }
     if (/airport|flight|passport|ticket|hotel|مطار|فندق|سفر/i.test(trimmed)) {
       return [
-        `✈️ Good morning, ${userName}! May I see your passport and boarding pass, please?`,
+        `Good morning, ${userName}! May I see your passport and boarding pass, please?`,
         '',
-        '💡 جرب الرد بـ: "Sure, here you go. I only have one carry-on bag."',
+        'جرب الرد بـ: "Sure, here you go. I only have one carry-on bag."',
       ].join('\n');
     }
     return [
-      `🤝 Hi ${userName}! Nice to meet you. Tell me briefly: what did you do today, and what is your favorite hobby?`,
+      `Hi ${userName}! Nice to meet you. Tell me briefly: what did you do today, and what is your favorite hobby?`,
       '',
-      `💡 تلميح: ابدأ بـ "Today I..." ثم "In my free time, I enjoy...". (${progressNote})`,
+      `تلميح: ابدأ بـ "Today I..." ثم "In my free time, I enjoy...". (${progressNote})`,
     ].join('\n');
   }
 
@@ -770,9 +770,9 @@ export function generateLocalCoachReply(options: {
   for (const item of ARABIC_TO_ENGLISH_PHRASEBOOK.slice(0, 5)) {
     if (item.pattern.test(trimmed)) {
       return [
-        `💼 ممتاز يا ${userName}! إليك جملة عملية لمجال عملك:`,
+        `ممتاز يا ${userName}! إليك جملة عملية لمجال عملك:`,
         `"${item.en}"`,
-        `💡 ${item.arTip}`,
+        `${item.arTip}`,
         'حاول نطق الجملة أو تعديل الأرقام لتعبر عن مشروعك اليوم!',
       ].join('\n');
     }
@@ -785,7 +785,7 @@ export function generateLocalCoachReply(options: {
         return [
           `ممتاز يا ${userName}! إليك تعبيراً إنجليزياً عملياً يناسب سؤالك:`,
           `${item.en}`,
-          `💡 ${item.arTip}`,
+          `${item.arTip}`,
           'Try repeating that sentence aloud and sending your own version in English!',
         ].join('\n');
       }
@@ -796,7 +796,7 @@ export function generateLocalCoachReply(options: {
     return [
       `Hello ${userName}! Great to study with you today. How is your energy right now, and what English phrase did you learn today?`,
       '',
-      `📌 ${progressNote}${lessonLabel ? ` (تركيزنا: ${lessonLabel})` : ''}`,
+      `${progressNote}${lessonLabel ?`(تركيزنا: ${lessonLabel})`:''}`,
     ].join('\n');
   }
 
@@ -813,7 +813,7 @@ export function generateLocalCoachReply(options: {
     `Nice effort, ${userName}! I understood your message: "${trimmed}".`,
     'Let us practice one step deeper: try adding a reason using "because..." or tell me what you did yesterday using Past Simple.',
     '',
-    `📊 ${progressNote}${lessonLabel ? `\n🎯 درسنا الحالي: ${lessonLabel}` : ''}`,
+    `${progressNote}${lessonLabel ?`\n درسنا الحالي: ${lessonLabel}`:''}`,
   ].join('\n');
 }
 

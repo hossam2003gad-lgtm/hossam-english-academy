@@ -517,7 +517,7 @@ export function WorkEnglishHub({
               {pctBreakdown.spokenEn}
             </p>
             <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-              💡 {pctBreakdown.tipAr}
+               {pctBreakdown.tipAr}
             </p>
 
             {micResults['pct-reader'] ? (
@@ -789,8 +789,8 @@ export function WorkEnglishHub({
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
                 <p className="font-bold text-ink">
                   {quickRecallChoiceId === quickRecallQuestion.target.id
-                    ? '✅ إجابة صحيحة! '
-                    : `💡 الإجابة الصحيحة: ${quickRecallQuestion.target.meaningAr} — `}
+                    ?'إجابة صحيحة!'
+                    :`الإجابة الصحيحة: ${quickRecallQuestion.target.meaningAr} —`}
                   <bdi dir="ltr" className="font-latin text-primary">
                     {quickRecallQuestion.target.exampleEn}
                   </bdi>
@@ -806,7 +806,7 @@ export function WorkEnglishHub({
                     className="studio-btn py-1 px-2.5 text-xs"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                    <span>تثبيت في المحفوظات ✓</span>
+                    <span>تثبيت في المحفوظات </span>
                   </button>
                 ) : null}
               </div>
@@ -932,7 +932,7 @@ export function WorkEnglishHub({
                       }`}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isMastered ? 'متقنة ✓' : 'حفظ'}</span>
+                      <span>{isMastered ?'متقنة':'حفظ'}</span>
                     </button>
                   </div>
 
@@ -951,13 +951,13 @@ export function WorkEnglishHub({
                   {item.commonMistakeEn && item.correctFormEn ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
                       <div className="rounded-lg border border-danger-border bg-danger-tint/35 px-2.5 py-1.5">
-                        <span className="font-bold text-danger">✗ خطأ شائع: </span>
+                        <span className="font-bold text-danger"> خطأ شائع: </span>
                         <bdi dir="ltr" className="font-latin font-semibold text-ink">
                           {item.commonMistakeEn}
                         </bdi>
                       </div>
                       <div className="rounded-lg border border-success-border bg-success-tint/35 px-2.5 py-1.5">
-                        <span className="font-bold text-success">✓ الصحيح: </span>
+                        <span className="font-bold text-success"> الصحيح: </span>
                         <bdi dir="ltr" className="font-latin font-semibold text-ink">
                           {item.correctFormEn}
                         </bdi>

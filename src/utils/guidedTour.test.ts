@@ -155,7 +155,7 @@ describe('guidedTour', () => {
       expect(hasSeenGuidedTour('app_onboarding')).toBe(false);
     });
 
-    it('persists seen state per scope under english-interview-coach:guided-tours:v1 and resets cleanly', () => {
+    it('persists seen state per scope under english-interview-coach:guided-tours:v2 and resets cleanly', () => {
       const storage = createMemoryStorage();
       stubWindowStorage(storage);
 
@@ -222,13 +222,12 @@ describe('guidedTour', () => {
   });
 
   describe('getGuidedTourSteps builders across all v2 scopes', () => {
-    it('builds all 7 v2 app_onboarding steps aligned with 3-tab navigation and Arabic copy', () => {
+    it('builds all 6 v2 app_onboarding steps aligned with simplified 3-tab navigation and Arabic copy', () => {
       const steps = getGuidedTourSteps('app_onboarding');
       expect(steps.map((s) => s.element)).toEqual([
         '[data-tour="header-status-pills"]',
         '[data-tour="header-nav-tabs"]',
         '[data-tour="today-hero-card"]',
-        '[data-tour="today-mood-checkin"]',
         '[data-tour="today-teacher-roadmap"]',
         '[data-tour="today-ai-brain"]',
         '[data-tour="header-tour-launcher"]',
@@ -290,7 +289,7 @@ describe('guidedTour', () => {
 
       expect(getGuidedTourSteps('typing_lab').map((s) => s.element)).toEqual([
         '[data-tour="typing-workspace-root"]',
-        '[data-tour="typing-ergonomics"]',
+        '[data-tour="typing-hands-visual"]',
         '[data-tour="typing-arena"]',
         '[data-tour="typing-keyboard"]',
       ]);
@@ -371,7 +370,7 @@ describe('guidedTour', () => {
         popoverClass: 'hossam-driver-popover',
         nextBtnText: 'التالي ←',
         prevBtnText: '→ السابق',
-        doneBtnText: 'تم فهمت ✓',
+        doneBtnText: 'تم فهمت',
         progressText: '{{current}} من {{total}}',
       });
       expect(firstRun.config.steps?.map((s) => s.element)).toEqual([
