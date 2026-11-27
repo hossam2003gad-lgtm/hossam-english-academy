@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InteractiveLesson } from '@/types/coach';
-import chatHandler from '../../api/chat';
+import chatHandler, { clearKeyCooldownCache } from '../../api/chat';
 import {
   AI_PROVIDERS,
   FREE_API_KEY_GUIDE,
@@ -9,9 +9,12 @@ import {
 } from '@/data/aiProviders';
 import {
   buildHossamSystemPrompt,
+  buildMergedKeyPoolMap,
   diagnoseSpokenWithAi,
   generateLocalCoachReply,
+  parseApiKeyPool,
   sendAiTutorMessage,
+  summarizeApiKeyPool,
   testAiProviderConnection,
   thinkAndModifyScheduleWithAi,
   verifyStudentAnswerWithAi,
@@ -172,45 +175,91 @@ describe('sendAiTutorMessage provider routing & fallback chain', () => {
     );
   });
 
-  it('calls OVHcloud directly via browser CORS with Qwen3.8-27B when selected', async () => {
-    const state = createInitialAppState();
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      json: async () => ({
-        choices: [
-          {
-            message: {
-              content:
-                'Great progress Hossam! Let us practice past tense today.',
-            },
+  it('rotates multiple CORS API keys directly when OpenRouter has multiple keys saved and hides OVHcloud from visible UI cards', async () => {
+    const ovhMeta = AI_PROVIDERS.find((p) => p.id === 'ovhcloud');
+    expect(ovhMeta?.hiddenInUi).toBe(true);
+    expect(AI_PROVIDERS.filter((p) => !p.hiddenInUi).some((p) => p.id === 'ovhcloud')).toBe(
+      false,
+    );
+
+    const state = {
+      ...createInitialAppState(),
+      settings: {
+        ...createInitialAppState().settings,
+        aiTutor: {
+          providerId: 'openrouter' as const,
+          model: 'google/gemma-4-26b-a4b-it:free',
+          apiKeys: {
+            openrouter: 'or_key_1\nor_key_2',
           },
-        ],
-      }),
-    }) as unknown as typeof fetch;
+          autoSpeak: true,
+          defaultMode: 'daily_chat' as const,
+        },
+      },
+    };
+
+    const mockFetch = vi
+      .fn()
+      // Key #1 rate-limited (429) -> Key #2 succeeds cleanly
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'content-type': 'application/json' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content:
+                  'Great progress Hossam! Rotated cleanly to OpenRouter key #2.',
+              },
+            },
+          ],
+        }),
+      }) as unknown as typeof fetch;
 
     const result = await sendAiTutorMessage({
       userMessage: 'Hi!',
       state,
       mode: 'daily_chat',
-      providerIdOverride: 'ovhcloud',
       fetchFn: mockFetch,
     });
 
     expect(result.ok).toBe(true);
     expect(result.usedFallback).toBe(false);
-    expect(result.providerId).toBe('ovhcloud');
-    expect(result.model).toBe('Qwen3.8-27B');
-    expect((mockFetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toContain(
-      'endpoints.kepler.ai.cloud.ovh.net',
-    );
+    expect(result.providerId).toBe('openrouter');
+    expect(result.reply).toContain('key #2');
+    expect((mockFetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(2);
+    const secondAuth = (
+      (mockFetch as unknown as ReturnType<typeof vi.fn>).mock.calls[1][1] as RequestInit
+    ).headers as Record<string, string>;
+    expect(secondAuth.Authorization).toBe('Bearer or_key_2');
   });
 
-  it('routes non-CORS proxy providers (kilo) via /api/chat and falls back to OVHcloud then local coach if unavailable', async () => {
-    const state = createInitialAppState();
+  it('routes non-CORS proxy providers (kilo) via /api/chat and falls back to merged keyPool then local coach if unavailable', async () => {
+    const baseState = createInitialAppState();
+    const stateWithCorsPool = {
+      ...baseState,
+      settings: {
+        ...baseState.settings,
+        aiTutor: {
+          providerId: 'auto' as const,
+          model: 'kilo-auto/free',
+          apiKeys: {
+            groq: 'gsk_direct_pool_1',
+            gemini: 'AIza_pool_1',
+          },
+          autoSpeak: true,
+          defaultMode: 'daily_chat' as const,
+        },
+      },
+    };
 
-    // 1. Proxy /api/chat fails for kilo AND auto proxy -> falls back cleanly to direct OVHcloud
-    const fallbackToOvhFetch = vi
+    // 1. Proxy /api/chat fails for kilo -> cascades to /api/chat auto WITH merged keyPool -> then direct CORS Groq key if proxy unreachable
+    const fallbackPoolFetch = vi
       .fn()
       .mockResolvedValueOnce({
         ok: false,
@@ -218,40 +267,32 @@ describe('sendAiTutorMessage provider routing & fallback chain', () => {
         headers: new Headers({ 'content-type': 'text/html' }),
       })
       .mockResolvedValueOnce({
-        ok: false,
-        status: 502,
-        headers: new Headers({ 'content-type': 'application/json' }),
-      })
-      .mockResolvedValueOnce({
         ok: true,
         headers: new Headers({ 'content-type': 'application/json' }),
         json: async () => ({
-          choices: [{ message: { content: 'OVHcloud backup reply for Hossam!' } }],
+          choices: [{ message: { content: 'Direct Groq merged pool backup reply!' } }],
         }),
       }) as unknown as typeof fetch;
 
-    const ovhFallbackRes = await sendAiTutorMessage({
+    const poolFallbackRes = await sendAiTutorMessage({
       userMessage: 'Hi!',
-      state,
+      state: stateWithCorsPool,
       mode: 'daily_chat',
-      providerIdOverride: 'kilo',
-      fetchFn: fallbackToOvhFetch,
+      fetchFn: fallbackPoolFetch,
     });
 
-    expect(ovhFallbackRes.ok).toBe(true);
-    expect(ovhFallbackRes.usedFallback).toBe(true);
-    expect(ovhFallbackRes.providerId).toBe('ovhcloud');
-    expect(ovhFallbackRes.reply).toContain('OVHcloud backup reply');
-    expect(ovhFallbackRes.fallbackNoticeAr).toContain('OVHcloud');
+    expect(poolFallbackRes.ok).toBe(true);
+    expect(poolFallbackRes.providerId).toBe('groq');
+    expect(poolFallbackRes.reply).toContain('Direct Groq merged pool');
 
-    // 2. Both proxy AND OVHcloud fail -> falls back gracefully to built-in local coach (never crashes)
+    // 2. Proxy AND direct CORS fail -> falls back gracefully to built-in local coach (never crashes)
     const allOfflineFetch = vi
       .fn()
       .mockRejectedValue(new Error('Network offline')) as unknown as typeof fetch;
 
     const localFallbackRes = await sendAiTutorMessage({
       userMessage: 'I am agree and good in English',
-      state,
+      state: baseState,
       mode: 'grammar_fix',
       providerIdOverride: 'groq',
       apiKeyOverride: 'gsk_test_key',
@@ -677,5 +718,101 @@ describe('V6 Pollinations Keyless AI, GitHub AI Studio Repos & Thinking AI Brain
     expect(offlineDecision.difficultyAdjustment).toBe('ease');
     expect(offlineDecision.newAdaptiveTasks[0].workDomain).toBe('networking');
     expect(offlineDecision.reasoningAr).toContain('خفف');
+  });
+});
+
+describe('V9 Merged Multi-Key AI Pool & 429 Rotation', () => {
+  afterEach(() => {
+    clearKeyCooldownCache();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('parses and summarizes multiple comma/newline API keys cleanly across providers', () => {
+    const parsed = parseApiKeyPool('Bearer gsk_one\n"gsk_two", gsk_one; gsk_three');
+    expect(parsed).toEqual(['gsk_one', 'gsk_two', 'gsk_three']);
+
+    const summary = summarizeApiKeyPool({
+      groq: 'gsk_a\ngsk_b',
+      gemini: 'AIza_1, AIza_2',
+      openrouter: 'or_1',
+    });
+    expect(summary.totalKeys).toBe(5);
+    expect(summary.providerCount).toBe(3);
+
+    const poolMap = buildMergedKeyPoolMap({
+      groq: 'gsk_a\ngsk_b',
+      gemini: 'AIza_1',
+    });
+    expect(poolMap).toEqual({
+      groq: ['gsk_a', 'gsk_b'],
+      gemini: ['AIza_1'],
+    });
+  });
+
+  it('rotates multiple keys within Groq and cascades cross-provider in api/chat auto merged pool', async () => {
+    clearKeyCooldownCache();
+
+    const upstreamFetch = vi
+      .fn()
+      // Attempt 1: groq key #1 hits 429 rate limit
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({ error: { message: 'Rate limit exceeded' } }),
+      })
+      // Attempt 2: groq key #2 ALSO hits 429
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({ error: { message: 'Rate limit exceeded' } }),
+      })
+      // Attempt 3: cross-provider merge automatically tries Gemini key #1 -> succeeds!
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            model: 'gemini-2.5-flash',
+            choices: [{ message: { content: 'Gemini merged pool key answered smoothly!' } }],
+          }),
+      });
+    vi.stubGlobal('fetch', upstreamFetch);
+
+    const resPayload: { status?: number; body?: Record<string, unknown> } = {};
+    const mockRes = {
+      status(code: number) {
+        resPayload.status = code;
+        return mockRes;
+      },
+      setHeader: vi.fn(),
+      json(payload: Record<string, unknown>) {
+        resPayload.body = payload;
+      },
+      end: vi.fn(),
+    };
+
+    await chatHandler(
+      {
+        method: 'POST',
+        body: {
+          provider: 'auto',
+          keyPool: {
+            groq: ['gsk_rot_1', 'gsk_rot_2'],
+            gemini: ['AIza_merge_1'],
+          },
+          messages: [{ role: 'user', content: 'Explain Present Simple simply.' }],
+        },
+      },
+      mockRes,
+    );
+
+    expect(resPayload.status).toBe(200);
+    expect(resPayload.body?.ok).toBe(true);
+    expect(resPayload.body?.provider).toBe('gemini');
+    expect(resPayload.body?.poolKeysCount).toBe(3);
+    expect(resPayload.body?.keySlotUsed).toBe(1);
+    expect(upstreamFetch).toHaveBeenCalledTimes(3);
+    expect(upstreamFetch.mock.calls[0][0]).toContain('api.groq.com');
+    expect(upstreamFetch.mock.calls[2][0]).toContain('generativelanguage.googleapis.com');
   });
 });

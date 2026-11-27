@@ -314,4 +314,56 @@ describe('reconcileStates smart merge', () => {
     expect(safeFallback.winner).toBe('local');
     expect(safeFallback.state).toBe(localState);
   });
+
+  it('never uploads raw personal API keys in pushStateToCloud and preserves local keys in reconcileStates', async () => {
+    const base = createInitialAppState();
+    const stateWithSecrets = {
+      ...base,
+      settings: {
+        ...base.settings,
+        aiTutor: {
+          providerId: 'auto' as const,
+          model: 'kilo-auto/free',
+          apiKeys: {
+            groq: 'gsk_secret_local_only',
+            gemini: 'AIza_secret_local_only',
+          },
+          autoSpeak: true,
+          defaultMode: 'daily_chat' as const,
+        },
+      },
+    };
+
+    let uploadedPayload: Record<string, unknown> | null = null;
+    const singleMock = vi.fn().mockResolvedValue({
+      data: { updated_at: '2026-11-28T16:00:00Z' },
+      error: null,
+    });
+    const selectMock = vi.fn(() => ({ single: singleMock }));
+    const upsertMock = vi.fn((payload: Record<string, unknown>) => {
+      uploadedPayload = payload;
+      return { select: selectMock };
+    });
+    const fromMock = vi.fn(() => ({ upsert: upsertMock }));
+    const mockClient = { from: fromMock } as unknown as SupabaseClient;
+
+    const pushRes = await pushCloudState('uid-123', stateWithSecrets, mockClient);
+    expect(pushRes.ok).toBe(true);
+    const syncedState = (uploadedPayload as unknown as { state: typeof stateWithSecrets })?.state;
+    expect(syncedState.settings.aiTutor?.apiKeys).toEqual({});
+
+    const cloudWithEmptyKeys = {
+      ...base,
+      updatedAt: '2026-11-29T10:00:00Z',
+    };
+    const reconciled = reconcileStates(
+      stateWithSecrets,
+      cloudWithEmptyKeys,
+      cloudWithEmptyKeys.updatedAt,
+    );
+    expect(reconciled.state.settings.aiTutor?.apiKeys).toEqual({
+      groq: 'gsk_secret_local_only',
+      gemini: 'AIza_secret_local_only',
+    });
+  });
 });

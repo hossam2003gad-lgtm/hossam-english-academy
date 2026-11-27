@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -47,7 +47,10 @@ import {
   FREE_API_KEY_GUIDE,
   GITHUB_FREE_LLM_REPOS,
   RETIRED_PROVIDER_NOTICES,
+  buildMergedKeyPoolMap,
   getAiProviderById,
+  parseApiKeyPool,
+  summarizeApiKeyPool,
 } from '@/data/aiProviders';
 import { ENGLISH_LEVEL_METADATA, LEARNING_GOAL_METADATA } from '@/data/curriculum';
 import {
@@ -240,6 +243,14 @@ export function AiTutorChat({
     () => getAiProviderById(aiSettings.providerId),
     [aiSettings.providerId],
   );
+  const visibleProviders = useMemo(
+    () => AI_PROVIDERS.filter((p) => !p.hiddenInUi),
+    [],
+  );
+  const keyPoolStats = useMemo(
+    () => summarizeApiKeyPool(aiSettings.apiKeys),
+    [aiSettings.apiKeys],
+  );
   const metrics = useMemo(() => getScheduleMetrics(state), [state]);
   const chatHistory = state.aiChatHistory ?? [];
   const audioPrefs = state.settings.audio;
@@ -264,6 +275,10 @@ export function AiTutorChat({
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState<string>(
     aiSettings.apiKeys?.[aiSettings.providerId] ?? '',
+  );
+  const activeProviderKeyCount = useMemo(
+    () => parseApiKeyPool(apiKeyDraft).length,
+    [apiKeyDraft],
   );
   const [testingConnection, setTestingConnection] = useState(false);
   const [connectionResult, setConnectionResult] =
@@ -538,9 +553,22 @@ export function AiTutorChat({
     onUpdateAiSettings({
       apiKeys: {
         ...aiSettings.apiKeys,
-        [aiSettings.providerId]: nextKey.trim(),
+        [aiSettings.providerId]: nextKey,
       },
     });
+  };
+
+  const handleNormalizeApiKeyOnBlur = () => {
+    const cleaned = parseApiKeyPool(apiKeyDraft).join('\n');
+    if (cleaned !== apiKeyDraft) {
+      setApiKeyDraft(cleaned);
+      onUpdateAiSettings({
+        apiKeys: {
+          ...aiSettings.apiKeys,
+          [aiSettings.providerId]: cleaned,
+        },
+      });
+    }
   };
 
   const handleClearApiKey = () => {
@@ -562,6 +590,8 @@ export function AiTutorChat({
         aiSettings.providerId,
         aiSettings.model || activeProvider.defaultModel,
         apiKeyDraft.trim() || aiSettings.apiKeys?.[aiSettings.providerId],
+        undefined,
+        buildMergedKeyPoolMap(aiSettings.apiKeys),
       );
       setConnectionResult(result);
       if (result.ok) {
@@ -602,12 +632,17 @@ export function AiTutorChat({
             <div className="min-w-0 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm sm:text-base font-extrabold text-ink">
-                  ما هو الـ <bdi dir="ltr">AI</bdi> المستخدم؟ و كيف يعمل مجاناً؟
+                  الموجه المدمج متعدد المفاتيح (<bdi dir="ltr">Merged AI Router</bdi>)
                 </h2>
                 <span className="studio-badge bg-surface text-primary border-primary-border text-[11px]">
                   <bdi dir="ltr">{activeProvider.nameEn}</bdi> ·{' '}
                   <bdi dir="ltr">{activeModelName}</bdi>
                 </span>
+                {keyPoolStats.totalKeys > 0 ? (
+                  <span className="studio-badge bg-success-tint text-success border-success-border text-[11px] tabular-nums">
+                    مجمّع نشط: {keyPoolStats.totalKeys} مفتاح ({keyPoolStats.providerCount} مزود)
+                  </span>
+                ) : null}
                 {effectiveLastModel ? (
                   <span className="studio-badge bg-success-tint text-success border-success-border text-[11px]">
                     آخر موديل نشط:{' '}
@@ -618,10 +653,14 @@ export function AiTutorChat({
                 ) : null}
               </div>
               <p className="text-xs text-ink-muted">
-                الموجه المدمج الآن: <bdi dir="ltr" className="font-semibold text-ink">Auto Free Router</bdi> ←{' '}
+                سلسلة التشغيل التلقائي:{' '}
+                <bdi dir="ltr" className="font-semibold text-ink">
+                  {keyPoolStats.totalKeys > 0
+                    ? `مفاتيحك المدمجة (${keyPoolStats.totalKeys})`
+                    : 'مفاتيحك المدمجة (اختيارية)'}
+                </bdi>{' '}
+                ← <bdi dir="ltr">Pollinations (openai)</bdi> ←{' '}
                 <bdi dir="ltr">Kilo (kilo-auto/free)</bdi> ←{' '}
-                <bdi dir="ltr">Pollinations (openai)</bdi> ←{' '}
-                <bdi dir="ltr">OVHcloud (Qwen3.8-27B)</bdi> ←{' '}
                 <bdi dir="ltr">LLM7 (codestral-latest)</bdi> + المدرب المحلي
               </p>
             </div>
@@ -765,48 +804,28 @@ export function AiTutorChat({
         {showAiInfoCard ? (
           <div className="space-y-3 pt-2 border-t border-primary-border/60">
             <p className="text-xs sm:text-sm text-ink leading-relaxed">
-              يعمل <bdi dir="ltr" className="font-bold text-primary">Auto Free Router</bdi> عبر
-              نقاط وصول سحابية مجانية من خلال الخادم الوسيط{' '}
+              يعمل <bdi dir="ltr" className="font-bold text-primary">Merged Auto Free Router</bdi> عبر{' '}
               <bdi dir="ltr" className="font-mono font-semibold text-ink">
                 /api/chat
               </bdi>{' '}
-              تضم بوابة{' '}
-              <bdi dir="ltr" className="font-semibold text-ink">
-                Kilo Code Gateway (kilo-auto/free)
-              </bdi>{' '}
-              التي تدوّر نماذج مجانية مثل{' '}
-              <bdi dir="ltr" className="font-mono text-xs text-ink">
-                baidu/ernie-5.5-flash-preview:free
-              </bdi>{' '}
-              و{' '}
-              <bdi dir="ltr" className="font-mono text-xs text-ink">
-                reflection/beam-free
-              </bdi>{' '}
-              و{' '}
-              <bdi dir="ltr" className="font-mono text-xs text-ink">
-                openrouter/free
-              </bdi>{' '}
-              بحد مجاني يصل إلى{' '}
-              <bdi dir="ltr" className="font-bold text-primary tabular-nums">
-                200 req/hr
-              </bdi>
-              ، مع الانتقال تلقائياً إلى{' '}
+              بحيث يدمج جميع مفاتيح <bdi dir="ltr">API</bdi> المجانية التي تحفظها في{' '}
+              <bdi dir="ltr">Groq</bdi> و <bdi dir="ltr">Google AI Studio Gemini / Gemma 3</bdi> و{' '}
+              <bdi dir="ltr">Cerebras</bdi> و <bdi dir="ltr">OpenRouter (:free)</bdi> و{' '}
+              <bdi dir="ltr">Mistral</bdi> (مع دعم لصق أكثر من مفتاح لنفس المزود وتدويرها تلقائياً عند بلوغ حد{' '}
+              <bdi dir="ltr">429</bdi>)، ثم يكمل عبر{' '}
               <bdi dir="ltr" className="font-semibold text-ink">
                 Pollinations AI (openai)
               </bdi>{' '}
               ثم{' '}
               <bdi dir="ltr" className="font-semibold text-ink">
-                OVHcloud (Qwen3.8-27B / Llama 3.3 70B)
+                Kilo Code Gateway (kilo-auto/free · 200 req/hr)
               </bdi>{' '}
               ثم{' '}
               <bdi dir="ltr" className="font-semibold text-ink">
                 LLM7 (codestral-latest)
-              </bdi>
-              ، بالإضافة إلى{' '}
-              <strong className="text-ink">المدرب المحلي الذكي بدون إنترنت</strong> كشبكة أمان
-              تلقائية، وإمكانية إضافة مفتاح مجاني شخصي اختياري في متصفحك فقط (
-              <bdi dir="ltr">Groq</bdi>، <bdi dir="ltr">Gemini 2.5 Flash / Gemma 3</bdi>،{' '}
-              <bdi dir="ltr">OpenRouter</bdi>، <bdi dir="ltr">Cerebras</bdi>، <bdi dir="ltr">Mistral</bdi>).
+              </bdi>{' '}
+              وبالنهاية{' '}
+              <strong className="text-ink">المدرب المحلي الذكي بدون إنترنت</strong>.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -1010,11 +1029,20 @@ export function AiTutorChat({
 
             {/* Provider Selector Grid */}
             <div className="space-y-2.5">
-              <h3 className="text-sm font-bold text-ink">اختر مزود الذكاء الاصطناعي:</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-ink">
+                  اختر مزود الذكاء الاصطناعي أو أضف عدة مفاتيح ليتم دمجها تلقائياً:
+                </h3>
+                {keyPoolStats.totalKeys > 0 ? (
+                  <span className="studio-badge bg-success-tint text-success border-success-border text-[11px] tabular-nums">
+                    المجمّع المدمج: {keyPoolStats.totalKeys} مفتاح عبر {keyPoolStats.providerCount} مزودين
+                  </span>
+                ) : null}
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {AI_PROVIDERS.map((prov) => {
+                {visibleProviders.map((prov) => {
                   const selected = prov.id === aiSettings.providerId;
-                  const hasSavedKey = Boolean(aiSettings.apiKeys?.[prov.id]?.trim());
+                  const savedCount = parseApiKeyPool(aiSettings.apiKeys?.[prov.id]).length;
                   return (
                     <button
                       key={prov.id}
@@ -1029,11 +1057,14 @@ export function AiTutorChat({
                         <span className="text-xs font-bold text-ink leading-snug">
                           {prov.nameAr}
                         </span>
-                        {hasSavedKey ? (
-                          <CheckCircle2
-                            className="h-4 w-4 shrink-0 text-success"
-                            aria-label="مفتاح محفوظ"
-                          />
+                        {savedCount > 0 ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full bg-success-tint border border-success-border px-1.5 py-0.5 text-[10px] font-bold text-success shrink-0 tabular-nums"
+                            aria-label={`${savedCount} مفتاح محفوظ`}
+                          >
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            <span>{savedCount > 1 ? savedCount : '✓'}</span>
+                          </span>
                         ) : null}
                       </div>
                       <div className="space-y-1">
@@ -1111,33 +1142,44 @@ export function AiTutorChat({
                   </select>
                 </div>
 
-                {/* API Key Input (hidden cleanly for keyless local, ovhcloud, and auto router) */}
-                {activeProvider.id !== 'local' &&
-                activeProvider.id !== 'ovhcloud' &&
-                activeProvider.id !== 'auto' ? (
+                {/* Multi-Key API Input (supports multiple keys per provider + merged auto pool summary) */}
+                {activeProvider.id !== 'local' && activeProvider.id !== 'auto' ? (
                   <div>
-                    <label
-                      htmlFor="ai-provider-key-input"
-                      className="block text-xs font-bold text-ink-muted mb-1"
-                    >
-                      {activeProvider.requiresKey
-                        ? 'مفتاح API المجاني (يُحفظ محلياً في متصفحك فقط)'
-                        : 'توكن مجاني اختياري (اختياري — يعمل بدونه عبر البروكسي)'}
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                      <label
+                        htmlFor="ai-provider-key-input"
+                        className="text-xs font-bold text-ink-muted"
+                      >
+                        {activeProvider.requiresKey
+                          ? 'مفتاح أو عدة مفاتيح API (افصل بسطر جديد أو فاصلة — تُدمج تلقائياً)'
+                          : 'توكن مجاني اختياري (يعمل بدونه عبر البروكسي)'}
+                      </label>
+                      {activeProviderKeyCount > 0 ? (
+                        <span className="studio-badge bg-success-tint text-success border-success-border text-[10px] py-0 px-2 tabular-nums">
+                          {activeProviderKeyCount} مفتاح نشط
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <textarea
                         id="ai-provider-key-input"
-                        type={showApiKey ? 'text' : 'password'}
                         dir="ltr"
+                        rows={2}
                         value={apiKeyDraft}
                         onChange={(e) => handleSaveApiKey(e.target.value)}
-                        placeholder={`Paste ${activeProvider.nameEn} free API key...`}
-                        className="studio-input text-sm font-latin text-start flex-1"
+                        onBlur={handleNormalizeApiKeyOnBlur}
+                        placeholder={`Paste 1 or more ${activeProvider.nameEn} API keys (one per line or comma-separated)...`}
+                        style={
+                          !showApiKey
+                            ? ({ WebkitTextSecurity: 'disc' } as CSSProperties)
+                            : undefined
+                        }
+                        className="studio-input text-sm font-latin text-start flex-1 min-h-[54px] resize-y"
                       />
                       <button
                         type="button"
                         onClick={() => setShowApiKey((prev) => !prev)}
-                        aria-label={showApiKey ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
+                        aria-label={showApiKey ? 'إخفاء المفاتيح' : 'إظهار المفاتيح'}
                         className="studio-btn p-2.5 shrink-0"
                       >
                         {showApiKey ? (
@@ -1150,7 +1192,7 @@ export function AiTutorChat({
                         <button
                           type="button"
                           onClick={handleClearApiKey}
-                          aria-label="مسح المفتاح"
+                          aria-label="مسح المفاتيح"
                           className="studio-btn studio-btn-ghost p-2.5 shrink-0 text-danger"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -1158,9 +1200,30 @@ export function AiTutorChat({
                       ) : null}
                     </div>
                   </div>
+                ) : activeProvider.id === 'auto' ? (
+                  <div className="rounded-xl border border-primary-border bg-primary-tint/50 px-3.5 py-2.5 text-xs text-primary space-y-1">
+                    <p className="font-bold">
+                      {keyPoolStats.totalKeys > 0
+                        ? `وضع الدمج مفعّل الآن: ${keyPoolStats.totalKeys} مفتاح شخصي مدمج + البوابات المجانية!`
+                        : 'يعمل فوراً بدون مفتاح — وإذا أضفت مفتاحاً في Groq أو Gemini أو غيرها سينضم للمجمّع تلقائياً!'}
+                    </p>
+                    {keyPoolStats.providers.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {keyPoolStats.providers.map((entry) => (
+                          <span
+                            key={entry.providerId}
+                            className="rounded-md bg-surface px-2 py-0.5 text-[10px] font-bold text-ink border border-primary-border tabular-nums"
+                          >
+                            <bdi dir="ltr">{getAiProviderById(entry.providerId).nameEn}</bdi>:{' '}
+                            {entry.count}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
                 ) : (
                   <div className="rounded-xl border border-primary-border bg-primary-tint/50 px-3.5 py-2.5 text-xs text-primary font-semibold">
-                    هذا الخيار يعمل تلقائياً بدون الحاجة لإدخال أي مفتاح API!
+                    المدرب المحلي يعمل دائماً بدون إنترنت أو مفاتيح!
                   </div>
                 )}
               </div>

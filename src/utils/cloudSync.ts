@@ -860,6 +860,23 @@ export async function pushCloudState(
     return { ok: false, errorAr: NOT_CONFIGURED_ERROR_AR };
   }
 
+  const rawApiKeys = state.settings.aiTutor?.apiKeys ?? {};
+  const hasRawApiKeys = Object.values(rawApiKeys).some((v) => Boolean(v?.trim()));
+  const cloudSafeState: AppState = hasRawApiKeys
+    ? {
+        ...state,
+        settings: {
+          ...state.settings,
+          aiTutor: state.settings.aiTutor
+            ? {
+                ...state.settings.aiTutor,
+                apiKeys: {},
+              }
+            : state.settings.aiTutor,
+        },
+      }
+    : state;
+
   const payloadUpdatedAt = state.updatedAt || new Date().toISOString();
 
   try {
@@ -868,7 +885,7 @@ export async function pushCloudState(
       .upsert(
         {
           user_id: userId,
-          state,
+          state: cloudSafeState,
           interview_type: state.settings.learningGoal ?? state.settings.interviewType,
           interview_date: state.settings.targetDate ?? state.settings.interviewDate,
           updated_at: payloadUpdatedAt,
@@ -1185,8 +1202,27 @@ export function reconcileStates(
     ]),
   );
 
+  const preservedLocalApiKeys = localState.settings.aiTutor?.apiKeys;
+  const mergedSettings =
+    preservedLocalApiKeys &&
+    Object.values(preservedLocalApiKeys).some((v) => Boolean(v?.trim()))
+      ? {
+          ...primary.settings,
+          aiTutor: primary.settings.aiTutor
+            ? {
+                ...primary.settings.aiTutor,
+                apiKeys: {
+                  ...primary.settings.aiTutor.apiKeys,
+                  ...preservedLocalApiKeys,
+                },
+              }
+            : primary.settings.aiTutor,
+        }
+      : primary.settings;
+
   const mergedState: AppState = {
     ...primary,
+    settings: mergedSettings,
     version: Math.max(primary.version || 5, secondary.version || 5, 5),
     customResources: mergedCustomResources,
     watchedEpisodes: mergedEpisodes,

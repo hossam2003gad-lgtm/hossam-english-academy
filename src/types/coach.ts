@@ -276,6 +276,8 @@ export interface AiProviderInfo {
   docsUrl: string;
   signupNoteAr: string;
   isLocalFallback?: boolean;
+  /** Keep provider ID routable for backwards compatibility while hiding it from primary UI cards */
+  hiddenInUi?: boolean;
 }
 
 export interface PlaylistEpisode {

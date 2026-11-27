@@ -2,8 +2,12 @@ import {
   AI_PROVIDERS,
   DEFAULT_AI_TUTOR_SETTINGS,
   FREE_API_KEY_GUIDE,
+  KEY_POOL_PROVIDER_ORDER,
   RETIRED_PROVIDER_NOTICES,
+  buildMergedKeyPoolMap,
   getAiProviderById,
+  parseApiKeyPool,
+  summarizeApiKeyPool,
 } from '@/data/aiProviders';
 import {
   ENGLISH_LEVEL_METADATA,
@@ -27,6 +31,7 @@ import type {
   AiLessonVerification,
   AiProviderId,
   AiTutorMode,
+  AiTutorSettings,
   AppState,
   DetailedPronunciationDiagnosis,
   InteractiveLesson,
@@ -570,45 +575,54 @@ async function fetchWithTimeout(
 async function tryDirectBrowserCall(
   providerId: Exclude<AiProviderId, 'local' | 'auto'>,
   model: string,
-  apiKey: string | undefined,
+  apiKey: string | string[] | undefined,
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   fetchImpl: typeof fetch,
 ): Promise<string | null> {
   const provider = getAiProviderById(providerId);
   if (!provider.supportsBrowserCors) return null;
-  if (provider.requiresKey && !apiKey?.trim()) return null;
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (apiKey?.trim()) {
-    headers.Authorization = `Bearer ${apiKey.trim()}`;
-  }
-  if (providerId === 'openrouter') {
-    headers['HTTP-Referer'] =
-      typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
-    headers['X-Title'] = 'Hossam English Learning Academy';
-  }
+  const parsedKeys = Array.isArray(apiKey)
+    ? apiKey.flatMap((k) => parseApiKeyPool(k))
+    : parseApiKeyPool(apiKey);
+  if (provider.requiresKey && parsedKeys.length === 0) return null;
 
-  try {
-    const res = await fetchWithTimeout(fetchImpl, provider.chatEndpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: 0.65,
-        max_tokens: 1200,
-        stream: false,
-      }),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as unknown;
-    const parsed = extractReplyFromCompletionJson(data);
-    return parsed.reply || null;
-  } catch {
-    return null;
+  const keyAttempts = parsedKeys.length > 0 ? parsedKeys : [''];
+
+  for (const keyCandidate of keyAttempts) {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (keyCandidate) {
+      headers.Authorization = `Bearer ${keyCandidate}`;
+    }
+    if (providerId === 'openrouter') {
+      headers['HTTP-Referer'] =
+        typeof window !== 'undefined' ? window.location.origin : 'https://localhost';
+      headers['X-Title'] = 'Hossam English Learning Academy';
+    }
+
+    try {
+      const res = await fetchWithTimeout(fetchImpl, provider.chatEndpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          messages,
+          temperature: 0.65,
+          max_tokens: 1200,
+          stream: false,
+        }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as unknown;
+      const parsed = extractReplyFromCompletionJson(data);
+      if (parsed.reply) return parsed.reply;
+    } catch {
+      // Try next key in pool on network/timeout failure
+    }
   }
+  return null;
 }
 
 async function tryProxyApiCall(
@@ -617,8 +631,13 @@ async function tryProxyApiCall(
   apiKey: string | undefined,
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   fetchImpl: typeof fetch,
-  callConfig?: { temperature?: number; maxTokens?: number },
+  callConfig?: {
+    temperature?: number;
+    maxTokens?: number;
+    keyPool?: Record<string, string[]>;
+  },
 ): Promise<ParsedProxyPayload | null> {
+  const hasPool = Boolean(callConfig?.keyPool && Object.keys(callConfig.keyPool).length > 0);
   try {
     const res = await fetchWithTimeout(
       fetchImpl,
@@ -630,6 +649,7 @@ async function tryProxyApiCall(
           provider: providerId,
           model,
           apiKey: apiKey?.trim() || undefined,
+          ...(hasPool ? { keyPool: callConfig?.keyPool } : {}),
           messages,
           temperature: callConfig?.temperature ?? 0.65,
           max_tokens: callConfig?.maxTokens ?? 1200,
@@ -765,6 +785,7 @@ export async function sendAiTutorMessage(
   }
 
   let proxyBackendResponded = false;
+  const mergedKeyPool = buildMergedKeyPoolMap(aiSettings.apiKeys);
 
   if (
     requestedProviderId === 'auto' ||
@@ -778,6 +799,7 @@ export async function sendAiTutorMessage(
       apiKey,
       messages,
       fetchImpl,
+      requestedProviderId === 'auto' ? { keyPool: mergedKeyPool } : undefined,
     );
     if (proxyRes?.proxyBackendResponded) {
       proxyBackendResponded = true;
@@ -801,14 +823,15 @@ export async function sendAiTutorMessage(
     }
   }
 
-  // 2. If an explicit key-provider or specific provider failed, cascade through /api/chat 'auto'
+  // 2. If an explicit key-provider or specific provider failed, cascade through /api/chat 'auto' with full merged key pool
   if (requestedProviderId !== 'auto') {
     const autoProxyRes = await tryProxyApiCall(
       'auto',
-      'openai',
+      'kilo-auto/free',
       undefined,
       messages,
       fetchImpl,
+      { keyPool: mergedKeyPool },
     );
     if (autoProxyRes?.proxyBackendResponded) {
       proxyBackendResponded = true;
@@ -816,7 +839,7 @@ export async function sendAiTutorMessage(
     if (autoProxyRes?.reply) {
       const actualProvider = autoProxyRes.provider ?? 'pollinations';
       const actualModel = autoProxyRes.model ?? 'openai';
-      const notice = `تعذر الوصول إلى ${providerInfo.nameEn} حالياً، فتم التحويل تلقائياً إلى الموديل المجاني (${actualModel}).`;
+      const notice = `تعذر الوصول إلى ${providerInfo.nameEn} حالياً، فتم التحويل تلقائياً عبر الموجه المدمج إلى (${actualModel}).`;
       return {
         ok: true,
         reply: autoProxyRes.reply,
@@ -834,35 +857,40 @@ export async function sendAiTutorMessage(
     }
   }
 
-  // Only attempt direct browser OVHcloud if /api/chat proxy was absent/unreachable (avoid duplicate 429s when server cascade already ran)
-  if (!proxyBackendResponded || requestedProviderId === 'kilo') {
-    const ovhModel = getAiProviderById('ovhcloud').defaultModel;
-    const ovhDirect = await tryDirectBrowserCall(
-      'ovhcloud',
-      ovhModel,
-      undefined,
-      messages,
-      fetchImpl,
-    );
-    if (ovhDirect) {
-      const notice =
-        requestedProviderId === 'auto'
-          ? undefined
-          : `تم التحويل مؤقتاً إلى OVHcloud (${ovhModel}) المجاني لضمان استمرار المحادثة.`;
-      return {
-        ok: true,
-        reply: ovhDirect,
-        providerId: 'ovhcloud',
-        model: ovhModel,
-        usedFallback: requestedProviderId !== 'auto',
-        fallbackNoticeAr: notice,
-        assistantMessage: createAssistantMsg(
-          ovhDirect,
-          'ovhcloud',
-          ovhModel,
-          requestedProviderId !== 'auto',
-        ),
-      };
+  // 3. Static-preview fallback when /api/chat proxy is absent: rotate directly across CORS-enabled keys in user's merged pool
+  if (!proxyBackendResponded) {
+    for (const corsProv of KEY_POOL_PROVIDER_ORDER) {
+      if (corsProv === 'local' || corsProv === 'auto') continue;
+      const keysForProv = mergedKeyPool[corsProv];
+      if (!keysForProv || keysForProv.length === 0) continue;
+      const corsInfo = getAiProviderById(corsProv);
+      if (!corsInfo.supportsBrowserCors) continue;
+      const directPoolReply = await tryDirectBrowserCall(
+        corsProv,
+        corsInfo.defaultModel,
+        keysForProv,
+        messages,
+        fetchImpl,
+      );
+      if (directPoolReply) {
+        return {
+          ok: true,
+          reply: directPoolReply,
+          providerId: corsProv,
+          model: corsInfo.defaultModel,
+          usedFallback: requestedProviderId !== 'auto',
+          fallbackNoticeAr:
+            requestedProviderId === 'auto'
+              ? undefined
+              : `تم التحويل مباشرة إلى ${corsInfo.nameEn} عبر مفتاحك المدمج.`,
+          assistantMessage: createAssistantMsg(
+            directPoolReply,
+            corsProv,
+            corsInfo.defaultModel,
+            requestedProviderId !== 'auto',
+          ),
+        };
+      }
     }
   }
 
@@ -1169,6 +1197,62 @@ function gradeStudentAnswerLocally(
   };
 }
 
+async function callProxyWithAutoPoolFallback(
+  aiSettings: AiTutorSettings,
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  fetchImpl: typeof fetch,
+  callConfig?: { temperature?: number; maxTokens?: number },
+): Promise<{
+  proxyRes: ParsedProxyPayload | null;
+  proxyProvider: Exclude<AiProviderId, 'local'>;
+  chosenModel: string;
+}> {
+  const configuredProviderId = aiSettings.providerId ?? 'auto';
+  const safeConfigured: Exclude<AiProviderId, 'local'> =
+    configuredProviderId === 'local' ? 'auto' : configuredProviderId;
+  const providerInfo = getAiProviderById(safeConfigured);
+  const apiKey = aiSettings.apiKeys?.[safeConfigured];
+  const hasProviderKey = parseApiKeyPool(apiKey).length > 0;
+  const mergedKeyPool = buildMergedKeyPoolMap(aiSettings.apiKeys);
+  const proxyProvider: Exclude<AiProviderId, 'local'> =
+    providerInfo.requiresKey && !hasProviderKey ? 'auto' : safeConfigured;
+  const chosenModel =
+    proxyProvider === safeConfigured && aiSettings.model?.trim()
+      ? aiSettings.model.trim()
+      : getAiProviderById(proxyProvider).defaultModel;
+
+  let proxyRes = await tryProxyApiCall(
+    proxyProvider,
+    chosenModel,
+    proxyProvider === safeConfigured ? apiKey : undefined,
+    messages,
+    fetchImpl,
+    {
+      temperature: callConfig?.temperature,
+      maxTokens: callConfig?.maxTokens,
+      keyPool: proxyProvider === 'auto' ? mergedKeyPool : undefined,
+    },
+  );
+
+  // If explicit provider failed or hit limits, retry transparently with the full merged pool
+  if (!proxyRes?.reply && proxyProvider !== 'auto' && !proxyRes?.proxyBackendResponded) {
+    proxyRes = await tryProxyApiCall(
+      'auto',
+      'kilo-auto/free',
+      undefined,
+      messages,
+      fetchImpl,
+      {
+        temperature: callConfig?.temperature,
+        maxTokens: callConfig?.maxTokens,
+        keyPool: mergedKeyPool,
+      },
+    );
+  }
+
+  return { proxyRes, proxyProvider, chosenModel };
+}
+
 export async function verifyStudentAnswerWithAi(
   options: VerifyStudentAnswerOptions,
 ): Promise<AiLessonVerification> {
@@ -1186,17 +1270,6 @@ export async function verifyStudentAnswerWithAi(
   if (configuredProviderId === 'local' || typeof fetchImpl !== 'function') {
     return gradeStudentAnswerLocally(lesson, trimmedAnswer);
   }
-
-  const providerInfo = getAiProviderById(configuredProviderId);
-  const apiKey = aiSettings.apiKeys?.[configuredProviderId];
-  const proxyProvider: Exclude<AiProviderId, 'local'> =
-    providerInfo.requiresKey && !apiKey?.trim()
-      ? 'auto'
-      : configuredProviderId;
-  const chosenModel =
-    proxyProvider === configuredProviderId && aiSettings.model?.trim()
-      ? aiSettings.model.trim()
-      : getAiProviderById(proxyProvider).defaultModel;
 
   const gradingMessages: Array<{
     role: 'system' | 'user' | 'assistant';
@@ -1223,10 +1296,8 @@ export async function verifyStudentAnswerWithAi(
     },
   ];
 
-  const proxyRes = await tryProxyApiCall(
-    proxyProvider,
-    chosenModel,
-    proxyProvider === configuredProviderId ? apiKey : undefined,
+  const { proxyRes } = await callProxyWithAutoPoolFallback(
+    aiSettings,
     gradingMessages,
     fetchImpl,
     { temperature: 0.2, maxTokens: 900 },
@@ -1251,6 +1322,7 @@ export async function testAiProviderConnection(
   model?: string,
   apiKey?: string,
   fetchFn?: typeof fetch,
+  keyPool?: Record<string, string[]>,
 ): Promise<TestProviderConnectionResult> {
   const provider = getAiProviderById(providerId);
   const chosenModel = model?.trim() || provider.defaultModel;
@@ -1264,7 +1336,8 @@ export async function testAiProviderConnection(
     };
   }
 
-  if (provider.requiresKey && !apiKey?.trim()) {
+  const parsedKeys = parseApiKeyPool(apiKey);
+  if (provider.requiresKey && parsedKeys.length === 0) {
     return {
       ok: false,
       providerId,
@@ -1293,7 +1366,7 @@ export async function testAiProviderConnection(
 
   const direct =
     providerId !== 'auto' && provider.supportsBrowserCors
-      ? await tryDirectBrowserCall(providerId, chosenModel, apiKey, pingMessages, impl)
+      ? await tryDirectBrowserCall(providerId, chosenModel, parsedKeys, pingMessages, impl)
       : null;
   if (direct) {
     return {
@@ -1304,7 +1377,14 @@ export async function testAiProviderConnection(
     };
   }
 
-  const proxyRes = await tryProxyApiCall(providerId, chosenModel, apiKey, pingMessages, impl);
+  const proxyRes = await tryProxyApiCall(
+    providerId,
+    chosenModel,
+    parsedKeys.join('\n') || apiKey,
+    pingMessages,
+    impl,
+    providerId === 'auto' && keyPool ? { keyPool } : undefined,
+  );
   if (proxyRes?.reply) {
     return {
       ok: true,
@@ -1318,7 +1398,7 @@ export async function testAiProviderConnection(
     ok: false,
     providerId,
     model: chosenModel,
-    errorAr: `تعذر الاتصال بـ ${provider.nameEn}. تحقق من المفتاح أو جرب "الموجه الذكي المجاني Auto".`,
+    errorAr: `تعذر الاتصال بـ ${provider.nameEn}. تحقق من المفاتيح أو استخدم "الموجه الذكي المدمج".`,
   };
 }
 
@@ -1390,17 +1470,6 @@ export async function diagnoseSpokenWithAi(
     };
   }
 
-  const providerInfo = getAiProviderById(configuredProviderId);
-  const apiKey = aiSettings.apiKeys?.[configuredProviderId];
-  const proxyProvider: Exclude<AiProviderId, 'local'> =
-    providerInfo.requiresKey && !apiKey?.trim()
-      ? 'auto'
-      : configuredProviderId;
-  const chosenModel =
-    proxyProvider === configuredProviderId && aiSettings.model?.trim()
-      ? aiSettings.model.trim()
-      : getAiProviderById(proxyProvider).defaultModel;
-
   const closePairs = diagnosis.wordBreakdown
     .filter((w) => w.status === 'close')
     .map((w) => `${w.word} (heard as: ${w.heardWord ?? '?'})`);
@@ -1434,10 +1503,8 @@ export async function diagnoseSpokenWithAi(
     },
   ];
 
-  const proxyRes = await tryProxyApiCall(
-    proxyProvider,
-    chosenModel,
-    proxyProvider === configuredProviderId ? apiKey : undefined,
+  const { proxyRes, proxyProvider, chosenModel } = await callProxyWithAutoPoolFallback(
+    aiSettings,
     critiqueMessages,
     fetchImpl,
     { temperature: 0.35, maxTokens: 550 },
@@ -1727,15 +1794,6 @@ export async function thinkAndModifyScheduleWithAi(
     return fallbackDecision;
   }
 
-  const providerInfo = getAiProviderById(configuredProviderId);
-  const apiKey = aiSettings.apiKeys?.[configuredProviderId];
-  const proxyProvider: Exclude<AiProviderId, 'local'> =
-    providerInfo.requiresKey && !apiKey?.trim() ? 'auto' : configuredProviderId;
-  const chosenModel =
-    proxyProvider === configuredProviderId && aiSettings.model?.trim()
-      ? aiSettings.model.trim()
-      : getAiProviderById(proxyProvider).defaultModel;
-
   const progress = getLearnerProgressReport(state);
   const weakAnalysis = analyzeWeakSpots(state);
   const weakPron = Object.entries(state.pronunciationScores ?? {})
@@ -1777,10 +1835,8 @@ export async function thinkAndModifyScheduleWithAi(
     },
   ];
 
-  const proxyRes = await tryProxyApiCall(
-    proxyProvider,
-    chosenModel,
-    proxyProvider === configuredProviderId ? apiKey : undefined,
+  const { proxyRes, proxyProvider, chosenModel } = await callProxyWithAutoPoolFallback(
+    aiSettings,
     plannerMessages,
     fetchImpl,
     { temperature: 0.35, maxTokens: 750 },
@@ -1843,4 +1899,11 @@ export async function thinkAndModifyScheduleWithAi(
   return fallbackDecision;
 }
 
-export { AI_PROVIDERS, FREE_API_KEY_GUIDE, RETIRED_PROVIDER_NOTICES };
+export {
+  AI_PROVIDERS,
+  FREE_API_KEY_GUIDE,
+  RETIRED_PROVIDER_NOTICES,
+  buildMergedKeyPoolMap,
+  parseApiKeyPool,
+  summarizeApiKeyPool,
+};

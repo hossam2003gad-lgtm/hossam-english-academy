@@ -8,13 +8,88 @@ import type {
 /**
  * Verified free LLM API directories & providers curated from GitHub's
  * `mnfst/awesome-free-llm-apis` and `open-free-llm-api/awesome-freellm-apis`.
- * Default `'auto'` mode uses a resilient server-side free cascade across
- * Kilo Code Gateway (`kilo-auto/free` -> `baidu/ernie-5.5-flash-preview:free`,
- * `reflection/beam-free`, `openrouter/free`, up to 200 req/hr),
- * OVHcloud (`Qwen3.8-27B`, `Meta-Llama-3_3-70B-Instruct`), and
- * LLM7 (`codestral-latest`) before gracefully falling back to the built-in
+ * Default `'auto'` mode merges ALL saved user free API keys across providers
+ * (`Groq`, `Google AI Studio Gemini/Gemma`, `Cerebras`, `OpenRouter`, `Mistral`,
+ * `Runcrate` — even multiple comma/newline-separated keys per provider with
+ * automatic `429` rotation), then cascades seamlessly through built-in keyless
+ * gateways (`Pollinations`, `Kilo Code Gateway`, `LLM7`) and finally the
  * Offline Smart Coach (`hossam-coach-v2`).
  */
+
+export const KEY_POOL_PROVIDER_ORDER: AiProviderId[] = [
+  'groq',
+  'gemini',
+  'cerebras',
+  'openrouter',
+  'mistral',
+  'runcrate',
+];
+
+/**
+ * Splits a single or multi-key string (newline, comma, or semicolon separated)
+ * into clean deduplicated raw API keys in insertion order.
+ */
+export function parseApiKeyPool(raw?: string | null): string[] {
+  if (!raw || typeof raw !== 'string') return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(/[\r\n,;]+/)) {
+    const cleaned = part
+      .trim()
+      .replace(/^Bearer\s+/i, '')
+      .replace(/^['"]|['"]$/g, '')
+      .trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+  }
+  return result;
+}
+
+export interface KeyPoolProviderSummary {
+  providerId: AiProviderId;
+  count: number;
+  keys: string[];
+}
+
+export interface KeyPoolStats {
+  totalKeys: number;
+  providerCount: number;
+  providers: KeyPoolProviderSummary[];
+}
+
+/** Counts active saved keys across all providers in the user's merged AI pool. */
+export function summarizeApiKeyPool(
+  apiKeys?: Partial<Record<AiProviderId, string>>,
+): KeyPoolStats {
+  const providers: KeyPoolProviderSummary[] = [];
+  let totalKeys = 0;
+
+  for (const providerId of KEY_POOL_PROVIDER_ORDER) {
+    const keys = parseApiKeyPool(apiKeys?.[providerId]);
+    if (keys.length > 0) {
+      providers.push({ providerId, count: keys.length, keys });
+      totalKeys += keys.length;
+    }
+  }
+
+  return {
+    totalKeys,
+    providerCount: providers.length,
+    providers,
+  };
+}
+
+/** Builds a serializable provider -> keys[] map for `/api/chat` merged routing. */
+export function buildMergedKeyPoolMap(
+  apiKeys?: Partial<Record<AiProviderId, string>>,
+): Record<string, string[]> {
+  const map: Record<string, string[]> = {};
+  for (const entry of summarizeApiKeyPool(apiKeys).providers) {
+    map[entry.providerId] = entry.keys;
+  }
+  return map;
+}
 
 export interface GitHubFreeApiRepo {
   id: string;
@@ -35,15 +110,24 @@ export interface AutoFreePipelineStage {
 export const AUTO_FREE_ROUTER_PIPELINE: AutoFreePipelineStage[] = [
   {
     order: 1,
+    providerId: 'groq',
+    providerName: 'Merged Multi-Key Pool (مفاتيحك المدمجة)',
+    models: ['llama-3.3-70b-versatile', 'gemini-2.5-flash', 'gpt-oss-120b', 'gemma-4-26b-a4b:free'],
+    quotaAr: 'يدمج كل مفاتيحك عبر Groq و Gemini و Cerebras و OpenRouter و Mistral ويبدّل تلقائياً عند 429',
+    roleAr:
+      'الخط الأول (إن أضفت مفتاحاً أو عدة مفاتيح): يستخدم مفاتيحك الشخصية بالترتيب ويدوّر بينها تلقائياً إذا وصل أحدها للحد الأقصى.',
+  },
+  {
+    order: 2,
     providerId: 'pollinations',
     providerName: 'Pollinations AI',
     models: ['openai', 'openai-fast'],
     quotaAr: 'مجاني 100% بدون مفتاح أو تسجيل عبر /api/chat',
     roleAr:
-      'الخط الأول: نقطة وصول سريعة ومستقرة متوافقة مع OpenAI للشرح الذكي وتعديل الخطة والحوار اليومي.',
+      'الخط الثاني (أو الأول بدون مفتاح): نقطة وصول سريعة متوافقة مع OpenAI للشرح الذكي وتعديل الخطة والحوار اليومي.',
   },
   {
-    order: 2,
+    order: 3,
     providerId: 'kilo',
     providerName: 'Kilo Code Gateway',
     models: [
@@ -54,16 +138,7 @@ export const AUTO_FREE_ROUTER_PIPELINE: AutoFreePipelineStage[] = [
     ],
     quotaAr: 'حتى 200 طلب/ساعة مجاناً بدون بطاقة أو مفتاح عبر /api/chat',
     roleAr:
-      'الخط الثاني: يوزّع الطلب تلقائياً على نماذج مجانية مثل baidu/ernie-5.5-flash-preview:free و reflection/beam-free و openrouter/free.',
-  },
-  {
-    order: 3,
-    providerId: 'ovhcloud',
-    providerName: 'OVHcloud AI Endpoints',
-    models: ['Qwen3.8-27B', 'Meta-Llama-3_3-70B-Instruct'],
-    quotaAr: 'طلبان/دقيقة مجاناً بدون مفتاح (خوادم أوروبية تدعم CORS)',
-    roleAr:
-      'الخط الثالث: يشغّل Qwen3.8-27B ثم Meta-Llama-3_3-70B-Instruct للشرح المزدوج الدقيق عربي/إنجليزي.',
+      'الخط الثالث: يوزّع الطلب تلقائياً على نماذج مجانية مثل ERNIE 5.5 و Beam Free و OpenRouter Free.',
   },
   {
     order: 4,
@@ -224,16 +299,16 @@ export const FREE_API_KEY_GUIDE: FreeApiKeyGuideItem[] = [
   {
     rank: 6,
     providerId: 'auto',
-    nameAr: 'المزودات المدمجة بدون مفتاح (Kilo / Pollinations / OVHcloud / LLM7)',
+    nameAr: 'المزودات المدمجة بدون مفتاح (Pollinations / Kilo / LLM7)',
     nameEn: 'Built-in Keyless Free Trio',
     tierType: 'keyless_builtin',
     badgeAr: 'يعمل فوراً · 0 إعداد · بدون مفتاح',
-    recommendedModels: ['kilo-auto/free', 'openai (Pollinations)', 'Qwen3.8-27B', 'codestral-latest'],
-    limitsSummaryAr: 'حتى 200 طلب/ساعة عبر Kilo + Pollinations مفتوح + OVHcloud 2 RPM + LLM7 + Offline Coach',
+    recommendedModels: ['openai (Pollinations)', 'kilo-auto/free', 'codestral-latest'],
+    limitsSummaryAr: 'Pollinations مفتوح + Kilo حتى 200 طلب/ساعة + LLM7 + كل مفاتيحك المدمجة + Offline Coach',
     creditCardRequired: false,
-    signupRequirementAr: 'لا يتطلب حساباً أو مفتاحاً — يعمل تلقائياً داخل الأكاديمية',
+    signupRequirementAr: 'لا يتطلب حساباً أو مفتاحاً — وإذا أضفت عدة مفاتيح يدمجها تلقائياً',
     whyBestForHossamAr:
-      'شبكة مجانية متسلسلة تضمن عمل المعلم الذكي والعقل المفكر وتقييم الدروس فوراً دون أي تعقيد.',
+      'شبكة مجانية متسلسلة تدمج أي مفاتيح تضيفها مع البوابات المجانية لضمان استجابة سريعة دون توقف.',
     signupUrl: 'https://github.com/mnfst/awesome-free-llm-apis',
     isBuiltInKeyless: true,
   },
@@ -252,11 +327,11 @@ export const RETIRED_PROVIDER_NOTICES: RetiredProviderNotice[] = [
 export const AI_PROVIDERS: AiProviderInfo[] = [
   {
     id: 'auto',
-    nameAr: 'الموجه الذكي المجاني (Auto Free Router — موصى به)',
-    nameEn: 'Auto Free Router',
-    badgeAr: 'تبديل تلقائي شفاف · مجاني 100%',
+    nameAr: 'الموجه الذكي المدمج (Merged Keys + Auto Free — موصى به)',
+    nameEn: 'Merged Auto Free Router',
+    badgeAr: 'دمج كل المفاتيح · مجاني 100%',
     descriptionAr:
-      'يدير سلسلة نماذج مجانية حقيقية عبر /api/chat: بوابة Kilo Code (kilo-auto/free) ← Pollinations AI (openai مجاناً بدون مفتاح) ← OVHcloud (Qwen3.8-27B و Meta-Llama-3_3-70B-Instruct) ← LLM7 (codestral-latest) ← وأخيراً Offline Smart Coach.',
+      'يدمج جميع مفاتيح API المجانية التي تحفظها (Groq، Gemini، Cerebras، OpenRouter، Mistral، Runcrate — حتى لو أدخلت أكثر من مفتاح لنفس المزود) ويدوّر بينها تلقائياً عند 429، ثم يكمل عبر Pollinations AI و Kilo Code Gateway و LLM7 وأخيراً Offline Smart Coach.',
     requiresKey: false,
     supportsBrowserCors: false,
     baseUrl: '/api/chat',
@@ -266,15 +341,15 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
       {
         id: 'kilo-auto/free',
         labelAr:
-          'Auto Free Cascade: Kilo (ERNIE 5.5 / Beam) ← Pollinations (openai) ← OVHcloud (Qwen3.8) ← LLM7',
+          'Merged Pool + Auto Free: مفاتيحك المدمجة ← Pollinations (openai) ← Kilo (ERNIE/Beam) ← LLM7',
         contextWindow: '128K+',
         notesAr:
-          'يعرض دائماً اسم النموذج الفعلي الذي رد عليك، مع التحويل التلقائي لـ Offline Smart Coach عند انقطاع الشبكة.',
+          'يعرض دائماً اسم المزود والموديل الفعلي الذي رد عليك، ويدوّر المفاتيح تلقائياً بدون أي تعطل.',
       },
     ],
-    rateLimitAr: 'حتى 200 طلب/ساعة عبر Kilo + Pollinations + OVHcloud + LLM7 + Offline Smart Coach',
+    rateLimitAr: 'تدوير تلقائي لمفاتيحك المدمجة + Pollinations + Kilo 200 req/hr + LLM7 + Offline Coach',
     docsUrl: 'https://github.com/mnfst/awesome-free-llm-apis',
-    signupNoteAr: 'يعمل فوراً وبشكل تلقائي بدون أي إعداد أو مفتاح أو بطاقة بنكية.',
+    signupNoteAr: 'يعمل فوراً بدون مفتاح، وإذا أضفت مفتاحاً أو عدة مفاتيح يعطيها الأولوية تلقائياً.',
   },
   {
     id: 'pollinations',
@@ -380,7 +455,8 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     ],
     rateLimitAr: 'طلبان في الدقيقة لكل IP مجاناً بدون مفتاح (2 RPM anonymous)',
     docsUrl: 'https://www.ovhcloud.com/en/public-cloud/ai-endpoints/catalog/',
-    signupNoteAr: 'لا يتطلب حساباً — وإذا بلغ 2 RPM ينتقل الموجه الذكي تلقائياً إلى Kilo/LLM7.',
+    signupNoteAr: 'لا يتطلب حساباً — مخفي من الواجهة الرئيسية لصالح الموجه المدمج.',
+    hiddenInUi: true,
   },
   {
     id: 'llm7',

@@ -28,6 +28,8 @@ interface ChatRequestBody {
   provider?: ChatProxyProvider | string;
   model?: string;
   apiKey?: string;
+  /** Optional multi-key map (provider -> single key or key array) merged with server env keys */
+  keyPool?: Record<string, string | string[]>;
   messages?: ChatMessagePayload[];
   temperature?: number;
   max_tokens?: number;
@@ -116,18 +118,27 @@ const PROVIDER_TARGETS: Record<UpstreamProviderId, ProviderTarget> = {
   },
 };
 
+export const KEYED_POOL_PRIORITY: UpstreamProviderId[] = [
+  'groq',
+  'gemini',
+  'cerebras',
+  'openrouter',
+  'mistral',
+  'runcrate',
+];
+
 export const FREE_AUTO_CASCADE: Array<{ provider: UpstreamProviderId; model: string }> = [
   { provider: 'pollinations', model: 'openai' },
   { provider: 'kilo', model: 'kilo-auto/free' },
-  { provider: 'ovhcloud', model: 'Qwen3.8-27B' },
   { provider: 'kilo', model: 'openrouter/free' },
   { provider: 'llm7', model: 'codestral-latest' },
-  { provider: 'ovhcloud', model: 'Meta-Llama-3_3-70B-Instruct' },
+  { provider: 'pollinations', model: 'openai-fast' },
 ];
 
 export const AUTO_FREE_ROUTER_METADATA = {
   routerId: 'auto',
-  nameEn: 'Auto Free Router',
+  nameEn: 'Merged Multi-Key Auto Free Router',
+  keyedPoolPriority: KEYED_POOL_PRIORITY,
   kiloGateway: {
     endpoint: PROVIDER_TARGETS.kilo.url,
     routerModel: 'kilo-auto/free',
@@ -155,6 +166,56 @@ function readServerEnvVar(name: string): string {
     globalThis as { process?: { env?: Record<string, string | undefined> } }
   ).process;
   return (proc?.env?.[name] ?? '').trim();
+}
+
+export function splitKeyList(input: unknown): string[] {
+  const parts = Array.isArray(input)
+    ? input.flatMap((v) => (typeof v === 'string' ? v.split(/[\r\n,;]+/) : []))
+    : typeof input === 'string'
+      ? input.split(/[\r\n,;]+/)
+      : [];
+
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const part of parts) {
+    const key = part
+      .trim()
+      .replace(/^Bearer\s+/i, '')
+      .replace(/^['"]|['"]$/g, '')
+      .trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    clean.push(key);
+  }
+  return clean;
+}
+
+const KEY_COOLDOWN_MS = 45_000;
+const keyCooldownUntil = new Map<string, number>();
+
+function getKeyFingerprint(provider: UpstreamProviderId, apiKey: string): string {
+  const suffix = apiKey.slice(-6);
+  return `${provider}:${apiKey.length}:${suffix}`;
+}
+
+function isKeyInCooldown(provider: UpstreamProviderId, apiKey: string): boolean {
+  const fp = getKeyFingerprint(provider, apiKey);
+  const until = keyCooldownUntil.get(fp);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    keyCooldownUntil.delete(fp);
+    return false;
+  }
+  return true;
+}
+
+function markKeyCooldown(provider: UpstreamProviderId, apiKey: string, durationMs = KEY_COOLDOWN_MS): void {
+  keyCooldownUntil.set(getKeyFingerprint(provider, apiKey), Date.now() + durationMs);
+}
+
+/** Clears temporary rate-limit cooldown cache (primarily for unit tests). */
+export function clearKeyCooldownCache(): void {
+  keyCooldownUntil.clear();
 }
 
 function isSupportedProvider(value: string): value is ChatProxyProvider {
@@ -378,14 +439,42 @@ export default async function handler(
       ? Math.min(2048, Math.max(200, Math.round(body.max_tokens)))
       : 1200;
 
-  const passedKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  const passedKeys = splitKeyList(body.apiKey);
+  const clientPool: Partial<Record<UpstreamProviderId, string[]>> = {};
+  if (body.keyPool && typeof body.keyPool === 'object') {
+    for (const [rawProv, rawVal] of Object.entries(body.keyPool)) {
+      const normalizedProv = rawProv.trim().toLowerCase();
+      if (isSupportedProvider(normalizedProv) && normalizedProv !== 'auto') {
+        const list = splitKeyList(rawVal);
+        if (list.length > 0) {
+          clientPool[normalizedProv] = list;
+        }
+      }
+    }
+  }
 
-  // Key-required explicit provider: call directly without hiding auth issues
+  const resolvedKeyPool: Partial<Record<UpstreamProviderId, string[]>> = {};
+  for (const prov of KEYED_POOL_PRIORITY) {
+    const target = PROVIDER_TARGETS[prov];
+    const fromSingle = prov === providerRaw ? passedKeys : [];
+    const fromPool = clientPool[prov] ?? [];
+    const fromEnv = target.envVarName
+      ? splitKeyList([
+          readServerEnvVar(target.envVarName),
+          readServerEnvVar(`${target.envVarName}S`),
+        ])
+      : [];
+    const merged = splitKeyList([...fromSingle, ...fromPool, ...fromEnv]);
+    if (merged.length > 0) {
+      resolvedKeyPool[prov] = merged;
+    }
+  }
+
+  // Key-required explicit provider: rotate through all keys for that provider cleanly
   if (providerRaw !== 'auto' && PROVIDER_TARGETS[providerRaw].requiresKey) {
     const target = PROVIDER_TARGETS[providerRaw];
-    const envKey = target.envVarName ? readServerEnvVar(target.envVarName) : '';
-    const resolvedKey = passedKey || envKey;
-    if (!resolvedKey) {
+    const providerKeys = resolvedKeyPool[providerRaw] ?? [];
+    if (providerKeys.length === 0) {
       res.status(400).json({
         ok: false,
         error: `Missing API key for provider "${providerRaw}".`,
@@ -399,50 +488,106 @@ export default async function handler(
         ? body.model.trim()
         : target.defaultModel;
 
-    const attempt = await callUpstreamCandidate({
-      provider: providerRaw,
-      model,
-      apiKey: resolvedKey,
-      messages,
-      temperature,
-      maxTokens,
-    });
+    const healthyKeys = providerKeys.filter((k) => !isKeyInCooldown(providerRaw, k));
+    const orderedKeys = healthyKeys.length > 0 ? healthyKeys : providerKeys;
 
-    if (!attempt.ok) {
-      res.status(attempt.status).json({
-        ok: false,
+    let lastAttemptError = 'Upstream request failed.';
+    let lastAttemptStatus = 502;
+
+    for (let idx = 0; idx < orderedKeys.length; idx += 1) {
+      const apiKey = orderedKeys[idx];
+      const attempt = await callUpstreamCandidate({
         provider: providerRaw,
         model,
-        status: attempt.status,
-        error: attempt.error,
-        errorAr: 'تعذر الحصول على رد من المزود المحدد، سيتم التحويل للبديل المتاح.',
+        apiKey,
+        messages,
+        temperature,
+        maxTokens,
       });
-      return;
+
+      if (attempt.ok) {
+        res.status(200).json({
+          ok: true,
+          provider: attempt.provider,
+          model: attempt.model,
+          keySlotUsed: idx + 1,
+          poolKeysCount: orderedKeys.length,
+          reply: attempt.reply,
+          choices: attempt.parsed.choices ?? [],
+          usage: attempt.parsed.usage,
+        });
+        return;
+      }
+
+      if (attempt.status === 429 || attempt.status === 401 || attempt.status === 403) {
+        markKeyCooldown(providerRaw, apiKey);
+      }
+      lastAttemptError = attempt.error;
+      lastAttemptStatus = attempt.status;
     }
 
-    res.status(200).json({
-      ok: true,
-      provider: attempt.provider,
-      model: attempt.model,
-      reply: attempt.reply,
-      choices: attempt.parsed.choices ?? [],
-      usage: attempt.parsed.usage,
+    res.status(lastAttemptStatus).json({
+      ok: false,
+      provider: providerRaw,
+      model,
+      status: lastAttemptStatus,
+      error: lastAttemptError,
+      errorAr: 'تعذر الحصول على رد من المزود المحدد، سيتم التحويل للبديل المتاح.',
     });
     return;
   }
 
-  // Free keyless provider or 'auto' mode: build prioritized cascade
-  const candidates: Array<{ provider: UpstreamProviderId; model: string }> = [];
+  // Merged Auto Pool + Keyless Cascade
+  interface CascadeCandidate {
+    provider: UpstreamProviderId;
+    model: string;
+    apiKey: string;
+    keySlot?: number;
+  }
+
+  const candidates: CascadeCandidate[] = [];
   if (providerRaw !== 'auto') {
     const requestedModel =
       typeof body.model === 'string' && body.model.trim()
         ? body.model.trim()
         : PROVIDER_TARGETS[providerRaw].defaultModel;
-    candidates.push({ provider: providerRaw, model: requestedModel });
+    candidates.push({
+      provider: providerRaw,
+      model: requestedModel,
+      apiKey: passedKeys[0] ?? '',
+    });
   }
+
+  // 1. In 'auto' (or after explicit keyless failure), try merged user/env keyed pool first with 429 key rotation
+  let totalMergedPoolKeys = 0;
+  for (const keyedProvider of KEYED_POOL_PRIORITY) {
+    const keys = resolvedKeyPool[keyedProvider] ?? [];
+    if (keys.length === 0) continue;
+    totalMergedPoolKeys += keys.length;
+
+    const healthy = keys.filter((k) => !isKeyInCooldown(keyedProvider, k));
+    const ordered = healthy.length > 0 ? healthy : keys.slice(0, 1);
+    const defaultModel = PROVIDER_TARGETS[keyedProvider].defaultModel;
+
+    // Limit to up to 3 keys per provider per request so all providers + keyless cascade stay within 22.5s
+    ordered.slice(0, 3).forEach((key, idx) => {
+      candidates.push({
+        provider: keyedProvider,
+        model: defaultModel,
+        apiKey: key,
+        keySlot: idx + 1,
+      });
+    });
+  }
+
+  // 2. Append keyless auto cascade (Pollinations -> Kilo -> LLM7)
   for (const item of FREE_AUTO_CASCADE) {
-    if (!candidates.some((c) => c.provider === item.provider && c.model === item.model)) {
-      candidates.push(item);
+    if (
+      !candidates.some(
+        (c) => c.provider === item.provider && c.model === item.model && !c.apiKey,
+      )
+    ) {
+      candidates.push({ provider: item.provider, model: item.model, apiKey: '' });
     }
   }
 
@@ -453,16 +598,16 @@ export default async function handler(
 
   for (const candidate of candidates) {
     const remainingBudget = MAX_CASCADE_ELAPSED_MS - (Date.now() - cascadeStart);
-    if (remainingBudget < 2500) break;
+    if (remainingBudget < 2000) break;
 
     const candidateTimeout = Math.min(
       remainingBudget,
-      candidate.provider === 'pollinations' ? 11500 : 5000,
+      candidate.provider === 'pollinations' ? 11000 : candidate.apiKey ? 5500 : 5000,
     );
     const attempt = await callUpstreamCandidate({
       provider: candidate.provider,
       model: candidate.model,
-      apiKey: passedKey,
+      apiKey: candidate.apiKey,
       messages,
       temperature,
       maxTokens,
@@ -474,11 +619,20 @@ export default async function handler(
         ok: true,
         provider: attempt.provider,
         model: attempt.model,
+        keySlotUsed: candidate.keySlot,
+        poolKeysCount: totalMergedPoolKeys,
         reply: attempt.reply,
         choices: attempt.parsed.choices ?? [],
         usage: attempt.parsed.usage,
       });
       return;
+    }
+
+    if (
+      candidate.apiKey &&
+      (attempt.status === 429 || attempt.status === 401 || attempt.status === 403)
+    ) {
+      markKeyCooldown(candidate.provider, candidate.apiKey);
     }
 
     lastError = attempt.error;
