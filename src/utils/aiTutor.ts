@@ -635,7 +635,7 @@ async function tryProxyApiCall(
           max_tokens: callConfig?.maxTokens ?? 1200,
         }),
       },
-      26000,
+      28000,
     );
     const contentType = res.headers?.get?.('content-type') ?? 'application/json';
     if (!contentType.includes('application/json')) return null;
@@ -1783,7 +1783,7 @@ export async function thinkAndModifyScheduleWithAi(
     proxyProvider === configuredProviderId ? apiKey : undefined,
     plannerMessages,
     fetchImpl,
-    { temperature: 0.35, maxTokens: 1100 },
+    { temperature: 0.35, maxTokens: 750 },
   );
 
   if (proxyRes?.reply) {

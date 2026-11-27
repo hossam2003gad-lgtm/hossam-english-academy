@@ -448,8 +448,17 @@ export default async function handler(
 
   let lastError = 'All free AI providers are temporarily busy.';
   let lastStatus = 502;
+  const cascadeStart = Date.now();
+  const MAX_CASCADE_ELAPSED_MS = 22500;
 
   for (const candidate of candidates) {
+    const remainingBudget = MAX_CASCADE_ELAPSED_MS - (Date.now() - cascadeStart);
+    if (remainingBudget < 2500) break;
+
+    const candidateTimeout = Math.min(
+      remainingBudget,
+      candidate.provider === 'pollinations' ? 11500 : 5000,
+    );
     const attempt = await callUpstreamCandidate({
       provider: candidate.provider,
       model: candidate.model,
@@ -457,7 +466,7 @@ export default async function handler(
       messages,
       temperature,
       maxTokens,
-      timeoutMs: 6500,
+      timeoutMs: candidateTimeout,
     });
 
     if (attempt.ok) {
