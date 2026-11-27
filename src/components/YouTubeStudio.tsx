@@ -754,19 +754,19 @@ export function YouTubeStudio({
       {/* Top Bar: Clean Library Switch (Videos & Comprehension vs Free Books Library) */}
       <div className="studio-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary-tint text-primary">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary">
               {libraryTab === 'books' ? (
                 <BookOpen className="h-5 w-5" aria-hidden="true" />
               ) : (
                 <Film className="h-5 w-5" aria-hidden="true" />
               )}
             </span>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-lg font-bold text-ink">
                 مكتبة الكتب المجانية واستوديو الفيديو (<bdi dir="ltr">Open Library & Video</bdi>)
               </h2>
-              <p className="text-sm text-ink-muted">
+              <p className="text-xs sm:text-sm text-ink-muted">
                 اقرأ كتباً وملفات PDF مجانية من الإنترنت، شاهد فيديوهات من مصادر متنوعة، واختبر فهمك بعد كل فيديو ليحدّث المعلم خطتك
               </p>
             </div>
@@ -777,28 +777,28 @@ export function YouTubeStudio({
               <button
                 type="button"
                 onClick={() => setLibraryTab('videos')}
-                className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
+                className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm py-1.5 px-3.5 ${
                   libraryTab === 'videos' ? 'studio-btn-primary' : ''
                 }`}
               >
-                <Film className="h-4 w-4" aria-hidden="true" />
+                <Film className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>استوديو الفيديو + اختبار الفهم</span>
               </button>
               <button
                 type="button"
                 onClick={() => setLibraryTab('books')}
-                className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
+                className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm py-1.5 px-3.5 ${
                   libraryTab === 'books' ? 'studio-btn-primary' : ''
                 }`}
               >
-                <BookOpen className="h-4 w-4" aria-hidden="true" />
+                <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>الكتب والملفات المجانية ({FREE_ENGLISH_BOOKS_LIBRARY.length})</span>
               </button>
             </div>
             <button
               type="button"
               onClick={() => startMediaStudioGuidedTour()}
-              className="studio-btn py-1.5 px-3 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
+              className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3.5 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
             >
               <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>جولة الفيديوهات والكتب</span>
@@ -807,7 +807,7 @@ export function YouTubeStudio({
               <button
                 type="button"
                 onClick={onClose}
-                className="studio-btn studio-btn-ghost text-sm"
+                className="studio-btn studio-btn-ghost min-h-[44px] sm:min-h-[40px] text-sm"
               >
                 العودة إلى الجدول
               </button>
@@ -818,7 +818,7 @@ export function YouTubeStudio({
         {libraryTab === 'books' ? (
           <div className="space-y-4 pt-2 border-t border-border-hairline">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {(
                   [
                     { id: 'all', label: `كل المستويات (${FREE_ENGLISH_BOOKS_LIBRARY.length})` },
@@ -833,7 +833,7 @@ export function YouTubeStudio({
                     key={lvl.id}
                     type="button"
                     onClick={() => setBookCefrFilter(lvl.id)}
-                    className={`studio-btn text-xs py-1 px-2.5 ${
+                    className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs py-1.5 px-3 ${
                       bookCefrFilter === lvl.id ? 'is-selected' : ''
                     }`}
                   >
@@ -857,12 +857,12 @@ export function YouTubeStudio({
                     }`}
                   >
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
                           <bdi dir="ltr">{book.cefrLevel}</bdi> ·{' '}
                           {book.isDownloadablePdf ? 'PDF مجاني' : 'كتاب ويب مجاني'}
                         </span>
-                        <span className="text-ink-subtle font-bold tabular-nums">
+                        <span className="text-ink-muted font-bold tabular-nums">
                           ~{book.estMinutes} د
                         </span>
                       </div>
@@ -872,7 +872,7 @@ export function YouTubeStudio({
                       <p className="text-xs text-ink-muted leading-relaxed">
                         {book.descriptionAr}
                       </p>
-                      <p className="text-[11px] font-semibold text-primary">
+                      <p className="text-xs font-semibold text-primary">
                         📌 {book.chaptersHintAr}
                       </p>
                     </div>
@@ -882,20 +882,20 @@ export function YouTubeStudio({
                         href={book.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="studio-btn studio-btn-primary py-1.5 px-3 text-xs flex-1"
+                        className="studio-btn studio-btn-primary min-h-[44px] py-1.5 px-3 text-xs flex-1"
                       >
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         <span>{book.isDownloadablePdf ? 'فتح / تحميل PDF' : 'قراءة الكتاب'}</span>
                       </a>
                       {onToggleBookRead ? (
                         <button
                           type="button"
                           onClick={() => onToggleBookRead(book.id)}
-                          className={`studio-btn py-1.5 px-2.5 text-xs ${
+                          className={`studio-btn min-h-[44px] py-1.5 px-3 text-xs ${
                             isRead ? 'is-selected' : ''
                           }`}
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           <span>{isRead ? 'مقروء ✓' : 'تمت القراءة'}</span>
                         </button>
                       ) : null}
@@ -908,7 +908,7 @@ export function YouTubeStudio({
         ) : (
           <>
             {/* Curated Diverse External Channels Strip */}
-            <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3 space-y-2">
+            <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3.5 space-y-2">
               <p className="text-xs font-extrabold text-ink">
                 قنوات ومصادر فيديو عالمية يرشّح منها المعلم (غير مقيد بقائمة واحدة):
               </p>
@@ -920,11 +920,11 @@ export function YouTubeStudio({
                     target="_blank"
                     rel="noopener noreferrer"
                     title={`${ch.accentLabelAr} — ${ch.focusAr}`}
-                    className="studio-btn py-1 px-2.5 text-[11px]"
+                    className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
                   >
                     <bdi dir="ltr">{ch.name}</bdi>
                     <span className="text-ink-muted">({ch.levelRangeAr})</span>
-                    <ExternalLink className="h-3 w-3 text-primary" aria-hidden="true" />
+                    <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                   </a>
                 ))}
               </div>
@@ -955,7 +955,7 @@ export function YouTubeStudio({
               role="tab"
               aria-selected={trackFilter === tab.id}
               onClick={() => setTrackFilter(tab.id)}
-              className={`studio-btn text-xs sm:text-sm py-1.5 px-3 ${
+              className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm py-1.5 px-3.5 ${
                 trackFilter === tab.id ? 'is-selected' : ''
               }`}
             >
@@ -965,7 +965,7 @@ export function YouTubeStudio({
         </div>
 
         {/* Horizontal resource cards strip */}
-        <div className="flex gap-2.5 overflow-x-auto pb-1">
+        <div className="studio-scroll-strip flex items-stretch gap-3">
           {filteredCatalog.length === 0 ? (
             <div className="w-full rounded-xl border border-dashed border-border-strong bg-surface-muted/60 px-4 py-3 text-sm text-ink-muted">
               لا توجد موارد في هذا التصنيف حالياً. يمكنك لصق أي رابط يوتيوب أدناه لإضافته فوراً.
@@ -979,15 +979,15 @@ export function YouTubeStudio({
                   type="button"
                   onClick={() => handleSelectResource(res.id)}
                   aria-pressed={selected}
-                  className={`studio-card studio-card-interactive shrink-0 w-64 p-3 text-start flex flex-col justify-between gap-2 ${
-                    selected ? 'is-selected' : ''
+                  className={`studio-card studio-card-interactive shrink-0 w-[16.5rem] sm:w-64 min-h-[116px] p-3.5 text-start flex flex-col justify-between gap-2 ${
+                    selected ? 'is-selected ring-2 ring-primary/25' : ''
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2 w-full">
                     <span
                       className={`studio-badge ${
                         res.track === 'optional'
-                          ? 'bg-warning-tint text-warning border-warning-border'
+                          ? 'bg-warning-tint text-warning-hover border-warning-border'
                           : res.isCustom
                             ? 'bg-slate-tint text-slate-accent border-border-strong'
                             : 'bg-primary-tint text-primary border-primary-border'
@@ -999,15 +999,15 @@ export function YouTubeStudio({
                           ? 'رابط مخصص'
                           : 'موصى به'}
                     </span>
-                    <span className="text-xs font-semibold text-ink-subtle tabular-nums">
+                    <span className="text-xs font-bold text-ink-muted tabular-nums">
                       {res.estMinutes} د
                     </span>
                   </div>
-                  <div>
+                  <div className="space-y-1">
                     <p className="text-sm font-bold text-ink line-clamp-2 leading-snug">
                       {res.titleAr}
                     </p>
-                    <p className="text-xs text-ink-subtle mt-1 truncate">
+                    <p className="text-xs text-ink-muted truncate">
                       {res.channel} · {res.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو'}
                     </p>
                   </div>
@@ -1020,7 +1020,7 @@ export function YouTubeStudio({
         {/* Paste ANY YouTube video or playlist URL */}
         <div className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3.5 space-y-2.5">
           <div className="flex items-center gap-2 text-xs font-bold text-ink">
-            <Link2 className="h-4 w-4 text-primary" aria-hidden="true" />
+            <Link2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
             <span>الصق أي رابط فيديو أو قائمة تشغيل يوتيوب للمعاينة أو الإضافة الفورية:</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
@@ -1035,7 +1035,7 @@ export function YouTubeStudio({
                 }}
                 placeholder="https://www.youtube.com/watch?v=... or playlist?list=..."
                 aria-label="رابط فيديو أو قائمة تشغيل يوتيوب"
-                className="studio-input text-sm"
+                className="studio-input min-h-[44px] text-sm"
               />
             </div>
             <div className="md:col-span-3">
@@ -1045,24 +1045,24 @@ export function YouTubeStudio({
                 onChange={(e) => setPasteTitleAr(e.target.value)}
                 placeholder="اسم المورد (اختياري)"
                 aria-label="اسم المورد بالعربية"
-                className="studio-input text-sm"
+                className="studio-input min-h-[44px] text-sm"
               />
             </div>
             <div className="md:col-span-4 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={handlePreviewUrl}
-                className="studio-btn text-xs sm:text-sm flex-1"
+                className="studio-btn min-h-[44px] text-xs sm:text-sm flex-1"
               >
-                <Play className="h-4 w-4" aria-hidden="true" />
+                <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>معاينة فورية</span>
               </button>
               <button
                 type="button"
                 onClick={handleSaveCustomUrl}
-                className="studio-btn studio-btn-primary text-xs sm:text-sm flex-1"
+                className="studio-btn studio-btn-primary min-h-[44px] text-xs sm:text-sm flex-1"
               >
-                <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                <PlusCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>إضافة للموارد</span>
               </button>
             </div>
@@ -1172,7 +1172,7 @@ export function YouTubeStudio({
             </div>
 
             {/* Player Footer Controls: Watch status, Delay, Quiz, Open in YouTube */}
-            <div className="p-4 bg-surface-muted/40 border-t border-border-hairline space-y-3">
+            <div className="p-4 bg-surface-muted/40 border-t border-border-hairline space-y-3.5">
               {/* Active Segment / Episode summary bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                 {activeResource.kind === 'playlist' && currentEpisode ? (
@@ -1203,7 +1203,7 @@ export function YouTubeStudio({
                   href={watchUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 font-bold text-primary hover:underline"
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-2 font-bold text-primary hover:underline rounded-lg"
                 >
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>فتح في يوتيوب</span>
@@ -1215,18 +1215,18 @@ export function YouTubeStudio({
                 <button
                   type="button"
                   onClick={handleMarkWatchedAndComplete}
-                  className="studio-btn studio-btn-primary text-sm flex-1 min-w-[10rem]"
+                  className="studio-btn studio-btn-primary min-h-[44px] text-sm flex-1 min-w-[10rem]"
                 >
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>أنهيت المشاهدة</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleDelayAction}
-                  className="studio-btn studio-btn-warning text-sm flex-1 min-w-[11rem]"
+                  className="studio-btn studio-btn-warning min-h-[44px] text-sm flex-1 min-w-[11rem]"
                 >
-                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                  <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>تأخرت في هذا الفيديو / أجّل الموعد</span>
                 </button>
 
@@ -1234,13 +1234,13 @@ export function YouTubeStudio({
                   <button
                     type="button"
                     onClick={() => onSelectQuiz(linkedQuiz.id)}
-                    className={`studio-btn text-sm ${
+                    className={`studio-btn min-h-[44px] text-sm ${
                       playlistSliceWatchedCount > 0 || segmentsWatchedCount > 0
                         ? 'is-selected'
                         : ''
                     }`}
                   >
-                    <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                    <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>اختبرني على هذا الجزء</span>
                   </button>
                 ) : null}
@@ -1249,11 +1249,11 @@ export function YouTubeStudio({
               {/* Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟") inside Video Studio */}
               <div
                 data-tour="studio-comprehension"
-                className="rounded-xl border border-primary-border/60 bg-surface p-3.5 space-y-3"
+                className="rounded-xl border border-primary-border/70 bg-surface p-3.5 sm:p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
-                    <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <Sparkles className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                     <span>اختبار الفهم بعد الفيديو — ليعرف معلمك ماذا فهمت ويحدّث خطتك</span>
                   </p>
                   {savedVideoCheck ? (
@@ -1275,7 +1275,7 @@ export function YouTubeStudio({
                       resetKey={`${activeResource.id}-${cq.id}`}
                       compact
                     />
-                    <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                    <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       {cq.options.map((opt, oIdx) => (
                         <button
                           key={oIdx}
@@ -1286,10 +1286,10 @@ export function YouTubeStudio({
                               [cq.id]: oIdx,
                             }))
                           }
-                          className={`studio-card-interactive p-2 text-[11px] font-latin text-start ${
+                          className={`studio-card-interactive min-h-[44px] p-2.5 text-xs font-latin font-semibold text-start ${
                             videoCompAnswers[cq.id] === oIdx
-                              ? 'is-selected border-primary bg-primary-tint/30'
-                              : ''
+                              ? 'is-selected border-primary bg-primary-tint/35'
+                              : 'bg-surface'
                           }`}
                         >
                           <bdi dir="ltr">{opt}</bdi>
@@ -1305,7 +1305,7 @@ export function YouTubeStudio({
                     value={videoCompSummary}
                     onChange={(e) => setVideoCompSummary(e.target.value)}
                     placeholder="لخّص ما فهمته (مثال: We use is after my name)..."
-                    className="studio-input text-xs flex-1"
+                    className="studio-input min-h-[44px] text-xs sm:text-sm flex-1"
                   />
                   <button
                     type="button"
@@ -1355,7 +1355,7 @@ export function YouTubeStudio({
                         setVideoCompBusy(false);
                       }
                     }}
-                    className="studio-btn studio-btn-primary text-xs py-2 px-3.5 shrink-0"
+                    className="studio-btn studio-btn-primary min-h-[44px] text-xs sm:text-sm py-2 px-4 shrink-0"
                   >
                     {videoCompBusy ? (
                       <>
@@ -1371,7 +1371,7 @@ export function YouTubeStudio({
                 {videoCompEval ? (
                   <div
                     role="status"
-                    className={`rounded-lg border p-2.5 text-xs ${
+                    className={`rounded-lg border p-3 text-xs sm:text-sm ${
                       videoCompEval.passed
                         ? 'border-success-border bg-success-tint/35 text-ink'
                         : 'border-warning-border bg-warning-tint/40 text-ink'
@@ -1384,7 +1384,7 @@ export function YouTubeStudio({
                 ) : null}
               </div>
 
-              <p className="text-[11px] text-ink-subtle">
+              <p className="text-xs text-ink-muted">
                 ملاحظة: إذا منع صاحب الفيديو التشغيل المضمّن داخل الصفحة، اضغط على «فتح في يوتيوب» لمشاهدته في تبويب جديد ثم عد لتسجيل التقدم وحل الاختبار.
               </p>
             </div>
@@ -1418,11 +1418,11 @@ export function YouTubeStudio({
                       type="button"
                       onClick={handleRestoreCuratedEpisodes}
                       aria-pressed={isCuratedMode}
-                      className={`studio-btn text-xs py-1.5 px-3 ${
+                      className={`studio-btn min-h-[40px] text-xs py-1.5 px-3 ${
                         isCuratedMode ? 'is-selected' : ''
                       }`}
                     >
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>الحلقات المنتقاة ({activeResource.recommendedEpisodes.length})</span>
                     </button>
                     <button
@@ -1434,7 +1434,7 @@ export function YouTubeStudio({
                         )
                       }
                       aria-pressed={!isCuratedMode}
-                      className={`studio-btn text-xs py-1.5 px-3 ${
+                      className={`studio-btn min-h-[40px] text-xs py-1.5 px-3 ${
                         !isCuratedMode ? 'is-selected' : ''
                       }`}
                     >
@@ -1489,7 +1489,7 @@ export function YouTubeStudio({
                           handleApplyPlaylistRange(parsed, endParsed);
                         }
                       }}
-                      className="studio-input text-sm tabular-nums"
+                      className="studio-input min-h-[44px] text-sm tabular-nums"
                     />
                   </div>
                   <div>
@@ -1522,13 +1522,13 @@ export function YouTubeStudio({
                           handleApplyPlaylistRange(startParsed, parsed);
                         }
                       }}
-                      className="studio-input text-sm tabular-nums"
+                      className="studio-input min-h-[44px] text-sm tabular-nums"
                     />
                   </div>
                   <div className="col-span-2 sm:col-span-1">
                     <button
                       type="submit"
-                      className="studio-btn studio-btn-primary text-xs w-full"
+                      className="studio-btn studio-btn-primary min-h-[44px] text-xs w-full"
                     >
                       تطبيق الحد
                     </button>
@@ -1538,10 +1538,10 @@ export function YouTubeStudio({
                 {/* Curated quick episode selector chips */}
                 {isCuratedMode && activeResource.recommendedEpisodes ? (
                   <div className="space-y-1.5">
-                    <p className="text-xs text-ink-subtle">
+                    <p className="text-xs text-ink-muted">
                       اضغط لتضمين أو استبعاد أي حلقة من الحلقات المنتقاة:
                     </p>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {activeResource.recommendedEpisodes.map((idx) => {
                         const included = effectivePlaylistRange?.selectedEpisodes?.includes(idx);
                         return (
@@ -1550,7 +1550,7 @@ export function YouTubeStudio({
                             type="button"
                             onClick={() => handleToggleCuratedEpisode(idx)}
                             aria-pressed={Boolean(included)}
-                            className={`studio-btn text-xs py-1 px-2.5 tabular-nums ${
+                            className={`studio-btn min-h-[40px] text-xs py-1.5 px-3 tabular-nums ${
                               included ? 'is-selected' : ''
                             }`}
                           >
@@ -1596,7 +1596,7 @@ export function YouTubeStudio({
                   <button
                     type="button"
                     onClick={() => setShowAllPlaylistEpisodes((prev) => !prev)}
-                    className="text-xs font-bold text-primary hover:underline"
+                    className="studio-btn studio-btn-ghost min-h-[36px] py-1 px-2 text-xs font-bold text-primary"
                   >
                     {showAllPlaylistEpisodes
                       ? `عرض النطاق المحدد فقط (${activeEpisodes.length})`
@@ -1618,37 +1618,41 @@ export function YouTubeStudio({
                             : isWatched
                               ? 'is-completed'
                               : !inActiveSlice
-                                ? 'opacity-65'
+                                ? 'bg-surface-muted border-dashed border-border-strong text-ink-muted'
                                 : ''
                         }`}
                       >
                         <button
                           type="button"
                           onClick={() => setSelectedEpisodeIndex(ep.index)}
-                          className="flex-1 text-start flex items-start gap-2.5 min-w-0"
+                          className="flex-1 text-start flex items-start gap-2.5 min-w-0 min-h-[40px]"
                         >
                           <span
                             className={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold tabular-nums ${
                               isPlaying
                                 ? 'bg-primary text-primary-foreground'
-                                : 'bg-surface-muted text-ink'
+                                : 'bg-surface text-ink border border-border-hairline'
                             }`}
                           >
                             {ep.index}
                           </span>
-                          <div className="min-w-0 space-y-0.5">
+                          <div className="min-w-0 space-y-1">
                             <p className="text-xs sm:text-sm font-bold text-ink leading-snug">
                               {ep.titleAr ?? ep.title}
                             </p>
                             {ep.titleAr && ep.title !== ep.titleAr ? (
-                              <p className="text-[11px] text-ink-subtle truncate">{ep.title}</p>
+                              <p className="text-xs text-ink-muted truncate">{ep.title}</p>
                             ) : null}
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-subtle tabular-nums">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted tabular-nums">
                               <span>{ep.estMinutes} د</span>
                               {ep.isHighYield ? (
                                 <span className="text-primary font-bold">عالية الأهمية</span>
                               ) : null}
-                              {!inActiveSlice ? <span>خارج الحد الحالي</span> : null}
+                              {!inActiveSlice ? (
+                                <span className="inline-flex items-center rounded-full border border-border-strong bg-surface px-2 py-0.5 text-[11px] font-bold text-ink-muted">
+                                  خارج الحد الحالي
+                                </span>
+                              ) : null}
                             </div>
                           </div>
                         </button>
@@ -1662,11 +1666,11 @@ export function YouTubeStudio({
                               ? `إلغاء تحديد الحلقة ${ep.index} كمشاهدة`
                               : `تحديد الحلقة ${ep.index} كتمت مشاهدتها`
                           }
-                          className={`studio-btn shrink-0 text-xs py-1.5 px-2.5 ${
-                            isWatched ? 'is-selected' : ''
+                          className={`studio-btn shrink-0 min-h-[44px] sm:min-h-[40px] text-xs py-1.5 px-3 ${
+                            isWatched ? 'is-selected' : 'bg-surface'
                           }`}
                         >
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           <span>{isWatched ? 'تمت' : 'تمت المشاهدة'}</span>
                         </button>
                       </li>
@@ -1678,9 +1682,9 @@ export function YouTubeStudio({
                   <button
                     type="button"
                     onClick={() => onSelectQuiz(linkedQuiz.id)}
-                    className="studio-btn studio-btn-primary w-full text-sm mt-2"
+                    className="studio-btn studio-btn-primary min-h-[44px] w-full text-sm mt-2"
                   >
-                    <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                    <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>اختبرني على هذا الجزء ({linkedQuiz.titleAr})</span>
                   </button>
                 ) : null}
@@ -1699,7 +1703,7 @@ export function YouTubeStudio({
                 href={watchUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="studio-btn studio-btn-primary text-sm w-full"
+                className="studio-btn studio-btn-primary min-h-[44px] text-sm w-full"
               >
                 <ExternalLink className="h-4 w-4" aria-hidden="true" />
                 <span>فتح قائمة التشغيل في يوتيوب</span>
@@ -1715,7 +1719,7 @@ export function YouTubeStudio({
                     <h4 className="text-base font-bold text-ink">تحديد نطاق زمني مخصص (بالدقائق)</h4>
                   </div>
                   {activeResource.durationSec ? (
-                    <span className="text-xs font-bold text-ink-subtle tabular-nums">
+                    <span className="text-xs font-bold text-ink-muted tabular-nums">
                       المدة الكلية:{' '}
                       <bdi dir="ltr">{formatSecondsHMS(activeResource.durationSec)}</bdi>
                     </span>
@@ -1737,7 +1741,7 @@ export function YouTubeStudio({
                         min={0}
                         value={customStartMin}
                         onChange={(e) => setCustomStartMin(e.target.value)}
-                        className="studio-input text-sm tabular-nums"
+                        className="studio-input min-h-[44px] text-sm tabular-nums"
                       />
                     </div>
                     <div>
@@ -1753,7 +1757,7 @@ export function YouTubeStudio({
                         min={1}
                         value={customEndMin}
                         onChange={(e) => setCustomEndMin(e.target.value)}
-                        className="studio-input text-sm tabular-nums"
+                        className="studio-input min-h-[44px] text-sm tabular-nums"
                       />
                     </div>
                   </div>
@@ -1761,21 +1765,21 @@ export function YouTubeStudio({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="submit"
-                      className="studio-btn studio-btn-primary text-xs sm:text-sm flex-1"
+                      className="studio-btn studio-btn-primary min-h-[44px] text-xs sm:text-sm flex-1"
                     >
                       تطبيق النطاق الزمني
                     </button>
                     <button
                       type="button"
                       onClick={() => handleQuickChunkMinutes(45)}
-                      className="studio-btn text-xs py-1.5 px-2.5 tabular-nums"
+                      className="studio-btn min-h-[44px] text-xs py-1.5 px-3 tabular-nums"
                     >
                       +45 د
                     </button>
                     <button
                       type="button"
                       onClick={() => handleQuickChunkMinutes(60)}
-                      className="studio-btn text-xs py-1.5 px-2.5 tabular-nums"
+                      className="studio-btn min-h-[44px] text-xs py-1.5 px-3 tabular-nums"
                     >
                       +60 د
                     </button>
@@ -1783,9 +1787,9 @@ export function YouTubeStudio({
                       type="button"
                       onClick={handleResetVideoRange}
                       aria-label="إعادة ضبط النطاق الزمني"
-                      className="studio-btn studio-btn-ghost text-xs py-1.5 px-2"
+                      className="studio-btn studio-btn-ghost min-h-[44px] min-w-[44px] text-xs p-2"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 </form>
@@ -1838,7 +1842,7 @@ export function YouTubeStudio({
                           <button
                             type="button"
                             onClick={() => handleSelectSegment(seg)}
-                            className="flex-1 text-start space-y-1 min-w-0"
+                            className="flex-1 text-start space-y-1 min-w-0 min-h-[40px]"
                           >
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="studio-badge bg-surface-muted text-ink border-border-hairline tabular-nums">
@@ -1856,7 +1860,7 @@ export function YouTubeStudio({
                               {seg.titleAr}
                             </p>
                             {seg.descriptionAr ? (
-                              <p className="text-[11px] text-ink-muted line-clamp-2">
+                              <p className="text-xs text-ink-muted line-clamp-2">
                                 {seg.descriptionAr}
                               </p>
                             ) : null}
@@ -1866,11 +1870,11 @@ export function YouTubeStudio({
                             type="button"
                             onClick={() => onToggleSegmentWatched(activeResource.id, seg.id)}
                             aria-pressed={isWatched}
-                            className={`studio-btn shrink-0 text-xs py-1.5 px-2.5 ${
+                            className={`studio-btn shrink-0 min-h-[44px] sm:min-h-[40px] text-xs py-1.5 px-3 ${
                               isWatched ? 'is-selected' : ''
                             }`}
                           >
-                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>{isWatched ? 'تمت' : 'تمت المشاهدة'}</span>
                           </button>
                         </li>
@@ -1893,9 +1897,9 @@ export function YouTubeStudio({
                 <button
                   type="button"
                   onClick={() => onSelectQuiz(linkedQuiz.id)}
-                  className="studio-btn studio-btn-primary w-full text-sm"
+                  className="studio-btn studio-btn-primary min-h-[44px] w-full text-sm"
                 >
-                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                  <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>اختبرني على هذا الجزء ({linkedQuiz.titleAr})</span>
                 </button>
               ) : null}

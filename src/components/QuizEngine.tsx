@@ -540,7 +540,7 @@ export function QuizEngine({
             <button
               type="button"
               onClick={() => startQuizGuidedTour()}
-              className="studio-btn py-1.5 px-3 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
+              className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3.5 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
             >
               <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>جولة شرح الاختبار</span>
@@ -556,7 +556,7 @@ export function QuizEngine({
               <button
                 type="button"
                 onClick={onClose}
-                className="studio-btn studio-btn-ghost text-sm"
+                className="studio-btn studio-btn-ghost min-h-[44px] sm:min-h-[40px] text-sm"
               >
                 العودة إلى الجدول
               </button>
@@ -567,7 +567,7 @@ export function QuizEngine({
         {/* Quiz Switcher Strip */}
         <div
           data-tour="quiz-selector-strip"
-          className="flex gap-2.5 overflow-x-auto pb-1"
+          className="studio-scroll-strip flex items-stretch gap-3"
           role="tablist"
           aria-label="قائمة الاختبارات"
         >
@@ -581,11 +581,15 @@ export function QuizEngine({
                 role="tab"
                 aria-selected={selected}
                 onClick={() => handleSelectQuiz(q.id)}
-                className={`studio-card studio-card-interactive shrink-0 w-64 p-3 text-start flex flex-col justify-between gap-2 ${
-                  selected ? 'is-selected' : prog?.completed ? 'is-completed' : ''
+                className={`studio-card studio-card-interactive shrink-0 w-[16.5rem] sm:w-64 min-h-[108px] p-3.5 text-start flex flex-col justify-between gap-2.5 ${
+                  selected
+                    ? 'is-selected ring-2 ring-primary/25'
+                    : prog?.completed
+                      ? 'is-completed'
+                      : ''
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 w-full">
                   <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline">
                     {q.moduleTagAr}
                   </span>
@@ -594,20 +598,28 @@ export function QuizEngine({
                       className={`studio-badge tabular-nums ${
                         prog.completed
                           ? 'bg-success-tint text-success border-success-border'
-                          : 'bg-warning-tint text-warning border-warning-border'
+                          : 'bg-warning-tint text-warning-hover border-warning-border'
                       }`}
                     >
                       أفضل نتيجة: {prog.bestScorePct}%
                     </span>
                   ) : (
-                    <span className="text-xs font-semibold text-ink-subtle tabular-nums">
+                    <span className="text-xs font-bold text-ink-muted tabular-nums">
                       {q.questions.length} أسئلة
                     </span>
                   )}
                 </div>
-                <p className="text-xs sm:text-sm font-bold text-ink line-clamp-2 leading-snug">
-                  {q.titleAr}
-                </p>
+                <div className="flex items-end justify-between gap-2 w-full">
+                  <p className="text-xs sm:text-sm font-bold text-ink line-clamp-2 leading-snug">
+                    {q.titleAr}
+                  </p>
+                  {selected ? (
+                    <CheckCircle2
+                      className="h-4 w-4 text-primary shrink-0"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </div>
               </button>
             );
           })}
@@ -615,7 +627,7 @@ export function QuizEngine({
       </div>
 
       {/* Active Quiz Live Status Bar */}
-      <div className="studio-card p-4 sm:p-5 space-y-3">
+      <div className="studio-card p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -623,11 +635,11 @@ export function QuizEngine({
                 {activeQuiz.moduleTagAr}
               </span>
               {retryMistakesOnly ? (
-                <span className="studio-badge bg-warning-tint text-warning border-warning-border">
+                <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border">
                   وضع مراجعة الأسئلة الخاطئة فقط ({activeQuestions.length})
                 </span>
               ) : null}
-              <span className="text-xs text-ink-subtle tabular-nums">
+              <span className="text-xs font-semibold text-ink-muted tabular-nums">
                 درجة النجاح: {activeQuiz.passingScorePct}% · {activeQuiz.estMinutes} دقيقة
               </span>
             </div>
@@ -637,7 +649,7 @@ export function QuizEngine({
           {/* Live Score Counter */}
           <div className="flex flex-wrap items-center gap-3">
             <div className="rounded-xl border border-border-hairline bg-surface-muted/70 px-3.5 py-2 text-start">
-              <div className="text-[11px] font-semibold text-ink-subtle">النتيجة المباشرة</div>
+              <div className="text-xs font-bold text-ink-muted">النتيجة المباشرة</div>
               <div className="text-base font-extrabold text-primary tabular-nums">
                 <bdi dir="ltr">
                   {correctCount} / {activeQuestions.length}
@@ -651,7 +663,7 @@ export function QuizEngine({
               <button
                 type="button"
                 onClick={handleRetryMistakesOnly}
-                className="studio-btn studio-btn-warning text-xs sm:text-sm"
+                className="studio-btn studio-btn-warning min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
                 <span>إعادة الخاطئة ({existingProgress.wrongQuestionIds.length})</span>
@@ -661,7 +673,7 @@ export function QuizEngine({
         </div>
 
         {/* Question Step Pills + Progress Bar */}
-        <div data-tour="quiz-step-pills" className="space-y-2">
+        <div data-tour="quiz-step-pills" className="space-y-2.5">
           <div
             role="progressbar"
             aria-valuemin={0}
@@ -682,7 +694,7 @@ export function QuizEngine({
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             {(() => {
               const firstUnansweredIdx = activeQuestions.findIndex(
                 (item) => !attempts[item.id]?.answered,
@@ -696,20 +708,21 @@ export function QuizEngine({
                 const att = attempts[q.id];
                 const isCurrent = !showSummary && idx === currentIndex;
                 const isLockedPill = idx > furthestUnlockedIdx;
-                let pillClass = 'bg-surface text-ink-muted border-border-strong';
+                let pillClass = 'bg-surface text-ink border-border-strong';
                 if (att?.answered) {
                   pillClass = att.isCorrect
                     ? 'bg-success-tint text-success border-success-border'
                     : 'bg-danger-tint text-danger border-danger-border';
                 } else if (isLockedPill) {
                   pillClass =
-                    'bg-surface-muted text-ink-subtle border-border-hairline opacity-60 cursor-not-allowed';
+                    'bg-surface-muted text-ink-muted border-dashed border-border-strong cursor-not-allowed';
                 }
                 return (
                   <button
                     key={q.id}
                     type="button"
                     disabled={isLockedPill}
+                    data-locked={isLockedPill ? 'true' : undefined}
                     title={
                       isLockedPill
                         ? 'أجب على السؤال السابق أولاً لفتح هذا السؤال'
@@ -725,19 +738,25 @@ export function QuizEngine({
                         : `الانتقال إلى السؤال ${idx + 1}`
                     }
                     aria-current={isCurrent ? 'step' : undefined}
-                    className={`studio-btn py-1 px-2.5 text-xs tabular-nums ${pillClass} ${
+                    className={`studio-btn min-h-[40px] min-w-[44px] py-1.5 px-3 text-xs font-bold tabular-nums ${pillClass} ${
                       isCurrent ? 'ring-2 ring-primary ring-offset-1' : ''
                     }`}
                   >
                     {isLockedPill ? (
-                      <Lock className="h-3 w-3 inline-block me-0.5" aria-hidden="true" />
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     ) : null}
-                    {idx + 1}
+                    <span>{idx + 1}</span>
                   </button>
                 );
               });
             })()}
           </div>
+          {answeredCount < activeQuestions.length ? (
+            <p className="text-xs font-medium text-ink-muted flex items-center gap-1.5">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
+              <span>الأسئلة المقفولة تُفتح بالتسلسل فور التحقق من السؤال الحالي.</span>
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -851,7 +870,7 @@ export function QuizEngine({
         /* Active Question Card */
         <div
           data-tour="quiz-question-card"
-          className="studio-card p-5 sm:p-6 space-y-5"
+          className="studio-card p-4 sm:p-6 space-y-5"
         >
           {/* Question Type & Meta */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -869,7 +888,7 @@ export function QuizEngine({
                       : 'سؤال تحدث وكتابة عملي'}
               </span>
               {currentQuestion.skillTag ? (
-                <span className="studio-badge bg-surface-muted text-ink-subtle border-border-hairline">
+                <span className="studio-badge bg-surface-muted text-ink-muted border-border-strong">
                   <bdi dir="ltr">{currentQuestion.skillTag}</bdi>
                 </span>
               ) : null}
@@ -915,14 +934,14 @@ export function QuizEngine({
                 const letter = String.fromCharCode(65 + idx);
                 const arabicOpt = isArabicDominant(opt);
 
-                let stateClasses = 'studio-card-interactive';
+                let stateClasses = 'studio-card-interactive bg-surface';
                 if (answered) {
                   if (isRightOption) {
                     stateClasses = 'border-success bg-success-tint/60';
                   } else if (isSelected && !isRightOption) {
                     stateClasses = 'border-danger bg-danger-tint/60';
                   } else {
-                    stateClasses = 'opacity-70';
+                    stateClasses = 'bg-surface-muted/70 border-border-hairline cursor-default';
                   }
                 }
 
@@ -933,25 +952,29 @@ export function QuizEngine({
                     disabled={answered}
                     onClick={() => handleMcqAnswer(currentQuestion, idx)}
                     aria-pressed={isSelected}
-                    className={`studio-card w-full p-3.5 sm:p-4 flex items-center justify-between gap-3 text-start ${stateClasses}`}
+                    className={`studio-card w-full min-h-[48px] p-3.5 sm:p-4 flex items-center justify-between gap-3 text-start ${stateClasses}`}
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <span
-                        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold tabular-nums ${
+                        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-xs font-extrabold tabular-nums ${
                           answered && isRightOption
-                            ? 'bg-success text-white'
+                            ? 'border-success bg-success text-white'
                             : answered && isSelected && !isRightOption
-                              ? 'bg-danger text-white'
-                              : 'bg-surface-muted text-ink'
+                              ? 'border-danger bg-danger text-white'
+                              : answered
+                                ? 'border-border-strong bg-surface text-ink-muted'
+                                : 'border-border-strong bg-surface-muted text-ink'
                         }`}
                       >
                         {letter}
                       </span>
                       <span
                         dir={arabicOpt ? 'rtl' : 'ltr'}
-                        className={`text-sm sm:text-base font-semibold text-ink flex-1 text-start ${
-                          arabicOpt ? '' : 'font-latin'
-                        }`}
+                        className={`text-sm sm:text-base font-semibold flex-1 text-start ${
+                          answered && !isRightOption && !isSelected
+                            ? 'text-ink-muted'
+                            : 'text-ink'
+                        } ${arabicOpt ? '' : 'font-latin'}`}
                       >
                         <bdi dir={arabicOpt ? 'rtl' : 'ltr'}>{opt}</bdi>
                       </span>
@@ -971,7 +994,7 @@ export function QuizEngine({
           {/* 2. FIX Renderer */}
           {currentQuestion.type === 'fix' ? (
             <div className="space-y-3">
-              <div className="rounded-xl border border-danger-border bg-danger-tint/40 p-3.5 space-y-1">
+              <div className="rounded-xl border border-danger-border bg-danger-tint/45 p-3.5 space-y-1">
                 <span className="text-xs font-bold text-danger block">
                   الجملة التي تحتاج تصحيحاً:
                 </span>
@@ -1015,14 +1038,14 @@ export function QuizEngine({
                   type="button"
                   disabled={!draftText.trim()}
                   onClick={() => handleCheckFix(currentQuestion)}
-                  className="studio-btn studio-btn-primary text-sm"
+                  className="studio-btn studio-btn-primary min-h-[44px] px-4 text-sm"
                 >
                   تحقق من التصحيح
                 </button>
               ) : (
-                <div className="rounded-xl border border-success-border bg-success-tint/50 p-3.5 space-y-1.5">
-                  <span className="text-xs font-bold text-success block">التصحيح النموذجي:</span>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="rounded-xl border border-success-border bg-success-tint/55 p-4 space-y-2">
+                  <span className="text-xs font-extrabold text-success block">التصحيح النموذجي:</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin text-start">
                       <bdi dir="ltr">{currentQuestion.modelCorrection}</bdi>
                     </p>
@@ -1036,7 +1059,7 @@ export function QuizEngine({
                           preferredVoiceName: effectiveAudio.preferredVoiceName,
                         })
                       }
-                      className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                      className="studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0 bg-surface"
                     >
                       <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                       <span>اسمع الصواب</span>
@@ -1074,7 +1097,7 @@ export function QuizEngine({
                             }
                           }}
                           aria-label={`الفراغ رقم ${idx + 1}${slotVal ? `: ${slotVal} (اضغط للمسح)` : ''}`}
-                          className={`mx-1.5 inline-flex min-w-[5.5rem] items-center justify-center rounded-lg border-2 px-2.5 py-0.5 text-sm font-bold transition ${
+                          className={`mx-1.5 inline-flex min-h-[38px] min-w-[5.5rem] items-center justify-center rounded-lg border-2 px-2.5 py-1 text-sm font-bold transition ${
                             slotVal
                               ? currentAttempt?.answered
                                 ? currentAttempt.isCorrect
@@ -1083,7 +1106,7 @@ export function QuizEngine({
                                 : 'border-primary bg-primary-tint text-primary'
                               : isSlotActive
                                 ? 'border-primary bg-surface text-primary ring-2 ring-primary/25'
-                                : 'border-dashed border-border-strong bg-surface text-ink-subtle'
+                                : 'border-dashed border-border-strong bg-surface text-ink-muted'
                           }`}
                         >
                           {slotVal || `___ (${idx + 1})`}
@@ -1107,7 +1130,7 @@ export function QuizEngine({
                         type="button"
                         disabled={Boolean(currentAttempt?.answered)}
                         onClick={() => handleTapWordChip(word, currentQuestion)}
-                        className="studio-btn text-sm font-latin py-1.5 px-3"
+                        className="studio-btn min-h-[40px] text-sm font-latin py-1.5 px-3.5"
                       >
                         <bdi dir="ltr">{word}</bdi>
                       </button>
@@ -1151,14 +1174,14 @@ export function QuizEngine({
                   type="button"
                   disabled={!draftSlots.some(Boolean) && !draftText.trim()}
                   onClick={() => handleCheckFill(currentQuestion)}
-                  className="studio-btn studio-btn-primary text-sm"
+                  className="studio-btn studio-btn-primary min-h-[44px] px-4 text-sm"
                 >
                   تحقق من الإجابة
                 </button>
               ) : (
-                <div className="rounded-xl border border-success-border bg-success-tint/50 p-3.5 space-y-1.5">
-                  <span className="text-xs font-bold text-success block">الإجابة الصحيحة:</span>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="rounded-xl border border-success-border bg-success-tint/55 p-4 space-y-2">
+                  <span className="text-xs font-extrabold text-success block">الإجابة الصحيحة:</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin text-start">
                       <bdi dir="ltr">{currentQuestion.correctAnswer}</bdi>
                     </p>
@@ -1172,7 +1195,7 @@ export function QuizEngine({
                           preferredVoiceName: effectiveAudio.preferredVoiceName,
                         })
                       }
-                      className="studio-btn text-xs py-1 px-2.5 shrink-0"
+                      className="studio-btn min-h-[40px] text-xs py-1.5 px-3 shrink-0 bg-surface"
                     >
                       <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                       <span>اسمع الإجابة</span>
@@ -1208,7 +1231,7 @@ export function QuizEngine({
                     <button
                       type="button"
                       onClick={() => setTimerRunning((prev) => !prev)}
-                      className="studio-btn text-xs py-1 px-2.5"
+                      className="studio-btn min-h-[40px] text-xs py-1.5 px-3 bg-surface"
                     >
                       {timerRunning ? (
                         <>
@@ -1229,7 +1252,7 @@ export function QuizEngine({
                         setTimerSeconds(60);
                       }}
                       aria-label="إعادة ضبط المؤقت"
-                      className="studio-btn studio-btn-ghost text-xs py-1 px-2"
+                      className="studio-btn studio-btn-ghost min-h-[40px] min-w-[40px] text-xs p-2"
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -1256,8 +1279,8 @@ export function QuizEngine({
                 />
 
                 {currentQuestion.sampleKeywords && currentQuestion.sampleKeywords.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-ink-subtle">كلمات مفتاحية مقترحة:</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-ink-muted">كلمات مفتاحية مقترحة:</span>
                     {currentQuestion.sampleKeywords.map((kw) => {
                       const used = normalizeAnswerText(draftText).includes(
                         normalizeAnswerText(kw),
@@ -1266,7 +1289,7 @@ export function QuizEngine({
                         <span
                           key={kw}
                           dir="ltr"
-                          className={`studio-badge font-latin text-[11px] ${
+                          className={`studio-badge font-latin text-xs ${
                             used
                               ? 'bg-success-tint text-success border-success-border'
                               : 'bg-surface-muted text-ink-muted border-border-hairline'
@@ -1285,7 +1308,7 @@ export function QuizEngine({
                 <button
                   type="button"
                   onClick={() => setShowModelAnswer((prev) => !prev)}
-                  className="studio-btn text-sm"
+                  className="studio-btn min-h-[44px] text-sm"
                 >
                   <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
                   <span>
@@ -1311,7 +1334,7 @@ export function QuizEngine({
                             preferredVoiceName: effectiveAudio.preferredVoiceName,
                           })
                         }
-                        className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                        className="studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0 bg-surface"
                       >
                         <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                         <span>اسمع الإجابة بصوت المعلمة</span>
@@ -1336,12 +1359,12 @@ export function QuizEngine({
                     <span className="text-xs font-bold text-ink block">
                       قائمة التحقق الذاتي (Rubric):
                     </span>
-                    <ul className="space-y-1.5">
+                    <ul className="space-y-2">
                       {currentQuestion.rubricItemsAr.map((item, idx) => {
                         const checked = rubricChecks[idx] ?? false;
                         return (
                           <li key={idx}>
-                            <label className="flex items-center gap-2.5 text-xs sm:text-sm text-ink cursor-pointer">
+                            <label className="flex items-center gap-2.5 min-h-[36px] text-xs sm:text-sm text-ink cursor-pointer">
                               <input
                                 type="checkbox"
                                 checked={checked}
@@ -1380,7 +1403,7 @@ export function QuizEngine({
                           type="button"
                           aria-pressed={selfRating === lvl.score}
                           onClick={() => handleSaveInterviewPrompt(currentQuestion, lvl.score)}
-                          className={`studio-btn text-xs py-1.5 px-3 tabular-nums ${
+                          className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs py-1.5 px-3 tabular-nums ${
                             selfRating === lvl.score ? 'is-selected' : ''
                           }`}
                         >
@@ -1398,10 +1421,10 @@ export function QuizEngine({
           {currentAttempt?.answered ? (
             <div
               role="status"
-              className={`rounded-xl border p-4 space-y-1.5 ${
+              className={`rounded-xl border border-s-4 p-4 space-y-1.5 ${
                 currentAttempt.isCorrect
-                  ? 'border-success-border bg-success-tint/60'
-                  : 'border-danger-border bg-danger-tint/50'
+                  ? 'border-success-border border-s-success bg-success-tint/60'
+                  : 'border-danger-border border-s-danger bg-danger-tint/55'
               }`}
             >
               <div className="flex items-center gap-2 font-bold text-sm">
@@ -1434,10 +1457,10 @@ export function QuizEngine({
           {/* Navigation Footer (RTL-aware Arrows — Strict Sequential Step Lock) */}
           <div
             data-tour="quiz-footer-nav"
-            className="space-y-2 border-t border-border-hairline pt-4"
+            className="space-y-3 border-t border-border-hairline pt-4"
           >
             {!currentAttempt?.answered ? (
-              <p className="text-[11px] font-semibold text-warning-hover flex items-center gap-1.5">
+              <p className="text-xs font-bold text-warning-hover flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
                   {currentQuestion.type === 'interview_prompt'
@@ -1447,14 +1470,14 @@ export function QuizEngine({
               </p>
             ) : null}
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <button
                 type="button"
                 disabled={currentIndex === 0}
                 onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
-                className="studio-btn text-sm"
+                className="studio-btn min-h-[44px] py-2 px-4 text-sm"
               >
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>السؤال السابق</span>
               </button>
 
@@ -1466,13 +1489,13 @@ export function QuizEngine({
                     onClick={() =>
                       setCurrentIndex((prev) => Math.min(activeQuestions.length - 1, prev + 1))
                     }
-                    className="studio-btn studio-btn-primary text-sm"
+                    className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-sm"
                   >
                     {!currentAttempt?.answered ? (
-                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     ) : null}
                     <span>السؤال التالي</span>
-                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
                   </button>
                 ) : null}
 
@@ -1480,7 +1503,7 @@ export function QuizEngine({
                   type="button"
                   disabled={answeredCount < activeQuestions.length}
                   onClick={finalizeAndPersistQuiz}
-                  className={`studio-btn text-sm ${
+                  className={`studio-btn min-h-[44px] py-2 px-4 text-sm ${
                     currentIndex === activeQuestions.length - 1 &&
                     answeredCount === activeQuestions.length
                       ? 'studio-btn-primary'
@@ -1488,9 +1511,9 @@ export function QuizEngine({
                   }`}
                 >
                   {answeredCount < activeQuestions.length ? (
-                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   ) : (
-                    <Award className="h-4 w-4" aria-hidden="true" />
+                    <Award className="h-4 w-4 shrink-0" aria-hidden="true" />
                   )}
                   <span>
                     إنهاء وحفظ النتيجة ({answeredCount}/{activeQuestions.length})

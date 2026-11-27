@@ -988,9 +988,9 @@ export function LessonPlayerModal({
               <button
                 type="button"
                 onClick={handleCloseModal}
-                className="studio-btn py-1 px-2.5 text-xs bg-surface"
+                className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs bg-surface"
               >
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>العودة للدروس</span>
               </button>
               <span className="studio-badge bg-primary text-primary-foreground border-primary tabular-nums">
@@ -1021,9 +1021,9 @@ export function LessonPlayerModal({
               <AnimatedProgressBar
                 valuePct={(step / 4) * 100}
                 label="تقدم مراحل الدرس الحالي"
-                heightClass="h-1.5"
+                heightClass="h-2"
               />
-              <span className="text-[11px] font-extrabold text-primary tabular-nums shrink-0">
+              <span className="text-xs font-extrabold text-primary tabular-nums shrink-0">
                 <bdi dir="ltr">{step}/4</bdi>
               </span>
             </div>
@@ -1036,7 +1036,7 @@ export function LessonPlayerModal({
                 lessonTourAutoLaunchedRef.current = true;
                 startLessonStepTour(step, { lessonOrderIndex: lesson.orderIndex });
               }}
-              className="studio-btn py-1.5 px-3 text-xs bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
+              className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3.5 text-xs bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
             >
               <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>جولة شرح هذه الخطوة</span>
@@ -1046,7 +1046,7 @@ export function LessonPlayerModal({
                 type="button"
                 onClick={handleCloseModal}
                 aria-label="إغلاق نافذة الدرس"
-                className="studio-btn studio-btn-ghost p-2 rounded-xl shrink-0"
+                className="studio-btn studio-btn-ghost min-h-[44px] min-w-[44px] p-2 rounded-xl shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1054,47 +1054,75 @@ export function LessonPlayerModal({
           </div>
         </header>
 
-        {/* 4-Step Locked Tabs */}
+        {/* 4-Step Locked Tabs with Progress Connector Clarity */}
         <nav
           aria-label="خطوات الدرس التفاعلي"
           data-tour="lesson-stepper-tabs"
-          className="flex flex-wrap items-center gap-2 px-4 sm:px-5 py-3 border-b border-border-hairline bg-surface"
+          className="px-4 sm:px-6 py-3.5 border-b border-border-hairline bg-surface space-y-2.5"
         >
-          {(
-            [
-              { n: 1 as LessonStep, label: '١. الشرح والكلمات والترتيب' },
-              { n: 2 as LessonStep, label: '٢. الفيديو والخلاصات' },
-              { n: 3 as LessonStep, label: '٣. التحدث والإملاء' },
-              { n: 4 as LessonStep, label: '٤. اختبار AI للفتح' },
-            ] as const
-          ).map((item) => {
-            const unlocked = isStepUnlocked(item.n);
-            const active = step === item.n;
-            return (
-              <button
-                key={item.n}
-                type="button"
-                disabled={!unlocked}
-                aria-disabled={!unlocked}
-                data-step-tab={item.n}
-                data-locked={!unlocked ? 'true' : 'false'}
-                onClick={() => handleNavigateStep(item.n)}
-                aria-current={active ? 'step' : undefined}
-                className={`studio-btn py-1.5 px-3 text-xs sm:text-sm ${
-                  active ? 'is-selected' : ''
-                }`}
-              >
-                {unlocked ? (
-                  item.n > 1 ? (
-                    <Unlock className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                  ) : null
-                ) : (
-                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+          <div className="grid grid-cols-4 gap-1.5" aria-hidden="true">
+            {([1, 2, 3, 4] as const).map((n) => {
+              const unlocked = isStepUnlocked(n);
+              const doneOrCurrent = step >= n;
+              return (
+                <div
+                  key={n}
+                  className={`h-1.5 rounded-full transition-colors ${
+                    step === n
+                      ? 'bg-primary'
+                      : unlocked && doneOrCurrent
+                        ? 'bg-success'
+                        : unlocked
+                          ? 'bg-primary-border'
+                          : 'bg-surface-subtle'
+                  }`}
+                />
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {(
+              [
+                { n: 1 as LessonStep, label: '١. الشرح والكلمات والترتيب' },
+                { n: 2 as LessonStep, label: '٢. الفيديو والخلاصات' },
+                { n: 3 as LessonStep, label: '٣. التحدث والإملاء' },
+                { n: 4 as LessonStep, label: '٤. اختبار AI للفتح' },
+              ] as const
+            ).map((item) => {
+              const unlocked = isStepUnlocked(item.n);
+              const active = step === item.n;
+              return (
+                <button
+                  key={item.n}
+                  type="button"
+                  disabled={!unlocked}
+                  aria-disabled={!unlocked}
+                  data-step-tab={item.n}
+                  data-locked={!unlocked ? 'true' : 'false'}
+                  onClick={() => handleNavigateStep(item.n)}
+                  aria-current={active ? 'step' : undefined}
+                  className={`studio-btn min-h-[44px] w-full py-2 px-3 text-xs sm:text-sm justify-between ${
+                    active
+                      ? 'is-selected font-extrabold'
+                      : unlocked
+                        ? 'bg-surface text-ink border-border-strong'
+                        : ''
+                  }`}
+                >
+                  <span className="truncate">{item.label}</span>
+                  {unlocked ? (
+                    item.n > 1 ? (
+                      <Unlock className="h-3.5 w-3.5 text-success shrink-0" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                    )
+                  ) : (
+                    <Lock className="h-3.5 w-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         {/* Body */}
@@ -1158,8 +1186,8 @@ export function LessonPlayerModal({
                 className="rounded-2xl border border-primary-border bg-primary-tint/35 p-4 sm:p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1 flex-1 min-w-0">
-                    <span className="studio-badge bg-primary text-primary-foreground border-primary text-[10px]">
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
                       الشرح المبسط للدرس
                     </span>
                     <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
@@ -1168,13 +1196,13 @@ export function LessonPlayerModal({
                     </h3>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => speakWithFemaleVoice(lesson.correctFormEn, 0.85)}
-                      className="studio-btn py-1.5 px-3 text-xs"
+                      className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs"
                     >
-                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                       <span>اسمع المثال بالصوت</span>
                     </button>
                     <button
@@ -1188,16 +1216,16 @@ export function LessonPlayerModal({
                         onClose();
                         onOpenAiWithLesson(lesson);
                       }}
-                      className="studio-btn py-1.5 px-3 text-xs"
+                      className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs"
                     >
-                      <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <Bot className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                       <span>اشرح لي أكثر مع AI</span>
                     </button>
                   </div>
                 </div>
 
                 {lesson.whyItMattersAr ? (
-                  <div className="rounded-xl border border-primary-border/60 bg-surface/90 px-3.5 py-2.5 text-xs sm:text-sm text-ink leading-relaxed">
+                  <div className="rounded-xl border border-primary-border/60 bg-surface/95 px-3.5 py-2.5 text-xs sm:text-sm text-ink leading-relaxed">
                     <strong className="text-primary">لماذا هذا مهم لك؟ </strong>
                     {lesson.whyItMattersAr}
                   </div>
@@ -1212,7 +1240,7 @@ export function LessonPlayerModal({
                     {lesson.simpleBreakdownAr.map((point, idx) => (
                       <div
                         key={idx}
-                        className="rounded-xl border border-border-hairline bg-surface p-3 text-xs sm:text-sm text-ink leading-relaxed studio-card-lift animate-card-enter"
+                        className="rounded-xl border border-border-hairline bg-surface p-3.5 text-xs sm:text-sm text-ink leading-relaxed studio-card-lift animate-card-enter"
                         style={{ '--stagger': idx } as React.CSSProperties}
                       >
                         {point}
@@ -1228,31 +1256,33 @@ export function LessonPlayerModal({
                   </div>
                 ) : null}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div className="rounded-xl border border-danger-border bg-danger-tint/40 p-3 space-y-1">
-                    <span className="text-[11px] font-bold text-danger">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-stretch">
+                  <div className="rounded-xl border border-danger-border bg-danger-tint/45 p-3.5 flex flex-col justify-between gap-2">
+                    <span className="text-xs font-extrabold text-danger">
                       ❌ خطأ شائع تجنّبه:
                     </span>
-                    <p dir="ltr" className="text-sm font-bold text-ink font-latin">
-                      {lesson.commonMistakeEn}
-                    </p>
+                    <div className="min-h-[40px] flex items-center">
+                      <p dir="ltr" className="text-sm font-bold text-ink font-latin text-start">
+                        {lesson.commonMistakeEn}
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="rounded-xl border border-success-border bg-success-tint/40 p-3 space-y-1">
-                    <span className="text-[11px] font-bold text-success">
+                  <div className="rounded-xl border border-success-border bg-success-tint/45 p-3.5 flex flex-col justify-between gap-2">
+                    <span className="text-xs font-extrabold text-success">
                       ✅ التعبير الطبيعي الصحيح:
                     </span>
-                    <div className="flex items-center justify-between gap-2">
-                      <p dir="ltr" className="text-sm font-bold text-ink font-latin">
+                    <div className="min-h-[40px] flex items-center justify-between gap-2">
+                      <p dir="ltr" className="text-sm font-bold text-ink font-latin text-start">
                         {lesson.correctFormEn}
                       </p>
                       <button
                         type="button"
                         onClick={() => speakWithFemaleVoice(lesson.correctFormEn)}
                         aria-label="استمع للجملة الصحيحة"
-                        className="studio-btn py-1 px-2 text-xs shrink-0"
+                        className="studio-btn min-h-[40px] min-w-[40px] p-2 text-xs shrink-0 bg-surface"
                       >
-                        <Volume2 className="h-3.5 w-3.5" />
+                        <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -1267,15 +1297,15 @@ export function LessonPlayerModal({
                   open
                   className="rounded-2xl border border-primary-border/70 bg-surface p-4 space-y-3"
                 >
-                  <summary className="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2">
+                  <summary className="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 min-h-[40px]">
                     <span className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-2">
                       <span>🔤 مستكشف الحروف التفاعلي (<bdi dir="ltr">A–Z</bdi>) — اضغط أي حرف لتسمع نطقه</span>
                     </span>
-                    <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[10px]">
+                    <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
                       الأخضر = الحروف المتحركة الخمسة <bdi dir="ltr">A E I O U</bdi>
                     </span>
                   </summary>
-                  <div dir="ltr" className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-9 gap-1.5 pt-1">
+                  <div dir="ltr" className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-9 gap-2 pt-1">
                     {ALPHABET_LETTERS.map((item) => (
                       <button
                         key={item.letter}
@@ -1284,19 +1314,19 @@ export function LessonPlayerModal({
                           speakWithFemaleVoice(`${item.letter}. ${item.sampleWordEn}`, 0.78)
                         }
                         title={`${item.letter} (${item.phoneticAr}) — ${item.sampleWordEn} (${item.sampleMeaningAr})`}
-                        className={`rounded-xl border p-2 text-center transition-all studio-card-lift cursor-pointer ${
+                        className={`min-h-[54px] rounded-xl border p-2 text-center transition-all studio-card-lift cursor-pointer ${
                           item.isVowel
-                            ? 'border-primary bg-primary-tint/45 text-primary'
-                            : 'border-border-hairline bg-surface-muted/40 text-ink hover:border-primary/50'
+                            ? 'border-primary bg-primary-tint/50 text-primary'
+                            : 'border-border-hairline bg-surface-muted/45 text-ink hover:border-primary/50'
                         }`}
                       >
                         <span className="block text-base font-extrabold font-latin leading-tight">
                           {item.letter}
                         </span>
-                        <span className="block text-[10px] text-ink-muted truncate">
+                        <span className="block text-[11px] font-semibold text-ink-muted truncate">
                           {item.phoneticAr}
                         </span>
-                        <span className="block text-[9px] font-latin text-ink-subtle truncate">
+                        <span className="block text-[11px] font-latin text-ink-muted truncate">
                           {item.sampleWordEn}
                         </span>
                       </button>
@@ -1312,7 +1342,7 @@ export function LessonPlayerModal({
                     <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
                     <span>مفردات اليوم بالصوت واللفظ العربي</span>
                   </h4>
-                  <span className="text-xs text-ink-muted">
+                  <span className="text-xs font-semibold text-ink-muted">
                     استمع أو علّم على كل بطاقة (<bdi dir="ltr">{vocabReviewedCount}/{lesson.vocabCards.length}</bdi>)
                   </span>
                 </div>
@@ -1324,53 +1354,55 @@ export function LessonPlayerModal({
                     return (
                       <div
                         key={card.id}
-                        className={`rounded-2xl border p-4 space-y-2.5 ${
+                        className={`rounded-2xl border p-4 space-y-2.5 flex flex-col justify-between ${
                           isReviewed
                             ? 'border-success-border bg-success-tint/30'
-                            : 'border-border-hairline bg-surface-muted/40'
+                            : 'border-border-hairline bg-surface-muted/45'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1 text-start">
-                            <p className="text-base font-extrabold text-ink font-latin break-words">
-                              <bdi dir="ltr">{card.wordEn}</bdi>
-                            </p>
-                            <p className="text-xs text-primary font-semibold mt-0.5">
-                              النطق: {card.phoneticAr}
-                            </p>
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 text-start">
+                              <p className="text-base font-extrabold text-ink font-latin break-words">
+                                <bdi dir="ltr">{card.wordEn}</bdi>
+                              </p>
+                              <p className="text-xs text-primary font-semibold mt-0.5">
+                                النطق: {card.phoneticAr}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                markVocabHeard(card.id);
+                                if (!isMastered) {
+                                  playFeedbackTone('success', audio.soundEffects);
+                                }
+                                onToggleVocabMastered(card.id);
+                              }}
+                              aria-pressed={isMastered}
+                              className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0 ${
+                                isMastered ? 'is-selected' : 'bg-surface'
+                              }`}
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>{isMastered ? 'أتقنتها ✓' : 'حفظتُها'}</span>
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              markVocabHeard(card.id);
-                              if (!isMastered) {
-                                playFeedbackTone('success', audio.soundEffects);
-                              }
-                              onToggleVocabMastered(card.id);
-                            }}
-                            aria-pressed={isMastered}
-                            className={`studio-btn py-1 px-2.5 text-[11px] ${
-                              isMastered ? 'is-selected' : ''
-                            }`}
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{isMastered ? 'أتقنتها ✓' : 'حفظتُها'}</span>
-                          </button>
+
+                          <p className="text-sm font-bold text-ink">{card.meaningAr}</p>
+
+                          <div className="rounded-xl bg-surface p-3 border border-border-hairline space-y-1">
+                            <p
+                              dir="ltr"
+                              className="text-xs sm:text-sm font-medium text-ink font-latin"
+                            >
+                              {card.exampleEn}
+                            </p>
+                            <p className="text-xs text-ink-muted">{card.exampleAr}</p>
+                          </div>
                         </div>
 
-                        <p className="text-sm font-bold text-ink">{card.meaningAr}</p>
-
-                        <div className="rounded-xl bg-surface p-2.5 border border-border-hairline space-y-1">
-                          <p
-                            dir="ltr"
-                            className="text-xs sm:text-sm font-medium text-ink font-latin"
-                          >
-                            {card.exampleEn}
-                          </p>
-                          <p className="text-xs text-ink-muted">{card.exampleAr}</p>
-                        </div>
-
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => {
@@ -1380,9 +1412,9 @@ export function LessonPlayerModal({
                                 0.7,
                               );
                             }}
-                            className="studio-btn py-1 px-2.5 text-xs"
+                            className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs bg-surface"
                           >
-                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>بطيء 0.7x</span>
                           </button>
                           <button
@@ -1393,9 +1425,9 @@ export function LessonPlayerModal({
                                 `${card.wordEn}. ${card.exampleEn}`,
                               );
                             }}
-                            className="studio-btn studio-btn-primary py-1 px-2.5 text-xs"
+                            className="studio-btn studio-btn-primary min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs"
                           >
-                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>نطق طبيعي</span>
                           </button>
                         </div>
@@ -1413,7 +1445,7 @@ export function LessonPlayerModal({
               {lesson.tapBuilderTask ? (
                 <section
                   aria-label="تمرين ترتيب الجملة"
-                  className="rounded-2xl border border-primary-border bg-surface p-4 sm:p-5 space-y-3"
+                  className="rounded-2xl border border-primary-border bg-surface p-4 sm:p-5 space-y-3.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-sm sm:text-base font-extrabold text-ink">
@@ -1448,9 +1480,9 @@ export function LessonPlayerModal({
                           0.7,
                         )
                       }
-                      className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                      className="studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0"
                     >
-                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                       <span>اسمع الجملة للمساعدة (0.7x)</span>
                     </button>
                   </div>
@@ -1458,10 +1490,10 @@ export function LessonPlayerModal({
                   {/* Built Answer Tray */}
                   <div
                     dir="ltr"
-                    className="min-h-14 rounded-xl border-2 border-dashed border-border-strong bg-surface-muted/40 p-3 flex flex-wrap items-center gap-2"
+                    className="min-h-14 rounded-xl border-2 border-dashed border-border-strong bg-surface-muted/50 p-3 flex flex-wrap items-center gap-2"
                   >
                     {selectedWordIndices.length === 0 ? (
-                      <span className="text-xs text-ink-subtle font-latin">
+                      <span className="text-xs font-medium text-ink-muted font-latin">
                         Tap the English word tiles below in order...
                       </span>
                     ) : (
@@ -1470,7 +1502,7 @@ export function LessonPlayerModal({
                           key={`chosen-${bankIdx}`}
                           type="button"
                           onClick={() => handleToggleWordTile(bankIdx)}
-                          className="studio-btn py-1.5 px-3 text-sm font-latin font-bold is-selected"
+                          className="studio-btn min-h-[40px] py-1.5 px-3 text-sm font-latin font-bold is-selected"
                         >
                           {lesson.tapBuilderTask!.wordBank[bankIdx]}
                         </button>
@@ -1488,7 +1520,7 @@ export function LessonPlayerModal({
                           type="button"
                           disabled={isUsed}
                           onClick={() => handleToggleWordTile(idx)}
-                          className="studio-btn py-1.5 px-3 text-sm font-latin font-semibold"
+                          className="studio-btn min-h-[40px] py-1.5 px-3.5 text-sm font-latin font-semibold"
                         >
                           {word}
                         </button>
@@ -1501,7 +1533,7 @@ export function LessonPlayerModal({
                       type="button"
                       disabled={selectedWordIndices.length === 0}
                       onClick={handleCheckTapBuilder}
-                      className="studio-btn studio-btn-primary py-1.5 px-4 text-xs"
+                      className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
                     >
                       تحقق من الترتيب ✓
                     </button>
@@ -1511,16 +1543,16 @@ export function LessonPlayerModal({
                         setSelectedWordIndices([]);
                         setTapChecked(null);
                       }}
-                      className="studio-btn studio-btn-ghost py-1.5 px-3 text-xs"
+                      className="studio-btn studio-btn-ghost min-h-[44px] py-2 px-3 text-xs sm:text-sm"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>إعادة الترتيب</span>
                     </button>
                   </div>
 
                   {tapChecked !== null ? (
                     <div
-                      className={`rounded-xl border p-3 text-xs font-bold ${
+                      className={`rounded-xl border p-3.5 text-xs sm:text-sm font-bold ${
                         tapChecked
                           ? 'border-success-border bg-success-tint text-success'
                           : 'border-warning-border bg-warning-tint text-ink'
@@ -1547,7 +1579,7 @@ export function LessonPlayerModal({
               {lesson.audioMatchTask ? (
                 <section
                   aria-label="تمرين التطابق السمعي"
-                  className="rounded-2xl border border-border-hairline bg-surface p-4 sm:p-5 space-y-3"
+                  className="rounded-2xl border border-border-hairline bg-surface p-4 sm:p-5 space-y-3.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-sm sm:text-base font-extrabold text-ink">
@@ -1579,9 +1611,9 @@ export function LessonPlayerModal({
                       onClick={() =>
                         speakWithFemaleVoice(lesson.audioMatchTask!.spokenWordEn, 0.7)
                       }
-                      className="studio-btn py-2 px-3.5 text-xs"
+                      className="studio-btn min-h-[44px] py-2 px-3.5 text-xs"
                     >
-                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span>استمع ببطء 0.7x</span>
                     </button>
                     <button
@@ -1589,9 +1621,9 @@ export function LessonPlayerModal({
                       onClick={() =>
                         speakWithFemaleVoice(lesson.audioMatchTask!.spokenWordEn)
                       }
-                      className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
+                      className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
                     >
-                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span>اسمع الكلمة بصوت المعلمة</span>
                     </button>
                   </div>
@@ -1606,12 +1638,12 @@ export function LessonPlayerModal({
                           type="button"
                           onClick={() => handleSelectAudioMatch(idx)}
                           aria-pressed={isChosen}
-                          className={`studio-card-interactive p-3 text-start flex items-center justify-between gap-2 ${
+                          className={`studio-card-interactive min-h-[48px] p-3.5 text-start flex items-center justify-between gap-2 ${
                             isChosen && isRightOption
                               ? 'border-success bg-success-tint/40'
                               : isChosen && !isRightOption
                                 ? 'border-danger bg-danger-tint/40'
-                                : ''
+                                : 'bg-surface'
                           }`}
                         >
                           <div>
@@ -1641,17 +1673,17 @@ export function LessonPlayerModal({
               ) : null}
 
               {step2Unlocked ? (
-                <div className="rounded-xl border border-success-border bg-success-tint/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="rounded-xl border border-success-border bg-success-tint/40 p-4 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-xs sm:text-sm font-bold text-success">
                     🎉 أحسنت! تم فتح الخطوة ٢ (الفيديو المرجعي والخلاصات).
                   </p>
                   <button
                     type="button"
                     onClick={() => handleNavigateStep(2)}
-                    className="studio-btn studio-btn-primary py-1.5 px-4 text-xs"
+                    className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
                   >
                     <span>الانتقال إلى الخطوة ٢</span>
-                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
                   </button>
                 </div>
               ) : null}
@@ -1664,12 +1696,12 @@ export function LessonPlayerModal({
               {/* 2A. Personal Teacher Video Prescription + Embedded Player */}
               <div
                 data-tour="lesson-step2-video"
-                className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-5 space-y-4"
+                className="rounded-2xl border border-border-strong bg-surface p-4 sm:p-5 space-y-4"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0">
                     <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
-                      <Film className="h-5 w-5 text-primary" aria-hidden="true" />
+                      <Film className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
                       <span>شاهد فيديو الحصة (اختيار المعلم الشخصي)</span>
                     </h3>
                     <p className="text-xs text-ink-muted mt-0.5">
@@ -1678,11 +1710,11 @@ export function LessonPlayerModal({
                   </div>
 
                   {alternativeVideoRes && primaryVideoRes ? (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setSelectedVideoChoice('primary')}
-                        className={`studio-btn py-1 px-2.5 text-xs ${
+                        className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
                           selectedVideoChoice === 'primary' ? 'is-selected' : ''
                         }`}
                       >
@@ -1691,7 +1723,7 @@ export function LessonPlayerModal({
                       <button
                         type="button"
                         onClick={() => setSelectedVideoChoice('alternative')}
-                        className={`studio-btn py-1 px-2.5 text-xs ${
+                        className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
                           selectedVideoChoice === 'alternative' ? 'is-selected' : ''
                         }`}
                       >
@@ -1727,9 +1759,9 @@ export function LessonPlayerModal({
                         href={activeStep2VideoRes.youtubeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="studio-btn py-1.5 px-3 text-xs"
+                        className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3.5 text-xs"
                       >
-                        <ExternalLink className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                         <span>فتح على يوتيوب</span>
                       </a>
                       <button
@@ -1743,9 +1775,9 @@ export function LessonPlayerModal({
                           });
                           onOpenResourceVideo(activeStep2VideoRes.id);
                         }}
-                        className="studio-btn py-1.5 px-3 text-xs"
+                        className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3.5 text-xs"
                       >
-                        <Film className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        <Film className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                         <span>أو افتح في مكتبة الفيديو والكتب</span>
                       </button>
                     </div>
@@ -1756,11 +1788,11 @@ export function LessonPlayerModal({
               {/* 2B. Teacher's Prescribed Reading File & Free Internet Book */}
               <div
                 data-tour="lesson-step2-book"
-                className="rounded-2xl border border-primary-border/60 bg-primary-tint/15 p-5 space-y-3"
+                className="rounded-2xl border border-primary-border/70 bg-primary-tint/20 p-4 sm:p-5 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-base font-extrabold text-ink flex items-center gap-2">
-                    <BookOpen className="h-5 w-5 text-primary" aria-hidden="true" />
+                    <BookOpen className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
                     <span>{prescription.readingTitleAr}</span>
                   </h4>
                   {prescribedBook ? (
@@ -1770,17 +1802,17 @@ export function LessonPlayerModal({
                   ) : null}
                 </div>
 
-                <div className="rounded-xl bg-surface border border-border-hairline p-4 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="rounded-xl bg-surface border border-border-hairline p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin">
                       {prescription.readingSnippetEn}
                     </p>
                     <button
                       type="button"
                       onClick={() => speakEnglish(prescription.readingSnippetEn, audio)}
-                      className="studio-btn py-1.5 px-3 text-xs shrink-0"
+                      className="studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0"
                     >
-                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                       <span>اسمع القراءة</span>
                     </button>
                   </div>
@@ -1795,20 +1827,20 @@ export function LessonPlayerModal({
                       href={prescribedBook.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="studio-btn studio-btn-primary py-2 px-4 text-xs"
+                      className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>افتح الكتاب المجاني: {prescribedBook.titleAr}</span>
                     </a>
                     {onToggleBookRead ? (
                       <button
                         type="button"
                         onClick={() => onToggleBookRead(prescribedBook.id)}
-                        className={`studio-btn py-2 px-3 text-xs ${
-                          isPrescribedBookRead ? 'is-selected' : ''
+                        className={`studio-btn min-h-[44px] py-2 px-3.5 text-xs ${
+                          isPrescribedBookRead ? 'is-selected' : 'bg-surface'
                         }`}
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         <span>{isPrescribedBookRead ? 'تمت قراءة الملف والكتاب ✓' : 'أتممت القراءة ✓'}</span>
                       </button>
                     ) : null}
@@ -1817,7 +1849,7 @@ export function LessonPlayerModal({
               </div>
 
               {lesson.videoTakeawaysAr && lesson.videoTakeawaysAr.length > 0 ? (
-                <div className="rounded-2xl border border-border-hairline bg-surface p-5 space-y-3">
+                <div className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-4 sm:p-5 space-y-3">
                   <h4 className="text-sm sm:text-base font-bold text-ink">
                     أهم الخلاصات التي نركّز عليها:
                   </h4>
@@ -1841,12 +1873,12 @@ export function LessonPlayerModal({
               {/* 2C. Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟" + خطة تتغير تلقائياً) */}
               <div
                 data-tour="lesson-step2-quiz"
-                className="rounded-2xl border border-border-strong bg-surface p-5 space-y-4"
+                className="rounded-2xl border border-primary-border/80 bg-surface p-4 sm:p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-base font-extrabold text-ink flex items-center gap-2">
-                      <GraduationCap className="h-5 w-5 text-primary" aria-hidden="true" />
+                      <GraduationCap className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
                       <span>اختبار ما بعد الفيديو: أخبر معلمك ماذا فهمت</span>
                     </h4>
                     <p className="text-xs text-ink-muted">
@@ -1872,7 +1904,7 @@ export function LessonPlayerModal({
                     return (
                       <div
                         key={vq.id}
-                        className="rounded-xl border border-border-hairline bg-surface-muted/35 p-3.5 space-y-2.5"
+                        className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3.5 space-y-2.5"
                       >
                         <EnglishQuestionHeader
                           questionNumberLabel={`${qIdx + 1}.`}
@@ -1897,8 +1929,8 @@ export function LessonPlayerModal({
                                     [vq.id]: oIdx,
                                   }))
                                 }
-                                className={`studio-card-interactive p-2.5 text-xs font-latin font-semibold text-start ${
-                                  selected ? 'is-selected border-primary bg-primary-tint/35' : ''
+                                className={`studio-card-interactive min-h-[44px] p-3 text-xs font-latin font-semibold text-start ${
+                                  selected ? 'is-selected border-primary bg-primary-tint/35' : 'bg-surface'
                                 }`}
                               >
                                 <bdi dir="ltr">{opt}</bdi>
@@ -1993,7 +2025,7 @@ export function LessonPlayerModal({
                         setVideoEvalBusy(false);
                       }
                     }}
-                    className="studio-btn studio-btn-primary py-2.5 px-4 text-xs sm:text-sm"
+                    className="studio-btn studio-btn-primary min-h-[44px] py-2.5 px-4 text-xs sm:text-sm"
                   >
                     {videoEvalBusy ? (
                       <>
@@ -2002,7 +2034,7 @@ export function LessonPlayerModal({
                       </>
                     ) : (
                       <>
-                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
                         <span>تحقق من فهمي للفيديو وافتح الخطوة ٣</span>
                       </>
                     )}
@@ -2011,7 +2043,7 @@ export function LessonPlayerModal({
                   {prescription.videoQuizQuestions.some(
                     (q) => videoQuizAnswers[q.id] === undefined,
                   ) ? (
-                    <span className="text-[11px] font-semibold text-warning-hover flex items-center gap-1">
+                    <span className="text-xs font-bold text-warning-hover flex items-center gap-1.5">
                       <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>أجب على كل أسئلة الفهم أعلاه لتتمكن من إرسال الفحص</span>
                     </span>
@@ -2042,17 +2074,17 @@ export function LessonPlayerModal({
               </div>
 
               {step3Unlocked ? (
-                <div className="rounded-xl border border-success-border bg-success-tint/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="rounded-xl border border-success-border bg-success-tint/40 p-4 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-xs sm:text-sm font-bold text-success">
                     🎉 رائع! تم فتح الخطوة ٣ (التحدث بالمايك والإملاء العملي).
                   </p>
                   <button
                     type="button"
                     onClick={() => handleNavigateStep(3)}
-                    className="studio-btn studio-btn-primary py-1.5 px-4 text-xs"
+                    className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
                   >
                     <span>الانتقال إلى الخطوة ٣</span>
-                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
                   </button>
                 </div>
               ) : null}
@@ -2069,10 +2101,13 @@ export function LessonPlayerModal({
               ) : null}
 
               {/* Speaking Aloud Drills */}
-              <div data-tour="lesson-step3-speaking" className="space-y-3">
+              <div
+                data-tour="lesson-step3-speaking"
+                className="rounded-2xl border border-border-strong bg-surface p-4 sm:p-5 space-y-3.5"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
-                    <Mic className="h-5 w-5 text-primary" aria-hidden="true" />
+                    <Mic className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
                     <span>اسمع وكرّر بصوت عالٍ + فحص الميكروفون</span>
                   </h3>
                   <span
@@ -2101,7 +2136,7 @@ export function LessonPlayerModal({
                         className={`rounded-2xl border p-4 space-y-2.5 ${
                           isPracticed
                             ? 'border-success-border bg-success-tint/25'
-                            : 'border-border-hairline bg-surface-muted/40'
+                            : 'border-border-hairline bg-surface-muted/45'
                         }`}
                       >
                         <p
@@ -2122,9 +2157,9 @@ export function LessonPlayerModal({
                               markPhrasePracticed(idx);
                               speakWithFemaleVoice(phrase.en, 0.7);
                             }}
-                            className="studio-btn py-1.5 px-3 text-xs"
+                            className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs bg-surface"
                           >
-                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>بطيء 0.7x</span>
                           </button>
                           <button
@@ -2133,16 +2168,16 @@ export function LessonPlayerModal({
                               markPhrasePracticed(idx);
                               speakWithFemaleVoice(phrase.en);
                             }}
-                            className="studio-btn py-1.5 px-3 text-xs"
+                            className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs bg-surface"
                           >
-                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>اسمع المعلمة 👩</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => void startMicCheck(idx, phrase.en)}
                             aria-pressed={isListening}
-                            className={`studio-btn py-1.5 px-3 text-xs ${
+                            className={`studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs ${
                               isListening
                                 ? 'bg-danger text-white border-danger'
                                 : 'studio-btn-primary'
@@ -2150,12 +2185,12 @@ export function LessonPlayerModal({
                           >
                             {isListening ? (
                               <>
-                                <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                 <span>إيقاف التسجيل...</span>
                               </>
                             ) : (
                               <>
-                                <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                                <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                 <span>جرّب نطقك بالمايك</span>
                               </>
                             )}
@@ -2167,11 +2202,11 @@ export function LessonPlayerModal({
                               playFeedbackTone('step', audio.soundEffects);
                             }}
                             aria-pressed={isPracticed}
-                            className={`studio-btn py-1.5 px-3 text-xs ${
-                              isPracticed ? 'is-selected' : ''
+                            className={`studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs ${
+                              isPracticed ? 'is-selected' : 'bg-surface'
                             }`}
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>{isPracticed ? 'تم التكرار ✓' : 'نطقتُها بصوت عالٍ'}</span>
                           </button>
                         </div>
@@ -2235,13 +2270,13 @@ export function LessonPlayerModal({
                                 ) : null}
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   type="button"
                                   onClick={() => speakWithFemaleVoice(phrase.en)}
-                                  className="studio-btn py-1 px-2.5 text-[11px]"
+                                  className="studio-btn min-h-[40px] py-1.5 px-3 text-xs bg-surface"
                                 >
-                                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                  <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                                   <span>اسمع المعلمة 👩</span>
                                 </button>
                                 {recordedInfo?.audioUrl ? (
@@ -2253,11 +2288,11 @@ export function LessonPlayerModal({
                                         recordedInfo.audioUrl,
                                       )
                                     }
-                                    className={`studio-btn py-1 px-2.5 text-[11px] ${
-                                      playingRecordedIdx === idx ? 'is-selected' : ''
+                                    className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
+                                      playingRecordedIdx === idx ? 'is-selected' : 'bg-surface'
                                     }`}
                                   >
-                                    <Headphones className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                    <Headphones className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                                     <span>
                                       {playingRecordedIdx === idx
                                         ? 'إيقاف تسجيلك'
@@ -2271,12 +2306,12 @@ export function LessonPlayerModal({
                                   onClick={() =>
                                     void handleRunAiDiagnosis(idx, phrase.en, micRes)
                                   }
-                                  className="studio-btn py-1 px-2.5 text-[11px]"
+                                  className="studio-btn min-h-[40px] py-1.5 px-3 text-xs bg-surface"
                                 >
                                   {aiDiag?.loading ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
                                   ) : (
-                                    <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                    <Bot className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                                   )}
                                   <span>تحليل أدق من المعلم الذكي AI</span>
                                 </button>
@@ -2318,14 +2353,14 @@ export function LessonPlayerModal({
                             ) : null}
 
                             {micRes.spokenNormalized ? (
-                              <p dir="ltr" className="text-ink-subtle font-latin">
+                              <p dir="ltr" className="text-ink-muted font-latin">
                                 Heard: &ldquo;{micRes.spokenNormalized}&rdquo;
                               </p>
                             ) : null}
 
                             {aiDiag?.result ? (
                               <div className="rounded-lg border border-primary-border bg-surface p-2.5 space-y-1">
-                                <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-primary">
+                                <div className="flex items-center justify-between gap-2 text-xs font-bold text-primary">
                                   <span>تحليل المعلم الذكي للنطق:</span>
                                   <bdi dir="ltr">{aiDiag.result.model}</bdi>
                                 </div>
@@ -2345,7 +2380,7 @@ export function LessonPlayerModal({
               {/* Dictation Exercise */}
               <div
                 data-tour="lesson-step3-dictation"
-                className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 space-y-3"
+                className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 sm:p-5 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm sm:text-base font-extrabold text-ink">
@@ -2354,9 +2389,9 @@ export function LessonPlayerModal({
                   <button
                     type="button"
                     onClick={() => setShowDictationHint((prev) => !prev)}
-                    className="studio-btn studio-btn-ghost py-1 px-2 text-xs"
+                    className="studio-btn min-h-[40px] py-1.5 px-3 text-xs bg-surface"
                   >
-                    <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>{showDictationHint ? 'إخفاء التلميح' : 'تلميح'}</span>
                   </button>
                 </div>
@@ -2373,17 +2408,17 @@ export function LessonPlayerModal({
                     onClick={() =>
                       speakWithFemaleVoice(lesson.dictationSentenceEn, 0.7)
                     }
-                    className="studio-btn studio-btn-primary py-2 px-3.5 text-xs"
+                    className="studio-btn studio-btn-primary min-h-[44px] py-2 px-3.5 text-xs"
                   >
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>استمع ببطء 0.7x</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => speakWithFemaleVoice(lesson.dictationSentenceEn)}
-                    className="studio-btn py-2 px-3.5 text-xs"
+                    className="studio-btn min-h-[44px] py-2 px-3.5 text-xs bg-surface"
                   >
-                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                    <Volume2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>استمع بسرعة عادية</span>
                   </button>
                 </div>
@@ -2405,13 +2440,13 @@ export function LessonPlayerModal({
                       }
                     }}
                     placeholder="Write the English sentence you hear..."
-                    className="studio-input flex-1 text-start font-latin"
+                    className="studio-input min-h-[44px] flex-1 text-start font-latin"
                   />
                   <button
                     type="button"
                     onClick={handleCheckDictation}
                     disabled={!dictationInput.trim()}
-                    className="studio-btn studio-btn-primary py-2 px-4 text-xs"
+                    className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm shrink-0"
                   >
                     تحقق من الإملاء
                   </button>
@@ -2426,7 +2461,7 @@ export function LessonPlayerModal({
                       ? getFingerGuideForChar(nextDictChar)
                       : null;
                     return guide ? (
-                      <div className="rounded-xl border border-primary-border/60 bg-surface px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                      <div className="rounded-xl border border-primary-border/60 bg-surface px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
                         <span>
                           ⌨️ تلميح الكيبورد بالإصبع الصحيح: الحرف التالي{' '}
                           <bdi dir="ltr" className="font-mono font-bold text-primary">
@@ -2441,7 +2476,7 @@ export function LessonPlayerModal({
 
                 {dictationChecked !== null ? (
                   <div
-                    className={`rounded-xl border p-3 text-xs ${
+                    className={`rounded-xl border p-3.5 text-xs sm:text-sm ${
                       dictationChecked
                         ? 'border-success-border bg-success-tint text-success'
                         : 'border-warning-border bg-warning-tint text-ink'
@@ -2514,25 +2549,25 @@ export function LessonPlayerModal({
                     onClose();
                     onOpenAiWithLesson(lesson);
                   }}
-                  className="studio-btn py-2 px-4 text-xs shrink-0"
+                  className="studio-btn min-h-[44px] py-2 px-4 text-xs shrink-0"
                 >
-                  <Bot className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <Bot className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                   <span>محادثة AI جانبية</span>
                 </button>
               </div>
 
               {step4Unlocked ? (
-                <div className="rounded-xl border border-success-border bg-success-tint/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="rounded-xl border border-success-border bg-success-tint/40 p-4 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-xs sm:text-sm font-bold text-success">
                     🤖 ممتاز! أصبحت بوابة اختبار الـ AI (الخطوة ٤) جاهزة الآن.
                   </p>
                   <button
                     type="button"
                     onClick={() => handleNavigateStep(4)}
-                    className="studio-btn studio-btn-primary py-1.5 px-4 text-xs"
+                    className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
                   >
                     <span>الانتقال إلى اختبار AI</span>
-                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
                   </button>
                 </div>
               ) : null}
@@ -2544,11 +2579,11 @@ export function LessonPlayerModal({
             <div className="space-y-4">
               <div
                 data-tour="lesson-step4-aigate"
-                className="rounded-2xl border border-primary-border bg-primary-tint/30 p-5 space-y-3"
+                className="rounded-2xl border border-primary-border bg-primary-tint/30 p-4 sm:p-5 space-y-3.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="studio-badge bg-primary text-primary-foreground border-primary">
-                    <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>بوابة اختبار والتحقق بالـ AI قبل فتح الدرس التالي</span>
                   </span>
                   <span className="text-xs font-bold text-ink-muted tabular-nums">
@@ -2569,9 +2604,9 @@ export function LessonPlayerModal({
                   <button
                     type="button"
                     onClick={() => setShowAiSample((prev) => !prev)}
-                    className="studio-btn studio-btn-ghost py-1 px-2 text-xs text-primary"
+                    className="studio-btn min-h-[40px] py-1.5 px-3 text-xs text-primary bg-surface"
                   >
-                    <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>
                       {showAiSample ? 'إخفاء المثال المساعد' : 'عرض مثال استرشادي'}
                     </span>
@@ -2579,9 +2614,9 @@ export function LessonPlayerModal({
                   <button
                     type="button"
                     onClick={() => setShowAiRuleHint((prev) => !prev)}
-                    className="studio-btn studio-btn-ghost py-1 px-2 text-xs text-ink-muted"
+                    className="studio-btn min-h-[40px] py-1.5 px-3 text-xs text-ink bg-surface"
                   >
-                    <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <BookOpen className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                     <span>
                       {showAiRuleHint ? 'إخفاء القاعدة' : 'تذكير سريع بالقاعدة'}
                     </span>
@@ -2589,7 +2624,7 @@ export function LessonPlayerModal({
                 </div>
 
                 {showAiSample ? (
-                  <div className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3 text-xs space-y-1">
+                  <div className="rounded-xl border border-border-hairline bg-surface p-3.5 text-xs sm:text-sm space-y-1">
                     <p className="font-bold text-ink-muted">نموذج إجابة مشابه:</p>
                     <p dir="ltr" className="font-latin font-semibold text-ink">
                       {lesson.aiVerificationSampleEn}
@@ -2598,7 +2633,7 @@ export function LessonPlayerModal({
                 ) : null}
 
                 {showAiRuleHint ? (
-                  <div className="rounded-xl border border-primary-border bg-surface p-3 text-xs space-y-1.5">
+                  <div className="rounded-xl border border-primary-border bg-surface p-3.5 text-xs sm:text-sm space-y-1.5">
                     <p className="font-extrabold text-primary">
                       {lesson.ruleTitleAr}
                     </p>
@@ -2613,10 +2648,10 @@ export function LessonPlayerModal({
 
                 {lesson.vocabCards.length > 0 ? (
                   <div className="space-y-1.5 pt-1">
-                    <p className="text-[11px] font-bold text-ink-muted">
+                    <p className="text-xs font-bold text-ink-muted">
                       كلمات مساعدة من الدرس (اضغط لإدراجها في إجابتك):
                     </p>
-                    <div dir="ltr" className="flex flex-wrap items-center gap-1.5">
+                    <div dir="ltr" className="flex flex-wrap items-center gap-2">
                       {lesson.vocabCards.slice(0, 6).map((card) => (
                         <button
                           key={`ai-chip-${card.id}`}
@@ -2628,7 +2663,7 @@ export function LessonPlayerModal({
                             setAiAnswerInput(nextVal);
                             latestDraftSnapshotRef.current.dirtyText = true;
                           }}
-                          className="studio-btn py-1 px-2.5 text-xs font-latin font-semibold"
+                          className="studio-btn min-h-[40px] py-1.5 px-3 text-xs font-latin font-semibold bg-surface"
                         >
                           + {card.wordEn}
                         </button>
@@ -2703,23 +2738,23 @@ export function LessonPlayerModal({
                     </div>
                   ) : null}
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => void startAiGateMic()}
                       aria-pressed={aiListeningMic}
-                      className={`studio-btn py-2 px-3.5 text-xs ${
-                        aiListeningMic ? 'bg-danger text-white border-danger' : ''
+                      className={`studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm ${
+                        aiListeningMic ? 'bg-danger text-white border-danger' : 'bg-surface'
                       }`}
                     >
                       {aiListeningMic ? (
                         <>
-                          <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          <MicOff className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span>إيقاف التسجيل...</span>
                         </>
                       ) : (
                         <>
-                          <Mic className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                          <Mic className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                           <span>إملاء بالمايك</span>
                         </>
                       )}
@@ -2730,7 +2765,7 @@ export function LessonPlayerModal({
                       disabled={!aiAnswerInput.trim() || aiSubmitting}
                       data-loading={aiSubmitting ? 'true' : undefined}
                       onClick={() => void handleSubmitAiVerification()}
-                      className="studio-btn studio-btn-primary py-2 px-5 text-xs sm:text-sm"
+                      className="studio-btn studio-btn-primary min-h-[44px] py-2 px-5 text-xs sm:text-sm"
                     >
                       {aiSubmitting ? (
                         <>
@@ -2742,7 +2777,7 @@ export function LessonPlayerModal({
                         </>
                       ) : (
                         <>
-                          <Bot className="h-4 w-4" aria-hidden="true" />
+                          <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span>أرسل للـ AI للتصحيح والتقييم 🤖</span>
                         </>
                       )}
@@ -2806,9 +2841,9 @@ export function LessonPlayerModal({
                   </p>
 
                   {aiVerificationResult.correctedEn ? (
-                    <div className="rounded-xl border border-border-hairline bg-surface p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="rounded-xl border border-border-hairline bg-surface p-3.5 flex flex-wrap items-center justify-between gap-2.5">
                       <div className="space-y-0.5">
-                        <span className="text-[11px] font-bold text-primary">
+                        <span className="text-xs font-bold text-primary">
                           الصياغة الإنجليزية الطبيعية:
                         </span>
                         <p
@@ -2823,9 +2858,9 @@ export function LessonPlayerModal({
                         onClick={() =>
                           speakWithFemaleVoice(aiVerificationResult.correctedEn!)
                         }
-                        className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                        className="studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0"
                       >
-                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         <span>اسمع النطق</span>
                       </button>
                     </div>
@@ -2837,12 +2872,12 @@ export function LessonPlayerModal({
                         <button
                           type="button"
                           onClick={() => onOpenNextLesson(nextSequentialLesson)}
-                          className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
+                          className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
                         >
                           <span>
                             انتقل للخطوة <bdi dir="ltr">{nextSequentialLesson.orderIndex}</bdi> المفتوحة الآن
                           </span>
-                          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
                         </button>
                       ) : null}
                       {lesson.linkedQuizId ? (
@@ -2852,10 +2887,10 @@ export function LessonPlayerModal({
                             onClose();
                             onOpenQuiz(lesson.linkedQuizId!);
                           }}
-                          className="studio-btn py-2 px-4 text-xs sm:text-sm"
+                          className="studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm"
                         >
                           <GraduationCap
-                            className="h-4 w-4 text-primary"
+                            className="h-4 w-4 text-primary shrink-0"
                             aria-hidden="true"
                           />
                           <span>فتح اختبار الدرس التفاعلي</span>
@@ -2870,10 +2905,10 @@ export function LessonPlayerModal({
           </div>
         </div>
 
-        {/* Footer Navigation */}
+        {/* Sticky Footer Navigation */}
         <footer
           data-tour="lesson-step-footer"
-          className="flex flex-wrap items-center justify-between gap-3 p-4 border-t border-border-hairline bg-surface-muted/40"
+          className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6 border-t border-border-strong bg-surface/95 backdrop-blur-sm"
         >
           <button
             type="button"
@@ -2884,18 +2919,18 @@ export function LessonPlayerModal({
               setStep(prevStep);
               persistDraft({ lastStep: prevStep });
             }}
-            className="studio-btn py-2 px-4 text-xs sm:text-sm"
+            className="studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm"
           >
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>الخطوة السابقة</span>
           </button>
 
           <div className="flex flex-col items-center text-center gap-0.5">
-            <span className="text-xs font-bold text-ink-muted tabular-nums">
+            <span className="text-xs font-extrabold text-ink-muted tabular-nums">
               خطوة <bdi dir="ltr">{step} / 4</bdi>
             </span>
             {nextHintAr ? (
-              <span className="text-[11px] font-semibold text-warning-hover">
+              <span className="text-xs font-bold text-warning-hover">
                 {nextHintAr}
               </span>
             ) : null}
@@ -2906,19 +2941,19 @@ export function LessonPlayerModal({
               type="button"
               disabled={!isStepUnlocked((step + 1) as LessonStep)}
               onClick={() => handleNavigateStep((step + 1) as LessonStep)}
-              className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
+              className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
             >
               {!isStepUnlocked((step + 1) as LessonStep) ? (
-                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               ) : null}
               <span>الخطوة التالية</span>
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
             </button>
           ) : (
             <button
               type="button"
               onClick={handleCloseModal}
-              className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
+              className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm"
             >
               <span>إنهاء والعودة للدروس</span>
             </button>

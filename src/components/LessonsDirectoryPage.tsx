@@ -76,14 +76,14 @@ export function LessonsDirectoryPage({
   return (
     <div className="space-y-6">
       {/* Focused Directory Header */}
-      <section className="studio-card p-5 sm:p-6 space-y-4">
+      <section className="studio-card p-4 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+              <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums text-xs">
                 <bdi dir="ltr">{report.verifiedStepsCount} / 12</bdi> درس موثّق
               </span>
-              <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline">
+              <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-xs">
                 كل درس يفتح في صفحة مستقلة هادئة (شاهد + اقرأ + اختبر فهمك)
               </span>
             </div>
@@ -99,13 +99,13 @@ export function LessonsDirectoryPage({
             <button
               type="button"
               onClick={() => onOpenLessonPage(activeLesson)}
-              className="studio-btn studio-btn-primary text-xs sm:text-sm py-2.5 px-4"
+              className="studio-btn studio-btn-primary min-h-[44px] text-xs sm:text-sm py-2.5 px-4"
             >
               <Play className="h-4 w-4" aria-hidden="true" />
               <span>افتح درسك الحالي (الخطوة {activeLesson.orderIndex})</span>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
-            <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs py-2 px-3">
+            <span className="studio-badge min-h-[40px] bg-primary-tint text-primary border-primary-border text-xs py-2 px-3">
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
               <span>الترتيب التسلسلي: إلزامي خطوة بخطوة</span>
             </span>
@@ -113,8 +113,8 @@ export function LessonsDirectoryPage({
         </div>
 
         {/* Clean Level Filter Pills */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-hairline">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border-hairline">
+          <div className="flex flex-wrap items-center gap-2">
             {(
               [
                 { id: 'all', label: 'كل المراحل (12)' },
@@ -127,8 +127,9 @@ export function LessonsDirectoryPage({
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={cefrFilter === tab.id}
                 onClick={() => setCefrFilter(tab.id)}
-                className={`studio-btn text-xs py-1.5 px-3 ${
+                className={`studio-btn min-h-[40px] text-xs py-1.5 px-3.5 ${
                   cefrFilter === tab.id ? 'is-selected' : ''
                 }`}
               >
@@ -141,7 +142,7 @@ export function LessonsDirectoryPage({
             <button
               type="button"
               onClick={onOpenLibrary}
-              className="studio-btn studio-btn-ghost text-xs text-primary"
+              className="studio-btn studio-btn-ghost min-h-[40px] text-xs text-primary px-3"
             >
               <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
               <span>تصفّح مكتبة الكتب المجانية الكاملة</span>
@@ -159,14 +160,14 @@ export function LessonsDirectoryPage({
           <button
             type="button"
             onClick={() => setLockNoticeAr(null)}
-            className="text-xs underline font-bold"
+            className="studio-btn min-h-[36px] py-1 px-3 text-xs font-bold"
           >
             إغلاق
           </button>
         </div>
       ) : null}
 
-      {/* Clean Calm Cards Grid (Max 3 clear lines per lesson + 1 open button) */}
+      {/* Clean Calm Cards Grid: Step Circle + CEFR + Status Pill + Title/Goal + 1 Clear CTA */}
       <div
         data-tour="lessons-directory-grid"
         className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
@@ -192,33 +193,51 @@ export function LessonsDirectoryPage({
               key={lesson.id}
               className={`studio-card p-5 flex flex-col justify-between gap-4 transition-all ${
                 !unlocked
-                  ? 'opacity-70 bg-surface-muted/40'
+                  ? 'studio-card-locked'
                   : isCurrent
                     ? 'border-primary ring-1 ring-primary/25 bg-primary-tint/10'
                     : isPassed
-                      ? 'border-success-border bg-success-tint/10'
+                      ? 'border-success-border bg-success-tint/15'
                       : ''
               }`}
             >
               <div className="space-y-3">
+                {/* Step Number Circle + CEFR Pill + Single Status Pill */}
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`studio-badge text-[11px] tabular-nums ${levelMeta.cls}`}>
-                    خطوة <bdi dir="ltr">{lesson.orderIndex}</bdi> ·{' '}
-                    <bdi dir="ltr">{lesson.cefrLevel}</bdi>
-                  </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      aria-hidden="true"
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-extrabold tabular-nums ${
+                        isPassed
+                          ? 'bg-success text-white'
+                          : isCurrent
+                            ? 'bg-primary text-primary-foreground shadow-sm'
+                            : !unlocked
+                              ? 'bg-surface text-ink border border-border-strong'
+                              : 'bg-primary-tint text-primary border border-primary-border'
+                      }`}
+                    >
+                      {lesson.orderIndex}
+                    </span>
+
+                    <span className={`studio-badge text-xs tabular-nums ${levelMeta.cls}`}>
+                      <bdi dir="ltr">{lesson.cefrLevel}</bdi> · خطوة{' '}
+                      <bdi dir="ltr">{lesson.orderIndex}</bdi>
+                    </span>
+                  </div>
 
                   {isPassed ? (
-                    <span className="studio-badge bg-success-tint text-success border-success-border text-[11px] tabular-nums">
+                    <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums shrink-0">
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>متقن {verified?.scorePct ? `${verified.scorePct}%` : '✓'}</span>
                     </span>
                   ) : isCurrent ? (
-                    <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
+                    <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs shrink-0">
                       <Sparkles className="h-3 w-3" aria-hidden="true" />
                       <span>درسك الآن</span>
                     </span>
                   ) : !unlocked ? (
-                    <span className="studio-badge bg-surface-muted text-ink-subtle border-border-hairline text-[11px]">
+                    <span className="studio-badge bg-surface text-ink-muted border-border-strong text-xs shrink-0">
                       <Lock className="h-3 w-3" aria-hidden="true" />
                       <span>مقفول</span>
                     </span>
@@ -229,14 +248,18 @@ export function LessonsDirectoryPage({
                   <h3 className="text-base font-extrabold text-ink leading-snug">
                     {lesson.titleAr}
                   </h3>
-                  <p className="text-xs text-ink-muted mt-1 line-clamp-2 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-ink-muted mt-1.5 line-clamp-2 leading-relaxed">
                     {lesson.goalAr}
                   </p>
                 </div>
 
                 {/* Teacher's Prescribed Video & Book pill summary */}
-                <div className="rounded-xl bg-surface-muted/65 border border-border-hairline p-2.5 space-y-1.5 text-[11px] text-ink-muted">
-                  <div className="flex items-center gap-1.5 truncate">
+                <div
+                  className={`rounded-xl border border-border-hairline p-3 space-y-1.5 text-xs text-ink-muted ${
+                    !unlocked ? 'bg-surface' : 'bg-surface-muted/65'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <Film className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                     <span className="truncate">
                       فيديو: <strong className="text-ink">{primaryVideo?.channel ?? 'مرجعي'}</strong>
@@ -246,7 +269,7 @@ export function LessonsDirectoryPage({
                     ) : null}
                   </div>
                   {primaryBook ? (
-                    <div className="flex items-center gap-1.5 truncate">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <BookOpen className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                       <span className="truncate">
                         قراءة: <strong className="text-ink">{primaryBook.sourceName}</strong>
@@ -267,19 +290,23 @@ export function LessonsDirectoryPage({
                   }
                   onOpenLessonPage(lesson);
                 }}
-                className={`studio-btn w-full py-2.5 text-xs sm:text-sm ${
-                  isCurrent ? 'studio-btn-primary' : ''
+                className={`studio-btn min-h-[44px] w-full py-2.5 px-4 text-xs sm:text-sm ${
+                  isCurrent
+                    ? 'studio-btn-primary'
+                    : !unlocked
+                      ? 'bg-surface text-ink-muted border-dashed border-border-strong hover:border-ink-muted hover:text-ink'
+                      : ''
                 }`}
               >
                 {unlocked ? (
                   <>
-                    <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                    <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{isPassed ? 'مراجعة صفحة الدرس' : 'افتح صفحة الدرس'}</span>
-                    <ArrowLeft className="h-4 w-4 ms-auto" aria-hidden="true" />
+                    <ArrowLeft className="h-4 w-4 ms-auto shrink-0" aria-hidden="true" />
                   </>
                 ) : (
                   <>
-                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>يُفتح بعد الخطوة {lesson.orderIndex - 1}</span>
                   </>
                 )}

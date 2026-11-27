@@ -67,45 +67,49 @@ export function EnglishQuestionHeader({
   );
 
   return (
-    <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
-      {/* English-Only Primary Question Text */}
+    <div className={compact ? 'space-y-2.5' : 'space-y-3'}>
+      {/* English-Only Primary Question Frame */}
       <div
         dir="ltr"
-        className="flex items-start justify-between gap-2.5 rounded-xl border border-border-hairline bg-surface-muted/45 px-3.5 py-2.5 text-start"
+        className={`rounded-xl border border-border-strong/75 bg-surface-muted/55 text-start ${
+          compact ? 'px-3.5 py-2.5' : 'px-4 py-3.5'
+        }`}
       >
         <p
           className={`font-latin font-bold text-ink leading-relaxed ${
-            compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
+            compact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'
           }`}
         >
           {questionNumberLabel ? (
-            <span className="text-primary me-1.5 tabular-nums">{questionNumberLabel}</span>
+            <span className="inline-flex items-center rounded-md border border-primary-border bg-primary-tint px-2 py-0.5 text-xs font-extrabold text-primary tabular-nums align-middle me-2">
+              {questionNumberLabel}
+            </span>
           ) : null}
           <bdi dir="ltr">{questionEn}</bdi>
         </p>
+      </div>
 
+      {/* Aligned Helper Bar: Read Question + English Explanation + Arabic Help (Hidden by Default) */}
+      <div className="flex flex-wrap items-center gap-2 min-h-[40px]">
         <button
           type="button"
           onClick={() => speakText(speechText ?? questionEn)}
           aria-label="Read question aloud"
-          className="studio-btn py-1 px-2.5 text-xs shrink-0 bg-surface"
+          className="studio-btn min-h-[40px] py-1.5 px-3 text-xs bg-surface border-primary-border text-primary hover:bg-primary-tint/50"
         >
-          <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>قراءة السؤال</span>
         </button>
-      </div>
 
-      {/* On-Demand Helper Buttons: English Explanation + Arabic Help (Hidden by Default) */}
-      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => setShowEnglishHint((prev) => !prev)}
           aria-expanded={showEnglishHint}
-          className={`studio-btn py-1 px-2.5 text-xs ${
-            showEnglishHint ? 'is-selected' : 'studio-btn-ghost'
+          className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
+            showEnglishHint ? 'is-selected' : 'bg-surface'
           }`}
         >
-          <Lightbulb className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          <Lightbulb className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
           <span>{showEnglishHint ? 'إخفاء الشرح بالإنجليزية' : 'شرح بالإنجليزية'}</span>
         </button>
 
@@ -120,11 +124,11 @@ export function EnglishQuestionHeader({
               })
             }
             aria-expanded={showArabicHelp}
-            className={`studio-btn py-1 px-2.5 text-xs ${
-              showArabicHelp ? 'is-selected' : 'studio-btn-ghost'
+            className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
+              showArabicHelp ? 'is-selected' : 'bg-surface'
             }`}
           >
-            <Languages className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <Languages className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
             <span>{showArabicHelp ? 'إخفاء الشرح بالعربي' : 'شرح بالعربي'}</span>
           </button>
         ) : null}
@@ -134,29 +138,29 @@ export function EnglishQuestionHeader({
       {showEnglishHint ? (
         <div
           dir="ltr"
-          className="rounded-xl border border-primary-border bg-primary-tint/30 p-3 flex items-start justify-between gap-2 text-xs text-ink font-latin text-start leading-relaxed"
+          className="rounded-xl border border-primary-border bg-primary-tint/30 p-3.5 flex items-start justify-between gap-3 text-xs sm:text-sm text-ink font-latin text-start leading-relaxed animate-accordion-down"
         >
-          <div className="space-y-1">
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-primary">
-              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+          <div className="space-y-1 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary">
+              <HelpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>English Explanation:</span>
             </span>
-            <p>{effectiveHintEn}</p>
+            <p className="text-ink">{effectiveHintEn}</p>
           </div>
           <button
             type="button"
             onClick={() => speakText(effectiveHintEn)}
             aria-label="Read English explanation"
-            className="studio-btn py-1 px-2 text-[11px] shrink-0 bg-surface"
+            className="studio-btn min-h-[40px] min-w-[40px] p-2 text-xs shrink-0 bg-surface"
           >
-            <Volume2 className="h-3 w-3 text-primary" aria-hidden="true" />
+            <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
           </button>
         </div>
       ) : null}
 
       {/* Collapsible Arabic Explanation (Only Visible on Explicit Request) */}
       {showArabicHelp && hasArabicContent ? (
-        <div className="rounded-xl border border-warning-border bg-warning-tint/45 p-3 space-y-1.5 text-xs sm:text-sm text-ink leading-relaxed">
+        <div className="rounded-xl border border-warning-border bg-warning-tint/45 p-3.5 space-y-1.5 text-xs sm:text-sm text-ink leading-relaxed animate-accordion-down">
           {promptAr ? (
             <p className="font-bold">
               <span className="text-warning-hover">ترجمة وشرح السؤال: </span>
@@ -170,7 +174,7 @@ export function EnglishQuestionHeader({
             </p>
           ) : null}
           {extraArabicNotes && extraArabicNotes.length > 0 ? (
-            <ul className="list-disc ps-5 space-y-0.5 text-xs text-ink-muted">
+            <ul className="list-disc ps-5 space-y-1 text-xs text-ink-muted">
               {extraArabicNotes.map((note, idx) => (
                 <li key={idx}>{note}</li>
               ))}

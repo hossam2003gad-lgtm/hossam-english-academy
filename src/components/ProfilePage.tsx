@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
-  Film,
   Flame,
   GraduationCap,
   Headphones,
@@ -163,22 +162,22 @@ export function ProfilePage({
   return (
     <div className="space-y-6">
       {/* Personal Profile Banner */}
-      <section className="studio-card p-5 sm:p-6 space-y-4">
+      <section className="studio-card p-4 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
               <UserCheck className="h-6 w-6" aria-hidden="true" />
             </span>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+                <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums text-xs">
                   المستوى الحالي: <bdi dir="ltr">{report.currentCefrLevel}</bdi>
                 </span>
-                <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums">
+                <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums text-xs">
                   <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                   <span><CountUpNumber value={report.xpPoints} /> XP</span>
                 </span>
-                <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+                <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums text-xs">
                   أيام النشاط: {telemetry?.activeDates.length ?? 1}
                 </span>
               </div>
@@ -195,7 +194,7 @@ export function ProfilePage({
             <button
               type="button"
               onClick={() => setSubView('achievements')}
-              className={`studio-btn text-xs sm:text-sm py-2 px-3.5 ${
+              className={`studio-btn min-h-[44px] text-xs sm:text-sm py-2 px-4 ${
                 subView === 'achievements' ? 'studio-btn-primary' : ''
               }`}
             >
@@ -205,7 +204,7 @@ export function ProfilePage({
             <button
               type="button"
               onClick={() => setSubView('settings')}
-              className={`studio-btn text-xs sm:text-sm py-2 px-3.5 ${
+              className={`studio-btn min-h-[44px] text-xs sm:text-sm py-2 px-4 ${
                 subView === 'settings' ? 'studio-btn-primary' : ''
               }`}
             >
@@ -223,54 +222,62 @@ export function ProfilePage({
             aria-label="ملخص الساعات والإنجازات"
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
           >
-            <div className="studio-card p-4 space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-ink-muted font-bold">
-                <span>وقت المذاكرة الفعلي</span>
-                <Clock className="h-4 w-4 text-primary" aria-hidden="true" />
+            <div className="studio-card p-4 sm:p-5 flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink-muted">وقت المذاكرة الفعلي</span>
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-tint text-primary">
+                  <Clock className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
-              <p className="text-xl font-extrabold text-ink tabular-nums">
+              <p className="text-lg sm:text-xl font-extrabold text-ink tabular-nums leading-snug">
                 {formatDurationAr(totalActiveSeconds)}
               </p>
-              <p className="text-[11px] text-ink-subtle tabular-nums">
+              <p className="text-xs text-ink-muted tabular-nums">
                 + <bdi dir="ltr">{curriculumHours}h</bdi> ساعات منهج منجزة ({metrics.completedMinutes} د)
               </p>
             </div>
 
-            <div className="studio-card p-4 space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-ink-muted font-bold">
-                <span>الدروس والخطوات المتقنة</span>
-                <GraduationCap className="h-4 w-4 text-success" aria-hidden="true" />
+            <div className="studio-card p-4 sm:p-5 flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink-muted">الدروس والخطوات المتقنة</span>
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success-tint text-success">
+                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
-              <p className="text-xl font-extrabold text-ink tabular-nums">
+              <p className="text-lg sm:text-xl font-extrabold text-ink tabular-nums leading-snug">
                 <bdi dir="ltr">{report.verifiedStepsCount} / 12</bdi>
               </p>
-              <p className="text-[11px] text-ink-subtle tabular-nums">
+              <p className="text-xs text-ink-muted tabular-nums">
                 نسبة النجاح الإجمالية: {report.overallSuccessRatePct}%
               </p>
             </div>
 
-            <div className="studio-card p-4 space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-ink-muted font-bold">
-                <span>الكتب والفيديوهات وفهمها</span>
-                <BookOpen className="h-4 w-4 text-primary" aria-hidden="true" />
+            <div className="studio-card p-4 sm:p-5 flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink-muted">الكتب والفيديوهات وفهمها</span>
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-tint text-primary">
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
-              <p className="text-xl font-extrabold text-ink tabular-nums">
+              <p className="text-lg sm:text-xl font-extrabold text-ink tabular-nums leading-snug">
                 {readBookIds.size} كتب · {watchedEpCount + (telemetry?.completedVideoIds.length ?? 0)} فيديو
               </p>
-              <p className="text-[11px] text-ink-subtle tabular-nums">
+              <p className="text-xs text-ink-muted tabular-nums">
                 اختبارات ما بعد الفيديو المجتازة: {postVideoList.filter((c) => c.passed).length}
               </p>
             </div>
 
-            <div className="studio-card p-4 space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-ink-muted font-bold">
-                <span>الكيبورد والنطق والاختبارات</span>
-                <Keyboard className="h-4 w-4 text-primary" aria-hidden="true" />
+            <div className="studio-card p-4 sm:p-5 flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink-muted">الكيبورد والنطق والاختبارات</span>
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-tint text-primary">
+                  <Keyboard className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
-              <p className="text-xl font-extrabold text-ink tabular-nums">
+              <p className="text-lg sm:text-xl font-extrabold text-ink tabular-nums leading-snug">
                 {bestWpm} WPM · {completedQuizzes.length}/{QUIZZES.length} اختبارات
               </p>
-              <p className="text-[11px] text-ink-subtle tabular-nums">
+              <p className="text-xs text-ink-muted tabular-nums">
                 تدريبات نطق مسجلة: {pronScores.length} · دروس كيبورد: {passedTypingCount}/{TYPING_LESSONS.length}
               </p>
             </div>
@@ -278,13 +285,15 @@ export function ProfilePage({
 
           {/* Time Spent by Skill & Recent Days Log */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <section className="studio-card p-5 space-y-4 lg:col-span-7">
-              <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-primary" aria-hidden="true" />
-                <span>توزيع ساعات ودقائق استخدامك للموقع حسب القسم</span>
-              </h3>
+            <section className="studio-card p-4 sm:p-5 space-y-4 lg:col-span-7">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <span>توزيع ساعات ودقائق استخدامك للموقع حسب القسم</span>
+                </h3>
+              </div>
 
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 {BUCKET_META.map((bucket) => {
                   const secs = telemetry?.byBucketSeconds?.[bucket.id] ?? 0;
                   const pct =
@@ -292,16 +301,29 @@ export function ProfilePage({
                       ? Math.round((secs / totalActiveSeconds) * 100)
                       : 0;
                   return (
-                    <div key={bucket.id} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs font-semibold">
-                        <span className="text-ink">{bucket.labelAr}</span>
-                        <span className="text-ink-muted tabular-nums">
-                          {formatDurationAr(secs)} ({pct}%)
+                    <div key={bucket.id} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+                        <span className="inline-flex items-center gap-2 font-bold text-ink">
+                          <span
+                            aria-hidden="true"
+                            className={`h-2.5 w-2.5 rounded-full shrink-0 ${bucket.barClass}`}
+                          />
+                          <span>{bucket.labelAr}</span>
+                        </span>
+                        <span className="text-xs font-semibold text-ink-muted tabular-nums">
+                          {formatDurationAr(secs)} · <bdi dir="ltr">{pct}%</bdi>
                         </span>
                       </div>
-                      <div className="h-2 rounded-full bg-surface-muted overflow-hidden">
+                      <div
+                        role="progressbar"
+                        aria-label={bucket.labelAr}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={pct}
+                        className="h-2.5 rounded-full bg-surface-subtle overflow-hidden"
+                      >
                         <div
-                          className={`h-full rounded-full transition-all duration-500 ${bucket.barClass}`}
+                          className={`h-full rounded-full progress-bar-fill ${bucket.barClass}`}
                           style={{ width: `${Math.max(pct, secs > 0 ? 4 : 0)}%` }}
                         />
                       </div>
@@ -311,28 +333,28 @@ export function ProfilePage({
               </div>
             </section>
 
-            <section className="studio-card p-5 space-y-4 lg:col-span-5">
+            <section className="studio-card p-4 sm:p-5 space-y-4 lg:col-span-5">
               <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
                 <Clock className="h-4 w-4 text-primary" aria-hidden="true" />
                 <span>سجل الساعات اليومي الفعلي</span>
               </h3>
 
               {recentDays.length > 0 ? (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {recentDays.map(([dateStr, secs]) => (
-                    <div key={dateStr} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
+                    <div key={dateStr} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs sm:text-sm">
                         <bdi dir="ltr" className="font-mono font-bold text-ink">
                           {dateStr}
                         </bdi>
-                        <span className="text-ink-muted tabular-nums">
+                        <span className="text-xs font-semibold text-ink-muted tabular-nums">
                           {formatDurationAr(secs)}
                         </span>
                       </div>
                       <AnimatedProgressBar
                         valuePct={Math.round((secs / maxDaySeconds) * 100)}
                         label={`وقت الدراسة ليوم ${dateStr}`}
-                        heightClass="h-2"
+                        heightClass="h-2.5"
                       />
                     </div>
                   ))}
@@ -348,12 +370,12 @@ export function ProfilePage({
           {/* Lessons Progress + Post-Video Checks + Free Books Tracker */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Completed & In-Progress Lessons */}
-            <section className="studio-card p-5 space-y-3">
+            <section className="studio-card p-4 sm:p-5 space-y-3.5">
               <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
                 <Target className="h-4 w-4 text-primary" aria-hidden="true" />
                 <span>سجل الدروس الـ 12 ومستوياتها</span>
               </h3>
-              <div className="space-y-2 max-h-80 overflow-y-auto pe-1">
+              <div className="studio-scroll-strip overflow-y-auto overflow-x-hidden space-y-2 max-h-80 pe-1">
                 {INTERACTIVE_LESSONS.map((lesson) => {
                   const verif = state.aiVerifiedLessons?.[lesson.id];
                   const isDone =
@@ -362,13 +384,13 @@ export function ProfilePage({
                   return (
                     <div
                       key={lesson.id}
-                      className="rounded-xl border border-border-hairline bg-surface-muted/40 px-3 py-2 flex items-center justify-between gap-2"
+                      className="rounded-xl border border-border-hairline bg-surface-muted/40 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                     >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-ink truncate">
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs sm:text-sm font-bold text-ink truncate">
                           {lesson.orderIndex}. {lesson.titleAr}
                         </p>
-                        <p className="text-[11px] text-ink-muted tabular-nums">
+                        <p className="text-xs text-ink-muted tabular-nums">
                           <bdi dir="ltr">{lesson.cefrLevel}</bdi> ·{' '}
                           {verif ? `تقييم AI: ${verif.scorePct}%` : isDone ? 'منجز ✓' : 'لم يُختبر بعد'}
                         </p>
@@ -376,7 +398,7 @@ export function ProfilePage({
                       <button
                         type="button"
                         onClick={() => onOpenLessonPage(lesson)}
-                        className="studio-btn py-1 px-2.5 text-[11px] shrink-0"
+                        className="studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0"
                       >
                         فتح الدرس
                       </button>
@@ -387,7 +409,7 @@ export function ProfilePage({
             </section>
 
             {/* Free Books & Post-Video Comprehensions */}
-            <section className="studio-card p-5 space-y-3">
+            <section className="studio-card p-4 sm:p-5 space-y-3.5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
                   <BookOpen className="h-4 w-4 text-primary" aria-hidden="true" />
@@ -396,23 +418,23 @@ export function ProfilePage({
                 <button
                   type="button"
                   onClick={onOpenLibrary}
-                  className="studio-btn studio-btn-ghost py-1 px-2 text-xs text-primary"
+                  className="studio-btn studio-btn-ghost min-h-[40px] py-1.5 px-3 text-xs text-primary shrink-0"
                 >
                   افتح المكتبة الكاملة
                 </button>
               </div>
 
               {postVideoList.length > 0 ? (
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <p className="text-xs font-bold text-ink-muted">نتائج اختبارات الفهم بعد الفيديو:</p>
                   {postVideoList.map((check) => (
                     <div
                       key={check.resourceId}
-                      className="rounded-xl border border-border-hairline bg-surface-muted/40 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                      className="rounded-xl border border-border-hairline bg-surface-muted/40 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
                     >
                       <span className="font-semibold text-ink truncate">{check.videoTitleAr}</span>
                       <span
-                        className={`studio-badge text-[10px] tabular-nums shrink-0 ${
+                        className={`studio-badge text-xs tabular-nums shrink-0 ${
                           check.passed
                             ? 'bg-success-tint text-success border-success-border'
                             : 'bg-warning-tint text-warning-hover border-warning-border'
@@ -425,36 +447,36 @@ export function ProfilePage({
                 </div>
               ) : null}
 
-              <div className="space-y-1.5 max-h-60 overflow-y-auto pe-1">
+              <div className="studio-scroll-strip overflow-y-auto overflow-x-hidden space-y-2 max-h-60 pe-1">
                 {FREE_ENGLISH_BOOKS_LIBRARY.slice(0, 6).map((book) => {
                   const isRead = readBookIds.has(book.id);
                   return (
                     <div
                       key={book.id}
-                      className="rounded-xl border border-border-hairline bg-surface-muted/35 px-3 py-2 flex items-center justify-between gap-2"
+                      className="rounded-xl border border-border-hairline bg-surface-muted/35 px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-0.5">
                         <a
                           href={book.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-xs font-bold text-primary hover:underline inline-flex items-center gap-1 max-w-full truncate"
+                          className="text-xs sm:text-sm font-bold text-primary hover:underline inline-flex items-center gap-1 max-w-full truncate"
                         >
                           <span className="truncate">{book.titleAr}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         </a>
-                        <p className="text-[10px] text-ink-muted">
+                        <p className="text-xs text-ink-muted">
                           <bdi dir="ltr">{book.cefrLevel}</bdi> · {book.sourceName}
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => onToggleBookRead(book.id)}
-                        className={`studio-btn py-1 px-2 text-[11px] shrink-0 ${
+                        className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0 ${
                           isRead ? 'is-selected' : ''
                         }`}
                       >
-                        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{isRead ? 'مقروء ✓' : 'علّم كمقروء'}</span>
                       </button>
                     </div>
@@ -462,20 +484,20 @@ export function ProfilePage({
                 })}
               </div>
 
-              <div className="pt-2 border-t border-border-hairline flex flex-wrap gap-2">
+              <div className="pt-3 border-t border-border-hairline flex flex-wrap items-center gap-2">
                 {QUIZZES.slice(0, 3).map((q) => (
                   <button
                     key={q.id}
                     type="button"
                     onClick={() => onOpenQuiz(q.id)}
-                    className="studio-btn py-1 px-2.5 text-[11px]"
+                    className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
                   >
-                    <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
+                    <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                     <span>{q.titleAr}</span>
                   </button>
                 ))}
-                <span className="text-[11px] text-ink-subtle ms-auto flex items-center gap-1">
-                  <Headphones className="h-3 w-3" aria-hidden="true" />
+                <span className="text-xs text-ink-muted ms-auto flex items-center gap-1.5">
+                  <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{CURRICULUM_RESOURCES.length} مرجع فيديو</span>
                 </span>
               </div>
@@ -516,11 +538,6 @@ export function ProfilePage({
           onCloudPullNow={onCloudPullNow}
         />
       )}
-
-      {/* Hidden touch to satisfy unused Film icon if needed */}
-      <span className="sr-only">
-        <Film aria-hidden="true" />
-      </span>
     </div>
   );
 }

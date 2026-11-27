@@ -203,25 +203,25 @@ export function TodayWorkspace({
       {/* 1. Calm Hero Card: One Clear Next Step + Today's Teacher Video & Book Assignment */}
       <section
         data-tour="today-hero-card"
-        className="studio-card p-5 sm:p-6 bg-surface space-y-5"
+        className="studio-card p-4 sm:p-6 bg-surface space-y-5"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`studio-badge tabular-nums ${CEFR_BADGE_STYLES[report.currentCefrLevel]}`}
+                className={`studio-badge tabular-nums text-xs ${CEFR_BADGE_STYLES[report.currentCefrLevel]}`}
               >
                 <bdi dir="ltr">{report.currentCefrLevel}</bdi> · {CEFR_SHORT_LABELS[report.currentCefrLevel]}
               </span>
-              <span className="studio-badge bg-primary text-primary-foreground border-primary tabular-nums">
+              <span className="studio-badge bg-primary text-primary-foreground border-primary tabular-nums text-xs">
                 درسك الآن: خطوة <bdi dir="ltr">{report.unlockedStepNumber} / 12</bdi>
               </span>
               {activeDay ? (
-                <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
+                <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums text-xs">
                   {getArabicDayName(activeDay.date)} · <bdi dir="ltr">{formatArabicDate(activeDay.date)}</bdi>
                 </span>
               ) : null}
-              <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums">
+              <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums text-xs">
                 <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                 <span><CountUpNumber value={report.xpPoints} /> XP</span>
               </span>
@@ -240,7 +240,7 @@ export function TodayWorkspace({
             <button
               type="button"
               onClick={() => handleLaunchTeacherStage(activeTeacherStage.actionKind)}
-              className="studio-btn studio-btn-primary px-5 py-3 text-sm sm:text-base shadow-sm"
+              className="studio-btn studio-btn-primary min-h-[48px] px-5 py-3 text-sm sm:text-base shadow-sm"
             >
               <Play className="h-4 w-4" aria-hidden="true" />
               <span>ابدأ صفحة الدرس {activeUnlockedLesson.orderIndex} الآن</span>
@@ -251,7 +251,7 @@ export function TodayWorkspace({
                 <button
                   type="button"
                   onClick={onOpenLessonsDirectory}
-                  className="studio-btn py-1.5 px-3 text-xs"
+                  className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
                 >
                   <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                   <span>كل الدروس (12)</span>
@@ -261,7 +261,7 @@ export function TodayWorkspace({
                 <button
                   type="button"
                   onClick={onOpenProfile}
-                  className="studio-btn py-1.5 px-3 text-xs"
+                  className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
                 >
                   <UserCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                   <span>ملفي وساعاتي</span>
@@ -271,7 +271,7 @@ export function TodayWorkspace({
                 type="button"
                 onClick={() => startAppOnboardingTour()}
                 aria-label="شرح الشاشة والجولة الإرشادية"
-                className="studio-btn studio-btn-ghost py-1.5 px-3 text-xs"
+                className="studio-btn studio-btn-ghost min-h-[40px] py-1.5 px-3 text-xs"
               >
                 <HelpCircle className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 <span>؟ شرح الشاشة</span>
@@ -287,18 +287,18 @@ export function TodayWorkspace({
           return (
             <div
               data-tour="today-prescription-trio"
-              className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-border-hairline"
+              className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-border-hairline"
             >
               <button
                 type="button"
                 onClick={() => onOpenLessonModal(activeUnlockedLesson, 1)}
-                className="studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1"
+                className="studio-card studio-card-interactive bg-surface-muted/45 p-4 text-start flex flex-col justify-between gap-2 min-h-[84px]"
               >
-                <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="text-xs font-bold text-primary flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>١. صفحة الدرس التفاعلية</span>
                 </span>
-                <p className="text-xs font-extrabold text-ink truncate">
+                <p className="text-xs sm:text-sm font-extrabold text-ink line-clamp-2 leading-snug">
                   {activeUnlockedLesson.ruleTitleAr}
                 </p>
               </button>
@@ -308,21 +308,31 @@ export function TodayWorkspace({
                 disabled={step2Locked}
                 title={step2Locked ? 'أكمل الخطوة ١ أولاً لفتح الفيديو واختبار الفهم' : undefined}
                 onClick={() => onOpenLessonModal(activeUnlockedLesson, 2)}
-                className={`studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1 ${
-                  step2Locked ? 'opacity-60 cursor-not-allowed' : ''
+                className={`p-4 text-start flex flex-col justify-between gap-2 min-h-[84px] transition-all ${
+                  step2Locked
+                    ? 'studio-card studio-card-locked'
+                    : 'studio-card studio-card-interactive bg-surface-muted/45'
                 }`}
               >
-                <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
-                  {step2Locked ? (
-                    <Lock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-                  ) : (
-                    <Film className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>
-                    ٢. فيديو + اختبار فهم ({prescribedVideo?.channel ?? 'مرجعي'}){step2Locked ? ' · مقفول' : ''}
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span
+                    className={`text-xs font-bold flex items-center gap-1.5 min-w-0 ${
+                      step2Locked ? 'text-ink-muted' : 'text-primary'
+                    }`}
+                  >
+                    <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      ٢. فيديو + اختبار فهم ({prescribedVideo?.channel ?? 'مرجعي'})
+                    </span>
                   </span>
-                </span>
-                <p className="text-xs font-extrabold text-ink truncate">
+                  {step2Locked ? (
+                    <span className="studio-badge bg-surface text-ink-muted border-border-strong text-xs shrink-0">
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      <span>مقفول</span>
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-xs sm:text-sm font-extrabold text-ink line-clamp-2 leading-snug">
                   {prescribedVideo?.titleAr ?? 'فيديو الحصة واختبار الفهم'}
                 </p>
               </button>
@@ -332,19 +342,29 @@ export function TodayWorkspace({
                 disabled={step2Locked}
                 title={step2Locked ? 'أكمل الخطوة ١ أولاً لفتح الكتاب المرجعي' : undefined}
                 onClick={() => onOpenLessonModal(activeUnlockedLesson, 2)}
-                className={`studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1 ${
-                  step2Locked ? 'opacity-60 cursor-not-allowed' : ''
+                className={`p-4 text-start flex flex-col justify-between gap-2 min-h-[84px] transition-all ${
+                  step2Locked
+                    ? 'studio-card studio-card-locked'
+                    : 'studio-card studio-card-interactive bg-surface-muted/45'
                 }`}
               >
-                <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span
+                    className={`text-xs font-bold flex items-center gap-1.5 min-w-0 ${
+                      step2Locked ? 'text-ink-muted' : 'text-primary'
+                    }`}
+                  >
+                    <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">٣. ملف وكتاب مجاني للقراءة</span>
+                  </span>
                   {step2Locked ? (
-                    <Lock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-                  ) : (
-                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>٣. ملف وكتاب مجاني للقراءة{step2Locked ? ' · مقفول' : ''}</span>
-                </span>
-                <p className="text-xs font-extrabold text-ink truncate">
+                    <span className="studio-badge bg-surface text-ink-muted border-border-strong text-xs shrink-0">
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      <span>مقفول</span>
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-xs sm:text-sm font-extrabold text-ink line-clamp-2 leading-snug">
                   {prescribedBook?.titleAr ?? prescription.readingTitleAr}
                 </p>
               </button>
@@ -357,14 +377,14 @@ export function TodayWorkspace({
       <section
         data-tour="today-teacher-roadmap"
         aria-label="خطة معلمك الشخصي لحصة اليوم"
-        className="studio-card p-5 space-y-4 border-primary-border/60 bg-primary-tint/10"
+        className="studio-card p-4 sm:p-5 space-y-4 border-primary-border/60 bg-primary-tint/10"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+          <div className="space-y-0.5">
             <h3 className="text-base sm:text-lg font-extrabold text-ink">
               توزيع معلمك الشخصي لحصة اليوم (<bdi dir="ltr">~{teacherPlan.totalMinutes}</bdi> د)
             </h3>
-            <p className="text-xs text-ink-muted">
+            <p className="text-xs sm:text-sm text-ink-muted">
               {teacherPlan.teacherGreetingAr} {teacherPlan.teacherWhyTodayAr}
             </p>
           </div>
@@ -379,7 +399,7 @@ export function TodayWorkspace({
             100
           }
           label="تقدمك في حصة اليوم مع معلمك"
-          heightClass="h-2"
+          heightClass="h-2.5"
         />
 
         <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -398,25 +418,25 @@ export function TodayWorkspace({
                   disabled={isLocked}
                   title={isLocked ? 'أكمل الخطوة السابقة أولاً لفتح هذه المرحلة' : undefined}
                   onClick={() => handleLaunchTeacherStage(stage.actionKind)}
-                  className={`w-full h-full rounded-2xl border p-3.5 text-start flex flex-col justify-between gap-2 transition-all ${
+                  className={`w-full h-full rounded-2xl p-4 text-start flex flex-col justify-between gap-3 transition-all ${
                     isLocked
-                      ? 'border-border-hairline bg-surface-muted/40 opacity-65 cursor-not-allowed'
+                      ? 'studio-card-locked cursor-not-allowed'
                       : isDone
-                        ? 'border-success-border bg-success-tint/30 cursor-pointer studio-card-lift'
+                        ? 'border border-success-border bg-success-tint/30 cursor-pointer studio-card-lift'
                         : isActive
-                          ? 'border-primary bg-surface ring-1 ring-primary/30 shadow-sm cursor-pointer studio-card-lift'
-                          : 'border-border-hairline bg-surface-muted/45'
+                          ? 'border border-primary bg-surface ring-1 ring-primary/30 shadow-sm cursor-pointer studio-card-lift'
+                          : 'border border-border-hairline bg-surface-muted/45 cursor-pointer'
                   }`}
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-1 text-[11px]">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-1 text-xs">
                       <span
-                        className={`studio-badge ${
+                        className={`studio-badge text-xs ${
                           isDone
                             ? 'bg-success text-white border-success'
                             : isActive
                               ? 'bg-primary text-primary-foreground border-primary'
-                              : 'bg-surface text-ink-muted border-border-hairline'
+                              : 'bg-surface text-ink-muted border-border-strong'
                         }`}
                       >
                         {isDone ? (
@@ -430,29 +450,29 @@ export function TodayWorkspace({
                           </>
                         )}
                       </span>
-                      <span className="text-[11px] text-ink-muted tabular-nums">
+                      <span className="text-xs text-ink-muted tabular-nums font-semibold">
                         {stage.estMinutes} د
                       </span>
                     </div>
-                    <h4 className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                    <h4 className="text-sm font-extrabold text-ink leading-snug">
                       {stage.titleAr}
                     </h4>
                   </div>
 
                   <span
-                    className={`text-[11px] font-bold inline-flex items-center gap-1 ${
-                      isLocked ? 'text-ink-subtle' : 'text-primary'
+                    className={`text-xs font-bold inline-flex items-center gap-1.5 ${
+                      isLocked ? 'text-ink-muted' : 'text-primary'
                     }`}
                   >
                     {isLocked ? (
                       <>
-                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         <span>أكمل المرحلة السابقة أولاً</span>
                       </>
                     ) : (
                       <>
                         <span>{isDone ? 'مراجعة' : 'افتح الصفحة'}</span>
-                        <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                        <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       </>
                     )}
                   </span>
@@ -470,7 +490,7 @@ export function TodayWorkspace({
             <button
               type="button"
               onClick={onOpenTypingLab}
-              className="studio-btn py-1 px-2.5 text-[11px]"
+              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
             >
               <Keyboard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
               <span>صفحة الكيبورد السريع</span>
@@ -483,7 +503,7 @@ export function TodayWorkspace({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <section
           id="today-scheduled-tasks"
-          className="studio-card p-5 space-y-3.5 lg:col-span-7"
+          className="studio-card p-4 sm:p-5 space-y-4 lg:col-span-7"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -497,7 +517,7 @@ export function TodayWorkspace({
             <button
               type="button"
               onClick={onOpenTimeline}
-              className="studio-btn py-1.5 px-3 text-xs"
+              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
             >
               <span>عرض الخطة الكاملة</span>
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -519,29 +539,29 @@ export function TodayWorkspace({
                       : 'border-border-hairline bg-surface-muted/35'
                   }`}
                 >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted tabular-nums">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted tabular-nums">
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3 w-3" aria-hidden="true" />
+                        <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{task.estMinutes} د</span>
                       </span>
                       {isCompleted ? (
                         <span className="text-success font-bold">منجز ✓</span>
                       ) : null}
                     </div>
-                    <p className="text-xs sm:text-sm font-bold text-ink truncate">
+                    <p className="text-xs sm:text-sm font-bold text-ink line-clamp-2 leading-snug">
                       {task.titleAr}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {res ? (
                       <button
                         type="button"
                         onClick={() => onOpenTaskInStudio(res.id, task)}
-                        className="studio-btn py-1 px-2.5 text-[11px]"
+                        className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
                       >
-                        <Film className="h-3 w-3 text-primary" aria-hidden="true" />
+                        <Film className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                         <span>الفيديو</span>
                       </button>
                     ) : null}
@@ -549,9 +569,9 @@ export function TodayWorkspace({
                       <button
                         type="button"
                         onClick={() => onOpenQuiz(task.quizId!)}
-                        className="studio-btn py-1 px-2.5 text-[11px]"
+                        className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
                       >
-                        <GraduationCap className="h-3 w-3 text-primary" aria-hidden="true" />
+                        <GraduationCap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                         <span>الاختبار</span>
                       </button>
                     ) : null}
@@ -561,20 +581,20 @@ export function TodayWorkspace({
                         if (!isCompleted) playFeedbackTone('success', audio.soundEffects);
                         onToggleTaskStatus(task.id);
                       }}
-                      className={`studio-btn py-1 px-2.5 text-[11px] ${
+                      className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
                         isCompleted ? 'is-selected' : 'studio-btn-primary'
                       }`}
                     >
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{isCompleted ? 'تراجع' : 'تم ✓'}</span>
                     </button>
                     {!isCompleted ? (
                       <button
                         type="button"
                         onClick={() => onDelayTask(task.id, 'تأجيل طوعي من صفحة اليوم')}
-                        className="studio-btn studio-btn-ghost py-1 px-2 text-[11px]"
+                        className="studio-btn studio-btn-ghost min-h-[40px] py-1.5 px-2.5 text-xs"
                       >
-                        <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                        <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>أجّل</span>
                       </button>
                     ) : null}
@@ -589,22 +609,22 @@ export function TodayWorkspace({
           <section
             data-tour="today-ai-brain"
             aria-label="العقل المفكر لتعديل الخطة بالذكاء الاصطناعي"
-            className="studio-card p-5 border-primary-border/70 bg-primary-tint/15 space-y-3.5 lg:col-span-5"
+            className="studio-card p-4 sm:p-5 border-primary-border/70 bg-primary-tint/15 space-y-3.5 lg:col-span-5"
           >
             <div className="space-y-1">
-              <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
+              <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
                 <Brain className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>العقل المفكر التفاعلي AI</span>
               </span>
               <h3 className="text-base font-extrabold text-ink">
                 اطلب من معلمك تعديل خطتك فوراً
               </h3>
-              <p className="text-xs text-ink-muted leading-relaxed">
+              <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
                 يحلّل درجات الاختبارات والفيديو والنطق ويُعدّل مهام اليوم وغداً تلقائياً.
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-2">
               {[
                 'ركّز غداً على مصطلحات التداول',
                 'خفف حمل اليوم',
@@ -614,7 +634,7 @@ export function TodayWorkspace({
                   key={presetReq}
                   type="button"
                   onClick={() => setBrainRequestInput(presetReq)}
-                  className="studio-btn py-1 px-2 text-[11px]"
+                  className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
                 >
                   {presetReq}
                 </button>
@@ -640,26 +660,27 @@ export function TodayWorkspace({
             >
               <input
                 type="text"
+                aria-label="طلب تعديل الخطة بالذكاء الاصطناعي"
                 value={brainRequestInput}
                 onChange={(e) => setBrainRequestInput(e.target.value)}
                 placeholder="مثال: خفف اليوم / اقترح كتاباً وفيديو للنطق..."
-                className="studio-input text-xs sm:text-sm"
+                className="studio-input text-xs sm:text-sm min-h-[44px]"
               />
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="submit"
                   disabled={isBrainThinking}
                   data-loading={isBrainThinking ? 'true' : undefined}
-                  className="studio-btn studio-btn-primary py-2 px-4 text-xs flex-1"
+                  className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm flex-1"
                 >
                   {isBrainThinking ? (
                     <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                       <span>جاري التعديل...</span>
                     </>
                   ) : (
                     <>
-                      <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Brain className="h-4 w-4" aria-hidden="true" />
                       <span>عدّل خطتي بذكاء الآن</span>
                     </>
                   )}
@@ -671,7 +692,7 @@ export function TodayWorkspace({
                       const res = onAdaptScheduleToProgress();
                       setAdaptiveAppliedNote(res.summaryAr);
                     }}
-                    className="studio-btn py-2 px-3 text-xs"
+                    className="studio-btn min-h-[44px] py-2 px-3 text-xs"
                   >
                     <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                     <span>تحديث تلقائي</span>
@@ -680,7 +701,7 @@ export function TodayWorkspace({
                 <button
                   type="button"
                   onClick={() => onOpenAiWithContext(todayTasks[0] ?? prescribedVideo ?? null)}
-                  className="studio-btn py-2 px-3 text-xs"
+                  className="studio-btn min-h-[44px] py-2 px-3 text-xs"
                 >
                   <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                   <span>حوار</span>
