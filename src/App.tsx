@@ -18,10 +18,12 @@ import { QUIZZES } from '@/data/quizzes';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   getCurrentSession,
+  linkEmailPasswordToCloudAccount,
   onCloudAuthStateChange,
   pullCloudState,
   pushCloudState,
   reconcileStates,
+  signInAnonymouslyCloud,
   signInWithEmail,
   signOutCloud,
   signUpWithEmail,
@@ -29,6 +31,8 @@ import {
   type CloudSignOutResult,
   type PushCloudStateResult,
 } from '@/utils/cloudSync';
+
+const CLOUD_OPT_OUT_KEY = 'hossam_english_cloud_opt_out_v1';
 import {
   addCustomResource,
   getDaySummaries,
@@ -165,7 +169,7 @@ export function App() {
     let cancelled = false;
     setCloudSyncStatus((prev) => (prev === 'local' ? 'ready' : prev));
 
-    void getCurrentSession().then((res) => {
+    void getCurrentSession().then(async (res) => {
       if (cancelled) return;
       if (res.ok && res.user) {
         setCloudUser(res.user);
@@ -174,6 +178,21 @@ export function App() {
           void performPullAndReconcile(res.user.id);
         }
       } else {
+        const optedOut =
+          typeof window !== 'undefined' &&
+          window.localStorage.getItem(CLOUD_OPT_OUT_KEY) === '1';
+        if (!optedOut) {
+          const anonRes = await signInAnonymouslyCloud();
+          if (cancelled) return;
+          if (anonRes.ok && anonRes.user) {
+            setCloudUser(anonRes.user);
+            if (syncedUserIdRef.current !== anonRes.user.id) {
+              syncedUserIdRef.current = anonRes.user.id;
+              void performPullAndReconcile(anonRes.user.id);
+            }
+            return;
+          }
+        }
         syncedUserIdRef.current = null;
         setCloudUser(null);
         setCloudSyncStatus('ready');
@@ -499,6 +518,9 @@ export function App() {
   ): Promise<CloudAuthResult> => {
     const res = await signInWithEmail(email, password);
     if (res.ok && res.user) {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(CLOUD_OPT_OUT_KEY);
+      }
       syncedUserIdRef.current = res.user.id;
       setCloudUser(res.user);
       const syncRes = await performPullAndReconcile(res.user.id);
@@ -518,6 +540,9 @@ export function App() {
   ): Promise<CloudAuthResult> => {
     const res = await signUpWithEmail(email, password);
     if (res.ok && res.session && res.user) {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(CLOUD_OPT_OUT_KEY);
+      }
       syncedUserIdRef.current = res.user.id;
       setCloudUser(res.user);
       const pushed = await pushCloudState(res.user.id, latestStateRef.current);
@@ -529,7 +554,40 @@ export function App() {
     return res;
   };
 
+  const handleCloudStartInstantSync = async (): Promise<CloudAuthResult> => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(CLOUD_OPT_OUT_KEY);
+    }
+    const res = await signInAnonymouslyCloud();
+    if (res.ok && res.user) {
+      syncedUserIdRef.current = res.user.id;
+      setCloudUser(res.user);
+      const syncRes = await performPullAndReconcile(res.user.id);
+      return {
+        ...res,
+        messageAr: syncRes.ok
+          ? syncRes.summaryAr ?? res.messageAr
+          : syncRes.errorAr ?? res.messageAr,
+      };
+    }
+    return res;
+  };
+
+  const handleCloudLinkEmail = async (
+    email: string,
+    password: string,
+  ): Promise<CloudAuthResult> => {
+    const res = await linkEmailPasswordToCloudAccount(email, password);
+    if (res.ok && res.user) {
+      setCloudUser(res.user);
+    }
+    return res;
+  };
+
   const handleCloudSignOut = async (): Promise<CloudSignOutResult> => {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(CLOUD_OPT_OUT_KEY, '1');
+    }
     const res = await signOutCloud();
     if (res.ok) {
       syncedUserIdRef.current = null;
@@ -574,6 +632,8 @@ export function App() {
         onChangeTab={setActiveTab}
         onOpenSetup={() => handleOpenSetup('general')}
         onOpenCloudSetup={() => handleOpenSetup('cloud')}
+        cloudConnected={Boolean(cloudUser)}
+        cloudIsAnonymous={Boolean(cloudUser?.is_anonymous)}
         cloudUserEmail={cloudUser?.email ?? null}
         cloudSyncStatus={cloudSyncStatus}
         onChangeSimulatedDate={handleChangeSimulatedDate}
@@ -669,6 +729,8 @@ export function App() {
         onRemoveCustomResource={handleRemoveCustomResource}
         onImportBackup={handleImportBackup}
         onResetAll={handleResetAll}
+        cloudConnected={Boolean(cloudUser)}
+        cloudIsAnonymous={Boolean(cloudUser?.is_anonymous)}
         cloudUserEmail={cloudUser?.email ?? null}
         cloudSyncStatus={cloudSyncStatus}
         cloudLastSyncedAt={cloudLastSyncedAt}
@@ -676,6 +738,8 @@ export function App() {
         onCloudConfigUpdated={handleCloudConfigUpdated}
         onCloudSignIn={handleCloudSignIn}
         onCloudSignUp={handleCloudSignUp}
+        onCloudStartInstantSync={handleCloudStartInstantSync}
+        onCloudLinkEmail={handleCloudLinkEmail}
         onCloudSignOut={handleCloudSignOut}
         onCloudPushNow={handleCloudPushNow}
         onCloudPullNow={handleCloudPullNow}

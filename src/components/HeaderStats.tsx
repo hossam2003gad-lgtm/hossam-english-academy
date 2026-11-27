@@ -32,6 +32,8 @@ export interface HeaderStatsProps {
   onChangeTab: (tab: ActiveTab) => void;
   onOpenSetup: () => void;
   onOpenCloudSetup?: () => void;
+  cloudConnected?: boolean;
+  cloudIsAnonymous?: boolean;
   cloudUserEmail?: string | null;
   cloudSyncStatus?: CloudSyncStatus;
   onChangeSimulatedDate: (isoDate: string) => void;
@@ -58,6 +60,8 @@ export function HeaderStats({
   onChangeTab,
   onOpenSetup,
   onOpenCloudSetup,
+  cloudConnected,
+  cloudIsAnonymous = false,
   cloudUserEmail,
   cloudSyncStatus = 'local',
   onChangeSimulatedDate,
@@ -67,14 +71,18 @@ export function HeaderStats({
   const completedHours = Math.round((metrics.completedMinutes / 60) * 10) / 10;
   const totalHours = Math.round((metrics.totalMinutes / 60) * 10) / 10;
   const hasOverdue = metrics.overdueTasks > 0;
-  const isCloudConnected = Boolean(cloudUserEmail);
+  const isCloudConnected = cloudConnected ?? Boolean(cloudUserEmail);
   const cloudStatusLabel = isCloudConnected
     ? cloudSyncStatus === 'syncing'
-      ? 'متصل بـ Supabase · جاري المزامنة'
+      ? 'جاري المزامنة مع Supabase...'
       : cloudSyncStatus === 'error'
-        ? 'متصل بـ Supabase · تعذرت المزامنة'
-        : 'متصل بـ Supabase'
-    : 'حفظ محلي';
+        ? 'Supabase · تعذرت المزامنة'
+        : cloudIsAnonymous
+          ? 'محفوظ سحابياً (Supabase)'
+          : 'متصل بـ Supabase'
+    : cloudSyncStatus === 'ready'
+      ? 'Supabase جاهز · فعّل المزامنة'
+      : 'حفظ محلي';
   const daysRemaining = metrics.daysRemaining ?? metrics.daysUntilInterview;
   const countdownText =
     daysRemaining === 0
@@ -130,7 +138,9 @@ export function HeaderStats({
                 onClick={() => (onOpenCloudSetup ? onOpenCloudSetup() : onOpenSetup())}
                 title={
                   isCloudConnected
-                    ? `مزامنة سحابية نشطة للحساب ${cloudUserEmail}`
+                    ? cloudUserEmail
+                      ? `مزامنة سحابية نشطة للحساب ${cloudUserEmail}`
+                      : 'المزامنة السحابية التلقائية نشطة على Supabase'
                     : 'اضغط لربط حساب Supabase والمزامنة السحابية'
                 }
                 className={`studio-badge cursor-pointer transition-colors ${
@@ -138,10 +148,12 @@ export function HeaderStats({
                     ? cloudSyncStatus === 'error'
                       ? 'bg-warning-tint text-warning-hover border-warning-border hover:bg-warning-tint'
                       : 'bg-success-tint text-success border-success-border hover:bg-primary-tint'
-                    : 'bg-surface-muted text-ink-muted border-border-strong hover:border-primary hover:text-primary'
+                    : cloudSyncStatus === 'ready'
+                      ? 'bg-primary-tint text-primary border-primary-border hover:bg-primary-tint/80'
+                      : 'bg-surface-muted text-ink-muted border-border-strong hover:border-primary hover:text-primary'
                 }`}
               >
-                {isCloudConnected ? (
+                {isCloudConnected || cloudSyncStatus === 'ready' ? (
                   <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 ) : (
                   <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

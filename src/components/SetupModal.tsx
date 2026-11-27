@@ -86,6 +86,8 @@ export interface SetupModalProps {
   onRemoveCustomResource: (resourceId: string) => RescheduleResult;
   onImportBackup: (jsonText: string) => ImportBackupResult;
   onResetAll: () => void;
+  cloudConnected?: boolean;
+  cloudIsAnonymous?: boolean;
   cloudUserEmail?: string | null;
   cloudSyncStatus?: CloudSyncStatus;
   cloudLastSyncedAt?: string | null;
@@ -93,6 +95,8 @@ export interface SetupModalProps {
   onCloudConfigUpdated?: () => void;
   onCloudSignIn?: (email: string, password: string) => Promise<CloudAuthResult>;
   onCloudSignUp?: (email: string, password: string) => Promise<CloudAuthResult>;
+  onCloudStartInstantSync?: () => Promise<CloudAuthResult>;
+  onCloudLinkEmail?: (email: string, password: string) => Promise<CloudAuthResult>;
   onCloudSignOut?: () => Promise<CloudSignOutResult>;
   onCloudPushNow?: () => Promise<PushCloudStateResult>;
   onCloudPullNow?: () => Promise<{ ok: boolean; summaryAr?: string; errorAr?: string }>;
@@ -121,6 +125,8 @@ export function SetupModal({
   onRemoveCustomResource,
   onImportBackup,
   onResetAll,
+  cloudConnected,
+  cloudIsAnonymous = false,
   cloudUserEmail,
   cloudSyncStatus = 'local',
   cloudLastSyncedAt,
@@ -128,6 +134,8 @@ export function SetupModal({
   onCloudConfigUpdated,
   onCloudSignIn,
   onCloudSignUp,
+  onCloudStartInstantSync,
+  onCloudLinkEmail,
   onCloudSignOut,
   onCloudPushNow,
   onCloudPullNow,
@@ -621,14 +629,18 @@ export function SetupModal({
     });
   };
 
-  const handleCloudAuth = async (mode: 'signin' | 'signup') => {
+  const isCloudSessionActive = cloudConnected ?? Boolean(cloudUserEmail);
+
+  const handleCloudAuth = async (mode: 'signin' | 'signup' | 'link') => {
     if (authBusy) return;
     setAuthBusy(true);
     try {
       const res =
         mode === 'signin'
           ? await onCloudSignIn?.(authEmail, authPassword)
-          : await onCloudSignUp?.(authEmail, authPassword);
+          : mode === 'link'
+            ? await onCloudLinkEmail?.(authEmail, authPassword)
+            : await onCloudSignUp?.(authEmail, authPassword);
       if (!res) return;
       if (res.ok) {
         setAuthPassword('');
@@ -640,6 +652,27 @@ export function SetupModal({
         setFeedbackBanner({
           type: 'error',
           textAr: res.errorAr ?? 'تعذرت مصادقة الحساب.',
+        });
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleCloudInstantSync = async () => {
+    if (authBusy || !onCloudStartInstantSync) return;
+    setAuthBusy(true);
+    try {
+      const res = await onCloudStartInstantSync();
+      if (res.ok) {
+        setFeedbackBanner({
+          type: 'success',
+          textAr: res.messageAr ?? 'تم تفعيل المزامنة السحابية الفورية على Supabase!',
+        });
+      } else {
+        setFeedbackBanner({
+          type: 'error',
+          textAr: res.errorAr ?? 'تعذر تفعيل الحفظ السحابي.',
         });
       }
     } finally {
@@ -1748,14 +1781,14 @@ export function SetupModal({
                   <div className="flex items-center gap-2.5">
                     <span
                       className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                        cloudUserEmail
+                        isCloudSessionActive
                           ? 'bg-success-tint text-success'
                           : supaConfig.isConfigured
                             ? 'bg-primary-tint text-primary'
                             : 'bg-surface-muted text-ink-muted'
                       }`}
                     >
-                      {cloudUserEmail || supaConfig.isConfigured ? (
+                      {isCloudSessionActive || supaConfig.isConfigured ? (
                         <Cloud className="h-5 w-5" aria-hidden="true" />
                       ) : (
                         <CloudOff className="h-5 w-5" aria-hidden="true" />
@@ -1767,7 +1800,7 @@ export function SetupModal({
                       </h3>
                       <p className="text-xs text-ink-muted">
                         {supaConfig.source === 'env'
-                          ? 'مربوط تلقائياً عبر متغيرات البيئة (VITE_SUPABASE_URL)'
+                          ? 'مربوط تلقائياً بمشروع Supabase (VITE_SUPABASE_URL)'
                           : supaConfig.source === 'custom'
                             ? 'مربوط يدوياً عبر إعدادات المتصفح المحلية'
                             : 'حفظ محلي فقط — لم يتم ربط مشروع Supabase بعد'}
@@ -1777,7 +1810,7 @@ export function SetupModal({
 
                   <span
                     className={`studio-badge ${
-                      cloudUserEmail
+                      isCloudSessionActive
                         ? cloudSyncStatus === 'error'
                           ? 'bg-warning-tint text-warning-hover border-warning-border'
                           : 'bg-success-tint text-success border-success-border'
@@ -1786,25 +1819,36 @@ export function SetupModal({
                           : 'bg-surface-muted text-ink-muted border-border-strong'
                     }`}
                   >
-                    {cloudUserEmail
+                    {isCloudSessionActive
                       ? cloudSyncStatus === 'syncing'
                         ? 'جاري المزامنة...'
                         : cloudSyncStatus === 'error'
                           ? 'تعذرت المزامنة'
-                          : 'متصل بـ Supabase'
+                          : cloudIsAnonymous
+                            ? 'حفظ سحابي تلقائي نشط'
+                            : 'متصل بـ Supabase'
                       : supaConfig.isConfigured
                         ? 'جاهز لتسجيل الدخول'
                         : 'حفظ محلي'}
                   </span>
                 </div>
 
-                {cloudUserEmail ? (
+                {isCloudSessionActive ? (
                   <div className="rounded-xl border border-success-border bg-success-tint/40 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span>
-                      الحساب النشط:{' '}
-                      <strong className="text-ink">
-                        <bdi dir="ltr">{cloudUserEmail}</bdi>
-                      </strong>
+                      {cloudUserEmail ? (
+                        <>
+                          الحساب النشط:{' '}
+                          <strong className="text-ink">
+                            <bdi dir="ltr">{cloudUserEmail}</bdi>
+                          </strong>
+                        </>
+                      ) : (
+                        <>
+                          الحفظ التلقائي على <strong className="text-ink"><bdi dir="ltr">Supabase</bdi></strong>{' '}
+                          يعمل الآن! تقدّمك ودرجاتك تُرفع تلقائياً للسحابة.
+                        </>
+                      )}
                     </span>
                     {cloudLastSyncedAt ? (
                       <span className="text-ink-muted tabular-nums">
@@ -1821,44 +1865,115 @@ export function SetupModal({
               </div>
 
               {/* Authenticated Sync Actions OR Email/Password Auth Form */}
-              {cloudUserEmail ? (
-                <div className="studio-card p-4 space-y-3">
-                  <h3 className="text-sm sm:text-base font-extrabold text-ink">
-                    مزامنة الآن (رفع / جلب)
-                  </h3>
-                  <p className="text-xs text-ink-muted leading-relaxed">
-                    تتم مزامنة تعديلاتك تلقائياً بعد كل تغيير، كما يمكنك تشغيل الرفع أو الجلب يدوياً
-                    عند الانتقال بين الأجهزة.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={syncBusy}
-                      onClick={handleCloudPush}
-                      className="studio-btn studio-btn-primary text-xs sm:text-sm"
-                    >
-                      <Upload className="h-4 w-4" aria-hidden="true" />
-                      <span>{syncBusy ? 'جاري الرفع...' : 'رفع إلى السحابة الآن'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={syncBusy}
-                      onClick={handleCloudPull}
-                      className="studio-btn text-xs sm:text-sm"
-                    >
-                      <RefreshCw className="h-4 w-4 text-primary" aria-hidden="true" />
-                      <span>{syncBusy ? 'جاري الجلب...' : 'جلب ودمج من السحابة'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={authBusy}
-                      onClick={handleCloudLogout}
-                      className="studio-btn studio-btn-danger text-xs sm:text-sm ms-auto"
-                    >
-                      <LogOut className="h-4 w-4" aria-hidden="true" />
-                      <span>تسجيل الخروج</span>
-                    </button>
+              {isCloudSessionActive ? (
+                <div className="space-y-4">
+                  <div className="studio-card p-4 space-y-3">
+                    <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                      مزامنة الآن (رفع / جلب)
+                    </h3>
+                    <p className="text-xs text-ink-muted leading-relaxed">
+                      تتم مزامنة تعديلاتك تلقائياً بعد كل تغيير، كما يمكنك تشغيل الرفع أو الجلب يدوياً
+                      عند الانتقال بين الأجهزة.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={syncBusy}
+                        onClick={handleCloudPush}
+                        className="studio-btn studio-btn-primary text-xs sm:text-sm"
+                      >
+                        <Upload className="h-4 w-4" aria-hidden="true" />
+                        <span>{syncBusy ? 'جاري الرفع...' : 'رفع إلى السحابة الآن'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncBusy}
+                        onClick={handleCloudPull}
+                        className="studio-btn text-xs sm:text-sm"
+                      >
+                        <RefreshCw className="h-4 w-4 text-primary" aria-hidden="true" />
+                        <span>{syncBusy ? 'جاري الجلب...' : 'جلب ودمج من السحابة'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={authBusy}
+                        onClick={handleCloudLogout}
+                        className="studio-btn studio-btn-danger text-xs sm:text-sm ms-auto"
+                      >
+                        <LogOut className="h-4 w-4" aria-hidden="true" />
+                        <span>تسجيل الخروج</span>
+                      </button>
+                    </div>
                   </div>
+
+                  {cloudIsAnonymous ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleCloudAuth('link');
+                      }}
+                      className="studio-card p-4 space-y-3"
+                    >
+                      <div className="space-y-1">
+                        <h3 className="text-sm font-extrabold text-ink">
+                          ربط التقدم ببريد إلكتروني (اختياري لفتحه من هاتفك)
+                        </h3>
+                        <p className="text-xs text-ink-muted">
+                          حسابك يحفظ الآن تلقائياً على هذا المتصفح في <bdi dir="ltr">Supabase</bdi>. أضف بريداً
+                          وكلمة مرور لفتح نفس الخطة والنتائج من أي جهاز آخر، أو سجّل الدخول بحساب موجود.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label htmlFor="cloud-link-email" className="block text-xs font-bold text-ink mb-1">
+                            البريد الإلكتروني (<bdi dir="ltr">Email</bdi>)
+                          </label>
+                          <input
+                            id="cloud-link-email"
+                            type="email"
+                            dir="ltr"
+                            placeholder="hossam@example.com"
+                            value={authEmail}
+                            onChange={(e) => setAuthEmail(e.target.value)}
+                            className="studio-input text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="cloud-link-password" className="block text-xs font-bold text-ink mb-1">
+                            كلمة المرور (<bdi dir="ltr">6+ chars</bdi>)
+                          </label>
+                          <input
+                            id="cloud-link-password"
+                            type="password"
+                            dir="ltr"
+                            placeholder="••••••••"
+                            value={authPassword}
+                            onChange={(e) => setAuthPassword(e.target.value)}
+                            className="studio-input text-sm"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={authBusy}
+                          className="studio-btn studio-btn-primary text-xs sm:text-sm"
+                        >
+                          <UserPlus className="h-4 w-4" aria-hidden="true" />
+                          <span>{authBusy ? 'جاري الربط...' : 'ربط البريد بالحساب الحالي'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={authBusy}
+                          onClick={() => void handleCloudAuth('signin')}
+                          className="studio-btn text-xs sm:text-sm"
+                        >
+                          <LogIn className="h-4 w-4 text-primary" aria-hidden="true" />
+                          <span>تسجيل الدخول بحساب موجود</span>
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
                 </div>
               ) : (
                 <form
@@ -1870,11 +1985,11 @@ export function SetupModal({
                 >
                   <div className="space-y-1">
                     <h3 className="text-sm sm:text-base font-extrabold text-ink">
-                      تسجيل الدخول أو إنشاء حساب للمزامنة السحابية
+                      تفعيل الحفظ والمزامنة السحابية على <bdi dir="ltr">Supabase</bdi>
                     </h3>
                     <p className="text-xs text-ink-muted">
-                      احفظ جدولك وتقدمك ونتائج الاختبارات بين الهاتف والكمبيوتر عبر حسابك في{' '}
-                      <bdi dir="ltr">Supabase</bdi>.
+                      احفظ جدولك وتقدمك ونتائج الاختبارات مباشرة في السحابة، أو سجّل الدخول لمزامنة
+                      نفس الحساب بين الهاتف والكمبيوتر.
                     </p>
                   </div>
 
@@ -1883,9 +1998,23 @@ export function SetupModal({
                       لم يتم العثور على إعدادات <bdi dir="ltr">Supabase</bdi> بعد. أدخل رابط المشروع
                       ومفتاح <bdi dir="ltr">Anon Key</bdi> في القسم أدناه لتفعيل تسجيل الدخول.
                     </div>
-                  ) : null}
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={authBusy}
+                        onClick={() => void handleCloudInstantSync()}
+                        className="studio-btn studio-btn-primary text-xs sm:text-sm"
+                      >
+                        <Cloud className="h-4 w-4" aria-hidden="true" />
+                        <span>
+                          {authBusy ? 'جاري التفعيل...' : 'تفعيل الحفظ السحابي الفوري (بنقرة واحدة)'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border-hairline">
                     <div>
                       <label htmlFor="cloud-auth-email" className="block text-xs font-bold text-ink mb-1">
                         البريد الإلكتروني (<bdi dir="ltr">Email</bdi>)
@@ -1920,9 +2049,9 @@ export function SetupModal({
                     <button
                       type="submit"
                       disabled={authBusy || !supaConfig.isConfigured}
-                      className="studio-btn studio-btn-primary text-xs sm:text-sm"
+                      className="studio-btn text-xs sm:text-sm"
                     >
-                      <LogIn className="h-4 w-4" aria-hidden="true" />
+                      <LogIn className="h-4 w-4 text-primary" aria-hidden="true" />
                       <span>{authBusy ? 'جاري التحقق...' : 'تسجيل الدخول'}</span>
                     </button>
                     <button

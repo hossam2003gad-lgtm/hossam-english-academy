@@ -499,6 +499,113 @@ export async function signOutCloud(
   }
 }
 
+export async function signInAnonymouslyCloud(
+  clientOverride?: SupabaseClient | null,
+): Promise<CloudAuthResult> {
+  const client =
+    clientOverride !== undefined ? clientOverride : getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      session: null,
+      user: null,
+      errorAr: NOT_CONFIGURED_ERROR_AR,
+    };
+  }
+
+  try {
+    const { data, error } = await client.auth.signInAnonymously();
+    if (error) {
+      return {
+        ok: false,
+        session: null,
+        user: null,
+        errorAr: translateAuthErrorAr(error.message),
+      };
+    }
+    return {
+      ok: true,
+      session: data.session ?? null,
+      user: data.user ?? data.session?.user ?? null,
+      messageAr: 'تم تفعيل الحفظ والمزامنة السحابية الفورية على Supabase!',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      session: null,
+      user: null,
+      errorAr: translateAuthErrorAr(
+        err instanceof Error ? err.message : 'Unknown anonymous sign-in error',
+      ),
+    };
+  }
+}
+
+export async function linkEmailPasswordToCloudAccount(
+  email: string,
+  password: string,
+  clientOverride?: SupabaseClient | null,
+): Promise<CloudAuthResult> {
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !password) {
+    return {
+      ok: false,
+      session: null,
+      user: null,
+      errorAr: 'يرجى إدخال البريد الإلكتروني وكلمة المرور لربط الحساب.',
+    };
+  }
+  if (password.length < 6) {
+    return {
+      ok: false,
+      session: null,
+      user: null,
+      errorAr: 'يجب أن تتكون كلمة المرور من ٦ أحرف على الأقل.',
+    };
+  }
+
+  const client =
+    clientOverride !== undefined ? clientOverride : getSupabaseClient();
+  if (!client) {
+    return {
+      ok: false,
+      session: null,
+      user: null,
+      errorAr: NOT_CONFIGURED_ERROR_AR,
+    };
+  }
+
+  try {
+    const { data, error } = await client.auth.updateUser({
+      email: cleanEmail,
+      password,
+    });
+    if (error) {
+      return {
+        ok: false,
+        session: null,
+        user: null,
+        errorAr: translateAuthErrorAr(error.message),
+      };
+    }
+    return {
+      ok: true,
+      session: null,
+      user: data.user ?? null,
+      messageAr: 'تم ربط حسابك السحابي بالبريد الإلكتروني بنجاح! يمكنك الدخول منه من أي جهاز.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      session: null,
+      user: null,
+      errorAr: translateAuthErrorAr(
+        err instanceof Error ? err.message : 'Unknown link-email error',
+      ),
+    };
+  }
+}
+
 export function onCloudAuthStateChange(
   callback: (session: Session | null, user: User | null) => void,
   clientOverride?: SupabaseClient | null,
