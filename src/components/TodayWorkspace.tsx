@@ -16,6 +16,7 @@ import {
   GraduationCap,
   Keyboard,
   Loader2,
+  Lock,
   Play,
   RefreshCw,
   Sparkles,
@@ -266,49 +267,73 @@ export function TodayWorkspace({
         </div>
 
         {/* Minimal Prescription Trio: Lesson + Prescribed Video + Free Reading Book */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-border-hairline">
-          <button
-            type="button"
-            onClick={() => onOpenLessonModal(activeUnlockedLesson, 1)}
-            className="studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1"
-          >
-            <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>١. صفحة الدرس التفاعلية</span>
-            </span>
-            <p className="text-xs font-extrabold text-ink truncate">
-              {activeUnlockedLesson.ruleTitleAr}
-            </p>
-          </button>
+        {(() => {
+          const stage2Status = teacherPlan.stages[1]?.status ?? 'up_next';
+          const step2Locked = stage2Status === 'up_next';
+          return (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-border-hairline">
+              <button
+                type="button"
+                onClick={() => onOpenLessonModal(activeUnlockedLesson, 1)}
+                className="studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1"
+              >
+                <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>١. صفحة الدرس التفاعلية</span>
+                </span>
+                <p className="text-xs font-extrabold text-ink truncate">
+                  {activeUnlockedLesson.ruleTitleAr}
+                </p>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onOpenLessonModal(activeUnlockedLesson, 2)}
-            className="studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1"
-          >
-            <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
-              <Film className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>٢. فيديو + اختبار فهم ({prescribedVideo?.channel ?? 'مرجعي'})</span>
-            </span>
-            <p className="text-xs font-extrabold text-ink truncate">
-              {prescribedVideo?.titleAr ?? 'فيديو الحصة واختبار الفهم'}
-            </p>
-          </button>
+              <button
+                type="button"
+                disabled={step2Locked}
+                title={step2Locked ? 'أكمل الخطوة ١ أولاً لفتح الفيديو واختبار الفهم' : undefined}
+                onClick={() => onOpenLessonModal(activeUnlockedLesson, 2)}
+                className={`studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1 ${
+                  step2Locked ? 'opacity-60 cursor-not-allowed' : ''
+                }`}
+              >
+                <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
+                  {step2Locked ? (
+                    <Lock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  ) : (
+                    <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    ٢. فيديو + اختبار فهم ({prescribedVideo?.channel ?? 'مرجعي'}){step2Locked ? ' · مقفول' : ''}
+                  </span>
+                </span>
+                <p className="text-xs font-extrabold text-ink truncate">
+                  {prescribedVideo?.titleAr ?? 'فيديو الحصة واختبار الفهم'}
+                </p>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onOpenLessonModal(activeUnlockedLesson, 2)}
-            className="studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1"
-          >
-            <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
-              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>٣. ملف وكتاب مجاني للقراءة</span>
-            </span>
-            <p className="text-xs font-extrabold text-ink truncate">
-              {prescribedBook?.titleAr ?? prescription.readingTitleAr}
-            </p>
-          </button>
-        </div>
+              <button
+                type="button"
+                disabled={step2Locked}
+                title={step2Locked ? 'أكمل الخطوة ١ أولاً لفتح الكتاب المرجعي' : undefined}
+                onClick={() => onOpenLessonModal(activeUnlockedLesson, 2)}
+                className={`studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1 ${
+                  step2Locked ? 'opacity-60 cursor-not-allowed' : ''
+                }`}
+              >
+                <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
+                  {step2Locked ? (
+                    <Lock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  ) : (
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>٣. ملف وكتاب مجاني للقراءة{step2Locked ? ' · مقفول' : ''}</span>
+                </span>
+                <p className="text-xs font-extrabold text-ink truncate">
+                  {prescribedBook?.titleAr ?? prescription.readingTitleAr}
+                </p>
+              </button>
+            </div>
+          );
+        })()}
       </section>
 
       {/* 2. Personal Teacher 4-Strand Roadmap for Today's Single Session */}
@@ -343,6 +368,7 @@ export function TodayWorkspace({
           {teacherPlan.stages.map((stage, idx) => {
             const isDone = stage.status === 'done';
             const isActive = stage.status === 'active';
+            const isLocked = stage.status === 'up_next';
             return (
               <li
                 key={stage.id}
@@ -351,13 +377,17 @@ export function TodayWorkspace({
               >
                 <button
                   type="button"
+                  disabled={isLocked}
+                  title={isLocked ? 'أكمل الخطوة السابقة أولاً لفتح هذه المرحلة' : undefined}
                   onClick={() => handleLaunchTeacherStage(stage.actionKind)}
-                  className={`w-full h-full rounded-2xl border p-3.5 text-start flex flex-col justify-between gap-2 transition-all cursor-pointer studio-card-lift ${
-                    isDone
-                      ? 'border-success-border bg-success-tint/30'
-                      : isActive
-                        ? 'border-primary bg-surface ring-1 ring-primary/30 shadow-sm'
-                        : 'border-border-hairline bg-surface-muted/45'
+                  className={`w-full h-full rounded-2xl border p-3.5 text-start flex flex-col justify-between gap-2 transition-all ${
+                    isLocked
+                      ? 'border-border-hairline bg-surface-muted/40 opacity-65 cursor-not-allowed'
+                      : isDone
+                        ? 'border-success-border bg-success-tint/30 cursor-pointer studio-card-lift'
+                        : isActive
+                          ? 'border-primary bg-surface ring-1 ring-primary/30 shadow-sm cursor-pointer studio-card-lift'
+                          : 'border-border-hairline bg-surface-muted/45'
                   }`}
                 >
                   <div className="space-y-1">
@@ -371,7 +401,16 @@ export function TodayWorkspace({
                               : 'bg-surface text-ink-muted border-border-hairline'
                         }`}
                       >
-                        {isDone ? '✓ مُنجز' : isActive ? '▶ الآن' : 'التالي'}
+                        {isDone ? (
+                          '✓ مُنجز'
+                        ) : isActive ? (
+                          '▶ الآن'
+                        ) : (
+                          <>
+                            <Lock className="h-3 w-3" aria-hidden="true" />
+                            <span>مقفول</span>
+                          </>
+                        )}
                       </span>
                       <span className="text-[11px] text-ink-muted tabular-nums">
                         {stage.estMinutes} د
@@ -382,9 +421,22 @@ export function TodayWorkspace({
                     </h4>
                   </div>
 
-                  <span className="text-[11px] font-bold text-primary inline-flex items-center gap-1">
-                    <span>{isDone ? 'مراجعة' : 'افتح الصفحة'}</span>
-                    <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                  <span
+                    className={`text-[11px] font-bold inline-flex items-center gap-1 ${
+                      isLocked ? 'text-ink-subtle' : 'text-primary'
+                    }`}
+                  >
+                    {isLocked ? (
+                      <>
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        <span>أكمل المرحلة السابقة أولاً</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{isDone ? 'مراجعة' : 'افتح الصفحة'}</span>
+                        <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                      </>
+                    )}
                   </span>
                 </button>
               </li>

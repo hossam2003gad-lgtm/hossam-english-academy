@@ -208,11 +208,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين جملة تحية وتعريف بالنفس سليمة:',
+      promptEn: 'Arrange the words to build a complete greeting and self-introduction:',
+      hintEn: 'Start with "Good morning", then say "my name is Hossam".',
       targetSentenceEn: 'Good morning my name is Hossam',
       wordBank: ['name', 'Good', 'is', 'Hossam', 'morning', 'my', 'are', 'night'],
     },
     audioMatchTask: {
       promptAr: 'استمع للنطق واختر المعنى المطابق:',
+      promptEn: 'Listen closely and choose the matching English phrase:',
+      hintEn: 'Replay slowly (0.7x) if needed and match the morning greeting.',
       spokenWordEn: 'Good morning',
       options: [
         { wordEn: 'Good night', meaningAr: 'تصبح على خير' },
@@ -312,11 +316,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين طلب مهذب باستخدام Excuse me و please:',
+      promptEn: 'Order the tiles to make a polite request using "Excuse me" and "please":',
+      hintEn: 'Begin with "Excuse me", ask "can you help", and end with "please".',
       targetSentenceEn: 'Excuse me can you help please',
       wordBank: ['can', 'Excuse', 'please', 'you', 'me', 'help', 'sorry', 'red'],
     },
     audioMatchTask: {
       promptAr: 'استمع للعبارة واختر معناها الصحيح:',
+      promptEn: 'Listen to the teacher and pick the matching phrase:',
+      hintEn: 'Listen for a polite expression of gratitude starting with /th/.',
       spokenWordEn: 'Thank you',
       options: [
         { wordEn: 'Excuse me', meaningAr: 'عفواً للفت الانتباه' },
@@ -416,11 +424,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين جملة سليمة مع فعل الكينونة:',
+      promptEn: 'Arrange the words to build a correct "to be" sentence:',
+      hintEn: '"She" takes "is" and "we" takes "are". Join the two ideas with "and".',
       targetSentenceEn: 'She is happy and we are ready',
       wordBank: ['ready', 'She', 'we', 'is', 'and', 'happy', 'are', 'am'],
     },
     audioMatchTask: {
       promptAr: 'استمع للضمير والفعل واختر الترجمة الصحيحة:',
+      promptEn: 'Listen to the pronoun + verb and select the exact match:',
+      hintEn: 'Listen carefully for the plural pronoun ending in "are".',
       spokenWordEn: 'They are',
       options: [
         { wordEn: 'I am', meaningAr: 'أنا أكون' },
@@ -521,11 +533,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين جملة سليمة بأدوات التنكير والتعريف:',
+      promptEn: 'Arrange the words using the articles "an" and "the" correctly:',
+      hintEn: 'Use "an" before the vowel sound "apple" and "the" before "desk".',
       targetSentenceEn: 'I have an apple on the desk',
       wordBank: ['desk', 'an', 'have', 'the', 'apple', 'I', 'on', 'a'],
     },
     audioMatchTask: {
       promptAr: 'استمع للكلمة واختر معناها الصحيح:',
+      promptEn: 'Listen to the word and choose the correct match:',
+      hintEn: 'Starts with an "uh" sound and names something used in the rain.',
       spokenWordEn: 'Umbrella',
       options: [
         { wordEn: 'Notebook', meaningAr: 'دفتر ملاحظات' },
@@ -629,11 +645,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين سؤال صحيح في المضارع البسيط:',
+      promptEn: 'Order the tiles to ask a Present Simple habit question:',
+      hintEn: 'Begin with "Do you" + base verb "practice" + time phrase "every morning".',
       targetSentenceEn: 'Do you practice English every morning',
       wordBank: ['every', 'Do', 'English', 'morning', 'you', 'practice', 'Are', 'speaking'],
     },
     audioMatchTask: {
       promptAr: 'استمع للكلمة واختر معناها الصحيح:',
+      promptEn: 'Listen and pick the matching frequency adverb:',
+      hintEn: 'Look for the adverb that means most of the time (about 80%).',
       spokenWordEn: 'Usually',
       options: [
         { wordEn: 'Never', meaningAr: 'أبداً' },
@@ -725,11 +745,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين جملة سليمة بحروف الجر at و on:',
+      promptEn: 'Build a sentence using the prepositions "at" and "on" accurately:',
+      hintEn: 'Use "at" before exact clock time (nine) and "on" before days (Monday).',
       targetSentenceEn: 'I study English at nine on Monday',
       wordBank: ['Monday', 'at', 'study', 'on', 'I', 'English', 'nine', 'in'],
     },
     audioMatchTask: {
       promptAr: 'استمع للعبارة واختر معناها الصحيح:',
+      promptEn: 'Listen to the adjective + preposition pair and match it:',
+      hintEn: 'Notice the preposition that always follows "interested".',
       spokenWordEn: 'Interested in',
       options: [
         { wordEn: 'Afraid of', meaningAr: 'خائف من' },
@@ -822,11 +846,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لوصف مدينتك باستخدام There are:',
+      promptEn: 'Arrange the tiles to describe your area with "There are":',
+      hintEn: 'Start with "There are", then the plural noun "nice parks", then location.',
       targetSentenceEn: 'There are nice parks near my home',
       wordBank: ['home', 'are', 'parks', 'There', 'my', 'nice', 'near', 'is'],
     },
     audioMatchTask: {
       promptAr: 'استمع للكلمة واختر معناها الصحيح:',
+      promptEn: 'Listen carefully and choose the matching place word:',
+      hintEn: 'Hear the word starting with /n/ that refers to the local area where people live.',
       spokenWordEn: 'Neighborhood',
       options: [
         { wordEn: 'Airport', meaningAr: 'مطار' },
@@ -922,11 +950,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين جملة نفي صحيحة في الماضي البسيط:',
+      promptEn: 'Order the tiles to form a negative Past Simple sentence:',
+      hintEn: 'After "did not", always use the base verb "go" (not "went").',
       targetSentenceEn: 'Yesterday I did not go out',
       wordBank: ['go', 'Yesterday', 'not', 'out', 'did', 'I', 'went', 'was'],
     },
     audioMatchTask: {
       promptAr: 'استمع للكلمة واختر معناها الصحيح:',
+      promptEn: 'Listen and match the past time marker you hear:',
+      hintEn: 'Listen for the word referring to the day before today.',
       spokenWordEn: 'Yesterday',
       options: [
         { wordEn: 'Tomorrow', meaningAr: 'غداً' },
@@ -1018,11 +1050,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لطلب مشروب بأسلوب مهذب:',
+      promptEn: 'Build a polite cafe order sentence from these word tiles:',
+      hintEn: 'Start with "Could I have", followed by "a coffee" and end with "please".',
       targetSentenceEn: 'Could I have a coffee please',
       wordBank: ['coffee', 'have', 'Could', 'please', 'a', 'I', 'give', 'me'],
     },
     audioMatchTask: {
       promptAr: 'استمع للسؤال واختر معناه الصحيح:',
+      promptEn: 'Listen to the shopping question and choose the match:',
+      hintEn: 'Listen for the phrase that asks about price or cost.',
       spokenWordEn: 'How much is it?',
       options: [
         { wordEn: 'What time is it?', meaningAr: 'كم الساعة؟' },
@@ -1114,11 +1150,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات للتعبير عن خطة مستقبلية مسبقة:',
+      promptEn: 'Order the words to express an arranged future plan:',
+      hintEn: 'Use "I am going to" + base verb "travel" + time expression.',
       targetSentenceEn: 'I am going to travel next month',
       wordBank: ['month', 'going', 'I', 'travel', 'to', 'am', 'next', 'will'],
     },
     audioMatchTask: {
       promptAr: 'استمع للعبارة واختر معناها الصحيح:',
+      promptEn: 'Listen to the expression and choose the exact match:',
+      hintEn: 'Listen for the phrase expressing excitement about the future.',
       spokenWordEn: 'Looking forward to',
       options: [
         { wordEn: 'Looking back at', meaningAr: 'يتذكر الماضي' },
@@ -1214,11 +1254,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين جملة تناقض سليمة باستخدام Although (بدون but!):',
+      promptEn: 'Build a clean contrast sentence using "Although" (no "but"!):',
+      hintEn: 'Remember: do not put "but" in the second clause when you start with "Although".',
       targetSentenceEn: 'Although it was hard I succeeded',
       wordBank: ['hard', 'Although', 'succeeded', 'was', 'it', 'I', 'but', 'and'],
     },
     audioMatchTask: {
       promptAr: 'استمع للرابط واختر معناه الصحيح:',
+      promptEn: 'Listen to the transition connector and pick the match:',
+      hintEn: 'Listen for the formal connector used to introduce a contrasting point.',
       spokenWordEn: 'However',
       options: [
         { wordEn: 'Because', meaningAr: 'لأن' },
@@ -1310,11 +1354,15 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
     ],
     tapBuilderTask: {
       promptAr: 'رتّب الكلمات لتكوين جملة تخرج بالمضارع التام (make progress):',
+      promptEn: 'Order the tiles to express your recent achievement using Present Perfect:',
+      hintEn: 'Use "I have" + past participle "made" + "great progress recently".',
       targetSentenceEn: 'I have made great progress recently',
       wordBank: ['progress', 'have', 'great', 'recently', 'made', 'I', 'take', 'did'],
     },
     audioMatchTask: {
       promptAr: 'استمع للتعبير واختر معناه الصحيح:',
+      promptEn: 'Listen to the collocation and choose the matching phrase:',
+      hintEn: 'Listen for the verb "make" paired with "progress".',
       spokenWordEn: 'Make progress',
       options: [
         { wordEn: 'Make a mistake', meaningAr: 'يرتكب خطأً' },

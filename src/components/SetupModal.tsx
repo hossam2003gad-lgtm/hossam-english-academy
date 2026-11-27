@@ -22,7 +22,6 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Trash2,
-  Unlock,
   Upload,
   UserPlus,
   Volume2,
@@ -136,11 +135,11 @@ export function SetupModal({
   inlineMode = false,
   initialSection = 'general',
   state,
-  strictStepLock,
+  strictStepLock: _strictStepLock,
   onClose,
   onApplySettings,
   onUpdateAudioSettings,
-  onToggleStrictStepLock,
+  onToggleStrictStepLock: _onToggleStrictStepLock,
   onUpdatePlaylistLimit,
   onUpdateVideoTimeLimit,
   onAddCustomResource,
@@ -190,7 +189,6 @@ export function SetupModal({
   const [studentName, setStudentName] = useState(
     state.settings.userName || state.settings.studentName || 'حسام',
   );
-  const effectiveStrictLock = strictStepLock ?? state.strictStepLock ?? true;
   const audioSettings = state.settings.audio ?? {
     accent: 'en-US' as AudioAccent,
     rate: 0.95 as const,
@@ -1152,45 +1150,23 @@ export function SetupModal({
 
               {/* Sequential Step-Locking & Female TTS Voice Settings */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-border-hairline">
-                {/* Step Lock Toggle Card */}
+                {/* Strict Step Lock Enforcement Card (Always Enforced) */}
                 <div className="studio-card p-4 space-y-2.5 bg-surface">
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <span className="flex items-center gap-1.5 text-sm font-extrabold text-ink">
-                        {effectiveStrictLock ? (
-                          <Lock className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Unlock className="h-4 w-4 text-warning shrink-0" aria-hidden="true" />
-                        )}
-                        <span>نظام القفل المتسلسل خطوة بخطوة (موصى به)</span>
+                        <Lock className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                        <span>نظام القفل المتسلسل خطوة بخطوة (إلزامي)</span>
                       </span>
                       <p className="text-xs text-ink-muted leading-relaxed">
-                        يفتح الدرس التالي فقط بعد إكمال الخطوة الحالية واجتياز تقييم المعلم الذكي{' '}
+                        يفتح كل قسم أو درس تالٍ فقط بعد إكمال الخطوة الحالية واجتياز اختبار الفهم وتقييم{' '}
                         <bdi dir="ltr">AI</bdi> بنسبة <bdi dir="ltr">70%+</bdi> لضمان تدرّج حقيقي من{' '}
                         <bdi dir="ltr">A0</bdi> إلى <bdi dir="ltr">B1</bdi>.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={effectiveStrictLock}
-                      aria-label="نظام القفل المتسلسل خطوة بخطوة (موصى به)"
-                      onClick={() => {
-                        const nextVal = !effectiveStrictLock;
-                        onToggleStrictStepLock?.(nextVal);
-                        setFeedbackBanner({
-                          type: 'success',
-                          textAr: nextVal
-                            ? 'تم تفعيل نظام القفل المتسلسل خطوة بخطوة (موصى به).'
-                            : 'تم فتح جميع الخطوات بحرية (وضع التصفح الحر).',
-                        });
-                      }}
-                      className={`studio-btn text-xs py-1.5 px-3 shrink-0 ${
-                        effectiveStrictLock ? 'is-selected' : ''
-                      }`}
-                    >
-                      {effectiveStrictLock ? 'مفعّل' : 'معطّل'}
-                    </button>
+                    <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs py-1.5 px-3 shrink-0">
+                      مفعّل دائماً ✓
+                    </span>
                   </div>
                 </div>
 

@@ -7,7 +7,7 @@ import {
   CheckCircle2,
   Clock,
   GraduationCap,
-  HelpCircle,
+  Lock,
   Pause,
   Play,
   RotateCcw,
@@ -31,6 +31,7 @@ import {
   playFeedbackTone,
   speakEnglish,
 } from '@/utils/audio';
+import { EnglishQuestionHeader } from '@/components/EnglishQuestionHeader';
 
 export interface QuizEngineProps {
   quizzes?: Quiz[];
@@ -185,7 +186,6 @@ export function QuizEngine({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [attempts, setAttempts] = useState<Record<string, QuestionAttempt>>({});
   const [showSummary, setShowSummary] = useState(false);
-  const [showHint, setShowHint] = useState(false);
 
   // Per-question draft inputs
   const [draftText, setDraftText] = useState('');
@@ -235,7 +235,6 @@ export function QuizEngine({
         ? prev?.textAnswer ?? existingProgress?.savedResponses?.[currentQuestion.id] ?? ''
         : prev?.textAnswer ?? '';
 
-    setShowHint(false);
     setDraftText(savedPromptText);
 
     if (currentQuestion.type === 'fill') {
@@ -669,33 +668,60 @@ export function QuizEngine({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {activeQuestions.map((q, idx) => {
-              const att = attempts[q.id];
-              const isCurrent = !showSummary && idx === currentIndex;
-              let pillClass = 'bg-surface text-ink-muted border-border-strong';
-              if (att?.answered) {
-                pillClass = att.isCorrect
-                  ? 'bg-success-tint text-success border-success-border'
-                  : 'bg-danger-tint text-danger border-danger-border';
-              }
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => {
-                    setShowSummary(false);
-                    setCurrentIndex(idx);
-                  }}
-                  aria-label={`الانتقال إلى السؤال ${idx + 1}`}
-                  aria-current={isCurrent ? 'step' : undefined}
-                  className={`studio-btn py-1 px-2.5 text-xs tabular-nums ${pillClass} ${
-                    isCurrent ? 'ring-2 ring-primary ring-offset-1' : ''
-                  }`}
-                >
-                  {idx + 1}
-                </button>
+            {(() => {
+              const firstUnansweredIdx = activeQuestions.findIndex(
+                (item) => !attempts[item.id]?.answered,
               );
-            })}
+              const furthestUnlockedIdx =
+                firstUnansweredIdx === -1
+                  ? activeQuestions.length - 1
+                  : firstUnansweredIdx;
+
+              return activeQuestions.map((q, idx) => {
+                const att = attempts[q.id];
+                const isCurrent = !showSummary && idx === currentIndex;
+                const isLockedPill = idx > furthestUnlockedIdx;
+                let pillClass = 'bg-surface text-ink-muted border-border-strong';
+                if (att?.answered) {
+                  pillClass = att.isCorrect
+                    ? 'bg-success-tint text-success border-success-border'
+                    : 'bg-danger-tint text-danger border-danger-border';
+                } else if (isLockedPill) {
+                  pillClass =
+                    'bg-surface-muted text-ink-subtle border-border-hairline opacity-60 cursor-not-allowed';
+                }
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    disabled={isLockedPill}
+                    title={
+                      isLockedPill
+                        ? 'أجب على السؤال السابق أولاً لفتح هذا السؤال'
+                        : undefined
+                    }
+                    onClick={() => {
+                      setShowSummary(false);
+                      setCurrentIndex(idx);
+                    }}
+                    aria-label={
+                      isLockedPill
+                        ? `السؤال ${idx + 1} مقفول حتى إجابة ما قبله`
+                        : `الانتقال إلى السؤال ${idx + 1}`
+                    }
+                    aria-current={isCurrent ? 'step' : undefined}
+                    className={`studio-btn py-1 px-2.5 text-xs tabular-nums ${pillClass} ${
+                      isCurrent ? 'ring-2 ring-primary ring-offset-1' : ''
+                    }`}
+                  >
+                    {isLockedPill ? (
+                      <Lock className="h-3 w-3 inline-block me-0.5" aria-hidden="true" />
+                    ) : null}
+                    {idx + 1}
+                  </button>
+                );
+              });
+            })()}
           </div>
         </div>
       </div>
@@ -778,7 +804,9 @@ export function QuizEngine({
                       key={wq.id}
                       className="rounded-xl border border-danger-border bg-danger-tint/40 p-4 space-y-2"
                     >
-                      <p className="text-sm font-bold text-ink">{wq.promptAr}</p>
+                      <p dir="ltr" className="text-sm font-bold text-ink font-latin text-start">
+                        <bdi dir="ltr">{wq.promptEn ?? wq.promptAr}</bdi>
+                      </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs sm:text-sm">
                         <div className="rounded-lg bg-surface p-2.5 border border-danger-border">
                           <span className="font-bold text-danger block mb-1">إجابتك:</span>
@@ -828,54 +856,36 @@ export function QuizEngine({
                 </span>
               ) : null}
             </div>
-
-            {currentQuestion.hintAr ? (
-              <button
-                type="button"
-                onClick={() => setShowHint((prev) => !prev)}
-                className="studio-btn studio-btn-ghost text-xs py-1 px-2.5"
-              >
-                <HelpCircle className="h-4 w-4" aria-hidden="true" />
-                <span>{showHint ? 'إخفاء التلميح' : 'عرض تلميح'}</span>
-              </button>
-            ) : null}
           </div>
 
-          {showHint && currentQuestion.hintAr ? (
-            <div className="rounded-xl border border-warning-border bg-warning-tint px-3.5 py-2.5 text-xs sm:text-sm text-warning font-semibold">
-              تلميح: {currentQuestion.hintAr}
-            </div>
-          ) : null}
-
-          {/* Question Prompt */}
-          <div className="space-y-2.5">
-            <h4 className="text-base sm:text-lg font-bold text-ink leading-relaxed">
-              {currentQuestion.promptAr}
-            </h4>
-            {currentQuestion.promptEn ? (
-              <div
-                dir="ltr"
-                className="rounded-xl border border-border-hairline bg-surface-muted/70 px-4 py-3 text-start text-sm sm:text-base font-semibold text-ink font-latin flex flex-wrap items-center justify-between gap-2"
-              >
-                <bdi dir="ltr">{currentQuestion.promptEn}</bdi>
-                <button
-                  type="button"
-                  onClick={() =>
-                    speakEnglish(currentQuestion.promptEn!, {
-                      accent: effectiveAudio.accent,
-                      rate: effectiveAudio.rate,
-                      voicePreference,
-                      preferredVoiceName: effectiveAudio.preferredVoiceName,
-                    })
-                  }
-                  className="studio-btn py-1 px-2.5 text-xs shrink-0"
-                >
-                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  <span>اسمع الجملة</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
+          {/* Strict English-Only Question Header + On-Demand Read / English Hint / Arabic Help */}
+          <EnglishQuestionHeader
+            questionNumberLabel={`Q${currentIndex + 1}.`}
+            questionEn={
+              currentQuestion.promptEn ??
+              (currentQuestion.type === 'fix'
+                ? `Correct the error in: "${currentQuestion.incorrectSentence}"`
+                : currentQuestion.type === 'fill'
+                  ? `Complete the English sentence: "${currentQuestion.sentenceTemplate}"`
+                  : currentQuestion.promptAr)
+            }
+            promptAr={currentQuestion.promptAr}
+            hintEn={
+              currentQuestion.hintEn ??
+              (currentQuestion.type === 'interview_prompt' &&
+              currentQuestion.sampleKeywords?.length
+                ? `Write a natural answer using key terms: ${currentQuestion.sampleKeywords.join(', ')}.`
+                : undefined)
+            }
+            hintAr={currentQuestion.hintAr}
+            extraArabicNotes={
+              currentQuestion.type === 'interview_prompt'
+                ? currentQuestion.keyPointsAr
+                : undefined
+            }
+            audio={effectiveAudio}
+            resetKey={currentQuestion.id}
+          />
 
           {/* 1. MCQ Renderer */}
           {currentQuestion.type === 'mcq' ? (
@@ -1158,18 +1168,17 @@ export function QuizEngine({
           {/* 4. INTERVIEW_PROMPT Renderer */}
           {currentQuestion.type === 'interview_prompt' ? (
             <div className="space-y-4">
-              {/* Framework & Key Points */}
-              <div className="rounded-xl border border-primary-border bg-primary-tint/50 p-4 space-y-2">
+              {/* English Oral Practice Timer & Framework Header (No Arabic leaks by default) */}
+              <div
+                dir="ltr"
+                className="rounded-xl border border-primary-border bg-primary-tint/50 p-4 space-y-2 text-start"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-primary">
-                    نقاط يجب أن تغطيها إجابتك
-                    {currentQuestion.framework ? (
-                      <>
-                        {' '}
-                        (منهجية <bdi dir="ltr">{currentQuestion.framework}</bdi>)
-                      </>
-                    ) : null}
-                    :
+                  <span className="text-xs font-bold text-primary font-latin">
+                    Speaking / Writing Practice
+                    {currentQuestion.framework
+                      ? ` (${currentQuestion.framework} framework)`
+                      : ''}
                   </span>
 
                   {/* 60-Second Oral Practice Timer */}
@@ -1208,11 +1217,6 @@ export function QuizEngine({
                     </button>
                   </div>
                 </div>
-                <ul className="list-disc ps-5 text-xs sm:text-sm text-ink space-y-1">
-                  {currentQuestion.keyPointsAr.map((pt, i) => (
-                    <li key={i}>{pt}</li>
-                  ))}
-                </ul>
               </div>
 
               {/* User Draft Textarea */}
@@ -1409,42 +1413,69 @@ export function QuizEngine({
             </div>
           ) : null}
 
-          {/* Navigation Footer (RTL-aware Arrows) */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline pt-4">
-            <button
-              type="button"
-              disabled={currentIndex === 0}
-              onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
-              className="studio-btn text-sm"
-            >
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              <span>السؤال السابق</span>
-            </button>
+          {/* Navigation Footer (RTL-aware Arrows — Strict Sequential Step Lock) */}
+          <div className="space-y-2 border-t border-border-hairline pt-4">
+            {!currentAttempt?.answered ? (
+              <p className="text-[11px] font-semibold text-warning-hover flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {currentQuestion.type === 'interview_prompt'
+                    ? 'اكتب إجابتك بالإنجليزية ثم افتح «مقارنة مع الإجابة النموذجية» واختر تقييمك (١–٥) للانتقال للسؤال التالي.'
+                    : 'أجب وتحقق من هذا السؤال أولاً للانتقال للسؤال التالي.'}
+                </span>
+              </p>
+            ) : null}
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              {currentIndex < activeQuestions.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentIndex((prev) => Math.min(activeQuestions.length - 1, prev + 1))
-                  }
-                  className="studio-btn studio-btn-primary text-sm"
-                >
-                  <span>السؤال التالي</span>
-                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                </button>
-              ) : null}
-
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={finalizeAndPersistQuiz}
-                className={`studio-btn text-sm ${
-                  currentIndex === activeQuestions.length - 1 ? 'studio-btn-primary' : ''
-                }`}
+                disabled={currentIndex === 0}
+                onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
+                className="studio-btn text-sm"
               >
-                <Award className="h-4 w-4" aria-hidden="true" />
-                <span>إنهاء وحفظ النتيجة</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                <span>السؤال السابق</span>
               </button>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {currentIndex < activeQuestions.length - 1 ? (
+                  <button
+                    type="button"
+                    disabled={!currentAttempt?.answered}
+                    onClick={() =>
+                      setCurrentIndex((prev) => Math.min(activeQuestions.length - 1, prev + 1))
+                    }
+                    className="studio-btn studio-btn-primary text-sm"
+                  >
+                    {!currentAttempt?.answered ? (
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : null}
+                    <span>السؤال التالي</span>
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  disabled={answeredCount < activeQuestions.length}
+                  onClick={finalizeAndPersistQuiz}
+                  className={`studio-btn text-sm ${
+                    currentIndex === activeQuestions.length - 1 &&
+                    answeredCount === activeQuestions.length
+                      ? 'studio-btn-primary'
+                      : ''
+                  }`}
+                >
+                  {answeredCount < activeQuestions.length ? (
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Award className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>
+                    إنهاء وحفظ النتيجة ({answeredCount}/{activeQuestions.length})
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -9,7 +9,6 @@ import {
   Play,
   ShieldCheck,
   Sparkles,
-  Unlock,
 } from 'lucide-react';
 import type {
   AiLessonVerification,
@@ -41,10 +40,10 @@ const CEFR_BADGES: Record<CefrLevel, { labelAr: string; cls: string }> = {
 export function LessonsDirectoryPage({
   state,
   aiVerifiedLessons,
-  strictStepLock = true,
+  strictStepLock: _strictStepLock = true,
   onOpenLessonPage,
   onOpenLibrary,
-  onToggleStrictStepLock,
+  onToggleStrictStepLock: _onToggleStrictStepLock,
 }: LessonsDirectoryPageProps) {
   const [cefrFilter, setCefrFilter] = useState<'all' | CefrLevel>('all');
   const [lockNoticeAr, setLockNoticeAr] = useState<string | null>(null);
@@ -53,9 +52,9 @@ export function LessonsDirectoryPage({
     () => ({
       ...state,
       aiVerifiedLessons: aiVerifiedLessons ?? state.aiVerifiedLessons ?? {},
-      strictStepLock,
+      strictStepLock: true,
     }),
-    [state, aiVerifiedLessons, strictStepLock],
+    [state, aiVerifiedLessons],
   );
 
   const report = useMemo(() => getLearnerProgressReport(effectiveState), [effectiveState]);
@@ -106,20 +105,10 @@ export function LessonsDirectoryPage({
               <span>افتح درسك الحالي (الخطوة {activeLesson.orderIndex})</span>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
-            {onToggleStrictStepLock ? (
-              <button
-                type="button"
-                onClick={() => onToggleStrictStepLock(!strictStepLock)}
-                className="studio-btn text-xs py-2.5 px-3"
-              >
-                {strictStepLock ? (
-                  <Lock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                ) : (
-                  <Unlock className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                )}
-                <span>{strictStepLock ? 'القفل المتسلسل: مفعّل' : 'الفتح الحر: مفعّل'}</span>
-              </button>
-            ) : null}
+            <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs py-2 px-3">
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>الترتيب التسلسلي: إلزامي خطوة بخطوة</span>
+            </span>
           </div>
         </div>
 

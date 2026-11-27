@@ -30,6 +30,7 @@ import type {
   VideoSegment,
   VideoTimeRange,
 } from '@/types/coach';
+import { EnglishQuestionHeader } from './EnglishQuestionHeader';
 import {
   CURRICULUM_RESOURCES,
   buildYouTubeEmbedUrl,
@@ -1245,11 +1246,18 @@ export function YouTubeStudio({
                 </div>
 
                 {comprehensionQs.map((cq, qIdx) => (
-                  <div key={cq.id} className="space-y-1.5">
-                    <p className="text-xs font-bold text-ink">
-                      {qIdx + 1}. {cq.questionAr}
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                  <div key={cq.id} className="space-y-2">
+                    <EnglishQuestionHeader
+                      questionNumberLabel={`${qIdx + 1}.`}
+                      questionEn={cq.questionEn}
+                      promptAr={cq.questionAr}
+                      hintEn={cq.hintEn}
+                      hintAr={cq.explanationAr}
+                      audio={state?.settings.audio}
+                      resetKey={`${activeResource.id}-${cq.id}`}
+                      compact
+                    />
+                    <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                       {cq.options.map((opt, oIdx) => (
                         <button
                           key={oIdx}
@@ -1260,7 +1268,7 @@ export function YouTubeStudio({
                               [cq.id]: oIdx,
                             }))
                           }
-                          className={`studio-card-interactive p-2 text-[11px] text-start ${
+                          className={`studio-card-interactive p-2 text-[11px] font-latin text-start ${
                             videoCompAnswers[cq.id] === oIdx
                               ? 'is-selected border-primary bg-primary-tint/30'
                               : ''
@@ -1278,12 +1286,15 @@ export function YouTubeStudio({
                     type="text"
                     value={videoCompSummary}
                     onChange={(e) => setVideoCompSummary(e.target.value)}
-                    placeholder="اكتب بجملة قصيرة ماذا فهمت من الفيديو..."
+                    placeholder="لخّص ما فهمته (مثال: We use is after my name)..."
                     className="studio-input text-xs flex-1"
                   />
                   <button
                     type="button"
-                    disabled={videoCompBusy}
+                    disabled={
+                      videoCompBusy ||
+                      comprehensionQs.some((q) => videoCompAnswers[q.id] === undefined)
+                    }
                     onClick={async () => {
                       if (videoCompBusy || !state) return;
                       setVideoCompBusy(true);

@@ -8,6 +8,12 @@ import {
   getFingerGuideForChar,
 } from '@/data/typingLessons';
 import { INTERACTIVE_LESSONS } from '@/data/lessons';
+import { QUIZZES } from '@/data/quizzes';
+import { CURRICULUM_RESOURCES } from '@/data/curriculum';
+import {
+  buildComprehensionQuestionsForResource,
+  getLessonTeacherPrescription,
+} from '@/data/learningLibrary';
 import {
   buildPersonalTeacherDailyPlan,
   classifyTaskSkillTrack,
@@ -146,5 +152,48 @@ describe('typingLessons & 4-track daily classification', () => {
     expect(planAfter.stages[1].status).toBe('done');
     expect(planAfter.stages[2].status).toBe('active');
     expect(planAfter.nextActiveStageId).toBe('output_speaking');
+  });
+
+  it('enforces 100% English prompts and options across all quizzes, lessons, and post-video checks (no Arabic leaks)', () => {
+    const hasArabicChars = (text: string) => /[\u0600-\u06FF]/.test(text);
+
+    for (const quiz of QUIZZES) {
+      for (const q of quiz.questions) {
+        expect(q.promptEn, `Missing promptEn on ${quiz.id}:${q.id}`).toBeTruthy();
+        expect(hasArabicChars(q.promptEn!), `Arabic char inside promptEn on ${q.id}`).toBe(false);
+        if (q.type === 'mcq') {
+          for (const opt of q.options) {
+            expect(hasArabicChars(opt), `Arabic char inside MCQ option on ${q.id}: ${opt}`).toBe(false);
+          }
+        }
+      }
+    }
+
+    for (const lesson of INTERACTIVE_LESSONS) {
+      expect(lesson.tapBuilderTask?.promptEn).toBeTruthy();
+      expect(hasArabicChars(lesson.tapBuilderTask!.promptEn!)).toBe(false);
+      expect(lesson.audioMatchTask?.promptEn).toBeTruthy();
+      expect(hasArabicChars(lesson.audioMatchTask!.promptEn!)).toBe(false);
+
+      const pres = getLessonTeacherPrescription(lesson);
+      for (const vq of pres.videoQuizQuestions) {
+        expect(vq.questionEn.length).toBeGreaterThan(8);
+        expect(hasArabicChars(vq.questionEn)).toBe(false);
+        for (const opt of vq.options) {
+          expect(hasArabicChars(opt), `Arabic char in lesson video quiz option ${vq.id}: ${opt}`).toBe(false);
+        }
+      }
+    }
+
+    for (const res of CURRICULUM_RESOURCES.slice(0, 6)) {
+      const qs = buildComprehensionQuestionsForResource(res);
+      for (const q of qs) {
+        expect(q.questionEn.length).toBeGreaterThan(8);
+        expect(hasArabicChars(q.questionEn)).toBe(false);
+        for (const opt of q.options) {
+          expect(hasArabicChars(opt), `Arabic char in resource check option ${q.id}: ${opt}`).toBe(false);
+        }
+      }
+    }
   });
 });

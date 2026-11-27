@@ -53,6 +53,7 @@ import {
   speakEnglish,
   type MicAudioMonitor,
 } from '@/utils/audio';
+import { EnglishQuestionHeader } from '@/components/EnglishQuestionHeader';
 
 export interface LessonPlayerModalProps {
   isOpen: boolean;
@@ -133,6 +134,7 @@ export function LessonPlayerModal({
   const [tapChecked, setTapChecked] = useState<boolean | null>(null);
   const [audioMatchChoice, setAudioMatchChoice] = useState<number | null>(null);
   const [audioMatchSolved, setAudioMatchSolved] = useState(false);
+  const [showAudioArabicHelp, setShowAudioArabicHelp] = useState(false);
 
   // Step 2 inner completion tracking (Video + Free Book Reading + Post-Video Comprehension Quiz)
   const [videoTakeawaysConfirmed, setVideoTakeawaysConfirmed] = useState(false);
@@ -232,7 +234,7 @@ export function LessonPlayerModal({
       lesson.vocabCards.every(
         (c) => masteredNow.has(c.id) || heardNow.has(c.id),
       );
-    const canReview = !strictStepLock || alreadyPassed;
+    const canReview = alreadyPassed;
     const canStep2 = canReview || (allCardsDone && initTapSolved && initAudioSolved);
     const canStep3 = canReview || (canStep2 && initVideoConfirmed);
     const canStep4 =
@@ -402,8 +404,7 @@ export function LessonPlayerModal({
   const tapTaskSolved = !lesson?.tapBuilderTask || tapChecked === true;
   const audioTaskSolved = !lesson?.audioMatchTask || audioMatchSolved;
 
-  const reviewModeUnlocked =
-    !strictStepLock || Boolean(existingVerification?.passed);
+  const reviewModeUnlocked = Boolean(existingVerification?.passed);
 
   const step2Unlocked =
     Boolean(isOpen && lesson) &&
@@ -925,7 +926,7 @@ export function LessonPlayerModal({
       return `لفتح الخطوة ٢، أكمل: ${missing.join(' + ')}`;
     }
     if (step === 2 && !step3Unlocked) {
-      return 'اضغط "فهمت خلاصات الفيديو ✓" لفتح الخطوة ٣';
+      return 'أجب واجتز اختبار فهم الفيديو (70%+) لفتح الخطوة ٣';
     }
     if (step === 3 && !step4Unlocked) {
       const missing: string[] = [];
@@ -1377,10 +1378,21 @@ export function LessonPlayerModal({
                       </span>
                     ) : null}
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs sm:text-sm text-ink-muted">
-                      {lesson.tapBuilderTask.promptAr}
-                    </p>
+                  <EnglishQuestionHeader
+                    questionEn={
+                      lesson.tapBuilderTask.promptEn ??
+                      'Order the tiles below to form a natural English sentence:'
+                    }
+                    promptAr={lesson.tapBuilderTask.promptAr}
+                    hintEn={lesson.tapBuilderTask.hintEn}
+                    speechText={
+                      lesson.tapBuilderTask.promptEn ?? lesson.tapBuilderTask.targetSentenceEn
+                    }
+                    audio={audio}
+                    resetKey={`${lesson.id}-tap`}
+                    compact
+                  />
+                  <div className="flex justify-end">
                     <button
                       type="button"
                       onClick={() =>
@@ -1500,9 +1512,19 @@ export function LessonPlayerModal({
                       </span>
                     ) : null}
                   </div>
-                  <p className="text-xs sm:text-sm text-ink-muted">
-                    {lesson.audioMatchTask.promptAr}
-                  </p>
+                  <EnglishQuestionHeader
+                    questionEn={
+                      lesson.audioMatchTask.promptEn ??
+                      'Listen to the teacher and choose the matching phrase:'
+                    }
+                    promptAr={lesson.audioMatchTask.promptAr}
+                    hintEn={lesson.audioMatchTask.hintEn}
+                    speechText={lesson.audioMatchTask.spokenWordEn}
+                    audio={audio}
+                    resetKey={`${lesson.id}-audio`}
+                    compact
+                    onToggleArabicHelp={setShowAudioArabicHelp}
+                  />
 
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -1552,7 +1574,9 @@ export function LessonPlayerModal({
                             >
                               {opt.wordEn}
                             </p>
-                            <p className="text-xs text-ink-muted">{opt.meaningAr}</p>
+                            {showAudioArabicHelp || audioMatchSolved ? (
+                              <p className="text-xs text-ink-muted">{opt.meaningAr}</p>
+                            ) : null}
                           </div>
                           {isChosen && isRightOption ? (
                             <CheckCircle2
@@ -1790,12 +1814,19 @@ export function LessonPlayerModal({
                     return (
                       <div
                         key={vq.id}
-                        className="rounded-xl border border-border-hairline bg-surface-muted/35 p-3.5 space-y-2"
+                        className="rounded-xl border border-border-hairline bg-surface-muted/35 p-3.5 space-y-2.5"
                       >
-                        <p className="text-xs sm:text-sm font-bold text-ink">
-                          {qIdx + 1}. {vq.questionAr}
-                        </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <EnglishQuestionHeader
+                          questionNumberLabel={`${qIdx + 1}.`}
+                          questionEn={vq.questionEn}
+                          promptAr={vq.questionAr}
+                          hintEn={vq.hintEn}
+                          hintAr={vq.explanationAr}
+                          audio={audio}
+                          resetKey={`${lesson.id}-${vq.id}`}
+                          compact
+                        />
+                        <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           {vq.options.map((opt, oIdx) => {
                             const selected = picked === oIdx;
                             return (
@@ -1808,7 +1839,7 @@ export function LessonPlayerModal({
                                     [vq.id]: oIdx,
                                   }))
                                 }
-                                className={`studio-card-interactive p-2.5 text-xs font-semibold text-start ${
+                                className={`studio-card-interactive p-2.5 text-xs font-latin font-semibold text-start ${
                                   selected ? 'is-selected border-primary bg-primary-tint/35' : ''
                                 }`}
                               >
@@ -1834,7 +1865,7 @@ export function LessonPlayerModal({
                     rows={2}
                     value={videoSummaryInput}
                     onChange={(e) => setVideoSummaryInput(e.target.value)}
-                    placeholder="مثال: فهمت أن الحروف المتحركة 5 حروف ونقول My name is Hossam دون حذف is..."
+                    placeholder="Example: 5 vowels (A E I O U), and say My name is Hossam..."
                     className="studio-input text-sm"
                   />
                 </div>
@@ -1842,7 +1873,12 @@ export function LessonPlayerModal({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
-                    disabled={videoEvalBusy}
+                    disabled={
+                      videoEvalBusy ||
+                      prescription.videoQuizQuestions.some(
+                        (q) => videoQuizAnswers[q.id] === undefined,
+                      )
+                    }
                     onClick={async () => {
                       if (videoEvalBusy) return;
                       setVideoEvalBusy(true);
@@ -1868,8 +1904,12 @@ export function LessonPlayerModal({
                           state: effectiveState,
                         });
                         setVideoEvalResult(evaluation);
-                        setVideoTakeawaysConfirmed(true);
-                        persistDraft({ videoTakeawaysConfirmed: true, lastStep: 2 });
+                        const unlockedNow = evaluation.passed || reviewModeUnlocked;
+                        setVideoTakeawaysConfirmed(unlockedNow);
+                        persistDraft({
+                          videoTakeawaysConfirmed: unlockedNow,
+                          lastStep: 2,
+                        });
                         if (onRecordPostVideoCheck && activeStep2VideoRes) {
                           onRecordPostVideoCheck(
                             {
@@ -1905,30 +1945,19 @@ export function LessonPlayerModal({
                     ) : (
                       <>
                         <Sparkles className="h-4 w-4" aria-hidden="true" />
-                        <span>تحقق من فهمي للفيديو وحدّث الخطة</span>
+                        <span>تحقق من فهمي للفيديو وافتح الخطوة ٣</span>
                       </>
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVideoTakeawaysConfirmed(true);
-                      persistDraft({ videoTakeawaysConfirmed: true, lastStep: 2 });
-                      playFeedbackTone('step', audio.soundEffects);
-                    }}
-                    aria-pressed={videoTakeawaysConfirmed}
-                    className={`studio-btn py-2 px-3 text-xs ${
-                      videoTakeawaysConfirmed ? 'is-selected' : ''
-                    }`}
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>
-                      {videoTakeawaysConfirmed
-                        ? 'تم تأكيد الخطوة ٢ ✓'
-                        : 'تأكيد سريع بدون اختبار'}
+                  {prescription.videoQuizQuestions.some(
+                    (q) => videoQuizAnswers[q.id] === undefined,
+                  ) ? (
+                    <span className="text-[11px] font-semibold text-warning-hover flex items-center gap-1">
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>أجب على كل أسئلة الفهم أعلاه لتتمكن من إرسال الفحص</span>
                     </span>
-                  </button>
+                  ) : null}
                 </div>
 
                 {videoEvalResult ? (
@@ -2463,23 +2492,14 @@ export function LessonPlayerModal({
                   </span>
                 </div>
 
-                <h3 className="text-base sm:text-lg font-extrabold text-ink">
-                  {lesson.aiVerificationPromptAr}
-                </h3>
-
-                <div className="rounded-xl border border-border-hairline bg-surface p-3 flex flex-wrap items-center justify-between gap-2">
-                  <p dir="ltr" className="text-xs sm:text-sm font-semibold text-ink font-latin">
-                    {lesson.aiVerificationPromptEn}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => speakWithFemaleVoice(lesson.aiVerificationPromptEn)}
-                    className="studio-btn py-1 px-2.5 text-xs shrink-0"
-                  >
-                    <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                    <span>استمع للسؤال</span>
-                  </button>
-                </div>
+                <EnglishQuestionHeader
+                  questionEn={lesson.aiVerificationPromptEn}
+                  promptAr={lesson.aiVerificationPromptAr}
+                  hintEn={`Write 1–3 natural sentences applying today's pattern: "${lesson.correctFormEn}".`}
+                  hintAr={lesson.ruleExplanationAr}
+                  audio={audio}
+                  resetKey={`${lesson.id}-aigate`}
+                />
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button

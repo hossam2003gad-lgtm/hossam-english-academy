@@ -69,6 +69,8 @@ export type CefrLevel = 'A0' | 'A1' | 'A2' | 'B1';
 
 export interface TapBuilderTask {
   promptAr: string;
+  promptEn?: string;
+  hintEn?: string;
   targetSentenceEn: string;
   wordBank: string[];
 }
@@ -80,6 +82,8 @@ export interface AudioMatchOption {
 
 export interface AudioMatchTask {
   promptAr: string;
+  promptEn?: string;
+  hintEn?: string;
   spokenWordEn: string;
   options: AudioMatchOption[];
   correctIndex: number;
@@ -372,6 +376,7 @@ export interface BaseQuestion {
   promptEn?: string;
   explanationAr: string;
   hintAr?: string;
+  hintEn?: string;
   difficulty?: 'beginner' | 'elementary' | 'intermediate';
   skillTag?: string;
 }
@@ -690,6 +695,7 @@ export interface PostVideoQuizQuestion {
   id: string;
   questionAr: string;
   questionEn: string;
+  hintEn?: string;
   options: string[];
   correctIndex: number;
   explanationAr: string;
