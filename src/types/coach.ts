@@ -25,6 +25,7 @@ export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'delayed';
 
 export type ResourceCategory =
   | 'foundation'
+  | 'phonetics'
   | 'conversation'
   | 'listening'
   | 'grammar'
@@ -38,6 +39,7 @@ export type ResourceCategory =
 export type TrackTier = 'recommended' | 'optional' | 'custom';
 
 export type AiProviderId =
+  | 'auto'
   | 'ovhcloud'
   | 'kilo'
   | 'llm7'
@@ -46,6 +48,57 @@ export type AiProviderId =
   | 'openrouter'
   | 'runcrate'
   | 'local';
+
+export type AudioAccent = 'en-US' | 'en-GB';
+export type AudioSpeed = 0.7 | 0.95 | 1.15;
+
+export interface AudioSettings {
+  accent: AudioAccent;
+  rate: AudioSpeed;
+  soundEffects: boolean;
+}
+
+export interface VocabCard {
+  id: string;
+  wordEn: string;
+  phoneticAr: string;
+  ipa?: string;
+  meaningAr: string;
+  exampleEn: string;
+  exampleAr: string;
+  lessonDay: number;
+}
+
+export interface PhoneticDrill {
+  id: string;
+  titleAr: string;
+  contrastEn: string;
+  tipAr: string;
+  pairA: { text: string; phoneticAr: string; meaningAr: string };
+  pairB: { text: string; phoneticAr: string; meaningAr: string };
+  practiceSentenceEn: string;
+  practiceSentenceAr: string;
+}
+
+export interface InteractiveLesson {
+  id: string;
+  dayNumber: number;
+  weekNumber: 1 | 2 | 3 | 4;
+  titleAr: string;
+  titleEn: string;
+  goalAr: string;
+  ruleTitleAr: string;
+  ruleExplanationAr: string;
+  commonMistakeEn: string;
+  correctFormEn: string;
+  vocabCards: VocabCard[];
+  speakingPhrases: Array<{ en: string; ar: string; phoneticAr: string }>;
+  dictationSentenceEn: string;
+  dictationHintAr: string;
+  linkedResourceId?: string;
+  videoTakeawaysAr?: string[];
+  linkedQuizId?: string;
+}
 
 export type AiTutorMode =
   | 'daily_chat'
@@ -299,6 +352,10 @@ export interface UserSettings {
   videoTimeLimits: Record<string, VideoTimeRange>;
   /** AI English Tutor preferences */
   aiTutor: AiTutorSettings;
+  /** Audio pronunciation & sound effects preferences */
+  audio?: AudioSettings;
+  /** Study pace preset label */
+  pacePreset?: 'light' | 'balanced' | 'intensive';
 }
 
 export interface StudyTask {
@@ -386,5 +443,13 @@ export interface AppState {
   lastReschedule?: RescheduleLogEntry;
   /** Persistent AI Tutor conversation history for Hossam */
   aiChatHistory?: AiChatMessage[];
+  /** Mastered interactive lesson IDs */
+  completedLessonIds?: string[];
+  /** Mastered vocabulary card IDs */
+  masteredVocabIds?: string[];
+  /** Best speech recognition pronunciation scores (0-100) keyed by phrase/drill id */
+  pronunciationScores?: Record<string, number>;
+  /** Gamified personal XP points */
+  xpPoints?: number;
   updatedAt: string;
 }

@@ -12,9 +12,11 @@ import {
   Play,
   RotateCcw,
   Sparkles,
+  Volume2,
   XCircle,
 } from 'lucide-react';
 import type {
+  AudioSettings,
   FillQuestion,
   FixQuestion,
   InterviewPromptQuestion,
@@ -24,11 +26,13 @@ import type {
   QuizQuestion,
 } from '@/types/coach';
 import { QUIZZES } from '@/data/quizzes';
+import { playFeedbackTone, speakEnglish } from '@/utils/audio';
 
 export interface QuizEngineProps {
   quizzes?: Quiz[];
   activeQuizId?: string;
   quizProgress: Record<string, QuizProgress>;
+  audio?: AudioSettings;
   onSelectQuiz?: (quizId: string) => void;
   onSaveQuizProgress: (progress: QuizProgress) => void;
   onCompleteLinkedTask?: (quizId: string) => void;
@@ -139,11 +143,17 @@ export function QuizEngine({
   quizzes = QUIZZES,
   activeQuizId,
   quizProgress,
+  audio,
   onSelectQuiz,
   onSaveQuizProgress,
   onCompleteLinkedTask,
   onClose,
 }: QuizEngineProps) {
+  const effectiveAudio = audio ?? {
+    accent: 'en-US' as const,
+    rate: 0.95 as const,
+    soundEffects: true,
+  };
   const resolvedQuizId = activeQuizId ?? quizzes[0]?.id ?? '';
   const [internalQuizId, setInternalQuizId] = useState<string>(resolvedQuizId);
 
@@ -288,12 +298,14 @@ export function QuizEngine({
 
   const handleMcqAnswer = (q: McqQuestion, optionIndex: number) => {
     if (attempts[q.id]?.answered) return;
+    const isCorrect = optionIndex === q.correctIndex;
+    playFeedbackTone(isCorrect ? 'success' : 'error', effectiveAudio.soundEffects);
     setAttempts((prev) => ({
       ...prev,
       [q.id]: {
         questionId: q.id,
         answered: true,
-        isCorrect: optionIndex === q.correctIndex,
+        isCorrect,
         selectedOptionIndex: optionIndex,
       },
     }));
@@ -302,6 +314,7 @@ export function QuizEngine({
   const handleCheckFix = (q: FixQuestion) => {
     if (!draftText.trim()) return;
     const isCorrect = evaluateFixAnswer(q, draftText);
+    playFeedbackTone(isCorrect ? 'success' : 'error', effectiveAudio.soundEffects);
     setAttempts((prev) => ({
       ...prev,
       [q.id]: {
@@ -345,6 +358,7 @@ export function QuizEngine({
     const joined = draftSlots.filter(Boolean).join(' ').trim();
     if (!joined && !draftText.trim()) return;
     const isCorrect = evaluateFillAnswer(q, draftSlots, draftText);
+    playFeedbackTone(isCorrect ? 'success' : 'error', effectiveAudio.soundEffects);
     setAttempts((prev) => ({
       ...prev,
       [q.id]: {
@@ -821,9 +835,22 @@ export function QuizEngine({
             {currentQuestion.promptEn ? (
               <div
                 dir="ltr"
-                className="rounded-xl border border-border-hairline bg-surface-muted/70 px-4 py-3 text-start text-sm sm:text-base font-semibold text-ink font-latin"
+                className="rounded-xl border border-border-hairline bg-surface-muted/70 px-4 py-3 text-start text-sm sm:text-base font-semibold text-ink font-latin flex flex-wrap items-center justify-between gap-2"
               >
                 <bdi dir="ltr">{currentQuestion.promptEn}</bdi>
+                <button
+                  type="button"
+                  onClick={() =>
+                    speakEnglish(currentQuestion.promptEn!, {
+                      accent: effectiveAudio.accent,
+                      rate: effectiveAudio.rate,
+                    })
+                  }
+                  className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                >
+                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>اسمع الجملة</span>
+                </button>
               </div>
             ) : null}
           </div>
@@ -932,11 +959,26 @@ export function QuizEngine({
                   تحقق من التصحيح
                 </button>
               ) : (
-                <div className="rounded-xl border border-success-border bg-success-tint/50 p-3.5 space-y-1">
+                <div className="rounded-xl border border-success-border bg-success-tint/50 p-3.5 space-y-1.5">
                   <span className="text-xs font-bold text-success block">التصحيح النموذجي:</span>
-                  <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin text-start">
-                    <bdi dir="ltr">{currentQuestion.modelCorrection}</bdi>
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin text-start">
+                      <bdi dir="ltr">{currentQuestion.modelCorrection}</bdi>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakEnglish(currentQuestion.modelCorrection, {
+                          accent: effectiveAudio.accent,
+                          rate: effectiveAudio.rate,
+                        })
+                      }
+                      className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <span>اسمع الصواب</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

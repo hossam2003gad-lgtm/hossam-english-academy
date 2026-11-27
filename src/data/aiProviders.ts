@@ -8,9 +8,9 @@ import type {
 /**
  * Verified free LLM API directories & providers curated from GitHub's
  * `mnfst/awesome-free-llm-apis` and `open-free-llm-api/awesome-freellm-apis`.
- * Supports zero-key anonymous endpoints (OVHcloud, Kilo, LLM7),
- * no-credit-card free API key tiers (Groq, Gemini, OpenRouter, Runcrate),
- * and an automatic built-in offline English Coach fallback.
+ * Default `'auto'` mode uses a resilient server-side free cascade across
+ * Kilo Code (200 req/hr), OVHcloud (Qwen3.8-27B / Llama-3.3-70B), and LLM7 (Codestral)
+ * before gracefully falling back to the built-in offline coach.
  */
 
 export interface GitHubFreeApiRepo {
@@ -39,51 +39,36 @@ export const GITHUB_FREE_LLM_REPOS: GitHubFreeApiRepo[] = [
 
 export const AI_PROVIDERS: AiProviderInfo[] = [
   {
-    id: 'ovhcloud',
-    nameAr: 'OVHcloud AI (مجاني فوراً بدون مفتاح)',
-    nameEn: 'OVHcloud AI Endpoints',
-    badgeAr: 'يعمل فوراً · بدون API Key',
+    id: 'auto',
+    nameAr: 'الموجه الذكي المجاني (Auto Free Router — موصى به)',
+    nameEn: 'Auto Free Router',
+    badgeAr: 'تبديل تلقائي ذكي · مجاني 100%',
     descriptionAr:
-      'نقطة وصول أوروبية مجانية مفتوحة بدون تسجيل أو بطاقة بنكية ويدعم الاتصال المباشر من المتصفح (CORS *). مثالي لبداية سريعة مع حسام.',
+      'يجرّب تلقائياً أسرع موديل مجاني متاح (Kilo Code 200 req/hr ← OVHcloud Qwen3.8 ← LLM7 Codestral) لتجنب توقف 429 أو الردود الفارغة، بدون الحاجة لأي مفتاح.',
     requiresKey: false,
-    supportsBrowserCors: true,
-    baseUrl: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
-    chatEndpoint: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
-    defaultModel: 'Meta-Llama-3_3-70B-Instruct',
+    supportsBrowserCors: false,
+    baseUrl: '/api/chat',
+    chatEndpoint: '/api/chat',
+    defaultModel: 'kilo-auto/free',
     availableModels: [
       {
-        id: 'Meta-Llama-3_3-70B-Instruct',
-        labelAr: 'Llama 3.3 70B Instruct (متوازن وممتاز للعربية والإنجليزية)',
-        contextWindow: '128K',
-        notesAr: 'الأفضل لشرح القواعد بالعربي والمحادثة الإنجليزية',
-      },
-      {
-        id: 'Mistral-Small-3.2-24B-Instruct-2506',
-        labelAr: 'Mistral Small 3.2 24B (ردود سريعة ومباشرة)',
-        contextWindow: '128K',
-      },
-      {
-        id: 'Qwen3.5-397B-A17B',
-        labelAr: 'Qwen 3.5 397B (دقة لغوية عالية جداً)',
-        contextWindow: '262K',
-      },
-      {
-        id: 'gpt-oss-120b',
-        labelAr: 'GPT-OSS 120B (موديل مفتوح قوي)',
-        contextWindow: '131K',
+        id: 'kilo-auto/free',
+        labelAr: 'توجيه تلقائي ذكي عبر أسرع نموذج مجاني متاح',
+        contextWindow: '128K+',
+        notesAr: 'الأكثر استقراراً — ينتقل تلقائياً بين Kilo وOVHcloud وLLM7 عند الضغط.',
       },
     ],
-    rateLimitAr: 'طلبان في الدقيقة لكل IP مجاناً بدون مفتاح (2 RPM anonymous)',
-    docsUrl: 'https://www.ovhcloud.com/en/public-cloud/ai-endpoints/catalog/',
-    signupNoteAr: 'لا يتطلب أي حساب أو مفتاح — يعمل تلقائياً فور فتح المحادثة.',
+    rateLimitAr: 'حتى 200 طلب/ساعة مجاناً بدون مفتاح عبر التوجيه المتعدد',
+    docsUrl: 'https://github.com/mnfst/awesome-free-llm-apis',
+    signupNoteAr: 'يعمل فوراً وبشكل تلقائي بدون أي إعداد أو مفتاح.',
   },
   {
     id: 'kilo',
-    nameAr: 'Kilo Code Gateway (مجاني بدون بطاقة)',
+    nameAr: 'Kilo Code Gateway (مجاني 200 طلب/ساعة)',
     nameEn: 'Kilo Code Gateway',
     badgeAr: 'مجاني عبر البروكسي · بدون مفتاح',
     descriptionAr:
-      'بوابة ذكاء اصطناعي مجانية تتيح التوجيه التلقائي للموديلات المجانية (kilo-auto/free) حتى ٢٠٠ طلب في الساعة عبر بروكسي التطبيق.',
+      'بوابة ذكاء اصطناعي مجانية تتيح التوجيه التلقائي للموديلات المجانية (kilo-auto/free و openrouter/free) حتى ٢٠٠ طلب في الساعة بدون بطاقة بنكية.',
     requiresKey: false,
     supportsBrowserCors: false,
     baseUrl: 'https://api.kilo.ai/api/gateway',
@@ -97,83 +82,117 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
       },
       {
         id: 'openrouter/free',
-        labelAr: 'OpenRouter Free Pool',
+        labelAr: 'OpenRouter Free Pool (عبر Kilo)',
         contextWindow: 'Varies',
       },
     ],
-    rateLimitAr: 'حتى 200 طلب/ساعة مجاناً عبر الخادم الوسيط (/api/chat)',
+    rateLimitAr: 'حتى 200 طلب/ساعة مجاناً عبر /api/chat',
     getKeyUrl: 'https://app.kilo.ai/profile',
     docsUrl: 'https://app.kilo.ai/profile',
-    signupNoteAr: 'يعمل عبر مسار Vercel /api/chat دون الحاجة لبطاقة بنكية.',
+    signupNoteAr: 'يعمل مجاناً عبر الخادم الوسيط /api/chat دون الحاجة لبطاقة بنكية.',
+  },
+  {
+    id: 'ovhcloud',
+    nameAr: 'OVHcloud AI (مجاني مباشر CORS)',
+    nameEn: 'OVHcloud AI Endpoints',
+    badgeAr: 'يعمل مباشرة · بدون API Key',
+    descriptionAr:
+      'نقطة وصول أوروبية مجانية مفتوحة بدون تسجيل، وتدعم الاتصال المباشر من المتصفح (CORS *). ممتازة لـ Qwen 3.8 و Llama 3.3 عند عدم وجود ضغط.',
+    requiresKey: false,
+    supportsBrowserCors: true,
+    baseUrl: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
+    chatEndpoint: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
+    defaultModel: 'Qwen3.8-27B',
+    availableModels: [
+      {
+        id: 'Qwen3.8-27B',
+        labelAr: 'Qwen 3.8 27B (ممتاز للشرح المزدوج عربي/إنجليزي)',
+        contextWindow: '262K',
+        notesAr: 'أسرع نموذج متاح حالياً على OVHcloud بدون خطأ 404',
+      },
+      {
+        id: 'Meta-Llama-3_3-70B-Instruct',
+        labelAr: 'Llama 3.3 70B Instruct (دقيق جداً في القواعد)',
+        contextWindow: '128K',
+      },
+      {
+        id: 'Qwen3.5-397B-A17B',
+        labelAr: 'Qwen 3.5 397B (دقة لغوية عالية جداً)',
+        contextWindow: '262K',
+      },
+    ],
+    rateLimitAr: 'طلبان في الدقيقة لكل IP مجاناً بدون مفتاح (2 RPM anonymous)',
+    docsUrl: 'https://www.ovhcloud.com/en/public-cloud/ai-endpoints/catalog/',
+    signupNoteAr: 'لا يتطلب حساباً — وإذا بلغ 2 RPM ينتقل الموجه الذكي تلقائياً إلى Kilo/LLM7.',
   },
   {
     id: 'llm7',
-    nameAr: 'LLM7.io (بوابة مجانية تجريبية)',
+    nameAr: 'LLM7.io (بوابة مجانية سريعة)',
     nameEn: 'LLM7.io',
-    badgeAr: 'تجريبي · بدون مفتاح',
+    badgeAr: 'مجاني · بدون مفتاح',
     descriptionAr:
-      'بوابة مجانية سريعة للموديلات المفتوحة مثل gpt-oss:20b عبر بروكسي الموقع.',
+      'بوابة مجانية سريعة توفر موديل codestral-latest للردود المباشرة عبر بروكسي الموقع.',
     requiresKey: false,
     supportsBrowserCors: false,
     baseUrl: 'https://api.llm7.io/v1',
     chatEndpoint: 'https://api.llm7.io/v1/chat/completions',
-    defaultModel: 'gpt-oss:20b',
+    defaultModel: 'codestral-latest',
     availableModels: [
       {
-        id: 'gpt-oss:20b',
-        labelAr: 'GPT-OSS 20B (محادثة خفيفة وسريعة)',
-        contextWindow: '128K',
+        id: 'codestral-latest',
+        labelAr: 'Codestral Latest (ردود سريعة ومباشرة)',
+        contextWindow: '32K',
       },
       {
-        id: 'codestral-latest',
-        labelAr: 'Codestral Latest',
-        contextWindow: '32K',
+        id: 'gpt-oss:20b',
+        labelAr: 'GPT-OSS 20B',
+        contextWindow: '128K',
       },
     ],
     rateLimitAr: 'حدود مجانية مفتوحة متغيرة حسب الضغط',
     getKeyUrl: 'https://token.llm7.io',
     docsUrl: 'https://token.llm7.io',
-    signupNoteAr: 'يعمل مجاناً عبر البروكسي، ويمكن وضع توكن مجاني اختياري من token.llm7.io.',
+    signupNoteAr: 'يعمل مجاناً عبر /api/chat دون الحاجة لحساب.',
   },
   {
     id: 'groq',
-    nameAr: 'Groq (سرعة فائقة — مفتاح مجاني)',
+    nameAr: 'Groq (أسرع أداء — مفتاح مجاني بدون بطاقة)',
     nameEn: 'Groq',
-    badgeAr: 'مفتاح مجاني · سرعة LPU فائقة',
+    badgeAr: 'مفتاح مجاني · سرعة LPU خارقة',
     descriptionAr:
-      'أسرع استجابة فورية للمحادثة والتصحيح النحوي (٣٠ طلب بالدقيقة و١٠٠٠ طلب يومياً مجاناً بدون بطاقة ائتمان).',
+      'أفضل تجربة محادثة فورية مع حسام: ٣٠ طلب بالدقيقة و١٠٠٠ طلب يومياً مجاناً بدون بطاقة ائتمان، وبلا انتظار.',
     requiresKey: true,
     supportsBrowserCors: true,
     baseUrl: 'https://api.groq.com/openai/v1',
     chatEndpoint: 'https://api.groq.com/openai/v1/chat/completions',
-    defaultModel: 'openai/gpt-oss-120b',
+    defaultModel: 'llama-3.3-70b-versatile',
     availableModels: [
       {
+        id: 'llama-3.3-70b-versatile',
+        labelAr: 'Llama 3.3 70B Versatile (الأفضل للمعلم العربي/الإنجليزي)',
+        contextWindow: '128K',
+      },
+      {
         id: 'openai/gpt-oss-120b',
-        labelAr: 'GPT-OSS 120B (دقة عالية وسرعة خارقة)',
+        labelAr: 'GPT-OSS 120B (دقة عالية جداً)',
         contextWindow: '131K',
       },
       {
         id: 'openai/gpt-oss-20b',
-        labelAr: 'GPT-OSS 20B (أخف وأسرع للتدريب السريع)',
+        labelAr: 'GPT-OSS 20B (أخف وأسرع)',
         contextWindow: '131K',
-      },
-      {
-        id: 'llama-3.3-70b-versatile',
-        labelAr: 'Llama 3.3 70B Versatile',
-        contextWindow: '128K',
       },
     ],
     rateLimitAr: '30 طلب/دقيقة · 1,000 طلب/يوم مجاناً بدون بطاقة',
     getKeyUrl: 'https://console.groq.com/keys',
     docsUrl: 'https://console.groq.com/keys',
-    signupNoteAr: 'أنشئ حساباً مجانياً على console.groq.com/keys وانسخ المفتاح هنا (لا يطلب بطاقة).',
+    signupNoteAr: 'احصل على مفتاح مجاني في 20 ثانية من console.groq.com/keys بدون بطاقة.',
   },
   {
     id: 'gemini',
     nameAr: 'Google Gemini (مفتاح AI Studio مجاني)',
     nameEn: 'Google Gemini',
-    badgeAr: 'مفتاح مجاني · دقة ممتازة بالعربي',
+    badgeAr: 'مفتاح مجاني · دقة عالية بالعربي',
     descriptionAr:
       'موديلات Gemini من Google عبر واجهة OpenAI المتوافقة، ممتازة جداً في الشرح المزدوج عربي/إنجليزي لحسام.',
     requiresKey: true,
@@ -268,7 +287,7 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     nameEn: 'Built-in Offline English Coach',
     badgeAr: 'يعمل دائماً 100%',
     descriptionAr:
-      'محرك تعليمي محلي ذكي مدمج في المتصفح يصحح أخطاء الإنجليزية الشائعة لحسام، يطرح أسئلة تدريبية، ويتابع خطة الدروس حتى لو تعطل الإنترنت أو امتلأت حصة المزود.',
+      'محرك تعليمي محلي ذكي مدمج في المتصفح يصحح أخطاء الإنجليزية الشائعة لحسام، يشرح القواعد بالعربية، ويتابع خطة الدروس حتى لو انقطع الإنترنت.',
     requiresKey: false,
     supportsBrowserCors: true,
     baseUrl: 'local://coach',
@@ -288,10 +307,10 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
 ];
 
 export const DEFAULT_AI_TUTOR_SETTINGS: AiTutorSettings = {
-  providerId: 'ovhcloud',
-  model: 'Meta-Llama-3_3-70B-Instruct',
+  providerId: 'auto',
+  model: 'kilo-auto/free',
   apiKeys: {},
-  autoSpeak: false,
+  autoSpeak: true,
   defaultMode: 'daily_chat',
   preferredReplyLanguage: 'bilingual',
 };
@@ -299,39 +318,34 @@ export const DEFAULT_AI_TUTOR_SETTINGS: AiTutorSettings = {
 export interface AiTutorModeMeta {
   id: AiTutorMode;
   labelAr: string;
-  subtitleAr: string;
-  starterPromptEn: string;
-  starterPromptAr: string;
+  descriptionAr: string;
+  placeholderAr: string;
 }
 
 export const AI_TUTOR_MODES: AiTutorModeMeta[] = [
   {
     id: 'daily_chat',
     labelAr: 'محادثة يومية',
-    subtitleAr: 'دردشة لطيفة بالإنجليزية البسيطة مع تشجيع وشرح عربي',
-    starterPromptEn: 'Hi! I am Hossam. Let us practice a simple daily conversation in English.',
-    starterPromptAr: 'ابدأ معي محادثة يومية بسيطة',
+    descriptionAr: 'دردشة طبيعية بالإنجليزية السهلة مع شروحات عربية ومتابعة لمستوى حسام.',
+    placeholderAr: 'اكتب بالإنجليزية (مثلاً: Today I learned 5 new words...) أو اسألني بالعربية...',
   },
   {
     id: 'grammar_fix',
     labelAr: 'صحّح جملتي',
-    subtitleAr: 'اكتب أي جملة وسيصححها لك AI مع توضيح السبب بالعربي',
-    starterPromptEn: 'Please correct my sentence: I am work here since two years and I didn’t went yesterday.',
-    starterPromptAr: 'صحح: I am work here since two years',
+    descriptionAr: 'اكتب أي جملة إنجليزية وسيقوم المعلم بتصحيحها وشرح القاعدة بالعربي.',
+    placeholderAr: 'اكتب جملة تريد تصحيحها، مثل: Yesterday I didn\'t went to the market...',
   },
   {
     id: 'lesson_quiz',
     labelAr: 'اختبرني الآن',
-    subtitleAr: 'سؤال تفاعلي سريع مرتبط بمستواك ودروسك المكتملة',
-    starterPromptEn: 'Quiz me with one quick A2-B1 question based on my current English plan!',
-    starterPromptAr: 'اعطني سؤال تدريب سريع من خطتي',
+    descriptionAr: 'تحدٍ سريع من سؤال واحد كل مرة مرتبط بدروسك الحالية ومستواك.',
+    placeholderAr: 'اكتب إجابتك هنا أو اطلب: أعطني سؤالاً في درس اليوم...',
   },
   {
     id: 'roleplay',
     labelAr: 'تمثيل موقف',
-    subtitleAr: 'تمثيل حوار في مقهى، مطار، سفر، أو تواصل في العمل',
-    starterPromptEn: 'Let’s do a friendly roleplay: I am ordering coffee and asking about Wi-Fi.',
-    starterPromptAr: 'لنمثّل موقف طلب قهوة والسؤال عن الواي فاي',
+    descriptionAr: 'محاكاة حوار واقعي (مقهى، سفر، تعارف، فندق، أو مكالمة).',
+    placeholderAr: 'اختر موقفاً أو ابدأ الكلام بالإنجليزية (مثلاً: Let\'s practice ordering coffee)...',
   },
 ];
 

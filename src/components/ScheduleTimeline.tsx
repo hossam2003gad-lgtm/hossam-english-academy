@@ -24,6 +24,7 @@ import {
 import type {
   AppState,
   DaySummary,
+  InteractiveLesson,
   RescheduleLogEntry,
   StudyTask,
   TaskPriority,
@@ -38,6 +39,7 @@ import {
   getResourceById,
   getSelectedEpisodes,
 } from '@/data/curriculum';
+import { getLessonForDay } from '@/data/lessons';
 import { getQuizById } from '@/data/quizzes';
 import { SLOT_ORDER, formatArabicDate } from '@/utils/scheduler';
 import type { SetupSection } from '@/components/SetupModal';
@@ -58,6 +60,8 @@ export interface ScheduleTimelineProps {
   onQuickOpenResource: (resourceId: string) => void;
   /** Opens the AI Tutor chat, optionally pre-loading a lesson task as context */
   onOpenAiTutor?: (task?: StudyTask) => void;
+  /** Opens the 4-step interactive lesson wizard */
+  onOpenInteractiveLesson?: (lesson: InteractiveLesson) => void;
 }
 
 type TimelineFilter = 'all' | 'remaining' | 'delayed' | 'completed';
@@ -153,10 +157,16 @@ export function ScheduleTimeline({
   onOpenSetup,
   onQuickOpenResource,
   onOpenAiTutor,
+  onOpenInteractiveLesson,
 }: ScheduleTimelineProps) {
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [showRationale, setShowRationale] = useState(false);
   const [showAllRescheduleDetails, setShowAllRescheduleDetails] = useState(false);
+  const [expandedWeeks, setExpandedWeeks] = useState<number[]>(() => {
+    const today = daySummaries.find((d) => d.isToday);
+    const todayWeek = today ? Math.ceil(today.dayIndex / 7) : 1;
+    return [todayWeek];
+  });
 
   const filterCounts = useMemo(() => {
     let remaining = 0;
@@ -194,11 +204,41 @@ export function ScheduleTimeline({
   }, [daySummaries, filter]);
 
   const scrollToDay = (dayIndex: number) => {
-    const el = document.getElementById(`schedule-day-${dayIndex}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    const week = Math.ceil(dayIndex / 7);
+    setExpandedWeeks((prev) => (prev.includes(week) ? prev : [...prev, week]));
+    setTimeout(() => {
+      const el = document.getElementById(`schedule-day-${dayIndex}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 50);
   };
+
+  const toggleWeek = (weekNum: number) => {
+    setExpandedWeeks((prev) =>
+      prev.includes(weekNum)
+        ? prev.filter((w) => w !== weekNum)
+        : [...prev, weekNum],
+    );
+  };
+
+  const weekMeta: Record<number, string> = {
+    1: 'الأسبوع ١: الصوتيات، بناء الجملة، والمضارع (الأيام ١–٧)',
+    2: 'الأسبوع ٢: الماضي البسيط، ورشة BBC، والمحادثات اليومية (الأيام ٨–١٤)',
+    3: 'الأسبوع ٣: المستقبل، الاستماع الواقعي BBC، ومقطع أحمد ياغي (الأيام ١٥–٢١)',
+    4: 'الأسبوع ٤: المضارع التام، الطلاقة التلقائية، والتقييم الشامل (الأيام ٢٢–٢٨)',
+  };
+
+  const weekGroups = useMemo(() => {
+    const map = new Map<number, DaySummary[]>();
+    for (const day of visibleDays) {
+      const wk = Math.min(4, Math.max(1, Math.ceil(day.dayIndex / 7)));
+      const list = map.get(wk) ?? [];
+      list.push(day);
+      map.set(wk, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  }, [visibleDays]);
 
   return (
     <div className="space-y-5">
@@ -450,18 +490,76 @@ export function ScheduleTimeline({
           </button>
         </div>
       ) : (
-        <div className="space-y-5">
-          {visibleDays.map((day) => {
-            const theme = DAY_THEMES.find((d) => d.dayIndex === day.dayIndex);
-            const dayProgressPct =
-              day.totalMinutes > 0
-                ? Math.min(100, Math.round((day.completedMinutes / day.totalMinutes) * 100))
-                : 0;
-            const dayCompleted =
-              day.tasks.length > 0 && day.tasks.every((t) => t.status === 'completed');
-            const hasIncomplete = day.tasks.some((t) => t.status !== 'completed');
+        <div className="space-y-6">
+          {weekGroups.map(([weekNum, weekDays]) => {
+            const isWeekExpanded =
+              filter !== 'all' ||
+              daySummaries.length <= 7 ||
+              expandedWeeks.includes(weekNum);
+            const weekDoneTasks = weekDays.reduce(
+              (acc, d) =>
+                acc + d.tasks.filter((t) => t.status === 'completed').length,
+              0,
+            );
+            const weekTotalTasks = weekDays.reduce(
+              (acc, d) => acc + d.tasks.length,
+              0,
+            );
 
             return (
+              <section key={weekNum} className="space-y-3">
+                <button
+                  type="button"
+                  aria-expanded={isWeekExpanded}
+                  onClick={() => toggleWeek(weekNum)}
+                  className="studio-card w-full p-4 flex flex-wrap items-center justify-between gap-3 text-start hover:border-primary transition-colors"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="studio-badge bg-primary text-primary-foreground tabular-nums">
+                        الأسبوع <bdi dir="ltr">{weekNum}</bdi>
+                      </span>
+                      <span className="text-xs text-ink-muted tabular-nums">
+                        (<bdi dir="ltr">{weekDays.length}</bdi> أيام · منجز{' '}
+                        <bdi dir="ltr">
+                          {weekDoneTasks} / {weekTotalTasks}
+                        </bdi>{' '}
+                        مهمة)
+                      </span>
+                    </div>
+                    <h3 className="text-base sm:text-lg font-extrabold text-ink">
+                      {weekMeta[weekNum] ?? `الأسبوع ${weekNum}`}
+                    </h3>
+                  </div>
+
+                  <span className="studio-btn py-1.5 px-3 text-xs shrink-0">
+                    {isWeekExpanded ? (
+                      <>
+                        <span>طي الأسبوع</span>
+                        <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                      </>
+                    ) : (
+                      <>
+                        <span>فتح أيام الأسبوع</span>
+                        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                      </>
+                    )}
+                  </span>
+                </button>
+
+                {isWeekExpanded ? (
+                  <div className="space-y-5">
+                    {weekDays.map((day) => {
+                      const theme = DAY_THEMES.find((d) => d.dayIndex === day.dayIndex);
+                      const dayProgressPct =
+                        day.totalMinutes > 0
+                          ? Math.min(100, Math.round((day.completedMinutes / day.totalMinutes) * 100))
+                          : 0;
+                      const dayCompleted =
+                        day.tasks.length > 0 && day.tasks.every((t) => t.status === 'completed');
+                      const hasIncomplete = day.tasks.some((t) => t.status !== 'completed');
+
+                      return (
               <article
                 key={day.date}
                 id={`schedule-day-${day.dayIndex}`}
@@ -550,15 +648,27 @@ export function ScheduleTimeline({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={!hasIncomplete}
-                      onClick={() => onDelayDay(day)}
-                      className="studio-btn studio-btn-warning text-xs py-1.5 px-3"
-                    >
-                      <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>تأخرت في هذا اليوم — أجّل المتبقي</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onOpenInteractiveLesson ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenInteractiveLesson(getLessonForDay(day.dayIndex))}
+                          className="studio-btn studio-btn-primary text-xs py-1.5 px-3"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>ابدأ الدرس التفاعلي</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={!hasIncomplete}
+                        onClick={() => onDelayDay(day)}
+                        className="studio-btn studio-btn-warning text-xs py-1.5 px-3"
+                      >
+                        <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>تأخرت في هذا اليوم — أجّل المتبقي</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -866,6 +976,11 @@ export function ScheduleTimeline({
                 </div>
               </article>
             );
+                    })}
+                  </div>
+                ) : null}
+              </section>
+            );
           })}
         </div>
       )}
@@ -879,10 +994,10 @@ export function ScheduleTimeline({
             </span>
             <div>
               <h3 className="text-base font-extrabold text-ink">
-                يوم الهدف — {formatArabicDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-05')}
+                يوم الهدف — {formatArabicDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26')}
               </h3>
               <p className="text-xs text-ink-muted">
-                التاريخ المستهدف: <bdi dir="ltr">{state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-05'}</bdi>
+                التاريخ المستهدف: <bdi dir="ltr">{state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26'}</bdi>
               </p>
             </div>
           </div>

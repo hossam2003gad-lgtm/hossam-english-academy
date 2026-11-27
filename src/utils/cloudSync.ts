@@ -151,8 +151,25 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
         quizProgress,
       });
 
+  const completedLessonIds: string[] = Array.isArray(raw.completedLessonIds)
+    ? (raw.completedLessonIds as unknown[]).filter((x): x is string => typeof x === 'string')
+    : [];
+  const masteredVocabIds: string[] = Array.isArray(raw.masteredVocabIds)
+    ? (raw.masteredVocabIds as unknown[]).filter((x): x is string => typeof x === 'string')
+    : [];
+  const pronunciationScores: Record<string, number> = isPlainObject(raw.pronunciationScores)
+    ? (raw.pronunciationScores as Record<string, number>)
+    : {};
+  const xpPoints =
+    typeof raw.xpPoints === 'number' && Number.isFinite(raw.xpPoints)
+      ? Math.max(0, Math.round(raw.xpPoints))
+      : 0;
+  const aiChatHistory = Array.isArray(raw.aiChatHistory)
+    ? (raw.aiChatHistory as AppState['aiChatHistory'])
+    : [];
+
   return {
-    version: typeof raw.version === 'number' ? raw.version : 1,
+    version: typeof raw.version === 'number' ? raw.version : 3,
     settings,
     customResources,
     tasks,
@@ -163,6 +180,11 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
     lastReschedule: isPlainObject(raw.lastReschedule)
       ? (raw.lastReschedule as unknown as AppState['lastReschedule'])
       : rescheduleHistory[0],
+    aiChatHistory,
+    completedLessonIds,
+    masteredVocabIds,
+    pronunciationScores,
+    xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt
@@ -189,6 +211,10 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if (state.customResources.length > 0) return true;
   if (state.rescheduleHistory.length > 0) return true;
   if ((state.aiChatHistory?.length ?? 0) > 0) return true;
+  if ((state.completedLessonIds?.length ?? 0) > 0) return true;
+  if ((state.masteredVocabIds?.length ?? 0) > 0) return true;
+  if (Object.keys(state.pronunciationScores ?? {}).length > 0) return true;
+  if ((state.xpPoints ?? 0) > 0) return true;
   if (
     state.settings.dailyHours !== DEFAULT_USER_SETTINGS.dailyHours ||
     state.settings.targetDate !== DEFAULT_USER_SETTINGS.targetDate ||
@@ -811,6 +837,32 @@ export function reconcileStates(
     primary.rescheduleHistory,
     secondary.rescheduleHistory,
   );
+  const mergedCompletedLessons = Array.from(
+    new Set([
+      ...(primary.completedLessonIds ?? []),
+      ...(secondary.completedLessonIds ?? []),
+    ]),
+  );
+  const mergedMasteredVocab = Array.from(
+    new Set([
+      ...(primary.masteredVocabIds ?? []),
+      ...(secondary.masteredVocabIds ?? []),
+    ]),
+  );
+  const mergedPronunciationScores: Record<string, number> = {};
+  for (const key of new Set([
+    ...Object.keys(primary.pronunciationScores ?? {}),
+    ...Object.keys(secondary.pronunciationScores ?? {}),
+  ])) {
+    mergedPronunciationScores[key] = Math.max(
+      primary.pronunciationScores?.[key] ?? 0,
+      secondary.pronunciationScores?.[key] ?? 0,
+    );
+  }
+  const mergedXpPoints = Math.max(
+    primary.xpPoints ?? 0,
+    secondary.xpPoints ?? 0,
+  );
 
   const secondaryTasksById = new Map(
     secondary.tasks.map((task) => [task.id, task]),
@@ -911,6 +963,7 @@ export function reconcileStates(
 
   const mergedState: AppState = {
     ...primary,
+    version: Math.max(primary.version || 3, secondary.version || 3, 3),
     customResources: mergedCustomResources,
     watchedEpisodes: mergedEpisodes,
     watchedSegments: mergedSegments,
@@ -918,6 +971,10 @@ export function reconcileStates(
     tasks: mergedTasks,
     rescheduleHistory: mergedHistory,
     lastReschedule: primary.lastReschedule ?? mergedHistory[0],
+    completedLessonIds: mergedCompletedLessons,
+    masteredVocabIds: mergedMasteredVocab,
+    pronunciationScores: mergedPronunciationScores,
+    xpPoints: mergedXpPoints,
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),
   };
 
@@ -930,7 +987,11 @@ export function reconcileStates(
       JSON.stringify(mergedState.quizProgress) !==
         JSON.stringify(primary.quizProgress) ||
       JSON.stringify(mergedState.watchedEpisodes) !==
-        JSON.stringify(primary.watchedEpisodes)
+        JSON.stringify(primary.watchedEpisodes) ||
+      (mergedState.completedLessonIds?.length ?? 0) !==
+        (primary.completedLessonIds?.length ?? 0) ||
+      (mergedState.masteredVocabIds?.length ?? 0) !==
+        (primary.masteredVocabIds?.length ?? 0)
         ? 'merged'
         : winner,
     summaryAr: cloudIsNewer

@@ -43,6 +43,7 @@ import {
   testAiProviderConnection,
   type TestProviderConnectionResult,
 } from '@/utils/aiTutor';
+import { playFeedbackTone, speakEnglish, stopSpeaking } from '@/utils/audio';
 import { getScheduleMetrics } from '@/utils/scheduler';
 
 export interface AiTutorChatProps {
@@ -244,21 +245,19 @@ export function AiTutorChat({
   // Cleanup speech synthesis & mic on unmount
   useEffect(() => {
     return () => {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopSpeaking();
       recognitionRef.current?.stop();
     };
   }, []);
 
-  const speakMessage = (msgId: string, content: string) => {
+  const speakMessage = (msgId: string, content: string, rateOverride?: number) => {
     if (!speechSynthSupported) {
       setVoiceNoticeAr('النطق الصوتي التلقائي غير متاح في هذا المتصفح.');
       return;
     }
 
-    window.speechSynthesis.cancel();
-    if (speakingMessageId === msgId) {
+    stopSpeaking();
+    if (speakingMessageId === msgId && !rateOverride) {
       setSpeakingMessageId(null);
       return;
     }
@@ -266,14 +265,31 @@ export function AiTutorChat({
     const { text, lang } = extractEnglishForSpeech(content);
     if (!text) return;
 
+    const audioPrefs = state.settings.audio;
+    const rate = rateOverride ?? audioPrefs?.rate ?? 0.95;
+    const accent = lang === 'en-US' ? (audioPrefs?.accent ?? 'en-US') : 'en-US';
+
+    setSpeakingMessageId(msgId);
+    setVoiceNoticeAr(null);
+    if (lang.startsWith('en')) {
+      speakEnglish(text, {
+        accent,
+        rate,
+        onEnd: () => setSpeakingMessageId(null),
+        onError: () => {
+          setSpeakingMessageId(null);
+          setVoiceNoticeAr('تعذر تشغيل الصوت في المتصفح الحالي.');
+        },
+      });
+      return;
+    }
+
     try {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = lang;
-      utterance.rate = 0.94;
+      utterance.rate = rate;
       utterance.onend = () => setSpeakingMessageId(null);
       utterance.onerror = () => setSpeakingMessageId(null);
-      setSpeakingMessageId(msgId);
-      setVoiceNoticeAr(null);
       window.speechSynthesis.speak(utterance);
     } catch {
       setSpeakingMessageId(null);
@@ -372,6 +388,7 @@ export function AiTutorChat({
         : result.assistantMessage;
 
       onAppendChatMessages([enrichedAssistantMsg]);
+      playFeedbackTone('step', state.settings.audio?.soundEffects ?? true);
 
       if (aiSettings.autoSpeak && speechSynthSupported) {
         speakMessage(enrichedAssistantMsg.id, enrichedAssistantMsg.content);
@@ -686,8 +703,10 @@ export function AiTutorChat({
                   </select>
                 </div>
 
-                {/* API Key Input (shown for key-required providers and optional-token llm7) */}
-                {activeProvider.id !== 'local' && activeProvider.id !== 'ovhcloud' ? (
+                {/* API Key Input (hidden cleanly for keyless local, ovhcloud, and auto router) */}
+                {activeProvider.id !== 'local' &&
+                activeProvider.id !== 'ovhcloud' &&
+                activeProvider.id !== 'auto' ? (
                   <div>
                     <label
                       htmlFor="ai-provider-key-input"
@@ -955,19 +974,30 @@ export function AiTutorChat({
                         ) : null}
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         {!isUser ? (
-                          <button
-                            type="button"
-                            onClick={() => speakMessage(msg.id, msg.content)}
-                            aria-pressed={isSpeaking}
-                            className={`studio-btn py-1 px-2.5 text-xs ${
-                              isSpeaking ? 'is-selected' : ''
-                            }`}
-                          >
-                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{isSpeaking ? 'إيقاف الصوت' : 'استمع للنطق 🔊'}</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => speakMessage(msg.id, msg.content, 0.7)}
+                              title="استمع بالسرعة البطيئة لتتبع كل كلمة"
+                              className="studio-btn py-1 px-2 text-[11px] tabular-nums"
+                            >
+                              <Volume2 className="h-3 w-3" aria-hidden="true" />
+                              <span>0.7x</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => speakMessage(msg.id, msg.content)}
+                              aria-pressed={isSpeaking}
+                              className={`studio-btn py-1 px-2.5 text-xs ${
+                                isSpeaking ? 'is-selected' : ''
+                              }`}
+                            >
+                              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{isSpeaking ? 'إيقاف الصوت' : 'استمع 🔊'}</span>
+                            </button>
+                          </>
                         ) : null}
                         <span
                           className={`tabular-nums ${

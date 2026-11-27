@@ -12,6 +12,7 @@ import { QUIZZES } from '@/data/quizzes';
 import type {
   AiTutorSettings,
   AppState,
+  AudioSettings,
   DaySummary,
   DelayRescheduleOptions,
   EpisodeRange,
@@ -104,6 +105,9 @@ export interface ScheduleMetrics {
   totalQuizzesCount: number;
   dailyCapacityMinutes: number;
   maxDailyCapacityMinutes: number;
+  xpPoints: number;
+  completedLessonsCount: number;
+  masteredVocabCount: number;
 }
 
 // ===========================================================================
@@ -322,13 +326,29 @@ export function normalizeUserSettings(
       ...(partial?.videoTimeLimits ?? {}),
     },
     aiTutor,
+    audio: {
+      accent: partial?.audio?.accent ?? DEFAULT_USER_SETTINGS.audio?.accent ?? 'en-US',
+      rate: partial?.audio?.rate ?? DEFAULT_USER_SETTINGS.audio?.rate ?? 0.95,
+      soundEffects:
+        partial?.audio?.soundEffects ??
+        DEFAULT_USER_SETTINGS.audio?.soundEffects ??
+        true,
+    },
+    pacePreset:
+      partial?.pacePreset ?? DEFAULT_USER_SETTINGS.pacePreset ?? 'balanced',
   };
 }
 
-function mapNominalDay(dayHint: number, totalDays: number): number {
+function mapNominalDay(
+  dayHint: number,
+  totalDays: number,
+  maxNominalDay: number = 28,
+): number {
   if (totalDays <= 1) return 1;
-  const clamped = Math.min(7, Math.max(1, dayHint));
-  return 1 + Math.round(((clamped - 1) * (totalDays - 1)) / 6);
+  const ceiling = Math.max(1, maxNominalDay);
+  const clamped = Math.min(ceiling, Math.max(1, dayHint));
+  if (ceiling === 1) return 1;
+  return 1 + Math.round(((clamped - 1) * (totalDays - 1)) / (ceiling - 1));
 }
 
 function getAllAvailableResources(
@@ -1343,7 +1363,7 @@ export function createInitialAppState(
   const settings = normalizeUserSettings(partialSettings);
   const tasks = generateSchedule(settings);
   return {
-    version: 2,
+    version: 3,
     settings,
     customResources: [],
     tasks,
@@ -1352,6 +1372,10 @@ export function createInitialAppState(
     quizProgress: {},
     rescheduleHistory: [],
     aiChatHistory: [],
+    completedLessonIds: [],
+    masteredVocabIds: [],
+    pronunciationScores: {},
+    xpPoints: 0,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -1898,11 +1922,15 @@ export function toggleTaskStatus(
       : t,
   );
 
+  const newlyCompleted =
+    target.status !== 'completed' && nextStatus === 'completed';
+
   return {
     ...state,
     tasks: updatedTasks,
     watchedEpisodes,
     watchedSegments,
+    xpPoints: (state.xpPoints ?? 0) + (newlyCompleted ? 20 : 0),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -2060,6 +2088,8 @@ export function recordQuizResult(
     return task;
   });
 
+  const newlyPassed = !prev?.completed && mergedProgress.completed;
+
   return {
     ...state,
     quizProgress: {
@@ -2067,6 +2097,7 @@ export function recordQuizResult(
       [progress.quizId]: mergedProgress,
     },
     tasks: updatedTasks,
+    xpPoints: (state.xpPoints ?? 0) + (newlyPassed ? 40 : 10),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -2278,5 +2309,104 @@ export function getScheduleMetrics(state: AppState): ScheduleMetrics {
     maxDailyCapacityMinutes: getMaxDailyCapacityMinutes(
       state.settings.dailyHours,
     ),
+    xpPoints: state.xpPoints ?? 0,
+    completedLessonsCount: state.completedLessonIds?.length ?? 0,
+    masteredVocabCount: state.masteredVocabIds?.length ?? 0,
+  };
+}
+
+// ===========================================================================
+// Interactive Lesson, Vocab, Pronunciation & Audio Mutations
+// ===========================================================================
+
+export function toggleLessonCompleted(
+  state: AppState,
+  lessonId: string,
+  forcedCompleted?: boolean,
+): AppState {
+  const existing = new Set(state.completedLessonIds ?? []);
+  const wasCompleted = existing.has(lessonId);
+  const shouldComplete =
+    forcedCompleted !== undefined ? forcedCompleted : !wasCompleted;
+
+  if (shouldComplete) {
+    existing.add(lessonId);
+  } else {
+    existing.delete(lessonId);
+  }
+
+  return {
+    ...state,
+    completedLessonIds: Array.from(existing),
+    xpPoints:
+      (state.xpPoints ?? 0) + (!wasCompleted && shouldComplete ? 35 : 0),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function toggleVocabMastered(
+  state: AppState,
+  vocabId: string,
+  forcedMastered?: boolean,
+): AppState {
+  const existing = new Set(state.masteredVocabIds ?? []);
+  const wasMastered = existing.has(vocabId);
+  const shouldMaster =
+    forcedMastered !== undefined ? forcedMastered : !wasMastered;
+
+  if (shouldMaster) {
+    existing.add(vocabId);
+  } else {
+    existing.delete(vocabId);
+  }
+
+  return {
+    ...state,
+    masteredVocabIds: Array.from(existing),
+    xpPoints:
+      (state.xpPoints ?? 0) + (!wasMastered && shouldMaster ? 10 : 0),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function recordPronunciationScore(
+  state: AppState,
+  drillId: string,
+  scorePct: number,
+): AppState {
+  const clamped = Math.max(0, Math.min(100, Math.round(scorePct)));
+  const prevScores = state.pronunciationScores ?? {};
+  const prevBest = prevScores[drillId] ?? 0;
+  const earnedXp = prevBest < 75 && clamped >= 75 ? 15 : 5;
+
+  return {
+    ...state,
+    pronunciationScores: {
+      ...prevScores,
+      [drillId]: Math.max(prevBest, clamped),
+    },
+    xpPoints: (state.xpPoints ?? 0) + earnedXp,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function updateAudioSettings(
+  state: AppState,
+  patch: Partial<AudioSettings>,
+): AppState {
+  const nextSettings = normalizeUserSettings({
+    ...state.settings,
+    audio: {
+      accent: state.settings.audio?.accent ?? 'en-US',
+      rate: state.settings.audio?.rate ?? 0.95,
+      soundEffects: state.settings.audio?.soundEffects ?? true,
+      ...patch,
+    },
+  });
+
+  return {
+    ...state,
+    settings: nextSettings,
+    updatedAt: new Date().toISOString(),
   };
 }

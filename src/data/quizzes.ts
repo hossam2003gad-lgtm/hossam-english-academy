@@ -150,9 +150,9 @@ export const QUIZZES: Quiz[] = [
     titleEn: 'Day 2: Sentence Structure & Present / Past / Future Tenses',
     descriptionAr:
       'يختبر التمييز بين المضارع البسيط والمستمر، الماضي والمستقبل، واستخدام Are you مقابل Do you من حلقات مراد.',
-    moduleTagAr: 'اليوم ٢ · الأزمنة وبناء الجملة',
+    moduleTagAr: 'اليوم ٢ · القواعد والأزمنة',
     dayHint: 2,
-    relatedResourceIds: ['res-murad-highyield', 'res-taleek-vocab', 'res-clinic-basics'],
+    relatedResourceIds: ['res-zamerican-grammar', 'res-murad-highyield'],
     estMinutes: 15,
     passingScorePct: 70,
     questions: [
@@ -277,8 +277,8 @@ export const QUIZZES: Quiz[] = [
     titleEn: 'Day 3: Everyday Conversations, Travel & Shopping Dialogues',
     descriptionAr:
       'يختبر عبارات المطار والسفر (ZAmericanEnglish)، التسوق والتعامل اليومي (Najim talks English)، والطلب بأدب.',
-    moduleTagAr: 'اليوم ٣ · المحادثات اليومية',
-    dayHint: 3,
+    moduleTagAr: 'اليوم ١٠ · المحادثات اليومية',
+    dayHint: 10,
     relatedResourceIds: [
       'res-zamerican-conversation',
       'res-najim-shop',
@@ -406,11 +406,10 @@ export const QUIZZES: Quiz[] = [
     titleEn: 'Day 4: Natural Listening, Connected Speech & Quick Replies',
     descriptionAr:
       'يختبر فهم التعبيرات الصوتية السريعة من BBC وتجميعة مراد، وكيفية طلب التوضيح إذا فاتتك كلمة.',
-    moduleTagAr: 'اليوم ٤ · الاستماع السريع',
-    dayHint: 4,
+    moduleTagAr: 'اليوم ١٧ · الاستماع السريع',
+    dayHint: 17,
     relatedResourceIds: [
       'res-bbc-confidence',
-      'res-bbc-at-work',
       'res-murad-conversations',
       'res-zamerican-listening',
     ],
@@ -536,8 +535,8 @@ export const QUIZZES: Quiz[] = [
     titleEn: 'Day 5: Prepositions, Common Errors & Past Simple Storytelling',
     descriptionAr:
       'يركز على درس حروف الجر ودرس الماضي مع مراد، وتصحيح أخطاء الترجمة الحرفية من العربية.',
-    moduleTagAr: 'اليوم ٥ · القواعد والماضي',
-    dayHint: 5,
+    moduleTagAr: 'اليوم ٨ · القواعد والماضي',
+    dayHint: 8,
     relatedResourceIds: [
       'res-murad-prepositions',
       'res-murad-past',
@@ -655,22 +654,21 @@ export const QUIZZES: Quiz[] = [
   },
 
   // =========================================================================
-  // 6. DAY 6 — Shadowing Fluency & Social / Career Situations
+  // 6. Shadowing Fluency & Polite Daily Situations
   // =========================================================================
   {
     id: 'quiz-day6-shadowing-fluency',
-    titleAr: 'اختبار حسام — اليوم ٦: الطلاقة، التظليل الصوتي، والمواقف العملية',
-    titleEn: 'Day 6: Shadowing Fluency & Social / Workplace Situations',
+    titleAr: 'اختبار حسام — التظليل الصوتي والطلاقة في المواقف اليومية',
+    titleEn: 'Shadowing Fluency & Real-Life Polite English',
     descriptionAr:
-      'يغطي أدوات الربط الطبيعية، قاعدة الوضوح مع Mia، صيغة الحاضر-الماضي-المستقبل مع Lucy، وعبارات المواقف العملية.',
-    moduleTagAr: 'اليوم ٦ · الطلاقة والمواقف',
-    dayHint: 6,
+      'يغطي التظليل الصوتي (Shadowing)، أدوات الربط الطبيعية، صيغة الأسئلة المهذبة غير المباشرة، وعبارات المواقف العملية.',
+    moduleTagAr: 'الأسبوع ٢–٤ · الطلاقة والتظليل',
+    dayHint: 12,
     relatedResourceIds: [
-      'res-talkenglish-full',
-      'res-mia-slow-mock',
-      'res-vanessa-top10',
-      'res-lucy-about-yourself',
-      'res-marina-shadowing',
+      'res-cozy-shadowing',
+      'res-vanessa-speakwithme',
+      'res-bbc-confidence',
+      'res-murad-conversations',
     ],
     estMinutes: 15,
     passingScorePct: 75,
@@ -793,9 +791,9 @@ export const QUIZZES: Quiz[] = [
     titleEn: 'Day 7: Comprehensive Weekly Review & Free Speaking',
     descriptionAr:
       'اختبار شامل يجمع القواعد الحاسمة، الاستماع، المواقف، والمحادثة الحرة مع توجيه لتكملتها في المعلم الذكي AI.',
-    moduleTagAr: 'اليوم ٧ · التقييم الختامي',
-    dayHint: 7,
-    relatedResourceIds: ['res-simple-b1-mock', 'res-dalilk-guide', 'res-sondos-interview'],
+    moduleTagAr: 'اليوم ٢٨ · التقييم الختامي',
+    dayHint: 28,
+    relatedResourceIds: ['res-vanessa-speakwithme', 'res-bbc-confidence', 'res-murad-conversations'],
     estMinutes: 15,
     passingScorePct: 75,
     questions: [
@@ -903,8 +901,8 @@ export const QUIZZES: Quiz[] = [
     titleEn: 'Murad Level 2 Grammar & Speaking Checkpoint',
     descriptionAr:
       'مخصص لحلقات مراد المستوى الثاني (بدءاً من الحلقة ٣ التي توقف عندها حسام): المحادثة، المضارع المستمر، حروف الجر، الماضي، Are you vs Do you، والمستقبل.',
-    moduleTagAr: 'مسار مراد · المستوى ٢',
-    dayHint: 2,
+    moduleTagAr: 'الأسبوع ٢ · مسار مراد ٢',
+    dayHint: 14,
     relatedResourceIds: [
       'res-murad-highyield',
       'res-murad-l2-full',
@@ -1021,8 +1019,8 @@ export const QUIZZES: Quiz[] = [
     titleEn: 'ZAmericanEnglish Listening & Everyday Conversation Checkpoint',
     descriptionAr:
       'يغطي كورس تقوية الاستماع ومحادثات المطار والطائرة والجوازات والتسوق من المستوى الأول.',
-    moduleTagAr: 'ZAmerican · الاستماع والمحادثة',
-    dayHint: 3,
+    moduleTagAr: 'الأسبوع ٤ · ZAmerican سفر ومواقف',
+    dayHint: 26,
     relatedResourceIds: ['res-zamerican-listening', 'res-zamerican-conversation'],
     estMinutes: 13,
     passingScorePct: 70,
@@ -1121,8 +1119,8 @@ export const QUIZZES: Quiz[] = [
     titleEn: 'Ahmad Yaghi 100h Course Checkpoint',
     descriptionAr:
       'يقيس استيعابك لمقاطع التأسيس، تحليل الجملة، وماراثون الكلمات والجمل اليومية في فيديو الـ ١٠٠ ساعة.',
-    moduleTagAr: 'أحمد ياغي · مقاطع منتقاة',
-    dayHint: 5,
+    moduleTagAr: 'الأسبوع ٣ · أحمد ياغي',
+    dayHint: 21,
     relatedResourceIds: ['res-ahmad-yaghi-100h'],
     estMinutes: 12,
     passingScorePct: 70,
@@ -1214,6 +1212,258 @@ export const QUIZZES: Quiz[] = [
           'ترتيب الجمل اليومية بوضوح يجعل التعبير عن نفسك تلقائياً دون تفكير زائد.',
         difficulty: 'elementary',
         skillTag: 'daily-routine',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 11. WEEK 1 CHECKPOINT — Phonetics, Minimal Pairs & Silent Letters
+  // =========================================================================
+  {
+    id: 'quiz-phonetics-mastery',
+    titleAr: 'اختبار الأسبوع ١ — إتقان الصوتيات ومخارج الحروف (P/B و TH والربط)',
+    titleEn: 'Week 1 Phonetics & Minimal Pairs Mastery',
+    descriptionAr:
+      'يقيس قدرتك على التمييز السمعي بين P/B و TH الخفيفة والمجهورة واختيار النطق الصحيح لنهايات -ed.',
+    moduleTagAr: 'اليوم ٧ · تقييم الصوتيات',
+    dayHint: 7,
+    relatedResourceIds: ['res-zamerican-phonetics', 'res-bbc-tim-pronunciation'],
+    estMinutes: 12,
+    passingScorePct: 75,
+    questions: [
+      {
+        id: 'qph-1',
+        type: 'mcq',
+        promptAr: 'ما الفرق الأساسي عند نطق /p/ في park مقارنة بـ /b/ في bark؟',
+        promptEn: 'What makes /p/ sound different from /b/?',
+        options: [
+          '/p/ has a strong burst of air (aspiration) without throat vibration',
+          '/p/ and /b/ sound completely identical in English',
+          '/p/ is pronounced from the nose',
+          '/b/ pushes twice as much air as /p/',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'حرف P في بداية الكلمة يخرج بدفعة هواء واضحة تحرك ورقة أمام الفم ولا تهز الأحبال الصوتية، بعكس B.',
+        difficulty: 'beginner',
+        skillTag: 'phonetics-p-b',
+      },
+      {
+        id: 'qph-2',
+        type: 'mcq',
+        promptAr: 'أي كلمة تحتوي على حرف صامت (Silent Letter) لا يُنطق إطلاقاً؟',
+        promptEn: 'Which word contains a silent letter?',
+        options: ['know', 'table', 'student', 'morning'],
+        correctIndex: 0,
+        explanationAr:
+          'حرف K قبل N في أول الكلمة لا يُنطق (know / knife / knee) — وكذلك L في walk و talk.',
+        difficulty: 'beginner',
+        skillTag: 'silent-letters',
+      },
+      {
+        id: 'qph-3',
+        type: 'fill',
+        promptAr: 'أكمل الجملة باختيار الكلمة المناسبة للتمييز بين /ɪ/ القصيرة و /iː/ الطويلة:',
+        sentenceTemplate: 'I ___ in Alexandria, and tomorrow I will ___ early for my trip.',
+        wordBank: ['live', 'leave', 'sleep', 'ship'],
+        acceptedAnswers: ['live leave'],
+        correctAnswer: 'live ... leave',
+        explanationAr:
+          'live (يعيش) بكسرة قصيرة خفيفة، بينما leave (يغادر) بمد طويل واضح يشبه الياء الممدودة.',
+        difficulty: 'elementary',
+        skillTag: 'minimal-pairs',
+      },
+      {
+        id: 'qph-4',
+        type: 'fix',
+        promptAr: 'صحح الكلمة الخاطئة شائعاً في استخدام حرفي الجر مع هذا التركيب الصوتي الشائع:',
+        incorrectSentence: 'Thank you for listen to my pronunciation carefully.',
+        acceptedAnswers: [
+          'Thank you for listening to my pronunciation carefully.',
+          'Thank you for listening carefully to my pronunciation.',
+        ],
+        modelCorrection: 'Thank you for listening to my pronunciation carefully.',
+        explanationAr:
+          'بعد حرف الجر for يأخذ الفعل صيغة الاسم بإضافة ing دائماً: Thank you for listening.',
+        difficulty: 'elementary',
+        skillTag: 'gerund-after-for',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 12. WEEK 3 — BBC 6 Minute English Listening & Opinion Connectors
+  // =========================================================================
+  {
+    id: 'quiz-bbc-listening-connectors',
+    titleAr: 'اختبار الأسبوع ٣ — الاستماع الواقعي (BBC 6 Minute) وأدوات الربط',
+    titleEn: 'Week 3: Natural Listening & Expressing Opinions',
+    descriptionAr:
+      'يركز على عبارات التعبير عن الرأي، أدوات الربط مثل However و On the other hand، والتمييز بين Will و Going to.',
+    moduleTagAr: 'اليوم ١٨ · BBC والاستماع',
+    dayHint: 18,
+    relatedResourceIds: ['res-bbc-6min-english', 'res-bbc-confidence'],
+    estMinutes: 12,
+    passingScorePct: 75,
+    questions: [
+      {
+        id: 'qbbc-1',
+        type: 'mcq',
+        promptAr: 'عندما تريد التعبير عن رأي مخالف بأدب أثناء نقاش مع صديق، ماذا تقول؟',
+        promptEn: 'How can you introduce an opposing point naturally and politely?',
+        options: [
+          'You are completely wrong!',
+          'That is an interesting point; however, I see it a bit differently.',
+          'No! Listen only me.',
+          'I not agree with any word.',
+        ],
+        correctIndex: 1,
+        explanationAr:
+          'عبارة (That is an interesting point; however, ...) تُظهر ثقة واحتراماً ولغة B1 متماسكة.',
+        difficulty: 'elementary',
+        skillTag: 'polite-opinion',
+      },
+      {
+        id: 'qbbc-2',
+        type: 'fill',
+        promptAr: 'أكمل العبارة الطبيعية لخطة قمت بالإعداد لها مسبقاً:',
+        sentenceTemplate: 'I ___ going to practice BBC listening every night because I ___ to reach B1.',
+        wordBank: ['am', 'want', 'is', 'will', 'wants'],
+        acceptedAnswers: ['am want'],
+        correctAnswer: 'am ... want',
+        explanationAr:
+          'للخطة المسبقة نستخدم (am going to + المصدر)، وبعدها I want to بدون أي فعل مساعد زائد.',
+        difficulty: 'beginner',
+        skillTag: 'future-plans',
+      },
+      {
+        id: 'qbbc-3',
+        type: 'fix',
+        promptAr: 'صحح خطأ تكوين الرأي الشائع عند كثير من المتعلمين:',
+        incorrectSentence: 'In my opinion, I think learning English everyday is much useful.',
+        acceptedAnswers: [
+          'In my opinion, learning English every day is very useful.',
+          'I think learning English every day is very useful.',
+          'In my opinion, learning English every day is really useful.',
+        ],
+        modelCorrection: 'In my opinion, learning English every day is very useful.',
+        explanationAr:
+          'لا نجمع (In my opinion) مع (I think) معاً في نفس البداية، ونستخدم (every day) منفصلة بمعنى كل يوم، و(very useful) وليس much useful.',
+        difficulty: 'elementary',
+        skillTag: 'opinion-grammar',
+      },
+      {
+        id: 'qbbc-4',
+        type: 'interview_prompt',
+        promptAr: 'تطبيق محادثة حرة: اكتب ٣ جمل عن موضوع تفضل مناقشته مع صديق مستخدماً In my opinion و However:',
+        promptEn: 'Share a balanced opinion on any everyday topic in 3 sentences.',
+        framework: 'General',
+        keyPointsAr: [
+          'ابدأ رأيك بعبارة In my opinion أو To be honest',
+          'أضف فكرة مقابلة بكلمة However',
+          'اختر أمثلة يومية بسيطة وواضحة',
+        ],
+        rubricItemsAr: [
+          'استخدمتُ أداة ربط صحيحة',
+          'لم أجمع In my opinion مع I think',
+        ],
+        modelAnswerEn:
+          'In my opinion, practicing English for twenty minutes every morning beats cramming once a week. It keeps new words fresh in your mind. However, finding a quiet moment takes real discipline.',
+        modelAnswerAr:
+          'في رأيي، ممارسة الإنجليزية عشرين دقيقة كل صباح أفضل من الحشو مرة أسبوعياً؛ فهي تبقي الكلمات حاضرة في ذهنك، ومع ذلك يحتاج إيجاد وقت هادئ إلى التزام حقيقي.',
+        sampleKeywords: ['in my opinion', 'however', 'because', 'practice'],
+        explanationAr:
+          'الجمع بين الفكرة والسبب والجانب الآخر هو جوهر الكلام الواثق في مستوى B1.',
+        difficulty: 'elementary',
+        skillTag: 'opinion-paragraph',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 13. WEEK 4 — Present Perfect vs Past Simple & Fluency Graduation
+  // =========================================================================
+  {
+    id: 'quiz-present-perfect-fluency',
+    titleAr: 'اختبار الأسبوع ٤ — خبرات الحياة (Present Perfect) والطلاقة النهائية',
+    titleEn: 'Week 4: Present Perfect Fluency & Life Experiences',
+    descriptionAr:
+      'يميز بدقة بين الخبرات العامة (I have done) والأحداث المحددة بالزمن (I did yesterday) لبناء طلاقة B1–B2.',
+    moduleTagAr: 'اليوم ٢٣ · إتقان B1',
+    dayHint: 23,
+    relatedResourceIds: ['res-vanessa-speakwithme', 'res-najim-work'],
+    estMinutes: 14,
+    passingScorePct: 75,
+    questions: [
+      {
+        id: 'qpp-1',
+        type: 'mcq',
+        promptAr: 'أي جملة صحيحة عند التحدث عن خبرة عامة بدون ذكر وقت محدد؟',
+        promptEn: 'Choose the correct sentence for a life experience (no specific time):',
+        options: [
+          'I have never visited London, but I would love to go.',
+          'I never have visit London yet.',
+          'I have visited London yesterday night.',
+          'Yesterday I have seen a great movie.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'نستخدم Present Perfect (have + التصريف الثالث) للتجارب العامة مثل never/ever، بينما نستخدم الماضي البسيط مع وجود وقت محدد مثل yesterday.',
+        difficulty: 'elementary',
+        skillTag: 'present-perfect-vs-past',
+      },
+      {
+        id: 'qpp-2',
+        type: 'fix',
+        promptAr: 'صحح الزمن في هذه الجملة التي تحتوي على وقت منتهٍ محدد (last week):',
+        incorrectSentence: 'I have finished two new English lessons last week.',
+        acceptedAnswers: [
+          'I finished two new English lessons last week.',
+          'I completed two new English lessons last week.',
+        ],
+        modelCorrection: 'I finished two new English lessons last week.',
+        explanationAr:
+          'بمجرد وجود وقت منتهٍ مثل last week أو yesterday نستخدم الماضي البسيط (finished) وليس have finished.',
+        difficulty: 'elementary',
+        skillTag: 'past-time-marker',
+      },
+      {
+        id: 'qpp-3',
+        type: 'fill',
+        promptAr: 'أكمل العبارة الطبيعية لبدء الحديث عن المدة حتى الآن:',
+        sentenceTemplate: 'I have ___ practicing speaking with my AI tutor ___ three weeks.',
+        wordBank: ['been', 'for', 'since', 'being', 'from'],
+        acceptedAnswers: ['been for'],
+        correctAnswer: 'been ... for',
+        explanationAr:
+          'للحدث المستمر من الماضي حتى الآن نستخدم (have been + V-ing)، ومع المدة (three weeks) نضع for.',
+        difficulty: 'intermediate',
+        skillTag: 'present-perfect-continuous',
+      },
+      {
+        id: 'qpp-4',
+        type: 'interview_prompt',
+        promptAr: 'مهمة التحدث الختامية: صف ٣ أشياء حققتها هذا الشهر باستخدام Present Perfect ثم اذكر تفصيلاً زمنياً بالماضي البسيط:',
+        promptEn: 'Share 2 accomplishments using Present Perfect + 1 specific past detail.',
+        framework: 'General',
+        keyPointsAr: [
+          'استخدم I have learned / I have practiced للنتائج حتى الآن',
+          'أضف تفصيلاً واحداً بوقت محدد بالماضي البسيط مثل Yesterday أو Last week',
+          'انطق الإجابة كاملة بصوت مسموع عبر الميكروفون أو AI',
+        ],
+        rubricItemsAr: [
+          'فرّقتُ بدقة بين Present Perfect و Past Simple',
+          'صغتُ جملة إيجابية واضحة ومشجعة عن تقدمي',
+        ],
+        modelAnswerEn:
+          'I have improved my pronunciation a lot this month, and I have practiced real conversations every single week. Last week, I had my first smooth five-minute English chat without translating in my head!',
+        modelAnswerAr:
+          'لقد حسّنتُ نطقي كثيراً هذا الشهر ومارست محادثات حقيقية كل أسبوع. وفي الأسبوع الماضي أجريت أول دردشة سلسة لخمس دقائق بدون ترجمة ذهنية!',
+        sampleKeywords: ['have', 'last week', 'improved', 'practiced'],
+        explanationAr:
+          'الجمع السليم بين الزمنين يمنح حديثك دقة ومصداقية طبيعية.',
+        difficulty: 'intermediate',
+        skillTag: 'b1-storytelling',
       },
     ],
   },

@@ -1,10 +1,11 @@
 /**
- * Vercel Serverless Function: Lightweight OpenAI-compatible AI Chat Proxy
- * Proxies requests to free / user-configured LLM providers without CORS issues
- * and without storing or hardcoding any private API keys in source code.
+ * Vercel Serverless Function & Local Vite Dev Proxy:
+ * Multi-provider OpenAI-compatible AI Chat Router with automatic free-tier cascade.
+ * Zero private keys stored in source code.
  */
 
 export type ChatProxyProvider =
+  | 'auto'
   | 'ovhcloud'
   | 'kilo'
   | 'llm7'
@@ -12,6 +13,8 @@ export type ChatProxyProvider =
   | 'openrouter'
   | 'runcrate'
   | 'gemini';
+
+type UpstreamProviderId = Exclude<ChatProxyProvider, 'auto'>;
 
 interface ChatMessagePayload {
   role: 'system' | 'user' | 'assistant';
@@ -47,20 +50,20 @@ interface ProviderTarget {
   extraHeaders?: Record<string, string>;
 }
 
-const PROVIDER_TARGETS: Record<ChatProxyProvider, ProviderTarget> = {
-  ovhcloud: {
-    url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
-    defaultModel: 'Meta-Llama-3_3-70B-Instruct',
-    requiresKey: false,
-  },
+const PROVIDER_TARGETS: Record<UpstreamProviderId, ProviderTarget> = {
   kilo: {
     url: 'https://api.kilo.ai/api/gateway/chat/completions',
     defaultModel: 'kilo-auto/free',
     requiresKey: false,
   },
+  ovhcloud: {
+    url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
+    defaultModel: 'Qwen3.8-27B',
+    requiresKey: false,
+  },
   llm7: {
     url: 'https://api.llm7.io/v1/chat/completions',
-    defaultModel: 'gpt-oss:20b',
+    defaultModel: 'codestral-latest',
     requiresKey: false,
   },
   groq: {
@@ -75,7 +78,7 @@ const PROVIDER_TARGETS: Record<ChatProxyProvider, ProviderTarget> = {
     requiresKey: true,
     envVarName: 'OPENROUTER_API_KEY',
     extraHeaders: {
-      'HTTP-Referer': 'https://english-interview-coach.vercel.app',
+      'HTTP-Referer': 'https://hossam-english-academy.vercel.app',
       'X-Title': 'Hossam English Learning Academy',
     },
   },
@@ -93,8 +96,16 @@ const PROVIDER_TARGETS: Record<ChatProxyProvider, ProviderTarget> = {
   },
 };
 
+const FREE_AUTO_CASCADE: Array<{ provider: UpstreamProviderId; model: string }> = [
+  { provider: 'kilo', model: 'kilo-auto/free' },
+  { provider: 'kilo', model: 'openrouter/free' },
+  { provider: 'ovhcloud', model: 'Qwen3.8-27B' },
+  { provider: 'llm7', model: 'codestral-latest' },
+  { provider: 'ovhcloud', model: 'Meta-Llama-3_3-70B-Instruct' },
+];
+
 function isSupportedProvider(value: string): value is ChatProxyProvider {
-  return Object.prototype.hasOwnProperty.call(PROVIDER_TARGETS, value);
+  return value === 'auto' || Object.prototype.hasOwnProperty.call(PROVIDER_TARGETS, value);
 }
 
 function parseBody(rawBody: unknown): ChatRequestBody {
@@ -110,6 +121,115 @@ function parseBody(rawBody: unknown): ChatRequestBody {
     return rawBody as ChatRequestBody;
   }
   return {};
+}
+
+async function callUpstreamCandidate(options: {
+  provider: UpstreamProviderId;
+  model: string;
+  apiKey: string;
+  messages: ChatMessagePayload[];
+  temperature: number;
+  maxTokens: number;
+}): Promise<
+  | { ok: true; provider: UpstreamProviderId; model: string; reply: string; parsed: Record<string, unknown> }
+  | { ok: false; status: number; error: string }
+> {
+  const target = PROVIDER_TARGETS[options.provider];
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'User-Agent': 'HossamEnglishAcademy/2.0',
+    ...(target.extraHeaders ?? {}),
+  };
+  if (options.apiKey) {
+    headers.Authorization = `Bearer ${options.apiKey}`;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 16000);
+
+  try {
+    const upstreamResponse = await fetch(target.url, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: options.model,
+        messages: options.messages,
+        temperature: options.temperature,
+        max_tokens: options.maxTokens,
+        stream: false,
+      }),
+    });
+
+    const rawText = await upstreamResponse.text();
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      parsed = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      parsed = null;
+    }
+
+    if (!upstreamResponse.ok) {
+      const errObj =
+        parsed && typeof parsed.error === 'object' && parsed.error !== null
+          ? (parsed.error as Record<string, unknown>)
+          : null;
+      const errMsg =
+        (errObj && typeof errObj.message === 'string' ? errObj.message : null) ??
+        (parsed && typeof parsed.message === 'string' ? parsed.message : null) ??
+        `Upstream error (${upstreamResponse.status})`;
+      return { ok: false, status: upstreamResponse.status, error: errMsg };
+    }
+
+    const choices = Array.isArray(parsed?.choices) ? parsed.choices : [];
+    const firstChoice =
+      choices.length > 0 && typeof choices[0] === 'object' && choices[0] !== null
+        ? (choices[0] as Record<string, unknown>)
+        : null;
+    const messageObj =
+      firstChoice &&
+      typeof firstChoice.message === 'object' &&
+      firstChoice.message !== null
+        ? (firstChoice.message as Record<string, unknown>)
+        : null;
+
+    const reply =
+      messageObj && typeof messageObj.content === 'string'
+        ? messageObj.content.trim()
+        : '';
+
+    if (!reply) {
+      return {
+        ok: false,
+        status: 502,
+        error: `Model ${options.model} returned empty content.`,
+      };
+    }
+
+    return {
+      ok: true,
+      provider: options.provider,
+      model:
+        typeof parsed?.model === 'string' && parsed.model.trim()
+          ? parsed.model.trim()
+          : options.model,
+      reply,
+      parsed: parsed ?? {},
+    };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      status: isAbort ? 504 : 502,
+      error: isAbort
+        ? 'Upstream AI provider timed out'
+        : err instanceof Error
+          ? err.message
+          : 'Network error reaching AI provider',
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export default async function handler(
@@ -138,7 +258,7 @@ export default async function handler(
   const providerRaw =
     typeof body.provider === 'string' && body.provider.trim()
       ? body.provider.trim().toLowerCase()
-      : 'ovhcloud';
+      : 'auto';
 
   if (!isSupportedProvider(providerRaw)) {
     res.status(400).json({
@@ -168,133 +288,117 @@ export default async function handler(
     return;
   }
 
-  const target = PROVIDER_TARGETS[providerRaw];
-  const passedKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-  const envKey = target.envVarName
-    ? (process.env[target.envVarName] ?? '').trim()
-    : '';
-  const resolvedApiKey = passedKey || envKey;
-
-  if (target.requiresKey && !resolvedApiKey) {
-    res.status(400).json({
-      ok: false,
-      error: `Missing API key for provider "${providerRaw}".`,
-      errorAr: `يلزم إدخال مفتاح API مجاني لمزود "${providerRaw}" أو ضبطه في إعدادات Vercel.`,
-    });
-    return;
-  }
-
-  const model =
-    typeof body.model === 'string' && body.model.trim()
-      ? body.model.trim()
-      : target.defaultModel;
-
   const temperature =
     typeof body.temperature === 'number' && Number.isFinite(body.temperature)
       ? Math.min(1.5, Math.max(0, body.temperature))
-      : 0.7;
+      : 0.65;
 
   const maxTokens =
     typeof body.max_tokens === 'number' && Number.isFinite(body.max_tokens)
-      ? Math.min(2048, Math.max(64, Math.round(body.max_tokens)))
-      : 700;
+      ? Math.min(2048, Math.max(200, Math.round(body.max_tokens)))
+      : 1200;
 
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(target.extraHeaders ?? {}),
-  };
-  if (resolvedApiKey) {
-    headers.Authorization = `Bearer ${resolvedApiKey}`;
-  }
+  const passedKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 25000);
-
-  try {
-    const upstreamResponse = await fetch(target.url, {
-      method: 'POST',
-      headers,
-      signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature,
-        max_tokens: maxTokens,
-        stream: false,
-      }),
-    });
-
-    const rawText = await upstreamResponse.text();
-    let parsed: Record<string, unknown> | null = null;
-    try {
-      parsed = JSON.parse(rawText) as Record<string, unknown>;
-    } catch {
-      parsed = null;
-    }
-
-    if (!upstreamResponse.ok) {
-      const upstreamErrObj =
-        parsed && typeof parsed.error === 'object' && parsed.error !== null
-          ? (parsed.error as Record<string, unknown>)
-          : null;
-      const upstreamMessage =
-        (upstreamErrObj && typeof upstreamErrObj.message === 'string'
-          ? upstreamErrObj.message
-          : null) ??
-        (parsed && typeof parsed.message === 'string' ? parsed.message : null) ??
-        `Upstream error (${upstreamResponse.status})`;
-
-      res.status(upstreamResponse.status).json({
+  // Key-required explicit provider: call directly without hiding auth issues
+  if (providerRaw !== 'auto' && PROVIDER_TARGETS[providerRaw].requiresKey) {
+    const target = PROVIDER_TARGETS[providerRaw];
+    const envKey = target.envVarName ? (process.env[target.envVarName] ?? '').trim() : '';
+    const resolvedKey = passedKey || envKey;
+    if (!resolvedKey) {
+      res.status(400).json({
         ok: false,
-        provider: providerRaw,
-        model,
-        status: upstreamResponse.status,
-        error: upstreamMessage,
-        errorAr: 'تعذر الحصول على رد من المزود حالياً، سيتم التحويل للبديل المتاح.',
+        error: `Missing API key for provider "${providerRaw}".`,
+        errorAr: `يلزم إدخال مفتاح API مجاني لمزود "${providerRaw}" أو ضبطه في إعدادات Vercel.`,
       });
       return;
     }
 
-    const choices = Array.isArray(parsed?.choices) ? parsed.choices : [];
-    const firstChoice =
-      choices.length > 0 && typeof choices[0] === 'object' && choices[0] !== null
-        ? (choices[0] as Record<string, unknown>)
-        : null;
-    const messageObj =
-      firstChoice &&
-      typeof firstChoice.message === 'object' &&
-      firstChoice.message !== null
-        ? (firstChoice.message as Record<string, unknown>)
-        : null;
-    const reply =
-      messageObj && typeof messageObj.content === 'string'
-        ? messageObj.content.trim()
-        : '';
+    const model =
+      typeof body.model === 'string' && body.model.trim()
+        ? body.model.trim()
+        : target.defaultModel;
+
+    const attempt = await callUpstreamCandidate({
+      provider: providerRaw,
+      model,
+      apiKey: resolvedKey,
+      messages,
+      temperature,
+      maxTokens,
+    });
+
+    if (!attempt.ok) {
+      res.status(attempt.status).json({
+        ok: false,
+        provider: providerRaw,
+        model,
+        status: attempt.status,
+        error: attempt.error,
+        errorAr: 'تعذر الحصول على رد من المزود المحدد، سيتم التحويل للبديل المتاح.',
+      });
+      return;
+    }
 
     res.status(200).json({
       ok: true,
-      provider: providerRaw,
-      model,
-      reply,
-      choices: parsed?.choices ?? [],
-      usage: parsed?.usage,
+      provider: attempt.provider,
+      model: attempt.model,
+      reply: attempt.reply,
+      choices: attempt.parsed.choices ?? [],
+      usage: attempt.parsed.usage,
     });
-  } catch (err) {
-    const isAbort = err instanceof Error && err.name === 'AbortError';
-    res.status(isAbort ? 504 : 502).json({
-      ok: false,
-      provider: providerRaw,
-      model,
-      error: isAbort
-        ? 'Upstream AI provider timed out'
-        : err instanceof Error
-          ? err.message
-          : 'Network error reaching AI provider',
-      errorAr: isAbort
-        ? 'انتهت مهلة الاتصال بمزود الذكاء الاصطناعي، جرب مرة أخرى أو استخدم البديل المحلي.'
-        : 'تعذر الاتصال بخادم الذكاء الاصطناعي.',
-    });
-  } finally {
-    clearTimeout(timeout);
+    return;
   }
+
+  // Free keyless provider or 'auto' mode: build prioritized cascade
+  const candidates: Array<{ provider: UpstreamProviderId; model: string }> = [];
+  if (providerRaw !== 'auto') {
+    const requestedModel =
+      typeof body.model === 'string' && body.model.trim()
+        ? body.model.trim()
+        : PROVIDER_TARGETS[providerRaw].defaultModel;
+    candidates.push({ provider: providerRaw, model: requestedModel });
+  }
+  for (const item of FREE_AUTO_CASCADE) {
+    if (!candidates.some((c) => c.provider === item.provider && c.model === item.model)) {
+      candidates.push(item);
+    }
+  }
+
+  let lastError = 'All free AI providers are temporarily busy.';
+  let lastStatus = 502;
+
+  for (const candidate of candidates) {
+    const attempt = await callUpstreamCandidate({
+      provider: candidate.provider,
+      model: candidate.model,
+      apiKey: passedKey,
+      messages,
+      temperature,
+      maxTokens,
+    });
+
+    if (attempt.ok) {
+      res.status(200).json({
+        ok: true,
+        provider: attempt.provider,
+        model: attempt.model,
+        reply: attempt.reply,
+        choices: attempt.parsed.choices ?? [],
+        usage: attempt.parsed.usage,
+      });
+      return;
+    }
+
+    lastError = attempt.error;
+    lastStatus = attempt.status;
+  }
+
+  res.status(lastStatus).json({
+    ok: false,
+    provider: providerRaw,
+    error: lastError,
+    errorAr: 'الموديلات المجانية مزدحمة مؤقتاً، سيتم التحويل للمدرب المدمج.',
+  });
 }

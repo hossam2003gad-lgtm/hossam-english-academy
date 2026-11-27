@@ -13,10 +13,14 @@ import {
   getSlotCapacities,
   getStudyDates,
   markSegmentWatched,
+  recordPronunciationScore,
   recordQuizResult,
   rescheduleOnDelay,
   toggleEpisodeWatched,
+  toggleLessonCompleted,
   toggleTaskStatus,
+  toggleVocabMastered,
+  updateAudioSettings,
   updatePlaylistLimit,
   updateSettingsAndRebalance,
   updateVideoTimeLimit,
@@ -82,38 +86,48 @@ describe('Date helpers & slot capacities', () => {
 });
 
 describe('Initial schedule generation', () => {
-  it('generates a balanced 7-day plan matching 7 dailyHours and recommended tracks only', () => {
+  it('generates a balanced 28-day personal academy plan matching 3 dailyHours and recommended tracks only', () => {
     const state = createInitialAppState();
     const summaries = getDaySummaries(state);
 
-    expect(summaries).toHaveLength(7);
+    expect(summaries).toHaveLength(28);
     expect(summaries[0].date).toBe('2026-11-28');
     expect(summaries[0].dayNameAr).toBe('السبت');
-    expect(summaries[6].date).toBe('2026-12-04');
-    expect(summaries[6].dayNameAr).toBe('الجمعة');
+    expect(summaries[27].date).toBe('2026-12-25');
 
-    // Every day uses all 4 slots and fits comfortably within 7 hours (420 min, or <= 1.15x buffer)
+    // Every day has tasks and stays comfortably within 3 hours/day (180 min, or <= 1.15x buffer)
+    const maxAllowed = getMaxDailyCapacityMinutes(state.settings.dailyHours);
     for (const day of summaries) {
       expect(day.totalMinutes).toBeGreaterThan(0);
-      expect(day.totalMinutes).toBeLessThanOrEqual(420);
-      const slots = new Set(day.tasks.map((t) => t.slot));
-      expect(slots.has('morning1')).toBe(true);
-      expect(slots.has('morning2')).toBe(true);
-      expect(slots.has('evening1')).toBe(true);
-      expect(slots.has('evening2')).toBe(true);
+      expect(day.totalMinutes).toBeLessThanOrEqual(maxAllowed);
     }
 
     expect(state.settings.userName).toBe('حسام');
     expect(state.settings.learningGoal).toBe('daily_fluency');
+    expect(state.settings.pacePreset).toBe('balanced');
+    expect(state.settings.audio?.accent).toBe('en-US');
 
-    // Recommended tracks are active; optional tracks (Sondos work-interview & full 40-ep Murad) are excluded by default
+    // Recommended tracks are active across Weeks 1–4; optional career/full tracks are excluded by default
     const resourceIds = new Set(state.tasks.map((t) => t.resourceId));
+    expect(resourceIds.has('res-zamerican-phonetics')).toBe(true);
+    expect(resourceIds.has('res-zamerican-grammar')).toBe(true);
     expect(resourceIds.has('res-zamerican-listening')).toBe(true);
+    expect(resourceIds.has('res-bbc-tim-pronunciation')).toBe(true);
+    expect(resourceIds.has('res-bbc-6min-english')).toBe(true);
     expect(resourceIds.has('res-murad-highyield')).toBe(true);
     expect(resourceIds.has('res-zamerican-conversation')).toBe(true);
     expect(resourceIds.has('res-ahmad-yaghi-100h')).toBe(true);
+    expect(resourceIds.has('res-vanessa-speakwithme')).toBe(true);
     expect(resourceIds.has('res-sondos-interview')).toBe(false);
     expect(resourceIds.has('res-murad-l2-full')).toBe(false);
+
+    // Also supports 7-day intensive mode cleanly
+    const intensive = createInitialAppState({
+      targetDate: '2026-12-05',
+      dailyHours: 7,
+      pacePreset: 'intensive',
+    });
+    expect(getDaySummaries(intensive)).toHaveLength(7);
   });
 
   it('adapts proportionally when the user has fewer or more days before targetDate', () => {
@@ -352,8 +366,8 @@ describe('Smart Delay & Auto-Rescheduler', () => {
     expect(overdueAfter).toHaveLength(0);
   });
 
-  it('activates Emergency Compression Mode near interviewDate, preserving critical tasks & quizzes and trimming optional/normal load', () => {
-    // Enable all optional tracks + simulate reaching 2026-12-03 (only 2 days left!) with nothing completed
+  it('activates Emergency Compression Mode near targetDate, preserving critical tasks & quizzes and trimming optional/normal load', () => {
+    // Enable all optional tracks + simulate reaching 2026-12-24 (only 2 days left before 2026-12-26!) with nothing completed
     const state = createInitialAppState({
       activeTrackIds: CURRICULUM_RESOURCES.map((r) => r.id),
       currentDate: '2026-11-28',
@@ -366,7 +380,7 @@ describe('Smart Delay & Auto-Rescheduler', () => {
 
     const result = rescheduleOnDelay(state, {
       mode: 'auto_overdue',
-      currentDate: '2026-12-03',
+      currentDate: '2026-12-24',
     });
 
     expect(result.compressionMode).toBe(true);
@@ -374,7 +388,7 @@ describe('Smart Delay & Auto-Rescheduler', () => {
     expect(result.rescheduleSummary).toContain('وضع الضغط الطارئ');
 
     const remainingIds = new Set(result.state.tasks.map((t) => t.id));
-    // Every single critical task & all 7 core daily quizzes MUST survive compression
+    // Every single critical task & all core daily quizzes MUST survive compression
     for (const id of criticalIdsBefore) {
       expect(remainingIds.has(id)).toBe(true);
     }
@@ -387,12 +401,12 @@ describe('Smart Delay & Auto-Rescheduler', () => {
   it('raises overCapacityWarning when even critical tasks exceed remaining dailyHours * 1.15', () => {
     const state = createInitialAppState({
       dailyHours: 1.5, // 90m/day, max 104m/day
-      currentDate: '2026-12-04', // Last day before interview!
+      currentDate: '2026-12-25', // Last day before targetDate 2026-12-26!
     });
 
     const result = rescheduleOnDelay(state, {
       mode: 'auto_overdue',
-      currentDate: '2026-12-04',
+      currentDate: '2026-12-25',
     });
 
     expect(result.compressionMode).toBe(true);
@@ -403,7 +417,7 @@ describe('Smart Delay & Auto-Rescheduler', () => {
   it('handles delaying a task on the final study day and sequential multi-day delays cleanly', () => {
     const initial = createInitialAppState();
     const lastDayTask = initial.tasks.find(
-      (t) => t.scheduledDate === '2026-12-04' && t.kind === 'practice',
+      (t) => t.scheduledDate === '2026-12-25' && t.kind === 'practice',
     )!;
 
     const finalDayDelay = rescheduleOnDelay(initial, {
@@ -413,28 +427,33 @@ describe('Smart Delay & Auto-Rescheduler', () => {
     const stayed = finalDayDelay.state.tasks.find(
       (t) => t.id === lastDayTask.id,
     )!;
-    expect(stayed.scheduledDate).toBe('2026-12-04');
+    expect(stayed.scheduledDate).toBe('2026-12-25');
     expect(stayed.status).toBe('delayed');
     expect(stayed.delayCount).toBe(1);
 
-    // Sequential multi-day delays: miss Day 1, then advance to Day 3 and miss Day 3
-    const afterDay1 = rescheduleOnDelay(initial, {
+    // Sequential multi-day delays under 7-day intensive mode: miss Day 1, then advance to Day 4 and miss Day 4
+    const intensive = createInitialAppState({
+      targetDate: '2026-12-05',
+      dailyHours: 6,
+      pacePreset: 'intensive',
+    });
+    const afterDay1 = rescheduleOnDelay(intensive, {
       mode: 'delay_day',
       dayIndex: 1,
       date: '2026-11-28',
     });
-    const afterDay3 = rescheduleOnDelay(afterDay1.state, {
+    const afterDay4 = rescheduleOnDelay(afterDay1.state, {
       mode: 'delay_day',
-      dayIndex: 3,
-      date: '2026-11-30',
-      currentDate: '2026-11-30',
+      dayIndex: 4,
+      date: '2026-12-01',
+      currentDate: '2026-12-01',
     });
-    expect(afterDay3.compressionMode).toBe(true);
-    expect(afterDay3.trimmedTasksCount).toBeGreaterThan(0);
-    expect(afterDay3.state.rescheduleHistory.length).toBe(2);
+    expect(afterDay4.compressionMode).toBe(true);
+    expect(afterDay4.trimmedTasksCount).toBeGreaterThan(0);
+    expect(afterDay4.state.rescheduleHistory.length).toBe(2);
     expect(
-      afterDay3.state.tasks.filter(
-        (t) => t.status !== 'completed' && t.scheduledDate < '2026-12-01',
+      afterDay4.state.tasks.filter(
+        (t) => t.status !== 'completed' && t.scheduledDate < '2026-12-02',
       ),
     ).toHaveLength(0);
   });
@@ -483,7 +502,27 @@ describe('Partial progress, quizzes, custom resources, and metrics', () => {
     const metrics = getScheduleMetrics(rebalanced.state);
     expect(metrics.averageQuizScorePct).toBe(88);
     expect(metrics.completedQuizzesCount).toBe(1);
-    expect(metrics.daysUntilInterview).toBe(8);
+    expect(metrics.daysUntilInterview).toBe(29);
+    expect(metrics.xpPoints).toBeGreaterThanOrEqual(40);
+  });
+
+  it('tracks interactive lessons, vocab flashcards, pronunciation scores, audio preferences, and XP cleanly', () => {
+    let state = createInitialAppState();
+    state = toggleLessonCompleted(state, 'lesson-1-sounds-intro', true);
+    expect(state.completedLessonIds).toEqual(['lesson-1-sounds-intro']);
+    expect(state.xpPoints).toBe(35);
+
+    state = toggleVocabMastered(state, 'v-d1-1', true);
+    expect(state.masteredVocabIds).toEqual(['v-d1-1']);
+    expect(state.xpPoints).toBe(45);
+
+    state = recordPronunciationScore(state, 'ph-p-b', 88);
+    expect(state.pronunciationScores?.['ph-p-b']).toBe(88);
+    expect(state.xpPoints).toBe(60);
+
+    state = updateAudioSettings(state, { accent: 'en-GB', rate: 0.7 });
+    expect(state.settings.audio?.accent).toBe('en-GB');
+    expect(state.settings.audio?.rate).toBe(0.7);
   });
 
   it('adds a custom YouTube video and schedules it cleanly', () => {
@@ -581,11 +620,11 @@ describe('Storage & Backup JSON persistence', () => {
     storage.setItem(STORAGE_KEY, JSON.stringify(legacyPayload));
 
     const migrated = loadAppState(storage);
-    expect(migrated.version).toBe(2);
+    expect(migrated.version).toBe(3);
     expect(migrated.settings.userName).toBe('حسام');
     expect(migrated.settings.learningGoal).toBe('daily_fluency');
     expect(migrated.settings.targetDate).toBe('2026-12-06');
-    expect(migrated.settings.aiTutor.providerId).toBe('ovhcloud');
+    expect(migrated.settings.aiTutor.providerId).toBe('auto');
     expect(migrated.watchedEpisodes['res-murad-highyield']).toEqual([3, 4]);
     expect(migrated.tasks.length).toBeGreaterThan(10);
   });

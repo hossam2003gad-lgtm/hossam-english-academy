@@ -10,6 +10,7 @@ import {
   CloudOff,
   FastForward,
   GraduationCap,
+  Headphones,
   ListChecks,
   PlaySquare,
   RefreshCw,
@@ -21,7 +22,7 @@ import { getAiProviderById } from '@/data/aiProviders';
 import { LEARNING_GOAL_METADATA } from '@/data/curriculum';
 import { formatArabicDate, type ScheduleMetrics } from '@/utils/scheduler';
 
-export type ActiveTab = 'timeline' | 'studio' | 'quiz' | 'ai';
+export type ActiveTab = 'today' | 'timeline' | 'phonetics' | 'studio' | 'quiz' | 'ai';
 
 export type CloudSyncStatus = 'local' | 'ready' | 'syncing' | 'synced' | 'error';
 
@@ -47,10 +48,10 @@ const QUICK_SIMULATION_DATES: Array<{
   hintAr: string;
 }> = [
   { iso: '2026-11-27', labelAr: '٢٧ نوفمبر (التحضير)', hintAr: 'اليوم التمهيدي قبل البداية' },
-  { iso: '2026-11-28', labelAr: 'تأكيد بدء الغد 28 نوفمبر', hintAr: 'انطلاق اليوم الأول' },
-  { iso: '2026-11-29', labelAr: '٢٩ نوفمبر (محاكاة تأخير ي١)', hintAr: 'اختبار ترحيل اليوم الأول' },
-  { iso: '2026-12-01', labelAr: '١ ديسمبر (منتصف الخطة)', hintAr: 'اختبار ضغط منتصف الأسبوع' },
-  { iso: '2026-12-04', labelAr: '٤ ديسمبر (وضع الطوارئ)', hintAr: 'اختبار الضغط قبل ختام الأسبوع بيوم' },
+  { iso: '2026-11-28', labelAr: 'بدء الخطة 28 نوفمبر', hintAr: 'انطلاق اليوم الأول' },
+  { iso: '2026-12-05', labelAr: '٥ ديسمبر (بداية أ٢)', hintAr: 'انطلاق الأسبوع الثاني' },
+  { iso: '2026-12-15', labelAr: '١٥ ديسمبر (أسبوع ٣)', hintAr: 'اختبار منتصف الخطة' },
+  { iso: '2026-12-25', labelAr: '٢٥ ديسمبر (اليوم ٢٨)', hintAr: 'اختبار الختام وضغط الطوارئ' },
 ];
 
 export function HeaderStats({
@@ -86,7 +87,7 @@ export function HeaderStats({
   const daysRemaining = metrics.daysRemaining ?? metrics.daysUntilInterview;
   const countdownText =
     daysRemaining === 0
-      ? 'اليوم الختامي للأسبوع الأول!'
+      ? 'يوم الهدف والتقييم النهائي!'
       : daysRemaining === 1
         ? 'يوم واحد متبقٍ'
         : `${daysRemaining} أيام متبقية`;
@@ -97,9 +98,9 @@ export function HeaderStats({
   const goalLabel = `هدف: ${LEARNING_GOAL_METADATA[resolvedGoal]?.shortAr ?? 'تعلم الإنجليزية'}`;
   const displayName = settings.userName || settings.studentName || 'حسام';
   const currentLevel = settings.currentLevel || 'A2-B1';
-  const activeAiProvider = getAiProviderById(settings.aiTutor?.providerId ?? 'ovhcloud');
+  const activeAiProvider = getAiProviderById(settings.aiTutor?.providerId ?? 'auto');
   /** Resolved target date — use targetDate if available, fall back to interviewDate */
-  const targetDate = settings.targetDate ?? settings.interviewDate ?? '2026-12-05';
+  const targetDate = settings.targetDate ?? settings.interviewDate ?? '2026-12-26';
 
   return (
     <header className="border-b border-border-hairline bg-surface/95 backdrop-blur-sm">
@@ -121,6 +122,9 @@ export function HeaderStats({
               </span>
               <span className="studio-badge bg-surface-muted text-ink border-border-hairline">
                 <bdi dir="ltr">{currentLevel}</bdi>
+              </span>
+              <span className="studio-badge bg-warning-tint text-warning border-warning-border tabular-nums">
+                <bdi dir="ltr">{metrics.xpPoints ?? 0} XP</bdi>
               </span>
               <button
                 type="button"
@@ -162,8 +166,9 @@ export function HeaderStats({
               </button>
             </div>
             <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-              خطة حسام الشخصية للوصول إلى مستوى <bdi dir="ltr">A2–B1</bdi> عبر دروس يوتيوب
-              مختارة، اختبارات تفاعلية، ومعلم ذكاء اصطناعي مجاني يرد بالعربية والإنجليزية.
+              أكاديمية حسام الشخصية لمدة <bdi dir="ltr">4</bdi> أسابيع للوصول إلى{' '}
+              <bdi dir="ltr">B1–B2</bdi> عبر دروس تفاعلية، مختبر أصوات أمريكي/بريطاني،
+              مراجع يوتيوب صافية، ومعلم <bdi dir="ltr">AI</bdi> مجاني.
             </p>
           </div>
 
@@ -177,6 +182,19 @@ export function HeaderStats({
               <button
                 type="button"
                 role="tab"
+                aria-selected={activeTab === 'today'}
+                onClick={() => onChangeTab('today')}
+                className={`studio-btn text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                  activeTab === 'today' ? 'is-selected' : 'studio-btn-ghost'
+                }`}
+              >
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                <span>اليوم مع معلمك</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
                 aria-selected={activeTab === 'timeline'}
                 onClick={() => onChangeTab('timeline')}
                 className={`studio-btn text-xs sm:text-sm py-1.5 px-3 border-transparent ${
@@ -184,7 +202,20 @@ export function HeaderStats({
                 }`}
               >
                 <ListChecks className="h-4 w-4" aria-hidden="true" />
-                <span>الجدول اليومي</span>
+                <span>الخطة الكاملة</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'phonetics'}
+                onClick={() => onChangeTab('phonetics')}
+                className={`studio-btn text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                  activeTab === 'phonetics' ? 'is-selected' : 'studio-btn-ghost'
+                }`}
+              >
+                <Headphones className="h-4 w-4" aria-hidden="true" />
+                <span>مختبر الأصوات</span>
               </button>
 
               <button
@@ -197,7 +228,7 @@ export function HeaderStats({
                 }`}
               >
                 <PlaySquare className="h-4 w-4" aria-hidden="true" />
-                <span>استوديو يوتيوب</span>
+                <span>استوديو الفيديو</span>
               </button>
 
               <button
@@ -210,7 +241,7 @@ export function HeaderStats({
                 }`}
               >
                 <GraduationCap className="h-4 w-4" aria-hidden="true" />
-                <span>الاختبارات التفاعلية</span>
+                <span>الاختبارات</span>
               </button>
 
               <button

@@ -43,6 +43,7 @@ import {
   ENGLISH_LEVEL_METADATA,
   LEARNING_GOAL_METADATA,
   OPTIONAL_RESOURCES,
+  PACE_PRESETS,
   RECOMMENDED_RESOURCES,
   getResourceById,
 } from '@/data/curriculum';
@@ -56,7 +57,7 @@ import type {
   CloudSignOutResult,
   PushCloudStateResult,
 } from '@/utils/cloudSync';
-import { getSlotCapacities } from '@/utils/scheduler';
+import { addDays, getSlotCapacities } from '@/utils/scheduler';
 import { exportBackupJson, type ImportBackupResult } from '@/utils/storage';
 import type { CloudSyncStatus } from '@/components/HeaderStats';
 import { parseYouTubeUrl } from '@/components/YouTubeStudio';
@@ -150,9 +151,12 @@ export function SetupModal({
   // General Settings Form State
   const [startDate, setStartDate] = useState(state.settings.startDate);
   const [interviewDate, setInterviewDate] = useState(
-    state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-05',
+    state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26',
   );
   const [dailyHours, setDailyHours] = useState(state.settings.dailyHours);
+  const [pacePreset, setPacePreset] = useState<'light' | 'balanced' | 'intensive'>(
+    state.settings.pacePreset ?? 'balanced',
+  );
   const [learningGoal, setLearningGoal] = useState<LearningGoal>(
     state.settings.learningGoal ?? (state.settings.interviewType as LearningGoal | undefined) ?? 'daily_fluency',
   );
@@ -258,8 +262,9 @@ export function SetupModal({
   useEffect(() => {
     if (!isOpen) return;
     setStartDate(state.settings.startDate);
-    setInterviewDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-05');
+    setInterviewDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26');
     setDailyHours(state.settings.dailyHours);
+    setPacePreset(state.settings.pacePreset ?? 'balanced');
     setLearningGoal(
       state.settings.learningGoal ??
         (state.settings.interviewType as LearningGoal | undefined) ??
@@ -318,7 +323,8 @@ export function SetupModal({
       startDate,
       targetDate: interviewDate,
       interviewDate,
-      dailyHours: Math.max(1, Math.min(14, Number(dailyHours) || 7)),
+      dailyHours: Math.max(1, Math.min(14, Number(dailyHours) || 3)),
+      pacePreset,
       learningGoal,
       interviewType: learningGoal,
       currentLevel,
@@ -897,6 +903,37 @@ export function SetupModal({
                       >
                         <div className="text-sm font-extrabold text-ink">{meta.shortAr}</div>
                         <div className="text-xs text-ink-muted">{meta.descriptionAr}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Pace Presets */}
+              <div className="space-y-2">
+                <span className="block text-sm font-extrabold text-ink">
+                  سرعة ومدة الخطة الجاهزة (٤ أسابيع أو أسبوع مكثف)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(['light', 'balanced', 'intensive'] as const).map((key) => {
+                    const preset = PACE_PRESETS[key];
+                    const selected = pacePreset === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setPacePreset(key);
+                          setDailyHours(preset.dailyHours);
+                          setInterviewDate(addDays(startDate, preset.daysCount));
+                        }}
+                        className={`studio-card studio-card-interactive p-3 text-start space-y-0.5 ${
+                          selected ? 'is-selected' : ''
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold text-ink">{preset.labelAr}</div>
+                        <div className="text-[11px] text-ink-muted">{preset.descriptionAr}</div>
                       </button>
                     );
                   })}

@@ -71,12 +71,15 @@ describe('AI Tutor personalization & offline coach', () => {
 });
 
 describe('sendAiTutorMessage provider routing & fallback chain', () => {
-  it('calls OVHcloud directly via browser CORS when configured as default', async () => {
+  it('routes default auto mode cleanly through /api/chat smart cascade', async () => {
     const state = createInitialAppState();
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
       headers: new Headers({ 'content-type': 'application/json' }),
       json: async () => ({
+        ok: true,
+        provider: 'kilo',
+        model: 'kilo-auto/free',
         choices: [
           {
             message: {
@@ -97,10 +100,44 @@ describe('sendAiTutorMessage provider routing & fallback chain', () => {
 
     expect(result.ok).toBe(true);
     expect(result.usedFallback).toBe(false);
-    expect(result.providerId).toBe('ovhcloud');
-    expect(result.model).toBe('Meta-Llama-3_3-70B-Instruct');
+    expect(result.providerId).toBe('kilo');
+    expect(result.model).toBe('kilo-auto/free');
     expect(result.reply).toContain('Hello Hossam');
     expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect((mockFetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toBe(
+      '/api/chat',
+    );
+  });
+
+  it('calls OVHcloud directly via browser CORS with Qwen3.8-27B when selected', async () => {
+    const state = createInitialAppState();
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content:
+                'Great progress Hossam! Let us practice past tense today.',
+            },
+          },
+        ],
+      }),
+    }) as unknown as typeof fetch;
+
+    const result = await sendAiTutorMessage({
+      userMessage: 'Hi!',
+      state,
+      mode: 'daily_chat',
+      providerIdOverride: 'ovhcloud',
+      fetchFn: mockFetch,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.usedFallback).toBe(false);
+    expect(result.providerId).toBe('ovhcloud');
+    expect(result.model).toBe('Qwen3.8-27B');
     expect((mockFetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0]).toContain(
       'endpoints.kepler.ai.cloud.ovh.net',
     );
@@ -109,13 +146,18 @@ describe('sendAiTutorMessage provider routing & fallback chain', () => {
   it('routes non-CORS proxy providers (kilo) via /api/chat and falls back to OVHcloud then local coach if unavailable', async () => {
     const state = createInitialAppState();
 
-    // 1. Proxy /api/chat fails -> falls back cleanly to OVHcloud
+    // 1. Proxy /api/chat fails for kilo AND auto proxy -> falls back cleanly to direct OVHcloud
     const fallbackToOvhFetch = vi
       .fn()
       .mockResolvedValueOnce({
         ok: false,
         status: 404,
         headers: new Headers({ 'content-type': 'text/html' }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        headers: new Headers({ 'content-type': 'application/json' }),
       })
       .mockResolvedValueOnce({
         ok: true,

@@ -516,102 +516,140 @@ export const ZAMERICAN_LISTENING_EPISODES: PlaylistEpisode[] = [
   }
 ];
 
+// Verified YouTube Playlist: ZAmericanEnglish Phonetics Level 1 (14 Episodes)
+export const ZAMERICAN_PHONETICS_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: '804e5iDYzSc', title: 'كورس الصوتيات المستوى الأول — الحلقة ١: مقدمة ومخارج الحروف الأساسية', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=804e5iDYzSc&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=1' },
+  { index: 2, videoId: 'DTZAQ9B1yIU', title: 'كورس الصوتيات — الحلقة ٢: الحروف المتحركة القصيرة الجزء الأول', estMinutes: 12, url: 'https://www.youtube.com/watch?v=DTZAQ9B1yIU&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=2' },
+  { index: 3, videoId: 'ac0rDm-G2wM', title: 'كورس الصوتيات — الحلقة ٣: الحروف المتحركة القصيرة الجزء الثاني', estMinutes: 12, url: 'https://www.youtube.com/watch?v=ac0rDm-G2wM&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=3' },
+  { index: 4, videoId: 'Lc7tVqD1Xl4', title: 'كورس الصوتيات — الحلقة ٤: الفرق الدقيق بين P و B وتدفق الهواء', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=Lc7tVqD1Xl4&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=4' },
+  { index: 5, videoId: 'Shn-VnocabE', title: 'كورس الصوتيات — الحلقة ٥: نطق TH الصحيح (/θ/ و /ð/) بدون أخطاء', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=Shn-VnocabE&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=5' },
+  { index: 6, videoId: 'AH5S0i3PJ00', title: 'كورس الصوتيات — الحلقة ٦: الأصوات المتشابهة Short /ɪ/ vs Long /iː/', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=AH5S0i3PJ00&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=6' },
+  { index: 7, videoId: 'fDD0qKMw1iQ', title: 'كورس الصوتيات — الحلقة ٧: نبر الكلمات والفروق الصوتية اليومية', estMinutes: 12, url: 'https://www.youtube.com/watch?v=fDD0qKMw1iQ&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=7' },
+  { index: 8, videoId: 'JuMgujNb4sI', title: 'كورس الصوتيات — الحلقة ٨: نطق حرفي R و L بطلاقة أمريكية', estMinutes: 12, url: 'https://www.youtube.com/watch?v=JuMgujNb4sI&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=8' },
+  { index: 9, videoId: 'bnu4lt5g5RU', title: 'كورس الصوتيات — الحلقة ٩: الحروف الصامتة (Silent Letters) في الإنجليزية', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=bnu4lt5g5RU&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=9' },
+  { index: 10, videoId: 'Gc17j2Jj46Y', title: 'كورس الصوتيات — الحلقة ١٠: ربط الكلمات معاً (Connected Speech)', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=Gc17j2Jj46Y&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=10' },
+  { index: 11, videoId: 'zbKiMyIYQP8', title: 'كورس الصوتيات — الحلقة ١١: سر صوت الـ Schwa الأكثر تكراراً', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=zbKiMyIYQP8&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=11' },
+  { index: 12, videoId: 'HYy3zN4JN3Q', title: 'كورس الصوتيات — الحلقة ١٢: نطق نهايات الأفعال (-ed / -s) بوضوح', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=HYy3zN4JN3Q&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=12' },
+  { index: 13, videoId: 'T5CWmfET7vY', title: 'كورس الصوتيات — الحلقة ١٣: التنغيم والإيقاع الصوتي للجمل الطويلة', estMinutes: 12, url: 'https://www.youtube.com/watch?v=T5CWmfET7vY&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=13' },
+  { index: 14, videoId: 'R_lxkkzyUqw', title: 'كورس الصوتيات — الحلقة ١٤: مراجعة وتطبيق نطق عملي شامل', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=R_lxkkzyUqw&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=14' },
+];
+
+// Verified YouTube Playlist: ZAmericanEnglish Grammar Level 1 (15 Episodes)
+export const ZAMERICAN_GRAMMAR_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: '26qCP6YLfiA', title: 'كورس القواعد — الحلقة ١: الضمائر وهيكل الجملة البسيطة', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=26qCP6YLfiA&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=1' },
+  { index: 2, videoId: 'wes9C0ZT6gQ', title: 'كورس القواعد — الحلقة ٢: فعل الكينونة Verb to Be (am / is / are)', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=wes9C0ZT6gQ&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=2' },
+  { index: 3, videoId: 'Q8gMUILX6xk', title: 'كورس القواعد — الحلقة ٣: زمن المضارع البسيط والعادات اليومية', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=Q8gMUILX6xk&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=3' },
+  { index: 4, videoId: '7vhocM2c54I', title: 'كورس القواعد — الحلقة ٤: تكوين السؤال باستخدام Do / Does و Are you', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=7vhocM2c54I&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=4' },
+  { index: 5, videoId: 'Q1Vv-L47xh8', title: 'كورس القواعد — الحلقة ٥: نفي الجمل الإنجليزية بدون أخطاء', estMinutes: 12, url: 'https://www.youtube.com/watch?v=Q1Vv-L47xh8&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=5' },
+  { index: 6, videoId: 'ssp4xahm824', title: 'كورس القواعد — الحلقة ٦: المضارع المستمر (-ing) ووصف اللحظة الحالية', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=ssp4xahm824&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=6' },
+  { index: 7, videoId: 'oSNLR7zep_E', title: 'كورس القواعد — الحلقة ٧: أساسيات الماضي البسيط (Past Simple)', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=oSNLR7zep_E&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=7' },
+  { index: 8, videoId: 'lLuBnyzSr4M', title: 'كورس القواعد — الحلقة ٨: الأفعال الشاذة الأكثر استخداماً في الحياة اليومية', estMinutes: 12, url: 'https://www.youtube.com/watch?v=lLuBnyzSr4M&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=8' },
+  { index: 9, videoId: 'GlbaB-gzXrw', title: 'كورس القواعد — الحلقة ٩: التعبير عن المستقبل (Will vs Going to)', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=GlbaB-gzXrw&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=9' },
+  { index: 10, videoId: '_eeFz69Z3JE', title: 'كورس القواعد — الحلقة ١٠: أدوات النكرة والمعرفة (a / an / the)', estMinutes: 12, url: 'https://www.youtube.com/watch?v=_eeFz69Z3JE&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=10' },
+  { index: 11, videoId: 'pULndA3TeWw', title: 'كورس القواعد — الحلقة ١١: الأسماء المعدودة وغير المعدودة والجمع', estMinutes: 12, url: 'https://www.youtube.com/watch?v=pULndA3TeWw&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=11' },
+  { index: 12, videoId: 'kRg0eI-ztrE', title: 'كورس القواعد — الحلقة ١٢: صفات الملكية والصفات الأساسية', estMinutes: 12, url: 'https://www.youtube.com/watch?v=kRg0eI-ztrE&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=12' },
+  { index: 13, videoId: 'PRp7qezu02A', title: 'كورس القواعد — الحلقة ١٣: حروف الجر للزمان والمكان (in / on / at)', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=PRp7qezu02A&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=13' },
+  { index: 14, videoId: 'YQO2OTxlBXA', title: 'كورس القواعد — الحلقة ١٤: الأفعال الناقصة (can / could / should / must)', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=YQO2OTxlBXA&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=14' },
+  { index: 15, videoId: '7_-J6-zNYF0', title: 'كورس القواعد — الحلقة ١٥: مراجعة شاملة لقواعد المستوى الأول', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=7_-J6-zNYF0&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=15' },
+];
+
+// Verified BBC Tim's Pronunciation Workshop Videos (8 Episodes)
+export const BBC_TIM_PRONUNCIATION_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'mV_CEIroJs8', title: "Tim's Pronunciation Workshop 1: Linking consonant to vowel sounds", estMinutes: 5, isHighYield: true, url: 'https://www.youtube.com/watch?v=mV_CEIroJs8' },
+  { index: 2, videoId: 'psI7E_J1zPo', title: "Tim's Pronunciation Workshop 2: Consonant-vowel assimilation & connected speech", estMinutes: 5, isHighYield: true, url: 'https://www.youtube.com/watch?v=psI7E_J1zPo' },
+  { index: 3, videoId: 'i_ohrkQmzdQ', title: "Tim's Pronunciation Workshop 3: How native speakers drop T/D sounds", estMinutes: 5, isHighYield: true, url: 'https://www.youtube.com/watch?v=i_ohrkQmzdQ' },
+  { index: 4, videoId: 'IOfEQjlKH64', title: "Tim's Pronunciation Workshop 4: Intrusive /r/ & /w/ linking in fast speech", estMinutes: 5, url: 'https://www.youtube.com/watch?v=IOfEQjlKH64' },
+  { index: 5, videoId: '2Oi0NLl5Fdg', title: "Tim's Pronunciation Workshop 5: Understanding the Schwa (/ə/) vowel", estMinutes: 5, isHighYield: true, url: 'https://www.youtube.com/watch?v=2Oi0NLl5Fdg' },
+  { index: 6, videoId: 'pzze3JfGDoA', title: "Tim's Pronunciation Workshop 6: Pronouncing 'the' (/ðə/ vs /ðiː/)", estMinutes: 5, url: 'https://www.youtube.com/watch?v=pzze3JfGDoA' },
+  { index: 7, videoId: '3rXlFsd-yUA', title: "Tim's Pronunciation Workshop 7: Natural 'gonna' and 'wanna' reductions", estMinutes: 5, isHighYield: true, url: 'https://www.youtube.com/watch?v=3rXlFsd-yUA' },
+  { index: 8, videoId: 'IC-mO3QcAOY', title: "Tim's Pronunciation Workshop 8: Weak forms & natural sentence rhythm", estMinutes: 5, isHighYield: true, url: 'https://www.youtube.com/watch?v=IC-mO3QcAOY' },
+];
+
+// Verified BBC Learning English 6 Minute English Episodes (10 Verified)
+export const BBC_6_MINUTE_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'Q0Cgk4kKDfQ', title: 'BBC 6 Minute English — Episode 1: Everyday English Listening & Vocabulary', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=Q0Cgk4kKDfQ&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=1' },
+  { index: 2, videoId: 'oHxs1dCUXlI', title: 'BBC 6 Minute English — Episode 2: Modern Habits & Real Expressions', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=oHxs1dCUXlI&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=2' },
+  { index: 3, videoId: 'h-NZcQF7jgI', title: 'BBC 6 Minute English — Episode 3: Daily Conversations & Opinion Phrases', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=h-NZcQF7jgI&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=3' },
+  { index: 4, videoId: '-ukHyqiEH1U', title: 'BBC 6 Minute English — Episode 4: Storytelling & Useful Idioms', estMinutes: 6, url: 'https://www.youtube.com/watch?v=-ukHyqiEH1U&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=4' },
+  { index: 5, videoId: 'npka43vhwNo', title: 'BBC 6 Minute English — Episode 5: Culture, Travel & Clear Listening', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=npka43vhwNo&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=5' },
+  { index: 6, videoId: 'pjFlVc-EDzc', title: 'BBC 6 Minute English — Episode 6: Technology & Smart Phrasal Verbs', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=pjFlVc-EDzc&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=6' },
+  { index: 7, videoId: 'CelIpn03m1w', title: 'BBC 6 Minute English — Episode 7: Health, Routine & Natural Rhythm', estMinutes: 6, url: 'https://www.youtube.com/watch?v=CelIpn03m1w&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=7' },
+  { index: 8, videoId: '9ZdPuQtQyUU', title: 'BBC 6 Minute English — Episode 8: Communication Skills in Daily Life', estMinutes: 6, url: 'https://www.youtube.com/watch?v=9ZdPuQtQyUU&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=8' },
+  { index: 9, videoId: 'GDwLjLHsGGg', title: 'BBC 6 Minute English — Episode 9: Practical Discussion & Vocabulary', estMinutes: 6, url: 'https://www.youtube.com/watch?v=GDwLjLHsGGg&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=9' },
+  { index: 10, videoId: '1VQNMDSzWpE', title: 'BBC 6 Minute English — Episode 10: Listening Consolidation & Review', estMinutes: 6, url: 'https://www.youtube.com/watch?v=1VQNMDSzWpE&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=10' },
+];
+
 export const CURRICULUM_RESOURCES: VideoResource[] = [
   // =========================================================================
-  // DAY 1 — كسر رهبة التحدث + أساسيات النطق والاستماع والمحادثة الأولى
+  // WEEK 1 (Days 1–7) — كسر الصمت، الصوتيات الأساسية، القواعد الأولية، والاستماع
   // =========================================================================
   {
-    id: 'res-zamerican-listening',
+    id: 'res-zamerican-phonetics',
     kind: 'playlist',
     track: 'recommended',
-    titleAr: 'كورس تقوية الاستماع — المستوى ١ (ZAmericanEnglish)',
-    titleEn: 'Listening Mastery Course Level 1 — ZAmericanEnglish',
+    titleAr: 'كورس الصوتيات والنطق من الصفر — المستوى ١ (ZAmericanEnglish)',
+    titleEn: 'Phonetics & Pronunciation Mastery Level 1 — ZAmericanEnglish',
     channel: 'zAmericanEnglish',
-    category: 'listening',
+    category: 'phonetics',
     descriptionAr:
-      'تمارين عملية لتدريب الأذن على فهم الإنجليزية المنطوقة بسرعة طبيعية وربط الكلمات دون ترجمة ذهنية بطيئة.',
+      'أقوى مرجع صوتيات للمتحدثين بالعربية: يشرح مخارج الحروف الصعبة (P/B, TH, V/F, الحروف الصامتة، والربط الصوتي) بأسلوب عملي قصير.',
     whyRecommendedAr:
-      'بداية مثالية ليومك الأول يا حسام: تدريب الأذن المبكر يجعلك تلتقط الكلام الإنجليزي بسهولة من المرة الأولى.',
-    youtubeUrl: 'https://www.youtube.com/playlist?list=PLp22-4PivYmKGwdQda1LVJxE1p7BZYNgJ',
-    playlistId: 'PLp22-4PivYmKGwdQda1LVJxE1p7BZYNgJ',
-    estMinutes: 62,
-    episodes: ZAMERICAN_LISTENING_EPISODES,
-    defaultRange: {
-      startEpisode: 1,
-      endEpisode: 6,
-    },
-    recommendedEpisodes: [1, 2, 3, 4, 5, 6],
+      'ضبط الصوتيات في الأسبوع الأول هو الأساس الذي يحسن استماعك ونطقك معاً من اليوم الأول يا حسام.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc',
+    playlistId: 'PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc',
+    estMinutes: 72,
+    episodes: ZAMERICAN_PHONETICS_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 6 },
+    recommendedEpisodes: [1, 4, 5, 6, 9, 10],
     dayHint: 1,
     slotHint: 'morning1',
     priority: 'critical',
     learningGoals: ['daily_fluency', 'general_foundation', 'listening_speaking', 'work_career'],
     interviewTypes: ['daily_fluency', 'general_foundation', 'listening_speaking', 'work_career'],
-    linkedQuizId: 'quiz-day1-foundations-pronunciation',
-    tags: ['استماع', 'تدريب الأذن', 'ZAmericanEnglish'],
+    linkedQuizId: 'quiz-phonetics-mastery',
+    tags: ['صوتيات', 'نطق', 'ZAmericanEnglish'],
   },
   {
-    id: 'res-cozy-shadowing',
-    kind: 'video',
+    id: 'res-zamerican-grammar',
+    kind: 'playlist',
     track: 'recommended',
-    titleAr: 'تدريب التظليل الصوتي Shadowing لمستوى A2–B1',
-    titleEn: 'Shadowing Practice — English Speaking Practice (A2–B1)',
-    channel: 'English Cozy Chat',
-    category: 'shadowing',
+    titleAr: 'كورس قواعد اللغة الإنجليزية العملية — المستوى ١ (ZAmericanEnglish)',
+    titleEn: 'Practical English Grammar Level 1 — ZAmericanEnglish',
+    channel: 'zAmericanEnglish',
+    category: 'grammar',
     descriptionAr:
-      'تدريب ترديد فوري بصوت عالٍ وراء المتحدث لبناء طلاقة اللسان وتقليل التوقفات المحرجة عند الكلام.',
+      'بناء الجملة خطوة بخطوة: الضمائر، المضارع، السؤال بـ Do/Does، الماضي، المستقبل، وأهم حروف الجر بأمثلة يومية واضحة.',
     whyRecommendedAr:
-      'يكسر حاجز الصمت من أول يوم عبر ترديد عبارات يومية حقيقية بإيقاع هادئ ومناسب لمستواك.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=4yLX8rwTqF8',
-    videoId: '4yLX8rwTqF8',
-    durationSec: 629,
-    estMinutes: 11,
-    dayHint: 1,
+      'يزيل التخمين أثناء الكلام ويبني لك قالباً ذهنياً سليماً لتكوين الجمل الصحيحة دون ترجمة حرفية.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+    playlistId: 'PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+    estMinutes: 72,
+    episodes: ZAMERICAN_GRAMMAR_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 6 },
+    recommendedEpisodes: [1, 2, 3, 4, 6, 7, 9, 13],
+    dayHint: 2,
     slotHint: 'morning2',
     priority: 'critical',
-    learningGoals: ['daily_fluency', 'listening_speaking', 'general_foundation', 'work_career'],
-    interviewTypes: ['daily_fluency', 'listening_speaking', 'general_foundation', 'work_career'],
-    linkedQuizId: 'quiz-day1-foundations-pronunciation',
-    tags: ['Shadowing', 'نطق', 'طلاقة A2-B1'],
-  },
-  {
-    id: 'res-vanessa-intro',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'كيف تقدم نفسك بالإنجليزية بثقة ووضوح (Vanessa)',
-    titleEn: 'How to INTRODUCE Yourself in English',
-    channel: 'Speak English With Vanessa',
-    category: 'conversation',
-    descriptionAr:
-      'تعلم جمل طبيعية للتعريف بنفسك، هواياتك، وعملك أو دراستك بأسلوب سلس في المواقف الاجتماعية والمهنية.',
-    whyRecommendedAr:
-      'نطق Vanessa الواضح يعلمك كيف تبدأ أي تعارف باللغة الإنجليزية بثقة تامة دون حفظ جامد.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=N0hqwvMCvUk',
-    videoId: 'N0hqwvMCvUk',
-    durationSec: 824,
-    estMinutes: 14,
-    dayHint: 1,
-    slotHint: 'evening1',
-    priority: 'critical',
-    learningGoals: ['daily_fluency', 'general_foundation', 'listening_speaking', 'work_career'],
-    interviewTypes: ['daily_fluency', 'general_foundation', 'listening_speaking', 'work_career'],
-    linkedQuizId: 'quiz-day1-foundations-pronunciation',
-    tags: ['تعارف', 'تقديم النفس', 'تحدث'],
+    learningGoals: ['general_foundation', 'daily_fluency', 'listening_speaking', 'work_career'],
+    interviewTypes: ['general_foundation', 'daily_fluency', 'listening_speaking', 'work_career'],
+    linkedQuizId: 'quiz-day2-tenses-sentence-building',
+    tags: ['قواعد', 'أزمنة', 'ZAmericanEnglish'],
   },
   {
     id: 'res-murad-highyield',
     kind: 'playlist',
     track: 'recommended',
-    titleAr: 'الحلقات المنتقاة من مراد المستوى ٢ (بدءاً من الحلقة ٣ التي توقفت عندها)',
-    titleEn: 'Murad Level 2 — High-Yield Speaking & Grammar Selection',
+    titleAr: 'الحلقات المنتقاة عالية التأثير — كورس مراد المستوى الثاني (من الحلقة ٣)',
+    titleEn: 'High-Yield Selected Episodes — Murad English Level 2 (From Ep 3)',
     channel: 'تعلم الانجليزية مع مراد English Language',
-    category: 'grammar',
+    category: 'foundation',
     descriptionAr:
-      'مسار ذكي يكمّل من الحلقة ٣ (T4N1GC58hlM) ويركز على أهم حلقات المحادثة، الأزمنة (المضارع، الماضي، المستقبل)، وحروف الجر، والتعريف بالنفس من أصل ٤٠ حلقة.',
+      '١١ حلقة مركزة تبدأ من الحلقة ٣ حيث توقفت: تكوين السؤال، المضارع، التحدث اليومي، الماضي، حروف الجر، وعبارات الوصف.',
     whyRecommendedAr:
-      'يستكمل مسارك الذي بدأته مع مراد من الحلقة ٣ ويجمع لك أهم حلقات القواعد والتحدث بدون تشتيت.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=T4N1GC58hlM&list=PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1&index=3',
+      'بديل ذكي لإكمال الجوهري من مستوى ٢ عند مراد في ساعات مركزة دون تكرار الحلقات التمهيدية.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1',
     playlistId: 'PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1',
-    estMinutes: 175,
+    estMinutes: 132,
     episodes: MURAD_ALL_EPISODES,
     defaultRange: {
       startEpisode: 3,
@@ -619,274 +657,311 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
       selectedEpisodes: [3, 4, 5, 6, 9, 10, 12, 14, 19, 20, 33],
     },
     recommendedEpisodes: [3, 4, 5, 6, 9, 10, 12, 14, 19, 20, 33],
-    dayHint: 2,
+    dayHint: 3,
     slotHint: 'morning1',
     priority: 'critical',
-    learningGoals: ['daily_fluency', 'general_foundation', 'listening_speaking', 'work_career'],
-    interviewTypes: ['daily_fluency', 'general_foundation', 'listening_speaking', 'work_career'],
-    linkedQuizId: 'quiz-day2-tenses-sentence-building',
-    tags: ['مراد', 'المستوى الثاني', 'أزمنة', 'محادثة'],
-  },
-
-  // =========================================================================
-  // DAY 2 — بناء الجملة الإنجليزية الصحيحة والأزمنة الثلاثة
-  // =========================================================================
-  {
-    id: 'res-taleek-vocab',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'بناء الجمل والمفردات العملية في المواقف المهنية واليومية (طليق)',
-    titleEn: 'Practical English Vocabulary & Dialogue Phrases — Taleek',
-    channel: 'Taleek',
-    category: 'foundation',
-    descriptionAr:
-      'درس ثري لبناء حصيلة المفردات الأساسية وتوظيفها في جمل سليمة باستخدام الأزمنة الصحيحة.',
-    whyRecommendedAr:
-      'يعزز مخزونك من الكلمات والعبارات العملية ويدربك على استخدامها داخل جمل كاملة.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=kk6zv5Pw5BQ',
-    videoId: 'kk6zv5Pw5BQ',
-    durationSec: 1310,
-    estMinutes: 22,
-    dayHint: 2,
-    slotHint: 'morning2',
-    priority: 'high',
-    learningGoals: ['general_foundation', 'daily_fluency', 'work_career'],
-    interviewTypes: ['general_foundation', 'daily_fluency', 'work_career'],
-    linkedQuizId: 'quiz-day2-tenses-sentence-building',
-    tags: ['مفردات', 'جمل', 'طليق'],
+    learningGoals: ['general_foundation', 'daily_fluency', 'listening_speaking', 'work_career'],
+    interviewTypes: ['general_foundation', 'daily_fluency', 'listening_speaking', 'work_career'],
+    linkedQuizId: 'quiz-murad-l2-checkpoint',
+    tags: ['مراد', 'حلقات منتقاة', 'من الحلقة 3'],
   },
   {
-    id: 'res-clinic-basics',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'تطبيق عملي للأسئلة والأجوبة الإنجليزية للمبتدئين (English Clinic)',
-    titleEn: 'Essential Spoken Q&A Patterns for Beginners (English Clinic)',
-    channel: 'English Clinic - دكتور انجلش',
-    category: 'foundation',
-    descriptionAr:
-      'شرح مبسط بالعربي لكيفية فهم الأسئلة الإنجليزية الشائعة والرد عليها بجمل واضحة خالية من التردد.',
-    whyRecommendedAr:
-      'يربط القواعد بالكلام العملي ويعلمك كيف تصيغ إجابات واثقة عند التحدث مع الآخرين.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=Bcrjjx6qZKk',
-    videoId: 'Bcrjjx6qZKk',
-    durationSec: 613,
-    estMinutes: 10,
-    dayHint: 2,
-    slotHint: 'evening1',
-    priority: 'high',
-    learningGoals: ['general_foundation', 'work_career', 'daily_fluency'],
-    interviewTypes: ['general_foundation', 'work_career', 'daily_fluency'],
-    linkedQuizId: 'quiz-day2-tenses-sentence-building',
-    tags: ['أسئلة وأجوبة', 'عربي-إنجليزي', 'تأسيس'],
-  },
-
-  // =========================================================================
-  // DAY 3 — المحادثات اليومية والحوارات الحياتية
-  // =========================================================================
-  {
-    id: 'res-zamerican-conversation',
+    id: 'res-zamerican-listening',
     kind: 'playlist',
     track: 'recommended',
-    titleAr: 'كورس المحادثة المستوى الأول (ZAmericanEnglish) — مواقف السفر والحياة (٩ حلقات)',
-    titleEn: 'ZAmericanEnglish Conversation Level 1 (9 Daily Situations)',
+    titleAr: 'كورس تقوية الاستماع السريع — المستوى ١ (ZAmericanEnglish)',
+    titleEn: 'Listening Mastery Course Level 1 — ZAmericanEnglish',
     channel: 'zAmericanEnglish',
-    category: 'conversation',
-    descriptionAr:
-      'سلسلة المحادثات اليومية العملية (تبدأ من المطار 82a1udwePtk ثم الطائرة، الجوازات، الاستقبال، التسوق، الطقس، المتحف، والوداع).',
-    whyRecommendedAr:
-      'ممتازة لليوم الثالث لأنها تضعك في مواقف حياتية وسفر حقيقية وتزيد طلاقتك في الحوار التلقائي.',
-    youtubeUrl: 'https://www.youtube.com/playlist?list=PLp22-4PivYmKp2aC7PI7K0POsf812xLBN',
-    playlistId: 'PLp22-4PivYmKp2aC7PI7K0POsf812xLBN',
-    estMinutes: 71,
-    episodes: ZAMERICAN_CONVERSATION_EPISODES,
-    defaultRange: {
-      startEpisode: 1,
-      endEpisode: 5,
-    },
-    recommendedEpisodes: [1, 2, 3, 4, 5],
-    dayHint: 3,
-    slotHint: 'morning1',
-    priority: 'critical',
-    learningGoals: ['daily_fluency', 'listening_speaking', 'general_foundation'],
-    interviewTypes: ['daily_fluency', 'listening_speaking', 'general_foundation'],
-    linkedQuizId: 'quiz-day3-daily-conversations',
-    tags: ['محادثة يومية', 'ZAmericanEnglish', 'سفر ومطار'],
-  },
-  {
-    id: 'res-najim-shop',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'محادثة يومية في الدكان والتسوق للمبتدئين (Najim talks English)',
-    titleEn: 'Everyday Shop Conversation for Beginners — Najim talks English',
-    channel: 'Najim talks English',
-    category: 'conversation',
-    descriptionAr:
-      'حوار واقعي بسيط وممتع للتدرب على عبارات الشراء والسؤال عن الأسعار والطلب بلطف.',
-    whyRecommendedAr:
-      'أسلوب Najim الحيوي يعطيك عبارات تستخدمها فوراً في الشارع والسفر والحياة اليومية.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=JI_kkTPaOFI',
-    videoId: 'JI_kkTPaOFI',
-    durationSec: 912,
-    estMinutes: 15,
-    dayHint: 3,
-    slotHint: 'morning2',
-    priority: 'high',
-    learningGoals: ['daily_fluency', 'listening_speaking', 'general_foundation'],
-    interviewTypes: ['daily_fluency', 'listening_speaking', 'general_foundation'],
-    linkedQuizId: 'quiz-day3-daily-conversations',
-    tags: ['Najim', 'محادثة يومية', 'تسوق'],
-  },
-  {
-    id: 'res-najim-work',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'محادثة مستوى B1/B2 حول الحياة اليومية وآداب العمل (Najim talks English)',
-    titleEn: 'Workplace & Everyday Etiquette Dialogue (B1/B2) — Najim talks English',
-    channel: 'Najim talks English',
-    category: 'conversation',
-    descriptionAr:
-      'حوار طبيعي يرفع مستواك من الجمل البسيطة إلى أسلوب أكثر نضجاً في التواصل مع الزملاء والناس.',
-    whyRecommendedAr:
-      'جسر رائع بين المحادثات البسيطة والمستوى المتوسط B1 لتكتسب ثقة أكبر في التحدث.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=RiH_B8cWhxE',
-    videoId: 'RiH_B8cWhxE',
-    durationSec: 897,
-    estMinutes: 15,
-    dayHint: 3,
-    slotHint: 'evening1',
-    priority: 'high',
-    learningGoals: ['daily_fluency', 'work_career', 'listening_speaking'],
-    interviewTypes: ['daily_fluency', 'work_career', 'listening_speaking'],
-    linkedQuizId: 'quiz-day3-daily-conversations',
-    tags: ['Najim', 'B1-B2', 'حوار عملي'],
-  },
-
-  // =========================================================================
-  // DAY 4 — الاستماع السريع والفهم الطبيعي بدون ترجمة
-  // =========================================================================
-  {
-    id: 'res-bbc-confidence',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'تحسين الاستماع الطبيعي والتحدث بثقة (BBC Real Easy English)',
-    titleEn: 'Confidence & Natural Listening | BBC Real Easy English',
-    channel: 'BBC Learning English',
     category: 'listening',
     descriptionAr:
-      'حوار بريطاني سهل ومفهوم من BBC يدربك على التقاط المعنى الطبيعي والتحدث دون قلق.',
+      'تمارين عملية لتدريب الأذن على فهم الإنجليزية المنطوقة بسرعة طبيعية والتقاط الكلمات المربوطة من أول مرة.',
     whyRecommendedAr:
-      'إنجليزية أصلية واضحة تساعد أذنك على التعود على اللهجة البريطانية السهلة والمصطلحات الواقعية.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=VFA53-P4yPo',
-    videoId: 'VFA53-P4yPo',
-    durationSec: 382,
-    estMinutes: 6,
-    dayHint: 4,
-    slotHint: 'morning1',
-    priority: 'critical',
-    learningGoals: ['listening_speaking', 'daily_fluency', 'general_foundation', 'work_career'],
-    interviewTypes: ['listening_speaking', 'daily_fluency', 'general_foundation', 'work_career'],
-    linkedQuizId: 'quiz-day4-listening-comprehension',
-    tags: ['BBC', 'استماع', 'ثقة'],
-  },
-  {
-    id: 'res-bbc-at-work',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'حوارات ومواقف التواصل السريع بالعمل (BBC English at Work)',
-    titleEn: 'Quick Natural Responses — BBC English at Work',
-    channel: 'BBC Learning English',
-    category: 'listening',
-    descriptionAr:
-      'مشهد تمثيلي سريع من ٤ دقائق يوضح كيف تصيغ ردوداً ذكية وواضحة عندما يوجَّه لك سؤال مفاجئ.',
-    whyRecommendedAr:
-      'قصير ومكثف ويعلمك عبارات ربط سريعة تستخدمها في أي محادثة مهنية أو يومية.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=sj-dX3fZmq0',
-    videoId: 'sj-dX3fZmq0',
-    durationSec: 231,
-    estMinutes: 4,
-    dayHint: 4,
-    slotHint: 'morning2',
-    priority: 'high',
-    learningGoals: ['listening_speaking', 'work_career', 'daily_fluency'],
-    interviewTypes: ['listening_speaking', 'work_career', 'daily_fluency'],
-    linkedQuizId: 'quiz-day4-listening-comprehension',
-    tags: ['BBC', 'مواقف عمل', 'استماع'],
-  },
-  {
-    id: 'res-murad-conversations',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'تجميع أهم وأقوى دروس المحادثات الإنجليزية (تعلم مع مراد — ٤٥ دقيقة)',
-    titleEn: 'Best English Conversations Compilation — Learn with Murad',
-    channel: 'تعلم مع مراد',
-    category: 'conversation',
-    descriptionAr:
-      'جلسة مجمّعة من ٤٥ دقيقة لأهم المحادثات والتعبيرات اليومية، ممتازة للتدريب السماعي وتثبيت الجمل في الذهن.',
-    whyRecommendedAr:
-      'تجميع مركز يغنيك عن التنقل بين عشرات المقاطع ويثبت الجمل الحياتية في ذاكرتك طويلة المدى.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=swyUsgPlVKk',
-    videoId: 'swyUsgPlVKk',
-    durationSec: 2718,
-    estMinutes: 45,
-    dayHint: 4,
-    slotHint: 'evening1',
-    priority: 'critical',
-    learningGoals: ['daily_fluency', 'listening_speaking', 'general_foundation'],
-    interviewTypes: ['daily_fluency', 'listening_speaking', 'general_foundation'],
-    linkedQuizId: 'quiz-day4-listening-comprehension',
-    tags: ['مراد', 'تجميع محادثات', 'استماع'],
-  },
-
-  // =========================================================================
-  // DAY 5 — القواعد العملية وحروف الجر والماضي + مقاطع أحمد ياغي 100h
-  // =========================================================================
-  {
-    id: 'res-murad-prepositions',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'أروع درس لحروف الجر الأساسية بدون تعقيد (مراد — الحلقة ١٤)',
-    titleEn: 'Essential English Prepositions (in, at, on, for) — Murad',
-    channel: 'تعلم الانجليزية مع مراد English Language',
-    category: 'grammar',
-    descriptionAr:
-      'شرح عملي يزيل الخلط نهائياً بين حروف الجر للوقت والمكان والمهارات (good at / interested in / on Monday).',
-    whyRecommendedAr:
-      'حل مباشر لأكثر خطأ شائع يقع فيه متعلمو الإنجليزية العرب عند التحدث والكتابة.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=Hl8cwcdRgDA',
-    videoId: 'Hl8cwcdRgDA',
-    durationSec: 621,
-    estMinutes: 10,
+      'الاستماع هو نصف المحادثة؛ عندما تعتاد أذنك على الإيقاع السريع يختفي التوتر أثناء الرد.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLp22-4PivYmKGwdQda1LVJxE1p7BZYNgJ',
+    playlistId: 'PLp22-4PivYmKGwdQda1LVJxE1p7BZYNgJ',
+    estMinutes: 62,
+    episodes: ZAMERICAN_LISTENING_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 6 },
+    recommendedEpisodes: [1, 2, 3, 4, 5, 6],
     dayHint: 5,
-    slotHint: 'morning1',
+    slotHint: 'morning2',
     priority: 'critical',
-    learningGoals: ['general_foundation', 'daily_fluency', 'work_career'],
-    interviewTypes: ['general_foundation', 'daily_fluency', 'work_career'],
-    linkedQuizId: 'quiz-day5-grammar-prepositions-past',
-    tags: ['حروف الجر', 'قواعد عملية', 'مراد'],
+    learningGoals: ['listening_speaking', 'daily_fluency', 'general_foundation'],
+    interviewTypes: ['listening_speaking', 'daily_fluency', 'general_foundation'],
+    linkedQuizId: 'quiz-day1-foundations-pronunciation',
+    tags: ['استماع', 'تدريب الأذن', 'ZAmericanEnglish'],
   },
+  {
+    id: 'res-vanessa-intro',
+    kind: 'video',
+    track: 'recommended',
+    titleAr: 'التحدث والتعريف بالنفس بطبيعية مع Vanessa (محادثات يومية واقعية)',
+    titleEn: 'Natural Daily English Conversations — Speak English With Vanessa',
+    channel: 'Speak English With Vanessa',
+    category: 'conversation',
+    descriptionAr:
+      'حديث إنجليزي طبيعي وهادئ مع تعبيرات يومية يستخدمها المتحدثون الأصليون لتقديم أنفسهم وفتح حوار دافئ.',
+    whyRecommendedAr:
+      'يعوّدك على الإنجليزية الأمريكية السلسة والنطق الواضح بدون تصنع أكاديمي.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=N0hqwvMCvUk',
+    videoId: 'N0hqwvMCvUk',
+    estMinutes: 20,
+    dayHint: 6,
+    slotHint: 'evening1',
+    priority: 'high',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    interviewTypes: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day1-foundations-pronunciation',
+    tags: ['Vanessa', 'محادثة طبيعية', 'أكسنت أمريكي'],
+  },
+
+  // =========================================================================
+  // WEEK 2 (Days 8–14) — الماضي وسرد القصص + ورشة BBC للنطق + المحادثات اليومية
+  // =========================================================================
   {
     id: 'res-murad-past',
     kind: 'video',
     track: 'recommended',
-    titleAr: 'سرد القصص والخبرات بالماضي بشكل لن تنساه (مراد — الحلقة ١٣)',
+    titleAr: 'سرد القصص والماضي البسيط بأسلوب لا يُنسى (مراد — الحلقة ١٣)',
     titleEn: 'Past Simple Storytelling Mastery — Murad',
     channel: 'تعلم الانجليزية مع مراد English Language',
     category: 'grammar',
     descriptionAr:
-      'تبسيط رائع لزمن الماضي البسيط لتتمكن من حكي ما فعلته أمس أو العام الماضي بثقة وسلاسة.',
+      'تبسيط زمن الماضي البسيط والأفعال الشاذة وكيفية حكي موقف حدث معك أمس أو الأسبوع الماضي بطلاقة.',
     whyRecommendedAr:
-      'نصف محادثاتنا اليومية هي حكاية مواقف حدثت في الماضي؛ هذا الدرس يضبطها لك في ١٤ دقيقة.',
+      'أكثر من نصف حديثنا اليومي يحكي عن مواقف في الماضي؛ إتقانه ينقل كلامك فوراً من A2 إلى B1.',
     youtubeUrl: 'https://www.youtube.com/watch?v=7vmHRUfMCeY',
     videoId: '7vmHRUfMCeY',
     durationSec: 862,
     estMinutes: 14,
-    dayHint: 5,
-    slotHint: 'morning2',
+    dayHint: 8,
+    slotHint: 'morning1',
     priority: 'critical',
     learningGoals: ['general_foundation', 'daily_fluency', 'listening_speaking'],
     interviewTypes: ['general_foundation', 'daily_fluency', 'listening_speaking'],
     linkedQuizId: 'quiz-day5-grammar-prepositions-past',
     tags: ['الماضي البسيط', 'سرد القصص', 'مراد'],
+  },
+  {
+    id: 'res-murad-prepositions',
+    kind: 'video',
+    track: 'recommended',
+    titleAr: 'إزالة الخلط نهائياً في حروف الجر الأساسية (مراد — الحلقة ١٤)',
+    titleEn: 'Essential English Prepositions (in, at, on, for) — Murad',
+    channel: 'تعلم الانجليزية مع مراد English Language',
+    category: 'grammar',
+    descriptionAr:
+      'شرح عملي يفرق بين in و on و at و for و since بأمثلة الحياة اليومية الشائعة.',
+    whyRecommendedAr:
+      'يصلح فوراً أشهر الأخطاء المتكررة عند المتعلمين العرب في الأوقات والأماكن والصفات.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=Hl8cwcdRgDA',
+    videoId: 'Hl8cwcdRgDA',
+    durationSec: 621,
+    estMinutes: 10,
+    dayHint: 8,
+    slotHint: 'morning2',
+    priority: 'high',
+    learningGoals: ['general_foundation', 'daily_fluency'],
+    interviewTypes: ['general_foundation', 'daily_fluency'],
+    linkedQuizId: 'quiz-day5-grammar-prepositions-past',
+    tags: ['حروف الجر', 'مراد'],
+  },
+  {
+    id: 'res-bbc-tim-pronunciation',
+    kind: 'playlist',
+    track: 'recommended',
+    titleAr: "ورشة Tim العملية لنطق المتحدثين الأصليين (BBC Tim's Pronunciation Workshop)",
+    titleEn: "Tim's Pronunciation Workshop — BBC Learning English (8 Episodes)",
+    channel: 'BBC Learning English',
+    category: 'phonetics',
+    descriptionAr:
+      '٨ حلقات قصيرة (٥ دقائق للحلقة) تشرح كيف يربط البريطانيون الكلمات في الحديث السريع وأسرار صوت الـ Schwa وإسقاط الحروف.',
+    whyRecommendedAr:
+      'يحل لغز "أفهم القواعد المكتوبة لكني لا أفهم كلام الأجانب السريع" لأنك ترى كيف تندمج الأصوات.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=mV_CEIroJs8',
+    estMinutes: 40,
+    episodes: BBC_TIM_PRONUNCIATION_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 6 },
+    recommendedEpisodes: [1, 2, 3, 5, 7, 8],
+    dayHint: 9,
+    slotHint: 'morning1',
+    priority: 'high',
+    learningGoals: ['listening_speaking', 'daily_fluency'],
+    interviewTypes: ['listening_speaking', 'daily_fluency'],
+    linkedQuizId: 'quiz-phonetics-mastery',
+    tags: ['BBC', 'Tim Workshop', 'نطق بريطاني'],
+  },
+  {
+    id: 'res-zamerican-conversation',
+    kind: 'playlist',
+    track: 'recommended',
+    titleAr: 'كورس المحادثات اليومية والواقعية (ZAmericanEnglish — ٩ حلقات)',
+    titleEn: 'Everyday Conversations Course — ZAmericanEnglish',
+    channel: 'zAmericanEnglish',
+    category: 'conversation',
+    descriptionAr:
+      'مواقف حياتية حقيقية: في المطار، الفندق، السوبرماركت، طلب القهوة، والسؤال عن الطريق باستخدام عبارات جاهزة.',
+    whyRecommendedAr:
+      'يمنحك حصيلة جمل فورية لكل مشوار يومي أو سفر دون تفكير في الترجمة.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLp22-4PivYmKp2aC7PI7K0POsf812xLBN',
+    playlistId: 'PLp22-4PivYmKp2aC7PI7K0POsf812xLBN',
+    estMinutes: 72,
+    episodes: ZAMERICAN_CONVERSATION_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 6 },
+    recommendedEpisodes: [1, 2, 3, 4, 5, 6],
+    dayHint: 10,
+    slotHint: 'morning2',
+    priority: 'critical',
+    learningGoals: ['daily_fluency', 'listening_speaking', 'general_foundation'],
+    interviewTypes: ['daily_fluency', 'listening_speaking', 'general_foundation'],
+    linkedQuizId: 'quiz-zamerican-conversation-travel',
+    tags: ['محادثات يومية', 'سفر وتسوق', 'ZAmericanEnglish'],
+  },
+  {
+    id: 'res-cozy-shadowing',
+    kind: 'video',
+    track: 'recommended',
+    titleAr: 'تمرين التظليل الصوتي العملي (Shadowing A2–B1 — English Cozy Chat)',
+    titleEn: 'Interactive English Shadowing Practice A2–B1',
+    channel: 'English Cozy Chat',
+    category: 'shadowing',
+    descriptionAr:
+      'حوارات طبيعية مخصصة للتكرار بصوت عالٍ مباشرة خلف المتحدث لضبط النبرة والسرعة وتقليل التردد.',
+    whyRecommendedAr:
+      'تطبيق Shadowing يكسر جمود الفك واللسان ويزيد سلاسة كلامك بشكل ملحوظ خلال أيام.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=4yLX8rwTqF8',
+    videoId: '4yLX8rwTqF8',
+    estMinutes: 25,
+    dayHint: 12,
+    slotHint: 'evening1',
+    priority: 'high',
+    learningGoals: ['listening_speaking', 'daily_fluency'],
+    interviewTypes: ['listening_speaking', 'daily_fluency'],
+    linkedQuizId: 'quiz-day6-shadowing-fluency',
+    tags: ['Shadowing', 'ترديد صوتي', 'طلاقة'],
+  },
+  {
+    id: 'res-vanessa-slow-conversation',
+    kind: 'video',
+    track: 'recommended',
+    titleAr: 'تدريب الفهم والمحادثة الواضحة البطيئة (Speak English With Vanessa)',
+    titleEn: 'Slow & Clear Everyday Conversation Practice — Vanessa',
+    channel: 'Speak English With Vanessa',
+    category: 'conversation',
+    descriptionAr:
+      'جلسة حديث ممتع وبسرعة مريحة لبناء الجمل الواقعية في التواصل مع الأصدقاء والجيران.',
+    whyRecommendedAr:
+      'مثالية للأسبوع الثاني: سرعة واضحة تسمح لك بتقليد مخارج الحروف وتثبيت عبارات الرد اليومي.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=LMUUEQd6YFM',
+    videoId: 'LMUUEQd6YFM',
+    estMinutes: 22,
+    dayHint: 13,
+    slotHint: 'evening1',
+    priority: 'high',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    interviewTypes: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day3-daily-conversations',
+    tags: ['Vanessa', 'استماع ومحادثة', 'A2-B1'],
+  },
+
+  // =========================================================================
+  // WEEK 3 (Days 15–21) — الأزمنة المتقدمة + BBC 6 Minute English + أحمد ياغي
+  // =========================================================================
+  {
+    id: 'res-najim-shop',
+    kind: 'video',
+    track: 'recommended',
+    titleAr: 'حوارات التسوق والخدمات اليومية بطبيعية (Najim talks English)',
+    titleEn: 'Shopping & Everyday Polite Phrases — Najim',
+    channel: 'Najim talks English',
+    category: 'conversation',
+    descriptionAr:
+      'عبارات مهذبة لطلب المساعدة، سؤال عن السعر والمقاس، والتفاوض البسيط في المتاجر والمطاعم.',
+    whyRecommendedAr:
+      'مواقف متكررة جداً في الحياة والسفر تجعل كلامك يبدو واثقاً ومهذباً.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=JI_kkTPaOFI',
+    videoId: 'JI_kkTPaOFI',
+    estMinutes: 12,
+    dayHint: 16,
+    slotHint: 'morning1',
+    priority: 'high',
+    learningGoals: ['daily_fluency'],
+    interviewTypes: ['daily_fluency'],
+    linkedQuizId: 'quiz-day3-daily-conversations',
+    tags: ['تسوق', 'نجيم', 'مواقف'],
+  },
+  {
+    id: 'res-murad-conversations',
+    kind: 'video',
+    track: 'recommended',
+    titleAr: 'تجميع أهم وأقوى المحادثات الإنجليزية اليومية (تعلم مع مراد — ٤٥ دقيقة)',
+    titleEn: 'Best English Conversations Compilation — Learn with Murad',
+    channel: 'تعلم مع مراد',
+    category: 'conversation',
+    descriptionAr:
+      'جلسة مركزة من ٤٥ دقيقة تجمع أهم الحوارات الواقعية التي يحتاجها المتحدث العربي في حياته اليومية.',
+    whyRecommendedAr:
+      'تجميع رائع للاستماع أثناء الراحة أو المراجعة وتثبيت العبارات الجاهزة.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=swyUsgPlVKk',
+    videoId: 'swyUsgPlVKk',
+    durationSec: 2718,
+    estMinutes: 45,
+    dayHint: 17,
+    slotHint: 'evening1',
+    priority: 'high',
+    learningGoals: ['daily_fluency', 'listening_speaking', 'general_foundation'],
+    interviewTypes: ['daily_fluency', 'listening_speaking', 'general_foundation'],
+    linkedQuizId: 'quiz-day4-listening-comprehension',
+    tags: ['مراد', 'تجميع محادثات', 'استماع'],
+  },
+  {
+    id: 'res-bbc-6min-english',
+    kind: 'playlist',
+    track: 'recommended',
+    titleAr: 'سلسلة BBC 6 Minute English — فهم الأخبار والآراء في ٦ دقائق',
+    titleEn: 'BBC 6 Minute English — Authentic Listening & Vocabulary',
+    channel: 'BBC Learning English',
+    category: 'listening',
+    descriptionAr:
+      'حوارات حقيقية من BBC مدتها ٦ دقائق حول مواضيع الحياة والتقنية والصحة مع شرح مفردات جديدة في سياق طبيعي.',
+    whyRecommendedAr:
+      'تدرج ذكي لنقلك من مجرد فهم جمل معزولة إلى فهم نقاشات طويلة وتكوين رأي واضح بالإنجليزية.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt',
+    playlistId: 'PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt',
+    estMinutes: 36,
+    episodes: BBC_6_MINUTE_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 6 },
+    recommendedEpisodes: [1, 2, 3, 5, 6],
+    dayHint: 18,
+    slotHint: 'morning2',
+    priority: 'critical',
+    learningGoals: ['listening_speaking', 'daily_fluency', 'general_foundation'],
+    interviewTypes: ['listening_speaking', 'daily_fluency', 'general_foundation'],
+    linkedQuizId: 'quiz-bbc-listening-connectors',
+    tags: ['BBC', '6 Minute English', 'استماع واقعي'],
+  },
+  {
+    id: 'res-bbc-confidence',
+    kind: 'video',
+    track: 'recommended',
+    titleAr: 'التعامل مع صعوبات الاستماع وفهم المتحدثين السريعين (BBC Learning English)',
+    titleEn: 'Understand Fast Speakers & Build Listening Confidence — BBC',
+    channel: 'BBC Learning English',
+    category: 'listening',
+    descriptionAr:
+      'تكتيكات ذكية لفهم المعنى الإجمالي وتجاوز التوتر عندما يتحدث الطرف الآخر بسرعة.',
+    whyRecommendedAr:
+      'يعطيك أدوات عملية مثل طلب التوضيح بلطف وفهم المعنى من السياق.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=VFA53-P4yPo',
+    videoId: 'VFA53-P4yPo',
+    estMinutes: 12,
+    dayHint: 20,
+    slotHint: 'morning1',
+    priority: 'high',
+    learningGoals: ['listening_speaking', 'daily_fluency'],
+    interviewTypes: ['listening_speaking', 'daily_fluency'],
+    linkedQuizId: 'quiz-day4-listening-comprehension',
+    tags: ['BBC', 'ثقة الاستماع'],
   },
   {
     id: 'res-ahmad-yaghi-100h',
@@ -897,9 +972,9 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
     channel: 'تعلم الإنجليزية مع أحمد ياغي',
     category: 'foundation',
     descriptionAr:
-      'الفيديو الشامل (~١٠٣ ساعات و٤٤ دقيقة) مقسم إلى ١٢ مقطعاً زمنياً عملياً (٢٣–٦٠ دقيقة) من الفهرس الحقيقي، مع إمكانية ضبط دقيقة البداية والنهاية بحرية تامة.',
+      'الفيديو الشامل (~١٠٣ ساعات و٤٤ دقيقة) مقسم إلى ١٢ مقطعاً زمنياً عملياً (٢٣–٦٠ دقيقة) من الفهرس الحقيقي، مع تحكم كامل بمقاطع البداية والنهاية.',
     whyRecommendedAr:
-      'بدل مشاهدة ١٠٠ ساعة دفعة واحدة، نختار لك مقطع التحدث A1 أو تحليل الجملة (٥٥–٦٠ دقيقة) لسد الثغرات وبناء الجمل بوضوح.',
+      'بدل الغرق في ١٠٠ ساعة دفعة واحدة، تأخذ مقاطع مركزة من تحليل الجملة والتحدث A1/A2 لسد أي ثغرة متبقية.',
     youtubeUrl: 'https://www.youtube.com/watch?v=5CiVaKCswRw',
     videoId: '5CiVaKCswRw',
     durationSec: 373487,
@@ -907,140 +982,20 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
     startSec: 35920,
     endSec: 39220,
     segments: [
-  {
-    "id": "ay-level-test",
-    "index": 1,
-    "titleAr": "اختبار تحديد المستوى (23 دقيقة)",
-    "titleEn": "Placement Level Test",
-    "startSec": 156,
-    "endSec": 1544,
-    "estMinutes": 23,
-    "focusTagAr": "تقييم مبدئي",
-    "descriptionAr": "مقطع قصير لتقييم مستوى حسام الحالي قبل اختيار المقاطع الأنسب له."
-  },
-  {
-    "id": "ay-foundations",
-    "index": 2,
-    "titleAr": "التأسيس السريع: بناء الجملة والضمائر (55 دقيقة)",
-    "titleEn": "Foundations — Core Sentence Structure",
-    "startSec": 1656,
-    "endSec": 4956,
-    "estMinutes": 55,
-    "focusTagAr": "تأسيس A0–A1",
-    "descriptionAr": "مراجعة أسس تكوين الجملة البسيطة والضمائر من بداية قسم التأسيس."
-  },
-  {
-    "id": "ay-listening-a1",
-    "index": 3,
-    "titleAr": "الاستماع A1: تدريب الأذن للمبتدئين (50 دقيقة)",
-    "titleEn": "Listening Practice A1",
-    "startSec": 30932,
-    "endSec": 33932,
-    "estMinutes": 50,
-    "focusTagAr": "استماع A1",
-    "descriptionAr": "تعود على سرعة المتحدثين وفهم الجمل اليومية بدون ترجمة حرفية."
-  },
-  {
-    "id": "ay-speaking-a1",
-    "index": 4,
-    "titleAr": "التحدث A1: جمل التعريف والتواصل اليومي (55 دقيقة)",
-    "titleEn": "Speaking Practice A1",
-    "startSec": 35920,
-    "endSec": 39220,
-    "estMinutes": 55,
-    "focusTagAr": "تحدث A1",
-    "descriptionAr": "تدريب عملي على نطق جمل التعريف بالنفس والتواصل اليومي بطريقة تفاعلية."
-  },
-  {
-    "id": "ay-500-words",
-    "index": 5,
-    "titleAr": "ماراثون 500 كلمة أساسية — الدفعة الأولى (50 دقيقة)",
-    "titleEn": "500 Core Words Marathon (Part 1)",
-    "startSec": 52930,
-    "endSec": 55930,
-    "estMinutes": 50,
-    "focusTagAr": "مفردات أساسية",
-    "descriptionAr": "تثبيت أهم الكلمات والأفعال المستخدمة يومياً في الحياة والعمل."
-  },
-  {
-    "id": "ay-listening-a2",
-    "index": 6,
-    "titleAr": "الاستماع A2: فهم الجمل المترابطة (50 دقيقة)",
-    "titleEn": "Listening Practice A2",
-    "startSec": 93417,
-    "endSec": 96417,
-    "estMinutes": 50,
-    "focusTagAr": "استماع A2",
-    "descriptionAr": "انتقل من التقاط كلمة واحدة إلى فهم الفكرة العامة للمحادثة."
-  },
-  {
-    "id": "ay-speaking-a2",
-    "index": 7,
-    "titleAr": "التحدث A2: سرد المواقف والروتين (55 دقيقة)",
-    "titleEn": "Speaking Practice A2",
-    "startSec": 98135,
-    "endSec": 101435,
-    "estMinutes": 55,
-    "focusTagAr": "تحدث A2",
-    "descriptionAr": "ممتاز للحديث عن يومك، تجاربك السابقة، وخططك بوضوح."
-  },
-  {
-    "id": "ay-sentence-analysis",
-    "index": 8,
-    "titleAr": "تحليل الجملة: كيف تركب جملة سليمة بلا تردد (60 دقيقة)",
-    "titleEn": "Sentence Analysis & Structure",
-    "startSec": 130898,
-    "endSec": 134498,
-    "estMinutes": 60,
-    "focusTagAr": "تراكيب عملية",
-    "descriptionAr": "فهم ترتيب الفاعل والفعل والمفعول والظروف لتتحدث بلا أخطاء ترتيب."
-  },
-  {
-    "id": "ay-speaking-b1",
-    "index": 9,
-    "titleAr": "التحدث B1: جمل متماسكة وثقة أكبر (55 دقيقة)",
-    "titleEn": "Speaking Practice B1",
-    "startSec": 143123,
-    "endSec": 146423,
-    "estMinutes": 55,
-    "focusTagAr": "تحدث B1",
-    "descriptionAr": "رفع مستوى التعبير من جمل قصيرة إلى فقرات واضحة ومنظمة."
-  },
-  {
-    "id": "ay-1000-sentences",
-    "index": 10,
-    "titleAr": "ماراثون 1000 جملة للحياة اليومية — الجزء ١ (60 دقيقة)",
-    "titleEn": "1000 Daily Life Sentences (Chunk 1)",
-    "startSec": 151194,
-    "endSec": 154794,
-    "estMinutes": 60,
-    "focusTagAr": "قوالب جاهزة",
-    "descriptionAr": "حفظ تراكيب يومية جاهزة تساعدك على الرد السريع في أي حوار."
-  },
-  {
-    "id": "ay-40-dialogues",
-    "index": 11,
-    "titleAr": "ماراثون احكي معي: حوارات تفاعلية (55 دقيقة)",
-    "titleEn": "Speak With Me — 40 Dialogues (Chunk 1)",
-    "startSec": 176159,
-    "endSec": 179459,
-    "estMinutes": 55,
-    "focusTagAr": "حوار تفاعلي",
-    "descriptionAr": "ترديد ومشاركة في حوارات قصيرة لكسر رهبة التحدث بالصوت العالي."
-  },
-  {
-    "id": "ay-speaking-b2",
-    "index": 12,
-    "titleAr": "التحدث B2: تعبير متقدم بطلاقة عالية (55 دقيقة)",
-    "titleEn": "Speaking Practice B2",
-    "startSec": 355088,
-    "endSec": 358388,
-    "estMinutes": 55,
-    "focusTagAr": "تحدث B2",
-    "descriptionAr": "مقطع متقدم لتحسين جودة التعبير والمفردات عندما تتقن الأساسيات."
-  }
-],
-    dayHint: 5,
+      { id: 'ay-level-test', index: 1, titleAr: 'اختبار تحديد المستوى (23 دقيقة)', titleEn: 'Placement Level Test', startSec: 156, endSec: 1544, estMinutes: 23, focusTagAr: 'تقييم مبدئي', descriptionAr: 'مقطع قصير لتقييم مستوى حسام الحالي قبل اختيار المقاطع الأنسب له.' },
+      { id: 'ay-foundations', index: 2, titleAr: 'التأسيس السريع: بناء الجملة والضمائر (55 دقيقة)', titleEn: 'Foundations — Core Sentence Structure', startSec: 1656, endSec: 4956, estMinutes: 55, focusTagAr: 'تأسيس A0–A1', descriptionAr: 'مراجعة أسس تكوين الجملة البسيطة والضمائر من بداية قسم التأسيس.' },
+      { id: 'ay-listening-a1', index: 3, titleAr: 'الاستماع A1: تدريب الأذن للمبتدئين (50 دقيقة)', titleEn: 'Listening Practice A1', startSec: 30932, endSec: 33932, estMinutes: 50, focusTagAr: 'استماع A1', descriptionAr: 'تعود على سرعة المتحدثين وفهم الجمل اليومية بدون ترجمة حرفية.' },
+      { id: 'ay-speaking-a1', index: 4, titleAr: 'التحدث A1: جمل التعريف والتواصل اليومي (55 دقيقة)', titleEn: 'Speaking Practice A1', startSec: 35920, endSec: 39220, estMinutes: 55, focusTagAr: 'تحدث A1', descriptionAr: 'تدريب عملي على نطق جمل التعريف بالنفس والتواصل اليومي بطريقة تفاعلية.' },
+      { id: 'ay-500-words', index: 5, titleAr: 'ماراثون 500 كلمة أساسية — الدفعة الأولى (50 دقيقة)', titleEn: '500 Core Words Marathon (Part 1)', startSec: 52930, endSec: 55930, estMinutes: 50, focusTagAr: 'مفردات أساسية', descriptionAr: 'تثبيت أهم الكلمات والأفعال المستخدمة يومياً في الحياة والعمل.' },
+      { id: 'ay-listening-a2', index: 6, titleAr: 'الاستماع A2: فهم الجمل المترابطة (50 دقيقة)', titleEn: 'Listening Practice A2', startSec: 93417, endSec: 96417, estMinutes: 50, focusTagAr: 'استماع A2', descriptionAr: 'انتقل من التقاط كلمة واحدة إلى فهم الفكرة العامة للمحادثة.' },
+      { id: 'ay-speaking-a2', index: 7, titleAr: 'التحدث A2: سرد المواقف والروتين (55 دقيقة)', titleEn: 'Speaking Practice A2', startSec: 98135, endSec: 101435, estMinutes: 55, focusTagAr: 'تحدث A2', descriptionAr: 'ممتاز للحديث عن يومك، تجاربك السابقة، وخططك بوضوح.' },
+      { id: 'ay-sentence-analysis', index: 8, titleAr: 'تحليل الجملة: كيف تركب جملة سليمة بلا تردد (60 دقيقة)', titleEn: 'Sentence Analysis & Structure', startSec: 130898, endSec: 134498, estMinutes: 60, focusTagAr: 'تراكيب عملية', descriptionAr: 'فهم ترتيب الفاعل والفعل والمفعول والظروف لتتحدث بلا أخطاء ترتيب.' },
+      { id: 'ay-speaking-b1', index: 9, titleAr: 'التحدث B1: جمل متماسكة وثقة أكبر (55 دقيقة)', titleEn: 'Speaking Practice B1', startSec: 143123, endSec: 146423, estMinutes: 55, focusTagAr: 'تحدث B1', descriptionAr: 'رفع مستوى التعبير من جمل قصيرة إلى فقرات واضحة ومنظمة.' },
+      { id: 'ay-1000-sentences', index: 10, titleAr: 'ماراثون 1000 جملة للحياة اليومية — الجزء ١ (60 دقيقة)', titleEn: '1000 Daily Life Sentences (Chunk 1)', startSec: 151194, endSec: 154794, estMinutes: 60, focusTagAr: 'قوالب جاهزة', descriptionAr: 'حفظ تراكيب يومية جاهزة تساعدك على الرد السريع في أي حوار.' },
+      { id: 'ay-40-dialogues', index: 11, titleAr: 'ماراثون احكي معي: حوارات تفاعلية (55 دقيقة)', titleEn: 'Speak With Me — 40 Dialogues (Chunk 1)', startSec: 176159, endSec: 179459, estMinutes: 55, focusTagAr: 'حوار تفاعلي', descriptionAr: 'ترديد ومشاركة في حوارات قصيرة لكسر رهبة التحدث بالصوت العالي.' },
+      { id: 'ay-speaking-b2', index: 12, titleAr: 'التحدث B2: تعبير متقدم بطلاقة عالية (55 دقيقة)', titleEn: 'Speaking Practice B2', startSec: 355088, endSec: 358388, estMinutes: 55, focusTagAr: 'تحدث B2', descriptionAr: 'مقطع متقدم لتحسين جودة التعبير والمفردات عندما تتقن الأساسيات.' },
+    ],
+    dayHint: 21,
     slotHint: 'evening1',
     priority: 'high',
     learningGoals: ['general_foundation', 'daily_fluency', 'listening_speaking'],
@@ -1050,207 +1005,57 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
   },
 
   // =========================================================================
-  // DAY 6 — التظليل الصوتي والطلاقة في المواقف الاجتماعية والعملية
+  // WEEK 4 (Days 22–28) — الطلاقة التلقائية + ترديد Vanessa + مراجعة B1
   // =========================================================================
   {
-    id: 'res-talkenglish-full',
+    id: 'res-vanessa-speakwithme',
     kind: 'video',
     track: 'recommended',
-    titleAr: 'حوارات وأسئلة التواصل العملي الكاملة للمبتدئين (Talk English)',
-    titleEn: 'Practical Q&A & Full Spoken Practice | Beginners — Talk English',
-    channel: 'Talk English',
-    category: 'shadowing',
-    descriptionAr:
-      'تدريب كامل من ٣٧ دقيقة يأخذك من التحية وحتى الحوار العملي المفصل بوضوح عالٍ للمستوى المبتدئ والمتوسط.',
-    whyRecommendedAr:
-      'يبني ثقتك في المواقف الرسمية والعملية ويدربك على الاستماع ثم الرد بجمل كاملة.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=O83ovoMKKWk',
-    videoId: 'O83ovoMKKWk',
-    durationSec: 2246,
-    estMinutes: 37,
-    dayHint: 6,
-    slotHint: 'morning1',
-    priority: 'critical',
-    learningGoals: ['work_career', 'daily_fluency', 'listening_speaking'],
-    interviewTypes: ['work_career', 'daily_fluency', 'listening_speaking'],
-    linkedQuizId: 'quiz-day6-shadowing-fluency',
-    tags: ['محادثة عملية', 'أسئلة وأجوبة', 'Talk English'],
-  },
-  {
-    id: 'res-mia-slow-mock',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'بودكاست الإنجليزية البطيئة الواضحة — حوار كامل لمستوى B1 (Mia)',
-    titleEn: "Clear Slow English Podcast — Practical Dialogue & 5 Questions (B1)",
-    channel: "Mia's Clear English",
-    category: 'listening',
-    descriptionAr:
-      'حوار هادئ بصوت نقي لمستوى B1 يعلمك القاعدة الذهبية: جمل قصيرة وواضحة ومفهومة أفضل من التعقيد.',
-    whyRecommendedAr:
-      'يريح أذنك من السرعة المفرطة ويجعلك تفهم كل كلمة وتقلدها مباشرة.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=f2qLMjsPRLM',
-    videoId: 'f2qLMjsPRLM',
-    durationSec: 747,
-    estMinutes: 13,
-    dayHint: 6,
-    slotHint: 'morning2',
-    priority: 'high',
-    learningGoals: ['listening_speaking', 'daily_fluency', 'work_career'],
-    interviewTypes: ['listening_speaking', 'daily_fluency', 'work_career'],
-    linkedQuizId: 'quiz-day6-shadowing-fluency',
-    tags: ['Slow English', 'B1', 'استماع'],
-  },
-  {
-    id: 'res-vanessa-top10',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'أشهر ١٠ أسئلة تواصل وإجابات سريعة وذكية (Vanessa)',
-    titleEn: 'Top 10 Practical Questions and QUICK Answers — Vanessa',
+    titleAr: 'تكلم معي بطلاقة: تعبيرات يومية وسرد الخبرات (Speak English With Vanessa)',
+    titleEn: 'Speak With Me — Everyday Fluency & Natural Phrasing | Vanessa',
     channel: 'Speak English With Vanessa',
-    category: 'work_career',
-    descriptionAr:
-      'قوالب إجابات سريعة وطبيعية حول نقاط القوة، التعامل مع التحديات، والحديث عن خططك باللغة الإنجليزية.',
-    whyRecommendedAr:
-      'يمنحك جمل جاهزة وسلسة تستخدمها في التعارف المهني أو المقابلات أو الدردشة العميقة.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=03lUEpWg8OM',
-    videoId: '03lUEpWg8OM',
-    durationSec: 927,
-    estMinutes: 15,
-    dayHint: 6,
-    slotHint: 'evening1',
-    priority: 'high',
-    learningGoals: ['work_career', 'daily_fluency'],
-    interviewTypes: ['work_career', 'daily_fluency'],
-    linkedQuizId: 'quiz-day6-shadowing-fluency',
-    tags: ['Vanessa', 'عبارات سريعة', 'تواصل مهني'],
-  },
-  {
-    id: 'res-lucy-about-yourself',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'صياغة قصتك الشخصية بالمعادلة الثلاثية: حاضر-ماضي-مستقبل (Lucy)',
-    titleEn: 'Tell Me About Yourself — Present-Past-Future Structure (Lucy)',
-    channel: 'English with Lucy',
-    category: 'work_career',
-    descriptionAr:
-      'كيف تربط حاضرك بماضيك وخططك المستقبلية في فقرة أنيقة خلال ٩ دقائق فقط.',
-    whyRecommendedAr:
-      'تحسن قدرتك على التعبير المترابط عن نفسك سواء في حديث اجتماعي جاد أو بيئة عمل.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=xLzy3-CQIls',
-    videoId: 'xLzy3-CQIls',
-    durationSec: 526,
-    estMinutes: 9,
-    dayHint: 6,
-    slotHint: 'evening1',
-    priority: 'high',
-    learningGoals: ['work_career', 'daily_fluency', 'general_foundation'],
-    interviewTypes: ['work_career', 'daily_fluency', 'general_foundation'],
-    linkedQuizId: 'quiz-day6-shadowing-fluency',
-    tags: ['Lucy', 'معادلة الحاضر-الماضي-المستقبل', 'تعبير'],
-  },
-  {
-    id: 'res-marina-shadowing',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'جلسة تظليل صوتي متكاملة لنبرة المتحدث الواثق (linguamarina)',
-    titleEn: 'Shadowing English Speaking Practice — Fluency & Intonation',
-    channel: 'linguamarina',
     category: 'shadowing',
     descriptionAr:
-      'تدريب عملي مكثف على تكرار العبارات الإنجليزية بنفس الإيقاع والانسيابية لتقوية عضلة النطق.',
+      'تدريب تفاعلي متقدم نسبياً للرد بصوت عالٍ وبناء فقرات كاملة باستخدام Present Perfect وأدوات الربط الطبيعية.',
     whyRecommendedAr:
-      'أقوى تمرين لنقل إنجليزيتك من مرحلة التفكير البطيء إلى الطلاقة العملية.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=H-YeGKCm-Zo',
-    videoId: 'H-YeGKCm-Zo',
-    durationSec: 1590,
-    estMinutes: 27,
-    dayHint: 6,
-    slotHint: 'evening2',
-    priority: 'critical',
-    learningGoals: ['listening_speaking', 'daily_fluency', 'work_career'],
-    interviewTypes: ['listening_speaking', 'daily_fluency', 'work_career'],
-    linkedQuizId: 'quiz-day6-shadowing-fluency',
-    tags: ['Shadowing', 'نبرة', 'طلاقة'],
-  },
-
-  // =========================================================================
-  // DAY 7 — التقييم الشامل والمحادثة الحرة + مسار العمل الاختياري
-  // =========================================================================
-  {
-    id: 'res-simple-b1-mock',
-    kind: 'video',
-    track: 'recommended',
-    titleAr: 'حوار تفاعلي كامل لمستوى B1 & B2 (SimpleEnglishEveryday)',
-    titleEn: 'Full Spoken Practice Dialogue for Learners | B1 & B2',
-    channel: 'SimpleEnglishEveryday',
-    category: 'practice_hub',
-    descriptionAr:
-      'تطبيق واقعي شامل يجمع الحديث التمهيدي، وصف الخبرات، الأسئلة الصعبة، وعبارات الإغلاق اللطيفة.',
-    whyRecommendedAr:
-      'ممتاز في اليوم السابع لقياس مدى فهمك لمستوى B1-B2 قبل جلستك الحرة مع المعلم الذكي AI.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=IbxFs5iaVwQ',
-    videoId: 'IbxFs5iaVwQ',
-    durationSec: 1500,
+      'تتويج عملي لأسبوعك الرابع قبل التقييم النهائي مع المعلم الذكي AI.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=LdVSAmOZ2jg',
+    videoId: 'LdVSAmOZ2jg',
     estMinutes: 25,
-    dayHint: 7,
-    slotHint: 'morning1',
+    dayHint: 23,
+    slotHint: 'morning2',
     priority: 'critical',
-    learningGoals: ['daily_fluency', 'work_career', 'listening_speaking'],
-    interviewTypes: ['daily_fluency', 'work_career', 'listening_speaking'],
-    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
-    tags: ['B1-B2', 'حوار شامل', 'مراجعة'],
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    interviewTypes: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-present-perfect-fluency',
+    tags: ['Vanessa', 'طلاقة', 'الأسبوع الرابع'],
   },
   {
-    id: 'res-dalilk-guide',
+    id: 'res-najim-work',
     kind: 'video',
     track: 'recommended',
-    titleAr: 'دليلك العملي لأهم ١٠ أسئلة تواصل مهني بالإنجليزي (دليلك)',
-    titleEn: '10 Essential Workplace Communication Q&As (Dalilk)',
-    channel: 'دليلك للانجليزي',
-    category: 'work_career',
+    titleAr: 'مواقف التواصل العملي وحل المشكلات اليومية بالإنجليزية (Najim)',
+    titleEn: 'Practical Real-Life Situations & Clear Replies — Najim',
+    channel: 'Najim talks English',
+    category: 'conversation',
     descriptionAr:
-      'ملخص سريع لـ ١٠ أسئلة وعبارات احترافية مفيدة في بيئة العمل والاجتماعات.',
+      'عبارات مهذبة للاعتذار، طلب التوضيح، حل سوء التفاهم، والتحدث بلباقة في المواقف الحياتية والعملية.',
     whyRecommendedAr:
-      'مراجعة مركزة في ١٤ دقيقة تربط كل ما تعلمه حسام خلال الأسبوع بتطبيق عملي في العمل.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=-EgiYA-mG-k',
-    videoId: '-EgiYA-mG-k',
-    durationSec: 836,
+      'يعلمك كيف تتصرف لغوياً بثقة وهدوء في أي موقف غير متوقع.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=RiH_B8cWhxE',
+    videoId: 'RiH_B8cWhxE',
     estMinutes: 14,
-    dayHint: 7,
-    slotHint: 'morning2',
-    priority: 'high',
-    learningGoals: ['work_career', 'general_foundation'],
-    interviewTypes: ['work_career', 'general_foundation'],
-    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
-    tags: ['دليلك', 'عمل', '١٠ أسئلة'],
-  },
-  {
-    id: 'res-sondos-interview',
-    kind: 'video',
-    track: 'optional',
-    titleAr: 'كيف أعبر عن نفسي ومهاراتي بثقة بالإنجليزي (سندس عبدالحليم)',
-    titleEn: 'Expressing Strengths & Experience Clearly (Sondos AbdelHalim)',
-    channel: 'Learn English with Sondos AbdelHalim',
-    category: 'work_career',
-    descriptionAr:
-      'شرح واضح بالعربي والإنجليزي لصياغة جمل المهارات الشخصية والردود الذكية على الأسئلة المباشرة.',
-    whyRecommendedAr:
-      'مورد إضافي رائع إذا اختار حسام هدف "إنجليزية العمل والمقابلات" أو أراد تعميق الإجابات الرسمية.',
-    youtubeUrl: 'https://www.youtube.com/watch?v=a5zzNxUohoI',
-    videoId: 'a5zzNxUohoI',
-    durationSec: 1216,
-    estMinutes: 20,
-    dayHint: 7,
+    dayHint: 25,
     slotHint: 'evening1',
-    priority: 'normal',
-    learningGoals: ['work_career', 'general_foundation'],
-    interviewTypes: ['work_career', 'general_foundation'],
+    priority: 'high',
+    learningGoals: ['daily_fluency', 'work_career'],
+    interviewTypes: ['daily_fluency', 'work_career'],
     linkedQuizId: 'quiz-day7-comprehensive-ai-review',
-    tags: ['سندس', 'مهارات', 'اختياري'],
+    tags: ['نجيم', 'مواقف عملية', 'لباقة'],
   },
 
   // =========================================================================
-  // OPTIONAL FULL SEQUENTIAL PLAYLIST — مسار مراد الكامل (٤٠ حلقة)
+  // OPTIONAL TRACK — مسار مراد الكامل (٤٠ حلقة) + مسار العمل والمقابلات الاختياري
   // =========================================================================
   {
     id: 'res-murad-l2-full',
@@ -1261,25 +1066,89 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
     channel: 'تعلم الانجليزية مع مراد English Language',
     category: 'foundation',
     descriptionAr:
-      'القائمة الكاملة للمستوى الثاني مع مراد (٤٠ حلقة محققة). مضبوطة لتبدأ من الحلقة ٣ (T4N1GC58hlM) حيث توقف حسام مع تحكم كامل بحد البداية والنهاية.',
+      'القائمة الكاملة للمستوى الثاني مع مراد (٤٠ حلقة محققة). مضبوطة لتبدأ من الحلقة ٣ حيث توقف حسام.',
     whyRecommendedAr:
-      'مسار اختياري إذا رغب حسام في دراسة جميع الـ ٤٠ حلقة بالترتيب بدلاً من الحلقات المنتقاة فقط.',
+      'مسار اختياري إذا رغب حسام في دراسة جميع الـ ٤٠ حلقة بالترتيب.',
     youtubeUrl: 'https://www.youtube.com/playlist?list=PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1',
     playlistId: 'PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1',
     estMinutes: 132,
     episodes: MURAD_ALL_EPISODES,
-    defaultRange: {
-      startEpisode: 3,
-      endEpisode: 10,
-    },
+    defaultRange: { startEpisode: 3, endEpisode: 10 },
     recommendedEpisodes: [3, 4, 5, 6, 9, 10, 12, 14, 19, 20, 33],
-    dayHint: 2,
+    dayHint: 4,
     slotHint: 'evening2',
     priority: 'normal',
     learningGoals: ['general_foundation', 'daily_fluency', 'listening_speaking', 'work_career'],
     interviewTypes: ['general_foundation', 'daily_fluency', 'listening_speaking', 'work_career'],
     linkedQuizId: 'quiz-murad-l2-checkpoint',
-    tags: ['مراد', '٤٠ حلقة', 'اختياري', 'تأسيس'],
+    tags: ['مراد', '٤٠ حلقة', 'اختياري'],
+  },
+  {
+    id: 'res-bbc-at-work',
+    kind: 'video',
+    track: 'optional',
+    titleAr: 'اختياري (إنجليزية العمل): ردود سريعة في المكتب والاجتماعات — BBC at Work',
+    titleEn: 'Workplace Communication & Quick Replies — BBC English at Work',
+    channel: 'BBC Learning English',
+    category: 'work_career',
+    descriptionAr:
+      'مشهد عملي قصير يوضح صياغة الردود المهنية في بيئة العمل والاجتماعات.',
+    whyRecommendedAr: 'مفيد لمن يرغب بإضافة مصطلحات العمل والاجتماعات لمساره.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=sj-dX3fZmq0',
+    videoId: 'sj-dX3fZmq0',
+    durationSec: 231,
+    estMinutes: 4,
+    dayHint: 22,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['work_career'],
+    interviewTypes: ['work_career'],
+    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
+    tags: ['اختياري', 'إنجليزية العمل', 'BBC'],
+  },
+  {
+    id: 'res-sondos-interview',
+    kind: 'video',
+    track: 'optional',
+    titleAr: 'اختياري (مسار العمل): عبارات التواصل المهني والتعريف في المواقف الرسمية — سندس',
+    titleEn: 'Career Communication & Structured Introductions — Sondos',
+    channel: 'Sondos Abdelrahman',
+    category: 'work_career',
+    descriptionAr:
+      'مورد اختياري مخصص فقط لمن يختار هدف إنجليزية العمل والمقابلات المهنية.',
+    whyRecommendedAr:
+      'اختياري بالكامل — لا يظهر في خطة التعلم العامة إلا إذا فعّلت مسار العمل.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=a5zzNxUohoI',
+    videoId: 'a5zzNxUohoI',
+    estMinutes: 20,
+    dayHint: 26,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['work_career'],
+    interviewTypes: ['work_career'],
+    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
+    tags: ['اختياري', 'سندس', 'إنجليزية العمل'],
+  },
+  {
+    id: 'res-taleek-vocab',
+    kind: 'video',
+    track: 'optional',
+    titleAr: 'اختياري (مفردات إضافية): كلمات وعبارات للتواصل المهني — طليق',
+    titleEn: 'Practical Communication Vocabulary — Taleek',
+    channel: 'Taleek',
+    category: 'work_career',
+    descriptionAr: 'مورد اختياري لإثراء حصيلة المفردات لمن يهدف للتواصل المهني.',
+    whyRecommendedAr: 'أداة دعم اختيارية لقسم العمل والتواصل الرسمي.',
+    youtubeUrl: 'https://www.youtube.com/watch?v=kk6zv5Pw5BQ',
+    videoId: 'kk6zv5Pw5BQ',
+    estMinutes: 18,
+    dayHint: 14,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['work_career'],
+    interviewTypes: ['work_career'],
+    linkedQuizId: 'quiz-day2-tenses-sentence-building',
+    tags: ['اختياري', 'مفردات', 'طليق'],
   },
 ];
 
@@ -1294,23 +1163,18 @@ export const OPTIONAL_RESOURCES: VideoResource[] = CURRICULUM_RESOURCES.filter(
 export const DEFAULT_ACTIVE_TRACK_IDS: string[] = RECOMMENDED_RESOURCES.map((r) => r.id);
 
 export const DEFAULT_PLAYLIST_LIMITS: Record<string, EpisodeRange> = {
+  'res-zamerican-phonetics': { startEpisode: 1, endEpisode: 6 },
+  'res-zamerican-grammar': { startEpisode: 1, endEpisode: 6 },
   'res-murad-highyield': {
     startEpisode: 3,
     endEpisode: 33,
     selectedEpisodes: [3, 4, 5, 6, 9, 10, 12, 14, 19, 20, 33],
   },
-  'res-zamerican-listening': {
-    startEpisode: 1,
-    endEpisode: 6,
-  },
-  'res-zamerican-conversation': {
-    startEpisode: 1,
-    endEpisode: 5,
-  },
-  'res-murad-l2-full': {
-    startEpisode: 3,
-    endEpisode: 10,
-  },
+  'res-zamerican-listening': { startEpisode: 1, endEpisode: 6 },
+  'res-bbc-tim-pronunciation': { startEpisode: 1, endEpisode: 6 },
+  'res-zamerican-conversation': { startEpisode: 1, endEpisode: 6 },
+  'res-bbc-6min-english': { startEpisode: 1, endEpisode: 6 },
+  'res-murad-l2-full': { startEpisode: 3, endEpisode: 10 },
 };
 
 export const DEFAULT_VIDEO_TIME_LIMITS: Record<string, VideoTimeRange> = {
@@ -1319,6 +1183,43 @@ export const DEFAULT_VIDEO_TIME_LIMITS: Record<string, VideoTimeRange> = {
     endSec: 39220,
     segmentId: 'ay-speaking-a1',
     titleAr: 'التحدث A1: جمل التعريف والتواصل اليومي (55 دقيقة)',
+  },
+};
+
+export const PACE_PRESETS: Record<
+  'light' | 'balanced' | 'intensive',
+  {
+    id: 'light' | 'balanced' | 'intensive';
+    labelAr: string;
+    subtitleAr: string;
+    daysCount: number;
+    dailyHours: number;
+    descriptionAr: string;
+  }
+> = {
+  light: {
+    id: 'light',
+    labelAr: 'خفيف ومريح (٢٨ يوم · ١.٥ ساعة/يوم)',
+    subtitleAr: 'مناسب مع الانشغال اليومي',
+    daysCount: 28,
+    dailyHours: 1.5,
+    descriptionAr: 'نصف ساعة تأسيس تفاعلي + حصة فيديو واستماع قصيرة بدون ضغط.',
+  },
+  balanced: {
+    id: 'balanced',
+    labelAr: 'متوازن مثالي (٢٨ يوم · ٣ ساعات/يوم) — موصى به',
+    subtitleAr: 'خطة معلمك الشخصي ٤ أسابيع',
+    daysCount: 28,
+    dailyHours: 3,
+    descriptionAr: 'تدرج مدروس لـ ٤ أسابيع: صوتيات، قواعد، استماع، ترديد صوتي ومحادثة AI.',
+  },
+  intensive: {
+    id: 'intensive',
+    labelAr: 'مكثف سريع (٧ أيام · ٧ ساعات/يوم)',
+    subtitleAr: 'معسكر إنجليزي متفرغ',
+    daysCount: 7,
+    dailyHours: 7,
+    descriptionAr: 'ضغط الخطة الأساسية في أسبوع مكثف عند التفرغ الكامل.',
   },
 };
 
@@ -1332,14 +1233,14 @@ export const LEARNING_GOAL_METADATA: Record<
     descriptionAr: 'تطوير الكلام التلقائي في المواقف اليومية والسفر والتواصل الطبيعي.',
   },
   general_foundation: {
-    labelAr: 'تأسيس شامل (قواعد + مفردات + استماع)',
+    labelAr: 'تأسيس شامل (صوتيات + قواعد + استماع)',
     shortAr: 'تأسيس متكامل',
-    descriptionAr: 'بناء قاعدة متينة في الأزمنة وحروف الجر وتركيب الجملة من الصفر إلى B1.',
+    descriptionAr: 'بناء قاعدة متينة في النطق والأزمنة وحروف الجر وتركيب الجملة من الصفر إلى B1.',
   },
   listening_speaking: {
-    labelAr: 'الاستماع السريع والتقليد الصوتي',
+    labelAr: 'الاستماع السريع والنطق الصحيح',
     shortAr: 'استماع ونطق',
-    descriptionAr: 'تدريب الأذن على سرعة المتحدثين الأصليين وتحسين النطق عبر Shadowing.',
+    descriptionAr: 'تدريب الأذن على سرعة المتحدثين الأصليين وتحسين النطق عبر الصوتيات وShadowing.',
   },
   work_career: {
     labelAr: 'إنجليزية العمل والتواصل المهني',
@@ -1354,15 +1255,15 @@ export const ENGLISH_LEVEL_METADATA: Record<
 > = {
   'A1-A2': {
     labelAr: 'مبتدئ — A1 إلى A2',
-    descriptionAr: 'تأسيس الجمل الأساسية، الضمائر، والمحادثات اليومية البسيطة.',
+    descriptionAr: 'تأسيس الصوتيات، الجمل الأساسية، الضمائر، والمحادثات اليومية البسيطة.',
   },
   'A2-B1': {
     labelAr: 'متوسط أولي — A2 إلى B1',
-    descriptionAr: 'كسر رهبة الكلام، ضبط الأزمنة الثلاثة، والاستماع الطبيعي.',
+    descriptionAr: 'كسر رهبة الكلام، ضبط الأزمنة الأساسية والماضي، والاستماع الطبيعي.',
   },
   'B1-B2': {
     labelAr: 'متوسط متقدم — B1 إلى B2',
-    descriptionAr: 'تعميق الطلاقة، سرد القصص المتماسكة، والتعبير المهني.',
+    descriptionAr: 'تعميق الطلاقة، سرد القصص المتماسكة، والتعبير الطبيعي الواثق.',
   },
 };
 
@@ -1373,15 +1274,21 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   learningGoal: 'daily_fluency',
   interviewType: 'daily_fluency',
   startDate: '2026-11-28',
-  targetDate: '2026-12-05',
-  interviewDate: '2026-12-05',
+  targetDate: '2026-12-26',
+  interviewDate: '2026-12-26',
   currentDate: '2026-11-27',
-  dailyHours: 7,
+  dailyHours: 3,
+  pacePreset: 'balanced',
   slotWeights: {
-    morning1: 105,
-    morning2: 105,
-    evening1: 105,
-    evening2: 105,
+    morning1: 45,
+    morning2: 45,
+    evening1: 45,
+    evening2: 45,
+  },
+  audio: {
+    accent: 'en-US',
+    rate: 0.95,
+    soundEffects: true,
   },
   activeTrackIds: DEFAULT_ACTIVE_TRACK_IDS,
   playlistLimits: DEFAULT_PLAYLIST_LIMITS,
@@ -1394,90 +1301,86 @@ export const SLOT_METADATA: Record<
   { labelAr: string; subtitleAr: string; defaultMinutes: number; timeWindowAr: string }
 > = {
   morning1: {
-    labelAr: 'الصباح ١',
-    subtitleAr: 'الاستيعاب المركّز وتدريب الأذن',
-    defaultMinutes: 105,
-    timeWindowAr: '٠٩:٠٠ – ١٠:٤٥ صباحاً',
+    labelAr: 'الصوتيات والتأسيس',
+    subtitleAr: 'الدرس التفاعلي + القاعدة الأساسية',
+    defaultMinutes: 45,
+    timeWindowAr: 'الفترة الأولى',
   },
   morning2: {
-    labelAr: 'الصباح ٢',
-    subtitleAr: 'بناء الجمل والقواعد التطبيقية',
-    defaultMinutes: 105,
-    timeWindowAr: '١١:٠٠ – ١٢:٤٥ ظهراً',
+    labelAr: 'الفيديو والاستماع',
+    subtitleAr: 'مشاهدة مرجعية مع النطق والتدوين',
+    defaultMinutes: 45,
+    timeWindowAr: 'الفترة الثانية',
   },
   evening1: {
-    labelAr: 'المساء ١',
-    subtitleAr: 'التحدث والتظليل الصوتي (Shadowing)',
-    defaultMinutes: 105,
-    timeWindowAr: '٠٥:٠٠ – ٠٦:٤٥ مساءً',
+    labelAr: 'التحدث والتقليد الصوتي',
+    subtitleAr: 'تطبيق صوتي + محادثة مع AI',
+    defaultMinutes: 45,
+    timeWindowAr: 'الفترة الثالثة',
   },
   evening2: {
-    labelAr: 'المساء ٢',
-    subtitleAr: 'الاختبار التفاعلي ومحادثة المعلم الذكي AI',
-    defaultMinutes: 105,
-    timeWindowAr: '٠٨:٠٠ – ٠٩:٤٥ مساءً',
+    labelAr: 'الإملاء والاختبار السريع',
+    subtitleAr: 'تثبيت المفردات وتقييم اليوم',
+    defaultMinutes: 45,
+    timeWindowAr: 'الفترة الرابعة',
   },
 };
 
 export interface DayThemeMeta {
   dayIndex: number;
+  weekNumber: 1 | 2 | 3 | 4;
   titleAr: string;
   goalAr: string;
   focusBadgeAr: string;
   quizId: string;
+  lessonId?: string;
 }
 
 export const DAY_THEMES: DayThemeMeta[] = [
-  {
-    dayIndex: 1,
-    titleAr: 'اليوم ١ — كسر رهبة التحدث + أساسيات النطق والمحادثة الأولى',
-    goalAr: 'تفعيل الأذن مع ZAmericanEnglish، ترديد Shadowing A2–B1، وإتقان تقديم نفسك بالإنجليزية بثقة.',
-    focusBadgeAr: 'نطق واستماع وبداية التحدث',
-    quizId: 'quiz-day1-foundations-pronunciation',
-  },
-  {
-    dayIndex: 2,
-    titleAr: 'اليوم ٢ — بناء الجملة الإنجليزية الصحيحة والأزمنة الثلاثة',
-    goalAr: 'إتقان المضارع والماضي والمستقبل والفرق بين Are you و Do you مع حلقات مراد المنتقاة.',
-    focusBadgeAr: 'بناء الجملة والأزمنة',
-    quizId: 'quiz-day2-tenses-sentence-building',
-  },
-  {
-    dayIndex: 3,
-    titleAr: 'اليوم ٣ — المحادثات اليومية والحوارات الحياتية الواقعية',
-    goalAr: 'اكتساب عبارات السفر، التسوق، والتعامل اليومي والعملي مع ZAmericanEnglish و Najim talks English.',
-    focusBadgeAr: 'محادثات حياتية',
-    quizId: 'quiz-day3-daily-conversations',
-  },
-  {
-    dayIndex: 4,
-    titleAr: 'اليوم ٤ — الاستماع السريع والفهم الطبيعي بدون ترجمة',
-    goalAr: 'رفع سرعة التقاط الكلام من BBC Learning English وتجميعة محادثات مراد لتفهم السياق مباشرة.',
-    focusBadgeAr: 'استماع طبيعي سريع',
-    quizId: 'quiz-day4-listening-comprehension',
-  },
-  {
-    dayIndex: 5,
-    titleAr: 'اليوم ٥ — القواعد العملية، حروف الجر، وسرد القصص بالماضي',
-    goalAr: 'ضبط حروف الجر، حكاية قصص الماضي، واستثمار مقطع مركز من كورس أحمد ياغي ١٠٠ ساعة.',
-    focusBadgeAr: 'حروف الجر والماضي',
-    quizId: 'quiz-day5-grammar-prepositions-past',
-  },
-  {
-    dayIndex: 6,
-    titleAr: 'اليوم ٦ — التظليل الصوتي (Shadowing) والطلاقة الاجتماعية والعملية',
-    goalAr: 'تدريب اللسان على التحدث بانسيابية في المواقف العملية والشخصية دون تلعثم.',
-    focusBadgeAr: 'طلاقة ومواقف متقدمة',
-    quizId: 'quiz-day6-shadowing-fluency',
-  },
-  {
-    dayIndex: 7,
-    titleAr: 'اليوم ٧ — التقييم الشامل والمحادثة الحرة مع المعلم الذكي AI',
-    goalAr: 'قياس التقدم الأسبوعي عبر الحوار الشامل وممارسة دردشة حرة وتصحيح فوري مع معلم حسام الذكي.',
-    focusBadgeAr: 'تقييم ومحادثة AI حرة',
-    quizId: 'quiz-day7-comprehensive-ai-review',
-  },
+  // Week 1 — كسر الصمت والصوتيات وبناء الجملة
+  { dayIndex: 1, weekNumber: 1, titleAr: 'اليوم ١ — مخارج الحروف الصعبة (P/B و TH) والتعريف بنفسك', goalAr: 'تأسيس النطق السليم بالصوتيات وتقديم نفسك بثقة بالصوت العالي.', focusBadgeAr: 'الأسبوع ١ · الصوتيات', quizId: 'quiz-day1-foundations-pronunciation', lessonId: 'lesson-1-sounds-intro' },
+  { dayIndex: 2, weekNumber: 1, titleAr: 'اليوم ٢ — المضارع البسيط وتكوين السؤال الصحيح (Do vs Are)', goalAr: 'فهم متى تستخدم Do you ومتى تستخدم Are you بلا تفكير.', focusBadgeAr: 'الأسبوع ١ · القواعد', quizId: 'quiz-day2-tenses-sentence-building', lessonId: 'lesson-2-present-questions' },
+  { dayIndex: 3, weekNumber: 1, titleAr: 'اليوم ٣ — إنقاذ حروف الجر الشائعة (in / on / at / for / since)', goalAr: 'إصلاح أخطاء حروف الجر اليومية مع حلقات مراد المنتقاة.', focusBadgeAr: 'الأسبوع ١ · مراد', quizId: 'quiz-day5-grammar-prepositions-past', lessonId: 'lesson-3-prepositions-rescue' },
+  { dayIndex: 4, weekNumber: 1, titleAr: 'اليوم ٤ — المضارع المستمر (-ing) ووصف ما يحدث حولك', goalAr: 'وصف يومك وما تفعله الآن بوضوح عبر جمل سمعية منطوقة.', focusBadgeAr: 'الأسبوع ١ · التحدث', quizId: 'quiz-day2-tenses-sentence-building', lessonId: 'lesson-2-present-questions' },
+  { dayIndex: 5, weekNumber: 1, titleAr: 'اليوم ٥ — تدريب الأذن على الكلام الطبيعي (Listening L1)', goalAr: 'التقاط الكلمات المربوطة في الاستماع دون ترجمة حرفية.', focusBadgeAr: 'الأسبوع ١ · الاستماع', quizId: 'quiz-day1-foundations-pronunciation', lessonId: 'lesson-1-sounds-intro' },
+  { dayIndex: 6, weekNumber: 1, titleAr: 'اليوم ٦ — المحادثة الأمريكية الطبيعية والترحيب الدافئ (Vanessa)', goalAr: 'تطبيق التحيات وفتح الدردشة الودية بصوت مسموع.', focusBadgeAr: 'الأسبوع ١ · محادثة', quizId: 'quiz-day1-foundations-pronunciation', lessonId: 'lesson-1-sounds-intro' },
+  { dayIndex: 7, weekNumber: 1, titleAr: 'اليوم ٧ — مراجعة الأسبوع الأول + دردشة تقويمية مع معلمك AI', goalAr: 'اختبار ما تعلمته في الصوتيات والمضارع خلال الأسبوع الأول.', focusBadgeAr: 'تقييم الأسبوع ١', quizId: 'quiz-phonetics-mastery', lessonId: 'lesson-3-prepositions-rescue' },
+
+  // Week 2 — الماضي وسرد القصص وورشة النطق والحوارات اليومية
+  { dayIndex: 8, weekNumber: 2, titleAr: 'اليوم ٨ — الماضي البسيط (Past Simple) وحكي قصص يومك', goalAr: 'إتقان الأفعال المنتظمة والشاذة وصيغة السؤال والنفي بـ did.', focusBadgeAr: 'الأسبوع ٢ · الماضي', quizId: 'quiz-day5-grammar-prepositions-past', lessonId: 'lesson-8-past-simple' },
+  { dayIndex: 9, weekNumber: 2, titleAr: 'اليوم ٩ — ورشة BBC Tim: كيف يربط الأجانب الكلمات؟', goalAr: 'كسر حاجز السرعة بفهم دمج الأصوات والـ Schwa في كلام المتحدثين.', focusBadgeAr: 'الأسبوع ٢ · BBC Tim', quizId: 'quiz-phonetics-mastery', lessonId: 'lesson-1-sounds-intro' },
+  { dayIndex: 10, weekNumber: 2, titleAr: 'اليوم ١٠ — عبارات التسوق والمطعم والسؤال عن الاتجاهات', goalAr: 'ممارسة المواقف الحياتية المتكررة بأدب وثقة كاملة.', focusBadgeAr: 'الأسبوع ٢ · مواقف', quizId: 'quiz-day3-daily-conversations', lessonId: 'lesson-10-daily-errands' },
+  { dayIndex: 11, weekNumber: 2, titleAr: 'اليوم ١١ — أدوات الاستفهام وسؤال المتابعة في الحوار', goalAr: 'استخدام Who/What/Where/How long للحفاظ على استمرار أي محادثة.', focusBadgeAr: 'الأسبوع ٢ · حوارات', quizId: 'quiz-zamerican-conversation-travel', lessonId: 'lesson-10-daily-errands' },
+  { dayIndex: 12, weekNumber: 2, titleAr: 'اليوم ١٢ — التظليل الصوتي العملي (Cozy Chat Shadowing)', goalAr: 'ترديد حوارات طبيعية بنفس الإيقاع لتقليل التردد والتوقف.', focusBadgeAr: 'الأسبوع ٢ · Shadowing', quizId: 'quiz-day6-shadowing-fluency', lessonId: 'lesson-8-past-simple' },
+  { dayIndex: 13, weekNumber: 2, titleAr: 'اليوم ١٣ — محادثة هادئة واضحة (Vanessa) + إملاء سمعي', goalAr: 'تقليد مخارج الحروف في سرعة مريحة وتثبيت الإملاء.', focusBadgeAr: 'الأسبوع ٢ · نطق', quizId: 'quiz-day3-daily-conversations', lessonId: 'lesson-10-daily-errands' },
+  { dayIndex: 14, weekNumber: 2, titleAr: 'اليوم ١٤ — تقييم الأسبوع الثاني: سرد قصة بالماضي مع المعلم AI', goalAr: 'سرد موقف شخصي حقيقي بالماضي ومراجعته مع المعلم الذكي.', focusBadgeAr: 'تقييم الأسبوع ٢', quizId: 'quiz-murad-l2-checkpoint', lessonId: 'lesson-8-past-simple' },
+
+  // Week 3 — المستقبل والاستماع الأصلي BBC 6 Minute وأحمد ياغي
+  { dayIndex: 15, weekNumber: 3, titleAr: 'اليوم ١٥ — التعبير عن المستقبل والخطط (Will vs Going to)', goalAr: 'التمييز العملي بين القرار السريع والخطة المسبقة لـ 2027.', focusBadgeAr: 'الأسبوع ٣ · المستقبل', quizId: 'quiz-day2-tenses-sentence-building', lessonId: 'lesson-15-future-continuous' },
+  { dayIndex: 16, weekNumber: 3, titleAr: 'اليوم ١٦ — لباقة المواقف اليومية في المتجر والخدمات (Najim)', goalAr: 'التعامل بلباقة وطلب المساعدة وتغيير الطلبات بالإنجليزية.', focusBadgeAr: 'الأسبوع ٣ · معاملات', quizId: 'quiz-day3-daily-conversations', lessonId: 'lesson-10-daily-errands' },
+  { dayIndex: 17, weekNumber: 3, titleAr: 'اليوم ١٧ — تجميع المحادثات اليومية المكثف (تعلم مع مراد)', goalAr: 'تثبيت عشرات القوالب اليومية الجاهزة عبر الاستماع المتصل.', focusBadgeAr: 'الأسبوع ٣ · محادثات', quizId: 'quiz-day4-listening-comprehension', lessonId: 'lesson-15-future-continuous' },
+  { dayIndex: 18, weekNumber: 3, titleAr: 'اليوم ١٨ — التعبير عن الرأي والربط مع BBC 6 Minute English', goalAr: 'استخدام In my opinion و However لفهم ومناقشة مواضيع واقعية.', focusBadgeAr: 'الأسبوع ٣ · BBC 6m', quizId: 'quiz-bbc-listening-connectors', lessonId: 'lesson-18-opinions-connectors' },
+  { dayIndex: 19, weekNumber: 3, titleAr: 'اليوم ١٩ — الأفعال الناقصة للقدرة والنصيحة (Can / Could / Should)', goalAr: 'صياغة الاقتراحات والنصائح وطلب الأشياء بطريقة راقية.', focusBadgeAr: 'الأسبوع ٣ · تراكيب', quizId: 'quiz-bbc-listening-connectors', lessonId: 'lesson-18-opinions-connectors' },
+  { dayIndex: 20, weekNumber: 3, titleAr: 'اليوم ٢٠ — تقنيات فهم الكلام السريع وعدم الارتباك (BBC)', goalAr: 'كيف تستمر في الكلام بذكاء حتى لو ضاعت منك كلمة.', focusBadgeAr: 'الأسبوع ٣ · استراتيجية', quizId: 'quiz-day4-listening-comprehension', lessonId: 'lesson-18-opinions-connectors' },
+  { dayIndex: 21, weekNumber: 3, titleAr: 'اليوم ٢١ — مقطع منتقى من كورس ١٠٠ ساعة (أحمد ياغي) + التقييم', goalAr: 'مراجعة شاملة لتحليل الجملة وبناء العبارات اليومية.', focusBadgeAr: 'تقييم الأسبوع ٣', quizId: 'quiz-ahmad-yaghi-checkpoint', lessonId: 'lesson-15-future-continuous' },
+
+  // Week 4 — الطلاقة التلقائية، المضارع التام، والتخرج
+  { dayIndex: 22, weekNumber: 4, titleAr: 'اليوم ٢٢ — إتقان السؤال غير المباشر واللباقة اليومية', goalAr: 'تحويل الأسئلة المباشرة الحادة إلى أسلوب لطيف وطبيعي.', focusBadgeAr: 'الأسبوع ٤ · ذوق لغوي', quizId: 'quiz-day6-shadowing-fluency', lessonId: 'lesson-18-opinions-connectors' },
+  { dayIndex: 23, weekNumber: 4, titleAr: 'اليوم ٢٣ — المضارع التام للخبرات والإنجازات (Present Perfect)', goalAr: 'التفريق الحاسم بين I have done و I did في الحديث عن الخبرات.', focusBadgeAr: 'الأسبوع ٤ · إتقان B1', quizId: 'quiz-present-perfect-fluency', lessonId: 'lesson-23-present-perfect-fluency' },
+  { dayIndex: 24, weekNumber: 4, titleAr: 'اليوم ٢٤ — ترديد صوتي طويل مع Vanessa وبناء الثقة الكاملة', goalAr: 'تحدث لمدة دقيقتين متواصلتين عن حياتك دون توقف.', focusBadgeAr: 'الأسبوع ٤ · Shadowing', quizId: 'quiz-present-perfect-fluency', lessonId: 'lesson-23-present-perfect-fluency' },
+  { dayIndex: 25, weekNumber: 4, titleAr: 'اليوم ٢٥ — التعامل الذكي مع المواقف الصعبة وسوء الفهم (Najim)', goalAr: 'الاعتذار اللبق، توضيح قصدك بعبارات أبسط (Paraphrasing).', focusBadgeAr: 'الأسبوع ٤ · مواقف ذكية', quizId: 'quiz-day7-comprehensive-ai-review', lessonId: 'lesson-23-present-perfect-fluency' },
+  { dayIndex: 26, weekNumber: 4, titleAr: 'اليوم ٢٦ — تمثيل مواقف حقيقية (Roleplay): سفر، مطعم، وتعارف', goalAr: '٣ جلسات تمثيل أدوار حية بالصوت والميكروفون مع معلمك AI.', focusBadgeAr: 'الأسبوع ٤ · تمثيل أدوار', quizId: 'quiz-zamerican-conversation-travel', lessonId: 'lesson-10-daily-errands' },
+  { dayIndex: 27, weekNumber: 4, titleAr: 'اليوم ٢٧ — مراجعة الأخطاء الشائعة وتلميع النطق النهائي', goalAr: 'إعادة فحص الكلمات والجمل التي أخطأت فيها سابقاً وتثبيتها بالصوت.', focusBadgeAr: 'الأسبوع ٤ · مراجعة ذكية', quizId: 'quiz-phonetics-mastery', lessonId: 'lesson-1-sounds-intro' },
+  { dayIndex: 28, weekNumber: 4, titleAr: 'اليوم ٢٨ — التخرج والتقييم الشامل + خطة التقدم نحو B2', goalAr: 'محادثة مفتوحة ١٠ دقائق بالصوت مع AI + الاختبار الشامل النهائي.', focusBadgeAr: 'يوم التخرج 🌟', quizId: 'quiz-day7-comprehensive-ai-review', lessonId: 'lesson-23-present-perfect-fluency' },
 ];
+
+export function getDayThemeForDay(dayIndex: number): DayThemeMeta {
+  const safeIdx = Math.max(1, Math.min(28, Math.round(dayIndex)));
+  return (
+    DAY_THEMES.find((d) => d.dayIndex === safeIdx) ??
+    DAY_THEMES[DAY_THEMES.length - 1]
+  );
+}
 
 export interface PracticeBlueprintItem {
   id: string;
@@ -1493,314 +1396,58 @@ export interface PracticeBlueprintItem {
 }
 
 export const PRACTICE_BLUEPRINT: PracticeBlueprintItem[] = [
-  // Day 1
-  {
-    id: 'prac-d1-listening-notes',
-    dayIndex: 1,
-    slot: 'morning1',
-    titleAr: 'تدوين ١٥ تعبيراً سماعياً وتكرارها بصوت مسموع',
-    titleEn: '15 Listening Chunks Repeat-Aloud',
-    descriptionAr: 'التقط ١٥ عبارة من حلقات الاستماع واكتب معناها بالاستخدام لا بالترجمة الحرفية، ثم انطقها بصوت واضح.',
-    priority: 'critical',
-    estMinutes: 45,
-  },
-  {
-    id: 'prac-d1-shadow-warm',
-    dayIndex: 1,
-    slot: 'morning2',
-    titleAr: '٣ جولات تظليل صوتي + تسجيل صوت حسام ١ دقيقة',
-    titleEn: 'Shadowing Warm-up & 1-Min Voice Check',
-    descriptionAr: 'ردد خلف المتحدث 3 مرات (بالنص ثم بدون نص) ثم سجل دقيقتك الأولى بالصوت.',
-    priority: 'high',
-    estMinutes: 70,
-  },
-  {
-    id: 'prac-d1-intro-ai',
-    dayIndex: 1,
-    slot: 'evening1',
-    titleAr: 'تطبيق عملي مع المعلم الذكي AI: قدّم نفسك بالإنجليزية',
-    titleEn: 'AI Tutor Practice: Introduce Yourself',
-    descriptionAr: 'افتح تبويب المعلم الذكي AI واكتب ٤ جمل تعرف فيها بنفسك واطلب منه تصحيحها وتشجيعك.',
-    priority: 'critical',
-    estMinutes: 70,
-  },
-  {
-    id: 'prac-d1-vocab-cards',
-    dayIndex: 1,
-    slot: 'evening2',
-    titleAr: 'بطاقة كلمات اليوم الأول + مراجعة النطق الصحيح',
-    titleEn: 'Day 1 Core Phrases Consolidation',
-    descriptionAr: 'راجع كل جملة نطقتها اليوم وثبت ١٠ جمل يومية كاملة في دفتر حسام.',
-    priority: 'normal',
-    estMinutes: 65,
-  },
-  // Day 2
-  {
-    id: 'prac-d2-tense-matrix',
-    dayIndex: 2,
-    slot: 'morning1',
-    titleAr: 'تمرين تحويل الجملة بين الأزمنة الثلاثة (مضارع / ماضي / مستقبل)',
-    titleEn: 'Three-Tense Transformation Drill',
-    descriptionAr: 'اختر ١٠ أفعال يومية (work, study, meet, travel...) وصغ منها ٣٠ جملة كاملة في الأزمنة الثلاثة.',
-    priority: 'critical',
-    estMinutes: 60,
-  },
-  {
-    id: 'prac-d2-are-vs-do',
-    dayIndex: 2,
-    slot: 'morning2',
-    titleAr: 'ورشة أسئلة سريعة: Are you vs Do you + جمل I have',
-    titleEn: 'Question Framing Workshop (Are you vs Do you)',
-    descriptionAr: 'كوّن ١٥ سؤالاً وجواباً صحيحاً لتتخلص نهائياً من أخطاء مثل Are you work أو I am experience.',
-    priority: 'high',
-    estMinutes: 70,
-  },
-  {
-    id: 'prac-d2-clinic-qa',
-    dayIndex: 2,
-    slot: 'evening1',
-    titleAr: 'تدريب شفهي: الرد على أسئلة بسيطة بجمل من ٣ أجزاء',
-    titleEn: '3-Part Spoken Response Drill',
-    descriptionAr: 'درّب لسانك على عدم الاكتفاء بـ Yes/No بل إضافة جملة توضيح ومثال قصير.',
-    priority: 'high',
-    estMinutes: 65,
-  },
-  {
-    id: 'prac-d2-ai-grammar',
-    dayIndex: 2,
-    slot: 'evening2',
-    titleAr: 'جلسة "صحّح جملتي" مع المعلم الذكي AI',
-    titleEn: 'AI Tutor Grammar-Fix Session',
-    descriptionAr: 'جرّب كتابة ٥ جمل عن يومك في وضع "صحّح جملتي" مع AI وتعلّم سبب كل تصحيح بالعربي.',
-    priority: 'high',
-    estMinutes: 60,
-  },
-  // Day 3
-  {
-    id: 'prac-d3-travel-roleplay',
-    dayIndex: 3,
-    slot: 'morning1',
-    titleAr: 'تمثيل حوارات المطار والجوازات بصوتين (سؤال وجواب)',
-    titleEn: 'Travel & Airport Two-Role Speaking',
-    descriptionAr: 'مثّل دور المسافر والموظف بصوت عالٍ لتثبيت عبارات الطلب والاستفسار المهذب.',
-    priority: 'high',
-    estMinutes: 45,
-  },
-  {
-    id: 'prac-d3-daily-errands',
-    dayIndex: 3,
-    slot: 'morning2',
-    titleAr: 'بنك عبارات التسوق والمقهى والمطعم (٢٥ عبارة جاهزة)',
-    titleEn: '25 Daily Errands & Polite Requests',
-    descriptionAr: 'تدرب على عبارات مثل Could I have..., How much is..., Do you happen to know... بصوت مسموع.',
-    priority: 'high',
-    estMinutes: 70,
-  },
-  {
-    id: 'prac-d3-work-etiquette',
-    dayIndex: 3,
-    slot: 'evening1',
-    titleAr: 'تلخيص حوار Najim B1/B2 بصوتك في ٥ جمل مترابطة',
-    titleEn: 'Retell the Workplace Dialogue Out Loud',
-    descriptionAr: 'اشرح فكرة المحادثة بإنجليزية بسيطة من إنشائك دون قراءة النص.',
-    priority: 'critical',
-    estMinutes: 75,
-  },
-  {
-    id: 'prac-d3-ai-roleplay',
-    dayIndex: 3,
-    slot: 'evening2',
-    titleAr: 'تمثيل موقف تفاعلي مع المعلم الذكي AI (مقهى أو سفر)',
-    titleEn: 'Interactive AI Roleplay Session',
-    descriptionAr: 'اختر وضع "تمثيل موقف" في تبويب المعلم الذكي وخض حواراً من ٦ تبادلات مع AI.',
-    priority: 'critical',
-    estMinutes: 65,
-  },
-  // Day 4
-  {
-    id: 'prac-d4-no-translate',
-    dayIndex: 4,
-    slot: 'morning1',
-    titleAr: 'تدريب الفهم المباشر بدون ترجمة حرفية (Chunk Listening)',
-    titleEn: 'Direct Comprehension Without Word-by-Word Translation',
-    descriptionAr: 'استمع لكل مقطع مرتين: المرة الأولى للفهم العام، والثانية لالتقاط العبارات الجديدة وترديدها.',
-    priority: 'critical',
-    estMinutes: 75,
-  },
-  {
-    id: 'prac-d4-bbc-phrases',
-    dayIndex: 4,
-    slot: 'morning2',
-    titleAr: 'تدوين ونطق ٨ عبارات بريطانية سهلة من BBC في جملك الخاصة',
-    titleEn: '8 Natural BBC Phrases in Your Own Sentences',
-    descriptionAr: 'حوّل كل تعبير سمعته في BBC إلى جملة تصف موقفاً حقيقياً في حياتك يا حسام.',
-    priority: 'high',
-    estMinutes: 75,
-  },
-  {
-    id: 'prac-d4-murad-shadow',
-    dayIndex: 4,
-    slot: 'evening1',
-    titleAr: 'ممارسة شفهية مع تجميعة مراد: أوقف الفيديو وأجب قبل سماع الرد',
-    titleEn: 'Pause-and-Respond Conversation Sprint',
-    descriptionAr: 'عند كل سؤال في تجميعة المحادثات، أوقف المقطع ١٥ ثانية وأجب بصوتك أولاً.',
-    priority: 'critical',
-    estMinutes: 60,
-  },
-  {
-    id: 'prac-d4-ear-review',
-    dayIndex: 4,
-    slot: 'evening2',
-    titleAr: 'مراجعة الكلمات التي تتشابه سمعياً وتصحيح نطقها',
-    titleEn: 'Sound-Alike Listening Clarity Check',
-    descriptionAr: 'راجع الكلمات السريعة والربط الصوتي مثل wanna / going to / could you.',
-    priority: 'normal',
-    estMinutes: 55,
-  },
-  // Day 5
-  {
-    id: 'prac-d5-prep-drills',
-    dayIndex: 5,
-    slot: 'morning1',
-    titleAr: 'تمارين حروف الجر (in / on / at / for) في ٢٠ جملة من حياتك',
-    titleEn: '20 Real-Life Preposition Sentences',
-    descriptionAr: 'اكتب وانطق جملاً عن مواعيدك، مدينتك، هواياتك (good at / interested in) للتخلص من الخلط تماماً.',
-    priority: 'critical',
-    estMinutes: 70,
-  },
-  {
-    id: 'prac-d5-storytelling',
-    dayIndex: 5,
-    slot: 'morning2',
-    titleAr: 'احكِ قصتين قصيرتين عن موقف في الماضي بوضوح',
-    titleEn: 'Two Short Past Simple Stories Out Loud',
-    descriptionAr: 'اكتب وانطق قصة رحلة أو موقف نجاح في ٦ جمل بأفعال الماضي الصحيحة (went, built, solved, met).',
-    priority: 'critical',
-    estMinutes: 75,
-  },
-  {
-    id: 'prac-d5-yaghi-apply',
-    dayIndex: 5,
-    slot: 'evening1',
-    titleAr: 'تطبيق عملي على مقطع أحمد ياغي: تحليل وبناء ١٥ جملة سليمة',
-    titleEn: 'Sentence Analysis & Building (15 Clean Sentences)',
-    descriptionAr: 'استخدم قاعدة الفاعل + الفعل + المفعول + المكان + الزمان مع ظروف التكرار (always/usually).',
-    priority: 'high',
-    estMinutes: 45,
-  },
-  {
-    id: 'prac-d5-ai-story',
-    dayIndex: 5,
-    slot: 'evening2',
-    titleAr: 'احكِ قصتك بالماضي للمعلم الذكي AI واطلب تقييم الأزمنة وحروف الجر',
-    titleEn: 'AI Tutor Past-Story Feedback',
-    descriptionAr: 'أرسل قصتك القصيرة للـ AI ليراجع أفعال الماضي وحروف الجر ويزودك بصياغة أكثر طبيعية.',
-    priority: 'high',
-    estMinutes: 60,
-  },
-  // Day 6
-  {
-    id: 'prac-d6-talk-shadow',
-    dayIndex: 6,
-    slot: 'morning1',
-    titleAr: 'ترديد حوارات Talk English بتسجيل صوتي ومقارنة النبرة',
-    titleEn: 'Dialogue Imitation & Rhythm Check',
-    descriptionAr: 'لاحظ الوقفات الطبيعية ونبرة السؤال والرد وقلدها بوضوح.',
-    priority: 'critical',
-    estMinutes: 60,
-  },
-  {
-    id: 'prac-d6-slow-to-steady',
-    dayIndex: 6,
-    slot: 'morning2',
-    titleAr: 'تمرين الجمل القصيرة الواضحة (قاعدة الوضوح قبل السرعة)',
-    titleEn: 'Short Clear Sentences Fluency Drill',
-    descriptionAr: 'درّب نفسك على قول أفكار متقدمة باستخدام جمل بسيطة واضحة ومباشرة.',
-    priority: 'high',
-    estMinutes: 75,
-  },
-  {
-    id: 'prac-d6-personal-pitch',
-    dayIndex: 6,
-    slot: 'evening1',
-    titleAr: 'دمج معادلة Lucy و Vanessa: حديث متواصل دقيقتين عن نفسك وطموحك',
-    titleEn: '2-Minute Smooth Self-Story Sprint',
-    descriptionAr: 'تحدث دقيقتين متواصلتين عن يومك، خلفيتك، وهدفك باستخدام أدوات الربط (Actually, However, As a result).',
-    priority: 'critical',
-    estMinutes: 75,
-  },
-  {
-    id: 'prac-d6-marina-fluency',
-    dayIndex: 6,
-    slot: 'evening2',
-    titleAr: 'إكمال التظليل الصوتي السريع لكسر آخر بقايا التردد',
-    titleEn: 'High-Confidence Shadowing Cool-Down',
-    descriptionAr: 'كرر أصعب المقاطع التي واجهتك اليوم حتى تصبح سهلة على اللسان.',
-    priority: 'high',
-    estMinutes: 55,
-  },
-  // Day 7
-  {
-    id: 'prac-d7-weekly-synthesis',
-    dayIndex: 7,
-    slot: 'morning1',
-    titleAr: 'مراجعة دفتر حسام الأسبوعي: أقوى ٥٠ عبارة و٢٠ قاعدة عملية',
-    titleEn: 'Weekly Golden Notebook Review',
-    descriptionAr: 'راجع ملخص الأسبوع كاملاً وانطق أهم التعبيرات الجاهزة بصوت واثق.',
-    priority: 'critical',
-    estMinutes: 75,
-  },
-  {
-    id: 'prac-d7-voice-check',
-    dayIndex: 7,
-    slot: 'morning2',
-    titleAr: 'اختبار نطق وتحدث حر ٣ دقائق متواصلة مقارنة باليوم الأول',
-    titleEn: '3-Minute Fluency Progress Recording',
-    descriptionAr: 'سجل ٣ دقائق حرة بالإنجليزية وقارن ثقتك وسلاستك بتسجيل اليوم الأول.',
-    priority: 'critical',
-    estMinutes: 75,
-  },
-  {
-    id: 'prac-d7-ai-free-chat',
-    dayIndex: 7,
-    slot: 'evening1',
-    titleAr: 'جلسة محادثة حرة شاملة مع المعلم الذكي AI (١٠ رسائل متبادلة)',
-    titleEn: 'Open English Conversation with AI Tutor',
-    descriptionAr: 'تحدث بحرية مع المعلم الذكي في أي موضوع يهمك (عمل، سفر، هوايات، خطط) مع الاستماع للنطق.',
-    priority: 'critical',
-    estMinutes: 90,
-  },
-  {
-    id: 'prac-d7-next-week',
-    dayIndex: 7,
-    slot: 'evening2',
-    titleAr: 'رسم خطة الأسبوع القادم (مقاطع أحمد ياغي B1-B2 أو بقية حلقات مراد)',
-    titleEn: 'Plan Your Next Learning Milestone',
-    descriptionAr: 'حدد خطواتك التالية لإكمال ما تبقى من حلقات مراد أو مقاطع B1–B2 عند أحمد ياغي.',
-    priority: 'normal',
-    estMinutes: 60,
-  },
+  { id: 'prac-d1-phonetics', dayIndex: 1, slot: 'evening1', titleAr: 'الدرس التفاعلي ١: صوتيات P/B و TH + تقديم نفسك بالصوت', titleEn: 'Interactive Lesson 1: Phonetics & Introductions', descriptionAr: 'افتح الدرس التفاعلي، اسمع الأمثلة الأمريكية والبريطانية بسرعة بطيئة وطبيعية، وجرب نطقك بالميكروفون.', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-day1-foundations-pronunciation' },
+  { id: 'prac-d2-present-q', dayIndex: 2, slot: 'evening1', titleAr: 'الدرس التفاعلي ٢: تكوين السؤال بـ Do / Are + تدريب الإملاء', titleEn: 'Lesson 2: Do you vs Are you Speaking Drill', descriptionAr: 'حول ٥ جمل إلى أسئلة صحيحة بصوت مسموع واختبر سمعك في تمرين الإملاء.', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-day2-tenses-sentence-building' },
+  { id: 'prac-d3-preps', dayIndex: 3, slot: 'evening1', titleAr: 'الدرس التفاعلي ٣: إتقان in/on/at و تصحيح الأخطاء الشائعة', titleEn: 'Lesson 3: Prepositions Rescue with AI', descriptionAr: 'استخدم المعلم الذكي AI لتصحيح ٤ جمل عن مدينتك وعملك ووقتك باستخدام حروف الجر السليمة.', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-day5-grammar-prepositions-past' },
+  { id: 'prac-d4-continuous', dayIndex: 4, slot: 'evening1', titleAr: 'وصف ٥ مشاهد يحدثون الآن بصيغة المضارع المستمر', titleEn: 'Describe What Is Happening Right Now', descriptionAr: 'انطق بصوت مسموع ٥ جمل تصف فيها ماذا تفعل الآن وما يفعله من حولك.', priority: 'high', estMinutes: 20 },
+  { id: 'prac-d5-dictation', dayIndex: 5, slot: 'evening1', titleAr: 'مختبر الأصوات: التظليل والإملاء لـ ٦ جمل سريعة', titleEn: 'Listening & Dictation Lab', descriptionAr: 'اكتب ٦ جمل تسمعها من المختبر الصوتي ثم راجع نطق كل كلمة بالسرعة البطيئة 0.7x.', priority: 'high', estMinutes: 25 },
+  { id: 'prac-d6-ai-intro', dayIndex: 6, slot: 'evening2', titleAr: 'دردشة تعارف ودية مع المعلم الذكي AI (٦ رسائل)', titleEn: 'Friendly First Chat with AI Tutor', descriptionAr: 'تحدث مع المعلم الذكي كصديق جديد: اسمك، مدينتك، هوايتك، واسمع رده بالصوت.', priority: 'critical', estMinutes: 25 },
+  { id: 'prac-d7-review-w1', dayIndex: 7, slot: 'morning2', titleAr: 'مراجعة بطاقات الأسبوع الأول وتثبيت ٢٥ كلمة بالصوت', titleEn: 'Week 1 Audio Flashcards Review', descriptionAr: 'راجع كافة مفردات الأسبوع الأول في مختبر الأصوات حتى تتقنها جميعاً.', priority: 'critical', estMinutes: 30, linkedQuizId: 'quiz-phonetics-mastery' },
+
+  { id: 'prac-d8-past', dayIndex: 8, slot: 'evening1', titleAr: 'الدرس التفاعلي ٨: احكِ يومك أمس بالماضي البسيط مع الميكروفون', titleEn: 'Lesson 8: Tell Yesterday’s Story Aloud', descriptionAr: 'تحدث ٣٠ ثانية متصلة عن أمسك باستخدام الأفعال الشاذة وتأكد من النفي الصحيح بـ didn’t.', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-day5-grammar-prepositions-past' },
+  { id: 'prac-d9-tim-shadow', dayIndex: 9, slot: 'evening1', titleAr: 'ورشة الربط الصوتي (Connected Speech): نطق ٨ عبارات مدمجة', titleEn: 'Connected Speech Aloud Drill', descriptionAr: 'قلّد نطق Tim في عبارات مثل what are you going to do و kind of في مختبر الأصوات.', priority: 'high', estMinutes: 25 },
+  { id: 'prac-d10-errands', dayIndex: 10, slot: 'evening1', titleAr: 'الدرس التفاعلي ١٠: تمثيل موقف المقهى والسوبرماركت مع AI', titleEn: 'Lesson 10: Café & Shopping Roleplay', descriptionAr: 'افتح وضع تمثيل الأدوار في المعلم الذكي واطلب قهوتك وحسابك بأسلوب مهذب.', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-day3-daily-conversations' },
+  { id: 'prac-d11-questions', dayIndex: 11, slot: 'morning2', titleAr: 'توليد ١٠ أسئلة متابعة ذكية لإبقاء الحوار حياً', titleEn: 'Follow-Up Questions Fluency', descriptionAr: 'تدرب على الرد ثم طرح سؤال: Really? Why did you choose that?', priority: 'normal', estMinutes: 20 },
+  { id: 'prac-d12-shadow', dayIndex: 12, slot: 'morning2', titleAr: 'تظليل صوتي ١٥ دقيقة متواصلة مع تسجيل صوتك', titleEn: '15-Minute Unstopped Shadowing', descriptionAr: 'كرر وراء Cozy Chat دون توقف للترجمة حتى تشعر بانسيابية الكلام.', priority: 'high', estMinutes: 20 },
+  { id: 'prac-d13-minimal', dayIndex: 13, slot: 'morning2', titleAr: 'تحدي الثنائيات الصوتية (/ɪ/ vs /iː/ و /ɜːr/ vs /ɔː/)', titleEn: 'Phonetic Contrast Mic Check', descriptionAr: 'سجّل live/leave و work/walk في مختبر الأصوات وحقق دقة أعلى من ٨٠٪.', priority: 'high', estMinutes: 20 },
+  { id: 'prac-d14-review-w2', dayIndex: 14, slot: 'morning1', titleAr: 'اختبار نهاية الأسبوع الثاني + ملخص أخطاء القواعد', titleEn: 'Week 2 Checkpoint & AI Correction', descriptionAr: 'أرسل فقرة من ٤ جمل عن آخر رحلة أو خروج لك ليصححها لك AI مع البديل الأجمل.', priority: 'critical', estMinutes: 30, linkedQuizId: 'quiz-murad-l2-checkpoint' },
+
+  { id: 'prac-d15-future', dayIndex: 15, slot: 'evening1', titleAr: 'الدرس التفاعلي ١٥: خططك للأسبوع والشهر القادم (going to / will)', titleEn: 'Lesson 15: Talking About Future Plans', descriptionAr: 'تحدث عن ٣ أهداف تنوي تحقيقها واستخدم going to مقابل قرارات will اللحظية.', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-day2-tenses-sentence-building' },
+  { id: 'prac-d16-service', dayIndex: 16, slot: 'evening1', titleAr: 'تمثيل دور في المطار والعيادة عبر المحادثة النصية والصوتية', titleEn: 'Travel & Services Roleplay', descriptionAr: 'تواصل في موقف تغيير حجز أو السؤال عن منتج باستخدام عبارات مهذبة.', priority: 'high', estMinutes: 25 },
+  { id: 'prac-d17-listening-notes', dayIndex: 17, slot: 'morning2', titleAr: 'استخلاص ١٠ تعبيرات محادثة من تجميعة مراد ونطقها بصوت مسموع', titleEn: '10 Everyday Expressions Capture', descriptionAr: 'احفظ النطق الطبيعي والتنغيم لـ ١٠ تعبيرات جديدة واختبرها مع AI.', priority: 'normal', estMinutes: 20 },
+  { id: 'prac-d18-opinions', dayIndex: 18, slot: 'evening1', titleAr: 'الدرس التفاعلي ١٨: عبّر عن رأيك واربط أفكارك بـ BBC Vocabulary', titleEn: 'Lesson 18: Opinions & Natural Connectors', descriptionAr: 'ناقش فكرة من حلقة BBC 6 Minute English مستخدماً In my opinion و On the other hand.', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-bbc-listening-connectors' },
+  { id: 'prac-d19-modals', dayIndex: 19, slot: 'evening1', titleAr: 'تقديم ٥ نصائح باللغة الإنجليزية لصديق يتعلم البرمجة أو السفر', titleEn: 'Giving Advice with Should / Could', descriptionAr: 'اكتب وانطق ٥ نصائح عملية بصيغ مهذبة ثم اسمع تصحيح AI.', priority: 'high', estMinutes: 20 },
+  { id: 'prac-d20-paraphrase', dayIndex: 20, slot: 'evening1', titleAr: 'تمرين "الالتفاف الذكي" عندما تنسى كلمة إنجليزية', titleEn: 'Smart Paraphrasing Fluency Game', descriptionAr: 'اشرح ٥ أشياء بكلمات بسيطة بديلة بدون التوقف أو التحويل للعربية.', priority: 'high', estMinutes: 20 },
+  { id: 'prac-d21-ay-practice', dayIndex: 21, slot: 'morning2', titleAr: 'مراجعة حصيلة الأسابيع الثلاثة وتحدي ١٠ دقائق حديث متصل', titleEn: 'Week 3 Milestone Conversation', descriptionAr: 'أنهِ مقطع أحمد ياغي المختار وطبق أهم ٥ جمل منه في حوار مع المعلم الذكي.', priority: 'critical', estMinutes: 30, linkedQuizId: 'quiz-ahmad-yaghi-checkpoint' },
+
+  { id: 'prac-d22-polite', dayIndex: 22, slot: 'evening1', titleAr: 'الطلب بأسلوب غير مباشر (Could you tell me where...?)', titleEn: 'Polite Indirect Questions Drill', descriptionAr: 'استبدل الأسئلة المباشرة الحادة بأسئلة يومية راقية ومحببة.', priority: 'high', estMinutes: 20 },
+  { id: 'prac-d23-perfect', dayIndex: 23, slot: 'evening1', titleAr: 'الدرس التفاعلي ٢٣: الحديث عن خبراتك وإنجازاتك بـ Present Perfect', titleEn: 'Lesson 23: Life Experiences with Present Perfect', descriptionAr: 'تحدث عما جربته في حياتك (I have learned / I have visited) ومتى حدث (Past Simple).', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-present-perfect-fluency' },
+  { id: 'prac-d24-monologue', dayIndex: 24, slot: 'evening1', titleAr: 'دقيقتان متواصلتان بالإنجليزية بدون توقف (Monologue)', titleEn: '2-Minute Uninterrupted Speech Challenge', descriptionAr: 'تحدث بصوت واضح عن رحلتك في تعلم الإنجليزية وأهدافك القادمة.', priority: 'high', estMinutes: 20 },
+  { id: 'prac-d25-problems', dayIndex: 25, slot: 'morning2', titleAr: 'تمثيل موقف حل مشكلة وتوضيح سوء فهم مع المعلم الذكي', titleEn: 'Handling Misunderstandings Roleplay', descriptionAr: 'جرّب عبارات I think there was a small misunderstanding و Could we double-check this?', priority: 'high', estMinutes: 20 },
+  { id: 'prac-d26-roleplay-marathon', dayIndex: 26, slot: 'evening1', titleAr: 'ماراثون ٣ سيناريوهات حية بالصوت مع المعلم الذكي AI', titleEn: '3-Scenario Real-Life Roleplay Marathon', descriptionAr: 'فندق + صيدلية/تسوق + لقاء تعارف جديد بسرعة كلام طبيعية.', priority: 'critical', estMinutes: 30, linkedQuizId: 'quiz-zamerican-conversation-travel' },
+  { id: 'prac-d27-polish', dayIndex: 27, slot: 'evening1', titleAr: 'المراجعة الذكية النهائية لأصعب الصوتيات والكلمات المعلّمة', titleEn: 'Smart Pronunciation & Vocab Polish', descriptionAr: 'أعد اختبار البطاقات التي واجهت فيها صعوبة وحقق ٩٠٪+ في مختبر الأصوات.', priority: 'critical', estMinutes: 25, linkedQuizId: 'quiz-phonetics-mastery' },
+  { id: 'prac-d28-graduation', dayIndex: 28, slot: 'evening1', titleAr: 'جلسة التخرج مع المعلم الشخصي AI وتحديد مسار B1–B2 التالي', titleEn: 'Academy Graduation Conversation with AI Coach', descriptionAr: 'محادثة مفتوحة كاملة مع معلمك الشخصي لتقييم قفزتك من اليوم الأول إلى اليوم ٢٨.', priority: 'critical', estMinutes: 30, linkedQuizId: 'quiz-day7-comprehensive-ai-review' },
 ];
 
 export const RECOMMENDED_PLAN_RATIONALE = {
-  headlineAr: 'لماذا صُمّمت هذه الخطة المتدرجة خصيصاً لك يا حسام؟',
+  headlineAr: 'منهجية معلمك الشخصي (٤ أسابيع — من تأسيس الصوت إلى الطلاقة)',
   summaryAr:
-    'تعلم الإنجليزية الحقيقي لا يتحقق بالمشاهدة السلبية لـ ١٠٠ ساعة متواصلة؛ النتيجة السريعة تأتي من الدمج اليومي بين الاستماع الذكي، التظليل الصوتي (Shadowing)، القواعد العملية، والمحادثة الفورية مع المعلم الذكي AI.',
+    'تم بناء هذه الخطة لمدة ٢٨ يوماً لحسام بالدمج الذكي بين الدروس التفاعلية المكتوبة، مختبر الأصوات والنطق (أمريكي وبريطاني)، مراجع الفيديو المنتقاة، والذكاء الاصطناعي المحسّن.',
   pointsAr: [
     {
-      titleAr: 'مصادرك المفضلة موزعة بذكاء لا بعشوائية',
+      titleAr: 'صوتيات ونطق عملي منذ اليوم الأول (ZAmerican Phonetics + BBC Tim)',
       detailAr:
-        'استفدنا من سلسلة مراد بدءاً من الحلقة ٣ التي توقفت عندها، وكورسي الاستماع والمحادثة من ZAmericanEnglish، ومقاطع منتقاة من كورس أحمد ياغي (١٠٠ ساعة) بدون إرهاق أو تشتت.',
+        'تتصدر الصوتيات ومخارج الحروف والربط الصوتي الأسبوع الأول والثاني مع تدريبات استماع وإملاء وميكروفون فوري.',
     },
     {
-      titleAr: 'أصوات أصلية وتنوع واقعي (BBC + Vanessa + Lucy + Najim)',
+      titleAr: 'مراجع فيديو صافية ١٠٠٪ لتعلم الإنجليزية (بدون تشتيت)',
       detailAr:
-        'المزج بين الشرح العربي الواضح والحوارات الأصلية السهلة يدرب أذنك على الفهم المباشر بدون ترجمة ويبني ثقتك في النطق.',
+        'شمل المسار الأساسي دروس الصوتيات والقواعد والاستماع والمحادثات الواقعية مع BBC 6 Minute و Vanessa ومراد وأحمد ياغي، ونقلنا مسار العمل للاختياري.',
     },
     {
-      titleAr: 'تطبيق يومي مع المعلم الذكي AI ومجاني عبر GitHub APIs',
+      titleAr: 'جدولة مرنة تناسب وقتك (خفيف / متوازن ٢٨ يوم / مكثف ٧ أيام)',
       detailAr:
-        'كل يوم ينتهي بتطبيق فعلي على ما شاهدته: تصحيح جمل، تمثيل مواقف، ودردشة حية مع استماع للنطق بحيث تتحول المعرفة إلى كلام منطوق.',
+        'الوضع المتوازن يستغرق نحو ساعتين إلى ثلاث يومياً، مع ترحيل تلقائي ذكي إذا تأخرت ومزامنة فورية مع سحابة Supabase.',
     },
   ],
 };
@@ -1836,15 +1483,17 @@ export function buildYouTubeWatchUrl(
   resource: VideoResource,
   options?: { episode?: PlaylistEpisode; startSec?: number },
 ): string {
-  if (resource.kind === 'playlist' && resource.playlistId) {
-    if (options?.episode) {
-      return `https://www.youtube.com/watch?v=${options.episode.videoId}&list=${resource.playlistId}&index=${options.episode.index}`;
+  if (resource.kind === 'playlist') {
+    const ep =
+      options?.episode ?? getSelectedEpisodes(resource)[0] ?? resource.episodes?.[0];
+    if (ep) {
+      return resource.playlistId
+        ? `https://www.youtube.com/watch?v=${ep.videoId}&list=${resource.playlistId}&index=${ep.index}`
+        : `https://www.youtube.com/watch?v=${ep.videoId}`;
     }
-    const first = getSelectedEpisodes(resource)[0] ?? resource.episodes?.[0];
-    if (first) {
-      return `https://www.youtube.com/watch?v=${first.videoId}&list=${resource.playlistId}&index=${first.index}`;
+    if (resource.playlistId) {
+      return `https://www.youtube.com/playlist?list=${resource.playlistId}`;
     }
-    return `https://www.youtube.com/playlist?list=${resource.playlistId}`;
   }
   const vid = resource.videoId ?? '';
   const start = options?.startSec ?? resource.startSec;
@@ -1859,9 +1508,12 @@ export function buildYouTubeEmbedUrl(
   options?: { episode?: PlaylistEpisode; startSec?: number; endSec?: number },
 ): string {
   if (resource.kind === 'playlist') {
-    const ep = options?.episode ?? getSelectedEpisodes(resource)[0] ?? resource.episodes?.[0];
-    if (ep && resource.playlistId) {
-      return `https://www.youtube.com/embed/${ep.videoId}?list=${resource.playlistId}&rel=0`;
+    const ep =
+      options?.episode ?? getSelectedEpisodes(resource)[0] ?? resource.episodes?.[0];
+    if (ep) {
+      return resource.playlistId
+        ? `https://www.youtube.com/embed/${ep.videoId}?list=${resource.playlistId}&rel=0`
+        : `https://www.youtube.com/embed/${ep.videoId}?rel=0`;
     }
     if (resource.playlistId) {
       return `https://www.youtube.com/embed/videoseries?list=${resource.playlistId}&rel=0`;

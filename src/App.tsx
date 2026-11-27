@@ -4,8 +4,10 @@ import type {
   AiChatMessage,
   AiTutorSettings,
   AppState,
+  AudioSettings,
   DaySummary,
   EpisodeRange,
+  InteractiveLesson,
   QuizProgress,
   RescheduleResult,
   StudyTask,
@@ -13,7 +15,7 @@ import type {
   VideoResource,
   VideoTimeRange,
 } from '@/types/coach';
-import { CURRICULUM_RESOURCES } from '@/data/curriculum';
+import { CURRICULUM_RESOURCES, PACE_PRESETS } from '@/data/curriculum';
 import { QUIZZES } from '@/data/quizzes';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
@@ -35,15 +37,20 @@ import {
 const CLOUD_OPT_OUT_KEY = 'hossam_english_cloud_opt_out_v1';
 import {
   addCustomResource,
+  addDays,
   getDaySummaries,
   getScheduleMetrics,
   markSegmentWatched,
+  recordPronunciationScore,
   recordQuizResult,
   removeCustomResource,
   rescheduleOnDelay,
   toggleEpisodeWatched,
+  toggleLessonCompleted,
   toggleTaskStatus,
+  toggleVocabMastered,
   updateAiTutorSettings,
+  updateAudioSettings,
   updatePlaylistLimit,
   updateSettingsAndRebalance,
   updateVideoTimeLimit,
@@ -60,6 +67,9 @@ import {
   type ActiveTab,
   type CloudSyncStatus,
 } from '@/components/HeaderStats';
+import { TodayWorkspace } from '@/components/TodayWorkspace';
+import { PronunciationLab } from '@/components/PronunciationLab';
+import { LessonPlayerModal } from '@/components/LessonPlayerModal';
 import { ScheduleTimeline } from '@/components/ScheduleTimeline';
 import { SetupModal, type SetupSection } from '@/components/SetupModal';
 import { YouTubeStudio } from '@/components/YouTubeStudio';
@@ -68,7 +78,9 @@ import { AiTutorChat } from '@/components/AiTutorChat';
 
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
-  const [activeTab, setActiveTab] = useState<ActiveTab>('timeline');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('today');
+  const [activeLessonModal, setActiveLessonModal] =
+    useState<InteractiveLesson | null>(null);
   const [studioResourceId, setStudioResourceId] = useState<string | undefined>(
     undefined,
   );
@@ -381,10 +393,67 @@ export function App() {
   };
 
   // AI Tutor Handlers
-  const handleOpenAiTutor = (task?: StudyTask) => {
-    setAiLessonContext(task ?? null);
+  const handleOpenAiTutor = (context?: StudyTask | VideoResource | null) => {
+    setAiLessonContext(context ?? null);
     setActiveTab('ai');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenAiWithLesson = (lesson: InteractiveLesson) => {
+    const linkedRes = lesson.linkedResourceId
+      ? CURRICULUM_RESOURCES.find((r) => r.id === lesson.linkedResourceId)
+      : undefined;
+    if (linkedRes) {
+      handleOpenAiTutor({
+        ...linkedRes,
+        titleAr: `${lesson.titleAr} — ${lesson.ruleTitleAr}`,
+        descriptionAr: `${lesson.goalAr} (تطبيق: ${lesson.correctFormEn})`,
+      });
+      return;
+    }
+    handleOpenAiTutor({
+      id: `lesson-ctx-${lesson.id}`,
+      dayIndex: lesson.dayNumber,
+      scheduledDate: state.settings.currentDate,
+      slot: 'evening1',
+      titleAr: `${lesson.titleAr} — ${lesson.ruleTitleAr}`,
+      titleEn: lesson.titleEn,
+      descriptionAr: `${lesson.goalAr}. المثال الصحيح: ${lesson.correctFormEn}`,
+      priority: 'high',
+      estMinutes: 20,
+      kind: 'practice',
+      status: 'pending',
+      completedEpisodes: [],
+      completedMinutes: 0,
+    });
+  };
+
+  // Interactive Lesson, Vocab, Pronunciation & Audio Handlers
+  const handleToggleLessonCompleted = (lessonId: string) => {
+    setState((prev) => toggleLessonCompleted(prev, lessonId));
+  };
+
+  const handleToggleVocabMastered = (vocabId: string) => {
+    setState((prev) => toggleVocabMastered(prev, vocabId));
+  };
+
+  const handleRecordPronunciationScore = (drillId: string, scorePct: number) => {
+    setState((prev) => recordPronunciationScore(prev, drillId, scorePct));
+  };
+
+  const handleUpdateAudioSettings = (patch: Partial<AudioSettings>) => {
+    setState((prev) => updateAudioSettings(prev, patch));
+  };
+
+  const handleApplyPacePreset = (preset: 'light' | 'balanced' | 'intensive') => {
+    const info = PACE_PRESETS[preset];
+    const nextTargetDate = addDays(state.settings.startDate, info.daysCount);
+    handleApplySettings({
+      pacePreset: preset,
+      dailyHours: info.dailyHours,
+      targetDate: nextTargetDate,
+      interviewDate: nextTargetDate,
+    });
   };
 
   const handleAppendChatMessages = (messages: AiChatMessage[]) => {
@@ -642,6 +711,50 @@ export function App() {
       />
 
       <main className="studio-container flex-1 py-5 sm:py-6">
+        {activeTab === 'today' ? (
+          <TodayWorkspace
+            state={state}
+            onOpenLessonModal={(lesson) => setActiveLessonModal(lesson)}
+            onOpenTaskInStudio={(resId, task) => {
+              setStudioResourceId(resId);
+              setStudioTaskId(task.id);
+              setActiveTab('studio');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenQuiz={handleOpenQuizTask}
+            onOpenAiWithContext={(ctx) => handleOpenAiTutor(ctx)}
+            onOpenPronunciationLab={() => {
+              setActiveTab('phonetics');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenTimeline={() => {
+              setActiveTab('timeline');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onToggleTaskStatus={handleToggleTaskStatus}
+            onDelayTask={(taskId, reason) => handleDelayTask(taskId, reason)}
+            onApplyPacePreset={handleApplyPacePreset}
+            onUpdateAudioSettings={handleUpdateAudioSettings}
+          />
+        ) : null}
+
+        {activeTab === 'phonetics' ? (
+          <PronunciationLab
+            audio={
+              state.settings.audio ?? {
+                accent: 'en-US',
+                rate: 0.95,
+                soundEffects: true,
+              }
+            }
+            masteredVocabIds={state.masteredVocabIds ?? []}
+            pronunciationScores={state.pronunciationScores ?? {}}
+            onUpdateAudioSettings={handleUpdateAudioSettings}
+            onToggleVocabMastered={handleToggleVocabMastered}
+            onRecordPronunciationScore={handleRecordPronunciationScore}
+          />
+        ) : null}
+
         {activeTab === 'timeline' ? (
           <ScheduleTimeline
             state={state}
@@ -658,6 +771,7 @@ export function App() {
             onOpenSetup={handleOpenSetup}
             onQuickOpenResource={handleQuickOpenResource}
             onOpenAiTutor={handleOpenAiTutor}
+            onOpenInteractiveLesson={(lesson) => setActiveLessonModal(lesson)}
           />
         ) : null}
 
@@ -697,10 +811,11 @@ export function App() {
             quizzes={QUIZZES}
             activeQuizId={activeQuizId}
             quizProgress={state.quizProgress}
+            audio={state.settings.audio}
             onSelectQuiz={(quizId) => setActiveQuizId(quizId)}
             onSaveQuizProgress={handleSaveQuizProgress}
             onCompleteLinkedTask={handleCompleteLinkedQuizTask}
-            onClose={() => setActiveTab('timeline')}
+            onClose={() => setActiveTab('today')}
           />
         ) : null}
 
@@ -712,10 +827,32 @@ export function App() {
             onAppendChatMessages={handleAppendChatMessages}
             onClearChatHistory={handleClearChatHistory}
             onUpdateAiSettings={handleUpdateAiSettings}
-            onClose={() => setActiveTab('timeline')}
+            onClose={() => setActiveTab('today')}
           />
         ) : null}
       </main>
+
+      <LessonPlayerModal
+        isOpen={Boolean(activeLessonModal)}
+        lesson={activeLessonModal}
+        customResources={state.customResources}
+        audio={
+          state.settings.audio ?? {
+            accent: 'en-US',
+            rate: 0.95,
+            soundEffects: true,
+          }
+        }
+        completedLessonIds={state.completedLessonIds ?? []}
+        masteredVocabIds={state.masteredVocabIds ?? []}
+        onToggleLessonCompleted={handleToggleLessonCompleted}
+        onToggleVocabMastered={handleToggleVocabMastered}
+        onRecordPronunciationScore={handleRecordPronunciationScore}
+        onOpenResourceVideo={handleQuickOpenResource}
+        onOpenAiWithLesson={handleOpenAiWithLesson}
+        onOpenQuiz={handleOpenQuizTask}
+        onClose={() => setActiveLessonModal(null)}
+      />
 
       <SetupModal
         isOpen={setupOpen}

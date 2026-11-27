@@ -116,11 +116,28 @@ function hydrateAppState(raw: unknown): AppState | null {
     ? (raw.aiChatHistory as AiChatMessage[])
     : [];
 
+  const completedLessonIds: string[] = Array.isArray(raw.completedLessonIds)
+    ? (raw.completedLessonIds as unknown[]).filter((x): x is string => typeof x === 'string')
+    : [];
+
+  const masteredVocabIds: string[] = Array.isArray(raw.masteredVocabIds)
+    ? (raw.masteredVocabIds as unknown[]).filter((x): x is string => typeof x === 'string')
+    : [];
+
+  const pronunciationScores: Record<string, number> = isPlainObject(raw.pronunciationScores)
+    ? (raw.pronunciationScores as Record<string, number>)
+    : {};
+
+  const xpPoints =
+    typeof raw.xpPoints === 'number' && Number.isFinite(raw.xpPoints)
+      ? Math.max(0, Math.round(raw.xpPoints))
+      : 0;
+
   const rawTasks = Array.isArray(raw.tasks)
     ? (raw.tasks as StudyTask[])
     : undefined;
 
-  // On v1 -> v2 upgrade, rebuild schedule cleanly while preserving completed tasks/episodes/segments
+  // On v1/v2 -> v3 upgrade, rebuild schedule cleanly if upgrading from v1 while preserving completed items
   const tasks: StudyTask[] =
     rawTasks && rawVersion >= 2
       ? rawTasks
@@ -133,7 +150,7 @@ function hydrateAppState(raw: unknown): AppState | null {
         });
 
   return {
-    version: 2,
+    version: 3,
     settings,
     customResources,
     tasks,
@@ -145,6 +162,10 @@ function hydrateAppState(raw: unknown): AppState | null {
       ? (raw.lastReschedule as unknown as AppState['lastReschedule'])
       : rescheduleHistory[0],
     aiChatHistory,
+    completedLessonIds,
+    masteredVocabIds,
+    pronunciationScores,
+    xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt
