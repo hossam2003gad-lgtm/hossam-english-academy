@@ -78,6 +78,8 @@ export type SetupSection = 'general' | 'tracks' | 'custom' | 'backup' | 'cloud';
 
 export interface SetupModalProps {
   isOpen: boolean;
+  /** Render flat inside Profile/Settings page instead of a floating popup overlay */
+  inlineMode?: boolean;
   initialSection?: SetupSection;
   state: AppState;
   strictStepLock?: boolean;
@@ -131,6 +133,7 @@ const MURAD_HIGH_YIELD_EPISODES = [3, 4, 5, 6, 9, 10, 12, 14, 19, 20, 33];
 
 export function SetupModal({
   isOpen,
+  inlineMode = false,
   initialSection = 'general',
   state,
   strictStepLock,
@@ -788,18 +791,30 @@ export function SetupModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 backdrop-blur-xs p-3 sm:p-5"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className={
+        inlineMode
+          ? 'w-full'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-ink/50 backdrop-blur-xs p-3 sm:p-5'
+      }
+      onClick={
+        inlineMode
+          ? undefined
+          : (e) => {
+              if (e.target === e.currentTarget) onClose();
+            }
+      }
     >
       <div
-        role="dialog"
-        aria-modal="true"
+        role={inlineMode ? undefined : 'dialog'}
+        aria-modal={inlineMode ? undefined : 'true'}
         aria-labelledby="setup-modal-title"
-        className="w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-2xl border border-border-strong bg-canvas shadow-2xl overflow-hidden"
+        className={
+          inlineMode
+            ? 'w-full flex flex-col rounded-2xl border border-border-hairline bg-surface overflow-hidden'
+            : 'w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-2xl border border-border-strong bg-canvas shadow-2xl overflow-hidden'
+        }
       >
-        {/* Modal Header */}
+        {/* Modal / Inline Section Header */}
         <div className="flex items-center justify-between gap-3 border-b border-border-hairline bg-surface px-4 sm:px-6 py-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary">
@@ -816,15 +831,17 @@ export function SetupModal({
             </div>
           </div>
 
-          <button
-            ref={closeButtonRef}
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق نافذة الإعدادات"
-            className="studio-btn studio-btn-ghost p-2 shrink-0"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
+          {!inlineMode ? (
+            <button
+              ref={closeButtonRef}
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق نافذة الإعدادات"
+              className="studio-btn studio-btn-ghost p-2 shrink-0"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
 
         {/* Section Tabs */}

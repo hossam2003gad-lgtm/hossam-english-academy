@@ -1,0 +1,505 @@
+import type {
+  FreeBookResource,
+  InteractiveLesson,
+  PostVideoQuizQuestion,
+  VideoResource,
+} from '@/types/coach';
+
+/**
+ * Curated Free Internet Books, Open ESL Textbooks, Graded Readers, Printable PDFs,
+ * and Diverse Video Prescriptions (2026 Verified Open Educational Resources).
+ * Used so Hossam is never limited only to his original playlist — his Personal Teacher
+ * assigns the best matching video + reading book/file + post-video comprehension check.
+ */
+
+export const FREE_ENGLISH_BOOKS_LIBRARY: FreeBookResource[] = [
+  {
+    id: 'book-voa-level1-pdf',
+    titleAr: 'كتاب دروس المبتدئين الكامل — VOA Let\'s Learn English (٥٢ درساً PDF)',
+    titleEn: "VOA Let's Learn English Level 1 — Complete Lesson Plans PDF",
+    sourceName: 'VOA Learning English (Official Public Resource)',
+    cefrLevel: 'A0',
+    format: 'pdf',
+    domain: 'general',
+    url: 'https://gdb.voanews.com/e11bf06e-683e-4f6e-94ea-53c7e39124c8.pdf',
+    descriptionAr:
+      'ملف PDF مجاني ورسمي يحتوي على ٥٢ درساً متدرجاً من الصفر مع حوارات مكتوبة، كلمات جديدة، وأوراق تدريب قابلة للطباعة.',
+    chaptersHintAr: 'ابدأ بالوحدة ١–٥ للتحيات والأرقام والضمائر البسيطة.',
+    estMinutes: 20,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-voa-guide-pdf',
+    titleAr: 'دليل المبتدئ: كيف تبدأ مع سلسلة Let\'s Learn English (PDF)',
+    titleEn: "Let's Learn English Level 1 How-to Guide PDF",
+    sourceName: 'VOA Learning English',
+    cefrLevel: 'A0',
+    format: 'pdf',
+    domain: 'listening',
+    url: 'https://gdb.voanews.com/148dda05-359c-49fd-be60-f8b3e8e2f418.pdf',
+    descriptionAr:
+      'كتيّب تمهيدي سريع يشرح خطة الدراسة اليومية بالصوت والنص للمبتدئين من الصفر.',
+    chaptersHintAr: 'قراءة سريعة في ١٠ دقائق قبل أول حصة استماع.',
+    estMinutes: 10,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-libretexts-grammar-slides',
+    titleAr: 'كتاب شرائح القواعد المفتوح لدارسي الإنجليزية (Grammar Slides — LibreTexts)',
+    titleEn: 'Grammar Slides for English Learners (Ferguson / LibreTexts)',
+    sourceName: 'Humanities LibreTexts (Open Textbook)',
+    cefrLevel: 'A1',
+    format: 'web_book',
+    domain: 'grammar',
+    url: 'https://human.libretexts.org/Bookshelves/Languages/English_as_a_Second_Language/Grammar_Slides_for_English_Learners_(Ferguson)',
+    descriptionAr:
+      'مرجع بصري مفتوح المصدر يشرح الضمائر، أفعال الكينونة be، المضارع البسيط، وأدوات النفي والأسئلة بأمثلة واضحة.',
+    chaptersHintAr: 'فصل Be Verbs & Present Simple التمهيدي.',
+    estMinutes: 18,
+  },
+  {
+    id: 'book-british-council-a1-reading',
+    titleAr: 'مكتبة قراءة A1 المبتدئين — المجلس الثقافي البريطاني (British Council)',
+    titleEn: 'British Council LearnEnglish — A1 Reading Modules',
+    sourceName: 'British Council LearnEnglish',
+    cefrLevel: 'A1',
+    format: 'web_book',
+    domain: 'reading',
+    url: 'https://learnenglish.britishcouncil.org/skills/reading/a1-reading',
+    descriptionAr:
+      'نصوص قصيرة واقعية (بطاقات، رسائل، جداول، إعلانات) بمستوى A1 مع تمارين فهم تفاعلية مجانية.',
+    chaptersHintAr: 'اختر موضوعاً قصيراً يومياً وحل أسئلة الفهم أسفل النص.',
+    estMinutes: 15,
+  },
+  {
+    id: 'book-voa-level2-pdf',
+    titleAr: 'كتاب المستوى الثاني للمحادثة والعمل — VOA Level 2 Complete PDF',
+    titleEn: "VOA Let's Learn English Level 2 — Complete Lesson Plans PDF",
+    sourceName: 'VOA Learning English',
+    cefrLevel: 'A2',
+    format: 'pdf',
+    domain: 'work_tech',
+    url: 'https://gdb.voanews.com/998a714a-6437-422c-842c-29afbceffa89.pdf',
+    descriptionAr:
+      'كتاب PDF مجاني كامل يضم أكثر من ٥٠ حصة لمواقف العمل، السفر، التكنولوجيا، والتخطيط اليومي بمستوى A2.',
+    chaptersHintAr: 'ممتاز بعد إتقان حروف الجر والماضي البسيط.',
+    estMinutes: 25,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-read-stories-pdf',
+    titleAr: 'قصص قصيرة متدرجة A1–B1 مع ملفات PDF وأسئلة فهم',
+    titleEn: 'Read Stories & Learn English — A1 to B1 Printable Stories PDF',
+    sourceName: 'Read Stories & Learn English',
+    cefrLevel: 'A2',
+    format: 'graded_reader',
+    domain: 'reading',
+    url: 'https://readstories-learnenglish.com',
+    descriptionAr:
+      'قصص قصيرة ممتعة مكتوبة بلغة مبسطة وفق مستويات CEFR مع روابط تحميل PDF وأسئلة استيعاب فورية.',
+    chaptersHintAr: 'ابدأ بقصة من قسم A1 ثم انتقل إلى قصص A2 القصيرة.',
+    estMinutes: 15,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-english-e-reader',
+    titleAr: 'مكتبة الكتب المصنّفة بالصوت (English e-Reader: A1 حتى B1)',
+    titleEn: 'English e-Reader — Graded Books with Audio (CEFR A1–B1)',
+    sourceName: 'English e-Reader',
+    cefrLevel: 'A2',
+    format: 'graded_reader',
+    domain: 'listening',
+    url: 'https://english-e-reader.net',
+    descriptionAr:
+      'مكتبة ضخمة للكتب المبصّطة والمقسمة حسب مستواك (Starter A1 / Elementary A2 / Intermediate B1) مع مشغل صوت مجاني.',
+    chaptersHintAr: 'صفّ الكتب على مستوى Elementary A1-A2 واقرأ مع الصوت.',
+    estMinutes: 20,
+  },
+  {
+    id: 'book-libretexts-people-places',
+    titleAr: 'كتاب المهارات المتكاملة للمتوسط: People and Places (B1 Open Book)',
+    titleEn: 'People and Places — Integrated Skills Module (Ferguson / LibreTexts)',
+    sourceName: 'Humanities LibreTexts',
+    cefrLevel: 'B1',
+    format: 'web_book',
+    domain: 'reading',
+    url: 'https://human.libretexts.org/Bookshelves/Languages/English_as_a_Second_Language/People_and_Places_-_An_Intermediate_Integrated-Skills_Module_for_English_Learners_(Ferguson)',
+    descriptionAr:
+      'كتاب جامعي مفتوح المصدر يربط القراءة والمفردات والكتابة والنقاش للانتقال بثبات نحو مستوى B1.',
+    chaptersHintAr: 'فصول التواصل الثقافي وبناء الفقرات الواضحة.',
+    estMinutes: 25,
+  },
+  {
+    id: 'book-libretexts-esl-composition',
+    titleAr: 'كتاب الكتابة الاحترافية وبناء الفقرات (ESL Composition Open Textbook)',
+    titleEn: 'Advanced Community College ESL Composition (Perez et al. / LibreTexts)',
+    sourceName: 'Humanities LibreTexts',
+    cefrLevel: 'B1',
+    format: 'web_book',
+    domain: 'work_tech',
+    url: 'https://human.libretexts.org/Bookshelves/Languages/English_as_a_Second_Language/Advanced_Community_College_ESL_Composition_-_An_Integrated_Skills_Approach_(Perez_et_al.)',
+    descriptionAr:
+      'مرجع مفتوح لتعلم ربط الجمل، الكتابة التقريرية، وتقارير العمل والمراسلات المهنية بإنجليزية متماسكة.',
+    chaptersHintAr: 'اقرأ فصول أدوات الربط وبناء الفقرة العملية.',
+    estMinutes: 25,
+  },
+  {
+    id: 'book-open-textbook-library-esl',
+    titleAr: 'فهرس الكتب الأكاديمية المفتوحة ESL (Open Textbook Library)',
+    titleEn: 'University of Minnesota Open Textbook Library — ESL Catalog',
+    sourceName: 'Open Textbook Library',
+    cefrLevel: 'A0-B1',
+    format: 'web_book',
+    domain: 'general',
+    url: 'https://open.umn.edu/opentextbooks/subjects/english-as-a-second-language',
+    descriptionAr:
+      'بوابة جامعية معتمدة تضم كتباً كاملة مجانية في القواعد والمحادثة والكتابة قابلة للتصفح أو التحميل PDF.',
+    chaptersHintAr: 'استخدمه كمرجع توسعي لأي قاعدة أو مهارة إضافية.',
+    estMinutes: 20,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-7esl-reference-charts',
+    titleAr: 'أطلس المفردات المصوّر وجداول القواعد PDF (7ESL)',
+    titleEn: '7ESL Picture Dictionaries & Printable ESL Grammar PDFs',
+    sourceName: '7ESL Free Resources',
+    cefrLevel: 'A0-B1',
+    format: 'pdf',
+    domain: 'grammar',
+    url: 'https://7esl.com',
+    descriptionAr:
+      'موسوعة بصرية سريعة للمفردات اليومية، حروف الجر المصورة، والأفعال المركبة مع ملخصات PDF مجانية.',
+    chaptersHintAr: 'ممتاز لحفظ حروف الجر (in/on/at) والأفعال بالصور.',
+    estMinutes: 12,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-standard-ebooks-librivox',
+    titleAr: 'كتب كلاسيكية مبسطة مجانية + كتب صوتية بصوت بشري (Standard Ebooks & LibriVox)',
+    titleEn: 'Standard Ebooks & LibriVox Free Audio Literature',
+    sourceName: 'Standard Ebooks / LibriVox',
+    cefrLevel: 'B1',
+    format: 'audio_book',
+    domain: 'listening',
+    url: 'https://standardebooks.org',
+    descriptionAr:
+      'كتب عامة منسقة مجاناً بالكامل مع إمكانية الاستماع لقراءاتها البشرية عبر LibriVox لتقوية أذنك.',
+    chaptersHintAr: 'استمع لفصل قصير ١٠ دقائق بالتوازي مع قراءة النص.',
+    estMinutes: 20,
+  },
+];
+
+export const CURATED_EXTERNAL_CHANNELS: Array<{
+  id: string;
+  name: string;
+  accentLabelAr: string;
+  levelRangeAr: string;
+  focusAr: string;
+  url: string;
+}> = [
+  {
+    id: 'chan-bbc',
+    name: 'BBC Learning English',
+    accentLabelAr: 'بريطاني واضح',
+    levelRangeAr: 'A1 → B1+',
+    focusAr: 'مواقف العمل، القواعد المصغرة، و 6 Minute English.',
+    url: 'https://www.youtube.com/@bbclearningenglish/playlists',
+  },
+  {
+    id: 'chan-voa',
+    name: 'VOA Learning English',
+    accentLabelAr: 'أمريكي بطيء وواضح',
+    levelRangeAr: 'A0 → B1',
+    focusAr: 'سلسلة Let\'s Learn English مع نصوص وملفات PDF.',
+    url: 'https://www.youtube.com/@voalearningenglish/playlists',
+  },
+  {
+    id: 'chan-rachel',
+    name: "Rachel's English",
+    accentLabelAr: 'أمريكي — مخارج الحروف',
+    levelRangeAr: 'A0 → B1',
+    focusAr: 'طريقة تحريك الشفاه واللسان وفهم الكلام السريع.',
+    url: 'https://www.youtube.com/@rachelsenglish/playlists',
+  },
+  {
+    id: 'chan-lucy',
+    name: 'English with Lucy',
+    accentLabelAr: 'بريطاني أنيق',
+    levelRangeAr: 'A2 → B1+',
+    focusAr: 'الأخطاء الشائعة، الأرقام والنسب، ومفردات احترافية.',
+    url: 'https://www.youtube.com/@EnglishwithLucy',
+  },
+  {
+    id: 'chan-vanessa',
+    name: 'Speak English With Vanessa',
+    accentLabelAr: 'أمريكي طبيعي',
+    levelRangeAr: 'A1 → B1+',
+    focusAr: 'التحدث التلقائي في المحادثات اليومية بدون تردد.',
+    url: 'https://www.youtube.com/@SpeakEnglishWithVanessa',
+  },
+  {
+    id: 'chan-zamerican',
+    name: 'ZAmericanEnglish',
+    accentLabelAr: 'شرح عربي ← إنجليزي متدرج',
+    levelRangeAr: 'A0 → B1',
+    focusAr: 'التأسيس من الصفر خطوة بخطوة للحروف والقراءة والقواعد.',
+    url: 'https://www.youtube.com/@ZAmericanEnglish',
+  },
+];
+
+export interface LessonTeacherPrescription {
+  lessonId: string;
+  teacherIntroAr: string;
+  primaryVideoResourceId: string;
+  alternativeVideoResourceId: string;
+  primaryBookId: string;
+  readingTitleAr: string;
+  readingSnippetEn: string;
+  readingGuideAr: string;
+  videoQuizQuestions: PostVideoQuizQuestion[];
+}
+
+export function getFreeBookById(bookId?: string): FreeBookResource | undefined {
+  if (!bookId) return undefined;
+  return FREE_ENGLISH_BOOKS_LIBRARY.find((b) => b.id === bookId);
+}
+
+const LESSON_PRESCRIPTIONS_MAP: Record<
+  number,
+  Omit<LessonTeacherPrescription, 'lessonId'>
+> = {
+  1: {
+    teacherIntroAr:
+      'اليوم نبدأ بتثبيت أصوات الحروف وأول تحية من مصادر متعددة: شاهد نطق Rachel\'s English أو ZAmericanEnglish ثم اقرأ الوحدة الأولى من كتاب VOA المرفق.',
+    primaryVideoResourceId: 'res-zamerican-letters',
+    alternativeVideoResourceId: 'res-rachel-alphabet',
+    primaryBookId: 'book-voa-level1-pdf',
+    readingTitleAr: 'ملف قراءة اليوم: كيف ننطق اسم الحرف وصوته وأول تحية (VOA Unit 1)',
+    readingSnippetEn:
+      'Hello! My name is Hossam. I am a student today. A, E, I, O, U are the five English vowels. Nice to meet you!',
+    readingGuideAr:
+      'اقرأ النص بصوت مسموع، ثم افتح صفحة 1–4 في كتاب VOA Level 1 PDF للتعرف على حوار الترحيب الكامل.',
+    videoQuizQuestions: [
+      {
+        id: 'vq-l1-1',
+        questionAr: 'ما عدد الحروف المتحركة الأساسية (Vowels) التي وردت في الشرح وتغيّر نطق الكلمة؟',
+        questionEn: 'How many core English vowels are there?',
+        options: ['3 letters', '5 letters (A, E, I, O, U)', '10 letters'],
+        correctIndex: 1,
+        explanationAr: 'الحروف المتحركة الأساسية هي 5 حروف: A, E, I, O, U.',
+      },
+      {
+        id: 'vq-l1-2',
+        questionAr: 'عند التعريف باسمك بالإنجليزية، أي صيغة صحيحة تماماً دون حذف الفعل؟',
+        questionEn: 'Which self-introduction sentence is grammatically complete?',
+        options: ['My name Hossam', 'My name is Hossam', 'Name is me Hossam'],
+        correctIndex: 1,
+        explanationAr: 'لا بد من وجود الفعل المساعد is في الجملة: My name is Hossam.',
+      },
+      {
+        id: 'vq-l1-3',
+        questionAr: 'أثناء مشاهدة درس الحروف، ما الفرق الأهم للقراءة السريعة؟',
+        questionEn: 'What matters most when reading new English words?',
+        options: [
+          'Sound of the letter inside words, not only its alphabet name',
+          'Writing only capital letters',
+          'Skipping vowels always',
+        ],
+        correctIndex: 0,
+        explanationAr: 'معرفة صوت الحرف (Phonics Sound) داخل الكلمة أهم للقراءة من حفظ اسمه فقط.',
+      },
+    ],
+  },
+  2: {
+    teacherIntroAr:
+      'بعد إتقان التحية، ننتقل لقراءة الأرقام والعشرات والنسب اليومية عبر فيديو Lucy/VOA مع جداول 7ESL المصورة.',
+    primaryVideoResourceId: 'res-work-numbers-lucy',
+    alternativeVideoResourceId: 'res-voa-lets-learn-1',
+    primaryBookId: 'book-7esl-reference-charts',
+    readingTitleAr: 'ملف قراءة اليوم: قاعدة teen مقابل ty ونطق النسب المئوية',
+    readingSnippetEn:
+      'Fourteen (14) stresses the second part; Forty (40) stresses the first part. 2.5% is read as "two point five percent". Excuse me, could you repeat that please?',
+    readingGuideAr:
+      'ركز على التمييز بين 14 و 40، واكتب 3 أرقام بنسب مئوية من حياتك أو شغلك ثم اقرأها من الملف.',
+    videoQuizQuestions: [
+      {
+        id: 'vq-l2-1',
+        questionAr: 'كيف تميّز في النطق بين 15 (fifteen) و 50 (fifty)؟',
+        questionEn: 'How do you distinguish fifteen vs fifty in speech?',
+        options: [
+          'Stress the end of fifteen (-TEEN) and start of fifty (FIF-ty)',
+          'They sound completely identical',
+          'Whisper fifteen softly',
+        ],
+        correctIndex: 0,
+        explanationAr: 'في الأرقام 13–19 نمد ونشدد مقطع -teen الأخير، وفي العشرات 30–90 نشدد المقطع الأول.',
+      },
+      {
+        id: 'vq-l2-2',
+        questionAr: 'متى نستخدم Excuse me بدلاً من Sorry؟',
+        questionEn: 'When should we choose Excuse me instead of Sorry?',
+        options: [
+          'Before asking politely or getting someone’s attention',
+          'Only after breaking something',
+          'At the end of a letter',
+        ],
+        correctIndex: 0,
+        explanationAr: 'Excuse me لطلب اللطف أو لفت الانتباه قبل السؤال؛ Sorry للاعتذار بعد الخطأ.',
+      },
+      {
+        id: 'vq-l2-3',
+        questionAr: 'كيف تقرأ الرقم 2.5% بصوت طبيعي صحيح؟',
+        questionEn: 'How do you say 2.5% aloud?',
+        options: ['Two five percent', 'Two point five percent', 'Five percent two'],
+        correctIndex: 1,
+        explanationAr: 'النقطة العشرية تُنطق دائماً point: two point five percent.',
+      },
+    ],
+  },
+  3: {
+    teacherIntroAr:
+      'في هذا الدرس نجمع فيديو ZAmericanEnglish / VOA حول الضمائر وفعل to be مع شرائح القواعد المفتوحة LibreTexts.',
+    primaryVideoResourceId: 'res-zamerican-grammar',
+    alternativeVideoResourceId: 'res-voa-lets-learn-1',
+    primaryBookId: 'book-libretexts-grammar-slides',
+    readingTitleAr: 'ملف قراءة اليوم: جدول am / is / are في الإثبات والنفي (LibreTexts)',
+    readingSnippetEn:
+      'I am ready (I\'m ready). She is a developer (She\'s a developer). They are online now (They\'re online). Are you ready to practice?',
+    readingGuideAr:
+      'راجع شرائح Verb to Be في كتاب Grammar Slides المفتوح ولاحظ اختصارات I\'m / She\'s / We\'re.',
+    videoQuizQuestions: [
+      {
+        id: 'vq-l3-1',
+        questionAr: 'أي فعل مساعد يرافق ضمائر الجمع (You / We / They)؟',
+        questionEn: 'Which form of "to be" goes with You, We, and They?',
+        options: ['am', 'is', 'are'],
+        correctIndex: 2,
+        explanationAr: 'You / We / They تأخذ دائماً are (أو \'re في الاختصار).',
+      },
+      {
+        id: 'vq-l3-2',
+        questionAr: 'أي الجمل التالية صحيحة تماماً دون خطأ "حذف الكينونة"؟',
+        questionEn: 'Which sentence correctly includes the verb "to be"?',
+        options: ['The server fast today.', 'The server is fast today.', 'He are happy.'],
+        correctIndex: 1,
+        explanationAr: 'الجملة الإنجليزية الاسمية/الوصفية تحتاج فعلاً دائماً: The server is fast today.',
+      },
+      {
+        id: 'vq-l3-3',
+        questionAr: 'كيف نحول "You are ready" إلى سؤال سريع؟',
+        questionEn: 'How do you turn "You are ready." into a question?',
+        options: ['Do you are ready?', 'Are you ready?', 'Is you ready?'],
+        correctIndex: 1,
+        explanationAr: 'نعكس موقع الفعل المساعد مع الفاعل: Are you ready?',
+      },
+    ],
+  },
+};
+
+export function getLessonTeacherPrescription(
+  lesson: InteractiveLesson,
+): LessonTeacherPrescription {
+  const custom = LESSON_PRESCRIPTIONS_MAP[lesson.orderIndex];
+  if (custom) {
+    return { lessonId: lesson.id, ...custom };
+  }
+
+  // Rich dynamic prescription tailored for Steps 4..12 across diverse external channels & free books
+  const bookByCefr: Record<InteractiveLesson['cefrLevel'], string> = {
+    A0: 'book-voa-level1-pdf',
+    A1: 'book-british-council-a1-reading',
+    A2: 'book-read-stories-pdf',
+    B1: 'book-libretexts-people-places',
+  };
+  const altVideoByCefr: Record<InteractiveLesson['cefrLevel'], string> = {
+    A0: 'res-voa-lets-learn-1',
+    A1: 'res-vanessa-beginner',
+    A2: 'res-bbc-confidence',
+    B1: 'res-bbc-6min-english',
+  };
+
+  return {
+    lessonId: lesson.id,
+    teacherIntroAr: `اليوم معلمك الشخصي يرشح لك مزيجاً من الفيديو المرفق (${lesson.linkedResourceId ? 'أو قناة بديلة عالمية' : 'VOA / BBC'}) مع فصل قراءة مجاني يناسب مستواك (${lesson.cefrLevel}) متبوعاً باختبار فهم فوري.`,
+    primaryVideoResourceId: lesson.linkedResourceId || altVideoByCefr[lesson.cefrLevel],
+    alternativeVideoResourceId: altVideoByCefr[lesson.cefrLevel],
+    primaryBookId: bookByCefr[lesson.cefrLevel],
+    readingTitleAr: `ملف قراءة الدرس: ${lesson.ruleTitleAr}`,
+    readingSnippetEn: `${lesson.correctFormEn} — Practice sample: "${lesson.aiVerificationSampleEn}"`,
+    readingGuideAr: `${lesson.ruleExplanationAr} (بعد القراءة افتح الكتاب المجاني المقترح لإثراء المفردات).`,
+    videoQuizQuestions: [
+      {
+        id: `vq-${lesson.id}-1`,
+        questionAr: `بعد متابعة الفيديو والقاعدة في «${lesson.titleAr}»، ما التعبير السليم الذي يجب تطبيقه؟`,
+        questionEn: 'Which pattern matches this lesson accurately?',
+        options: [
+          lesson.commonMistakeEn,
+          lesson.correctFormEn,
+          'Skip verb and leave sentence incomplete',
+        ],
+        correctIndex: 1,
+        explanationAr: `الصيغة الصحيحة هي: "${lesson.correctFormEn}" بينما الخطأ الشائع الذي نتجنبه هو "${lesson.commonMistakeEn}".`,
+      },
+      {
+        id: `vq-${lesson.id}-2`,
+        questionAr: `ما الفكرة الرئيسية الأولى التي ركز عليها الشرح في هذا الدرس؟`,
+        questionEn: 'What is the key takeaway of this session?',
+        options: [
+          lesson.videoTakeawaysAr?.[0] ?? lesson.ruleTitleAr,
+          'حفظ قائمة عشوائية دون سياق أو نطق',
+          'الانتقال للدرس التالي بدون تدريب عملي',
+        ],
+        correctIndex: 0,
+        explanationAr: lesson.videoTakeawaysAr?.[0] ?? lesson.ruleExplanationAr,
+      },
+      {
+        id: `vq-${lesson.id}-3`,
+        questionAr: 'ما أفضل خطوة مباشرة بعد إنهاء مشاهدة هذا الفيديو لتثبيت الفهم؟',
+        questionEn: 'Best next action right after watching to lock fluency?',
+        options: [
+          'إغلاق التطبيق فوراً بدون نطق',
+          'نطق الجملة النموذجية بالمايك وربطها بموقف حقيقي',
+          'مشاهدة 3 ساعات متواصلة دون توقف أو تطبيق',
+        ],
+        correctIndex: 1,
+        explanationAr: 'تطبيق الفهم بالصوت والكتابة فور المشاهدة يثبّت المعلومة في الذاكرة النشطة.',
+      },
+    ],
+  };
+}
+
+export function buildComprehensionQuestionsForResource(
+  resource: VideoResource,
+  linkedLesson?: InteractiveLesson,
+): PostVideoQuizQuestion[] {
+  if (linkedLesson) {
+    return getLessonTeacherPrescription(linkedLesson).videoQuizQuestions;
+  }
+
+  return [
+    {
+      id: `res-q-${resource.id}-1`,
+      questionAr: `ما الهدف العملي الرئيسي من فيديو «${resource.titleAr}»؟`,
+      questionEn: 'What was the main learning objective of this video?',
+      options: [
+        resource.whyRecommendedAr ?? resource.descriptionAr,
+        'حفظ قواعد معقدة لا تُستخدم في الحديث اليومي',
+        'الترجمة الحرفية كلمة بكلمة من العربية',
+      ],
+      correctIndex: 0,
+      explanationAr: resource.whyRecommendedAr ?? resource.descriptionAr,
+    },
+    {
+      id: `res-q-${resource.id}-2`,
+      questionAr: 'أي طريقة مشاهدة تعطيك أكبر استفادة من أي فيديو إنجليزي؟',
+      questionEn: 'Which watching habit creates real progress?',
+      options: [
+        'التوقف كل 5 دقائق لترديد جملتين بصوت واضح وكتابة ملخص قصير',
+        'ترك الفيديو يعمل بالخلفية أثناء تصفح شيء آخر',
+        'إعادة الفيديو بدون نطق أو اختبار',
+      ],
+      correctIndex: 0,
+      explanationAr: 'التفاعل والتكرار الموجز (Pause & Shadowing) يرفع الفهم والاستيعاب أضعاف المشاهدة السلبية.',
+    },
+  ];
+}

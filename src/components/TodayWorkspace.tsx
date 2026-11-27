@@ -1,38 +1,25 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import {
   AnimatedProgressBar,
-  BeginnerGuideBox,
   CountUpNumber,
 } from '@/components/MotionPrimitives';
 import {
   ArrowLeft,
-  Award,
+  BookOpen,
   Bot,
   Brain,
-  Briefcase,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Film,
   Flame,
   GraduationCap,
-  Headphones,
   Keyboard,
-  ListChecks,
   Loader2,
-  Lock,
   Play,
   RefreshCw,
-  ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
-  Target,
-  Unlock,
-  Volume2,
-  X,
-  Zap,
+  UserCheck,
 } from 'lucide-react';
 import type {
   AdaptivePlanAnalysis,
@@ -40,46 +27,28 @@ import type {
   AiLessonVerification,
   AppState,
   AudioSettings,
-  AudioSpeed,
   CefrLevel,
-  DailySkillTrack,
   InteractiveLesson,
   LearnerProgressReport,
   StudyTask,
   VideoResource,
 } from '@/types/coach';
-import {
-  PACE_PRESETS,
-  SLOT_METADATA,
-  getDayThemeForDay,
-  getResourceById,
-} from '@/data/curriculum';
+import { getResourceById } from '@/data/curriculum';
+import { getFreeBookById, getLessonTeacherPrescription } from '@/data/learningLibrary';
 import {
   INTERACTIVE_LESSONS,
-  getAllVocabCards,
-  getLessonById,
   getLessonByOrderIndex,
   getLessonForDay,
 } from '@/data/lessons';
-import { QUIZZES } from '@/data/quizzes';
 import {
-  NEURAL_FEMALE_VOICES,
-  getSelectedVoiceLabelAr,
-  playFeedbackTone,
-  resolveNeuralFemaleVoice,
-  speakEnglish,
-} from '@/utils/audio';
-import {
-  analyzeWeakSpots,
   buildPersonalTeacherDailyPlan,
-  classifyTaskSkillTrack,
   formatArabicDate,
   getArabicDayName,
   getDaySummaries,
   getLearnerProgressReport,
   getScheduleMetrics,
-  isLessonUnlocked,
 } from '@/utils/scheduler';
+import { playFeedbackTone } from '@/utils/audio';
 
 export interface TodayWorkspaceProps {
   state: AppState;
@@ -102,6 +71,8 @@ export interface TodayWorkspaceProps {
   onOpenPronunciationLab: () => void;
   onOpenWorkHub?: () => void;
   onOpenTypingLab?: () => void;
+  onOpenLessonsDirectory?: () => void;
+  onOpenProfile?: () => void;
   onOpenTimeline: () => void;
   onToggleTaskStatus: (taskId: string) => void;
   onDelayTask: (taskId: string, reasonAr?: string) => void;
@@ -123,74 +94,37 @@ const CEFR_SHORT_LABELS: Record<CefrLevel, string> = {
   B1: 'طلاقة متوسطة',
 };
 
-const SKILL_TRACK_BADGE: Record<
-  DailySkillTrack,
-  { labelAr: string; badgeClass: string }
-> = {
-  grammar: {
-    labelAr: '📖 قواعد',
-    badgeClass: 'bg-primary-tint text-primary border-primary-border',
-  },
-  expression: {
-    labelAr: '💬 تعبير ومفردات',
-    badgeClass: 'bg-warning-tint text-warning-hover border-warning-border',
-  },
-  conversation: {
-    labelAr: '🎙️ محادثة ونطق',
-    badgeClass: 'bg-success-tint text-success border-success-border',
-  },
-  writing: {
-    labelAr: '✍️ كتابة وكيبورد',
-    badgeClass: 'bg-slate-tint text-slate-accent border-border-strong',
-  },
-};
-
 export function TodayWorkspace({
   state,
   aiVerifiedLessons,
   strictStepLock,
   progressReport,
-  adaptiveAnalysis,
-  lastAdaptiveUpdate,
   lastAiBrainDecision,
   onAdaptScheduleToProgress,
   onThinkAndModifyPlan,
-  onToggleStrictStepLock,
   onOpenLessonModal,
   onOpenTaskInStudio,
   onOpenQuiz,
   onOpenAiWithContext,
-  onOpenPronunciationLab,
-  onOpenWorkHub,
   onOpenTypingLab,
+  onOpenLessonsDirectory,
+  onOpenProfile,
   onOpenTimeline,
   onToggleTaskStatus,
   onDelayTask,
-  onApplyPacePreset,
-  onUpdateAudioSettings,
 }: TodayWorkspaceProps) {
   const userName = state.settings.userName || 'حسام';
-  const isMasteryMode = state.settings.masteryMode !== false;
   const audio: AudioSettings = state.settings.audio ?? {
     accent: 'en-US',
     rate: 0.95,
     soundEffects: true,
     voicePreference: 'female',
   };
-  const voicePreference = audio.voicePreference ?? 'female';
-  const activePace = state.settings.pacePreset ?? 'balanced';
 
-  const [lockedToastAr, setLockedToastAr] = useState<string | null>(null);
-  const [adaptiveAppliedNote, setAdaptiveAppliedNote] = useState<string | null>(null);
-  const [showAllWeakAreas, setShowAllWeakAreas] = useState(false);
   const [brainRequestInput, setBrainRequestInput] = useState('');
   const [isBrainThinking, setIsBrainThinking] = useState(false);
   const [brainActionErrorAr, setBrainActionErrorAr] = useState<string | null>(null);
-  const [showVoiceAndPaceTools, setShowVoiceAndPaceTools] = useState(false);
-  const [showTeacherMethodology, setShowTeacherMethodology] = useState(false);
-  const [pathStageFilter, setPathStageFilter] = useState<
-    'active_stage' | 'all' | CefrLevel
-  >('active_stage');
+  const [adaptiveAppliedNote, setAdaptiveAppliedNote] = useState<string | null>(null);
 
   const effectiveState = useMemo<AppState>(
     () => ({
@@ -205,33 +139,15 @@ export function TodayWorkspace({
     () => buildPersonalTeacherDailyPlan(effectiveState),
     [effectiveState],
   );
-
-  const isStrictLock = effectiveState.strictStepLock ?? true;
-  const verifiedMap = effectiveState.aiVerifiedLessons ?? {};
-
   const report = useMemo(
     () => progressReport ?? getLearnerProgressReport(effectiveState),
     [progressReport, effectiveState],
   );
-  const liveAdaptive = useMemo(
-    () => adaptiveAnalysis ?? analyzeWeakSpots(effectiveState),
-    [adaptiveAnalysis, effectiveState],
-  );
-  const effectiveLastAdaptive =
-    lastAdaptiveUpdate ?? effectiveState.lastAdaptiveUpdate;
+  const metrics = useMemo(() => getScheduleMetrics(state), [state]);
+  const daySummaries = useMemo(() => getDaySummaries(state), [state]);
   const effectiveAiBrainDecision =
     lastAiBrainDecision ?? effectiveState.lastAiBrainDecision;
 
-  const daySummaries = useMemo(() => getDaySummaries(state), [state]);
-  const metrics = useMemo(() => getScheduleMetrics(state), [state]);
-  const allVocab = useMemo(() => getAllVocabCards(), []);
-
-  const orderedLessons = useMemo(
-    () => [...INTERACTIVE_LESSONS].sort((a, b) => a.orderIndex - b.orderIndex),
-    [],
-  );
-
-  // Pick today's summary: exact isToday match, otherwise first day with incomplete tasks, otherwise day 1
   const activeDay = useMemo(() => {
     const exactToday = daySummaries.find((d) => d.isToday);
     if (exactToday) return exactToday;
@@ -242,138 +158,74 @@ export function TodayWorkspace({
   }, [daySummaries]);
 
   const activeDayNumber = activeDay?.dayIndex ?? 1;
-  const dayTheme = useMemo(() => getDayThemeForDay(activeDayNumber), [activeDayNumber]);
-
   const activeUnlockedLesson = useMemo(() => {
     return (
       getLessonByOrderIndex(report.unlockedStepNumber) ??
-      getLessonForDay(activeDayNumber)
+      getLessonForDay(activeDayNumber) ??
+      INTERACTIVE_LESSONS[0]
     );
   }, [report.unlockedStepNumber, activeDayNumber]);
 
-  const focusedPathStage: CefrLevel | 'all' =
-    pathStageFilter === 'active_stage'
-      ? activeUnlockedLesson.cefrLevel
-      : pathStageFilter;
-
-  const lessonsByStage = useMemo(() => {
-    const stages: CefrLevel[] = ['A0', 'A1', 'A2', 'B1'];
-    return stages.map((level) => ({
-      level,
-      items: orderedLessons.filter((l) => l.cefrLevel === level),
-    }));
-  }, [orderedLessons]);
-
-  const completedLessonsSet = useMemo(
-    () => new Set(state.completedLessonIds ?? []),
-    [state.completedLessonIds],
+  const prescription = useMemo(
+    () => getLessonTeacherPrescription(activeUnlockedLesson),
+    [activeUnlockedLesson],
   );
-  const masteredVocabSet = useMemo(
-    () => new Set(state.masteredVocabIds ?? []),
-    [state.masteredVocabIds],
+  const prescribedVideo = getResourceById(
+    prescription.primaryVideoResourceId,
+    state.customResources,
   );
-
-  const isCurrentStepDone = Boolean(verifiedMap[activeUnlockedLesson.id]?.passed);
-  const unmasteredVocabCount = allVocab.filter(
-    (v) => !masteredVocabSet.has(v.id),
-  ).length;
-  const nextVocabToReview =
-    allVocab.find((v) => !masteredVocabSet.has(v.id)) ?? allVocab[0];
+  const prescribedBook = getFreeBookById(prescription.primaryBookId);
 
   const todayTasks = activeDay?.tasks ?? [];
-  const todayCompletedCount = todayTasks.filter(
-    (t) => t.status === 'completed',
-  ).length;
-
-  const todayQuizId =
-    activeUnlockedLesson.linkedQuizId || dayTheme.quizId || QUIZZES[0]?.id;
-  const linkedResource = activeUnlockedLesson.linkedResourceId
-    ? getResourceById(activeUnlockedLesson.linkedResourceId, state.customResources)
-    : undefined;
-
-  const selectedVoiceLabelAr = getSelectedVoiceLabelAr(
-    audio.accent,
-    audio.preferredVoiceName,
-    audio.preferredNeuralVoiceId,
-  );
-  const activeNeuralVoice = resolveNeuralFemaleVoice(
-    audio.accent,
-    audio.preferredNeuralVoiceId,
-  );
-
-  const handleLockedStepClick = (lesson: InteractiveLesson) => {
-    const prevLesson = getLessonByOrderIndex(lesson.orderIndex - 1);
-    playFeedbackTone('error', audio.soundEffects);
-    setLockedToastAr(
-      `الخطوة ${lesson.orderIndex} مقفلة حالياً — يجب إتمام والنجاح في الخطوة ${lesson.orderIndex - 1}${prevLesson ? ` (${prevLesson.titleAr})` : ''} باجتياز اختبار الذكاء الاصطناعي بنسبة 70٪ على الأقل أولاً.`,
-    );
-  };
-
   const activeTeacherStage =
     teacherPlan.stages.find((s) => s.status === 'active') ??
     teacherPlan.stages[0];
 
   const handleLaunchTeacherStage = (
-    stageAction:
-      | 'lesson_step1'
-      | 'lesson_step2'
-      | 'lesson_step3'
-      | 'lesson_gate'
-      | 'typing_lab',
+    actionKind: (typeof teacherPlan.stages)[number]['actionKind'],
   ) => {
-    if (stageAction === 'typing_lab' && onOpenTypingLab) {
+    if (actionKind === 'lesson_step1') return onOpenLessonModal(activeUnlockedLesson, 1);
+    if (actionKind === 'lesson_step2') return onOpenLessonModal(activeUnlockedLesson, 2);
+    if (actionKind === 'lesson_step3') return onOpenLessonModal(activeUnlockedLesson, 3);
+    if (actionKind === 'lesson_gate') return onOpenLessonModal(activeUnlockedLesson, 4);
+    if (onOpenTypingLab) {
       onOpenTypingLab();
-      return;
+    } else {
+      onOpenLessonModal(activeUnlockedLesson, 4);
     }
-    const stepNum: 1 | 2 | 3 | 4 =
-      stageAction === 'lesson_step2'
-        ? 2
-        : stageAction === 'lesson_step3'
-          ? 3
-          : stageAction === 'lesson_gate'
-            ? 4
-            : 1;
-    onOpenLessonModal(activeUnlockedLesson, stepNum);
   };
 
   return (
     <div className="space-y-6">
-      {/* 1. Personal Hero & Active Step CTA + Quick Beginner Guide */}
-      <section className="studio-card p-5 sm:p-6 bg-surface space-y-4">
+      {/* 1. Calm Hero Card: One Clear Next Step + Today's Teacher Video & Book Assignment */}
+      <section className="studio-card p-5 sm:p-6 bg-surface space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2.5 max-w-2xl">
+          <div className="space-y-2 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`studio-badge tabular-nums ${CEFR_BADGE_STYLES[report.currentCefrLevel]}`}
               >
-                <bdi dir="ltr">{report.currentCefrLevel}</bdi>{' '}
-                <span>· {CEFR_SHORT_LABELS[report.currentCefrLevel]}</span>
+                <bdi dir="ltr">{report.currentCefrLevel}</bdi> · {CEFR_SHORT_LABELS[report.currentCefrLevel]}
               </span>
               <span className="studio-badge bg-primary text-primary-foreground border-primary tabular-nums">
-                الخطوة الحالية{' '}
-                <bdi dir="ltr">
-                  {report.unlockedStepNumber} / {report.totalStepsCount}
-                </bdi>
+                درسك الآن: خطوة <bdi dir="ltr">{report.unlockedStepNumber} / 12</bdi>
               </span>
               {activeDay ? (
-                <span className="studio-badge bg-surface-muted text-ink border-border-hairline tabular-nums">
-                  {getArabicDayName(activeDay.date)} ·{' '}
-                  <bdi dir="ltr">{formatArabicDate(activeDay.date)}</bdi>
+                <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
+                  {getArabicDayName(activeDay.date)} · <bdi dir="ltr">{formatArabicDate(activeDay.date)}</bdi>
                 </span>
               ) : null}
               <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums">
                 <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  <CountUpNumber value={report.xpPoints} /> XP
-                </span>
+                <span><CountUpNumber value={report.xpPoints} /> XP</span>
               </span>
             </div>
 
             <h2 className="text-xl sm:text-2xl font-extrabold text-ink leading-snug">
-              أهلاً {userName} — مسارك من الصفر (<bdi dir="ltr">A0</bdi>) إلى الطلاقة (<bdi dir="ltr">B1</bdi>)
+              أهلاً {userName} — حصة اليوم مع معلمك الشخصي
             </h2>
             <p className="text-sm sm:text-base text-ink-muted leading-relaxed">
-              خطوتك المفتوحة الآن: <strong className="text-ink">{activeUnlockedLesson.titleAr}</strong> —{' '}
+              <strong className="text-ink">{activeUnlockedLesson.titleAr}</strong> —{' '}
               {activeUnlockedLesson.goalAr}
             </p>
           </div>
@@ -381,312 +233,112 @@ export function TodayWorkspace({
           <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => onOpenLessonModal(activeUnlockedLesson)}
+              onClick={() => handleLaunchTeacherStage(activeTeacherStage.actionKind)}
               className="studio-btn studio-btn-primary px-5 py-3 text-sm sm:text-base shadow-sm"
             >
               <Play className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {isCurrentStepDone
-                  ? `مراجعة الخطوة ${activeUnlockedLesson.orderIndex} ✓`
-                  : `ابدأ الخطوة ${activeUnlockedLesson.orderIndex} الآن`}
-              </span>
+              <span>ابدأ صفحة الدرس {activeUnlockedLesson.orderIndex} الآن</span>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenPronunciationLab}
-                className="studio-btn py-2 px-3 text-xs"
-              >
-                <Headphones className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>مختبر الأصوات</span>
-              </button>
-              {onOpenTypingLab ? (
+              {onOpenLessonsDirectory ? (
                 <button
                   type="button"
-                  onClick={onOpenTypingLab}
-                  className="studio-btn py-2 px-3 text-xs"
+                  onClick={onOpenLessonsDirectory}
+                  className="studio-btn py-1.5 px-3 text-xs"
                 >
-                  <Keyboard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  <span>الكتابة السريعة ⌨️</span>
+                  <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>كل الدروس (12)</span>
                 </button>
               ) : null}
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenAiWithContext(todayTasks[0] ?? linkedResource ?? null)
-                }
-                className="studio-btn py-2 px-3 text-xs"
-              >
-                <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>تحدث مع AI</span>
-              </button>
+              {onOpenProfile ? (
+                <button
+                  type="button"
+                  onClick={onOpenProfile}
+                  className="studio-btn py-1.5 px-3 text-xs"
+                >
+                  <UserCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>ملفي وساعاتي</span>
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
 
-        <BeginnerGuideBox
-          titleAr="دليل البداية السريعة — كيف تتعلّم كل يوم في ٣ خطوات سهلة؟"
-          subtitleAr="ابدأ من الدرس الحالي، قسّم يومك بين ٤ مهارات، ودع العقل المفكر يرتّب خطتك"
-          stepsAr={[
-            {
-              titleAr: '١. افتح خطوتك الحالية (A0 ← B1)',
-              descAr:
-                'داخل كل درس ٤ مراحل مقفلة بالترتيب: الشرح المبسّط والكلمات ← الفيديو ← النطق والإملاء ← اختبار AI لفتح الدرس التالي.',
-            },
-            {
-              titleAr: '٢. نوّع يومك بين ٤ أقسام تفاعلية',
-              descAr:
-                'استخدم بطاقات القواعد، التعبير والنسب %، المحادثة بالمايك، وقسم الكتابة السريعة بالكيبورد أدناه.',
-            },
-            {
-              titleAr: '٣. عدّل الخطة بذكاء مع AI',
-              descAr:
-                'في أي لحظة اضغط زر العقل المفكر AI ليحلّل درجاتك ويرتّب مهامك حسب وقتك ومستواك الفعلي.',
-            },
-          ]}
-        />
-      </section>
-
-      {/* 2. خريطة تقدمك ومستواك الآن (CEFR Level & Success Rate Map) */}
-      <section
-        aria-label="خريطة تقدمك ومستواك الآن"
-        className="studio-card p-5 space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
-              <Award className="h-5 w-5 text-primary" aria-hidden="true" />
-              <span>خريطة تقدمك ومستواك الآن</span>
-            </h3>
-            <p className="text-xs text-ink-muted">
-              متابعة مستمرة لمستوى CEFR ونسبة النجاح الفعلية في التمارين والـ AI.
-            </p>
-          </div>
+        {/* Minimal Prescription Trio: Lesson + Prescribed Video + Free Reading Book */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-border-hairline">
           <button
             type="button"
-            onClick={onOpenTimeline}
-            className="studio-btn studio-btn-ghost py-1.5 px-3 text-xs"
+            onClick={() => onOpenLessonModal(activeUnlockedLesson, 1)}
+            className="studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1"
           >
-            <span>كل الأسابيع (<bdi dir="ltr">{daySummaries.length}</bdi> يوم)</span>
+            <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>١. صفحة الدرس التفاعلية</span>
+            </span>
+            <p className="text-xs font-extrabold text-ink truncate">
+              {activeUnlockedLesson.ruleTitleAr}
+            </p>
           </button>
-        </div>
 
-        {/* 4 Summary KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div
-            style={{ '--stagger': 0 } as CSSProperties}
-            className="rounded-xl border border-primary-border bg-primary-tint/35 p-3.5 space-y-1 studio-card-lift animate-card-enter"
+          <button
+            type="button"
+            onClick={() => onOpenLessonModal(activeUnlockedLesson, 2)}
+            className="studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1"
           >
-            <p className="text-[11px] font-semibold text-ink-muted">المستوى الحالي</p>
-            <p className="text-lg sm:text-xl font-extrabold text-primary tabular-nums">
-              <bdi dir="ltr">{report.currentCefrLevel}</bdi>
+            <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
+              <Film className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>٢. فيديو + اختبار فهم ({prescribedVideo?.channel ?? 'مرجعي'})</span>
+            </span>
+            <p className="text-xs font-extrabold text-ink truncate">
+              {prescribedVideo?.titleAr ?? 'فيديو الحصة واختبار الفهم'}
             </p>
-            <p className="text-[11px] font-bold text-ink">
-              {report.currentCefrLabelAr}
-            </p>
-          </div>
+          </button>
 
-          <div
-            style={{ '--stagger': 1 } as CSSProperties}
-            className="rounded-xl border border-success-border bg-success-tint/35 p-3.5 space-y-1 studio-card-lift animate-card-enter"
+          <button
+            type="button"
+            onClick={() => onOpenLessonModal(activeUnlockedLesson, 2)}
+            className="studio-card-interactive rounded-xl bg-surface-muted/45 p-3.5 text-start space-y-1"
           >
-            <p className="text-[11px] font-semibold text-ink-muted">
-              نسبة نجاحي وتقدمي
+            <span className="text-[11px] font-bold text-primary flex items-center gap-1.5">
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>٣. ملف وكتاب مجاني للقراءة</span>
+            </span>
+            <p className="text-xs font-extrabold text-ink truncate">
+              {prescribedBook?.titleAr ?? prescription.readingTitleAr}
             </p>
-            <p className="text-lg sm:text-xl font-extrabold text-success tabular-nums">
-              <bdi dir="ltr"><CountUpNumber value={report.overallSuccessRatePct} />%</bdi>
-            </p>
-            <p className="text-[11px] text-ink-muted tabular-nums">
-              متوسط AI: <bdi dir="ltr">{report.averageAiVerificationScorePct}%</bdi> · اختبارات:{' '}
-              <bdi dir="ltr">{report.averageQuizScorePct}%</bdi>
-            </p>
-          </div>
-
-          <div
-            style={{ '--stagger': 2 } as CSSProperties}
-            className="rounded-xl border border-warning-border bg-warning-tint/35 p-3.5 space-y-1 studio-card-lift animate-card-enter"
-          >
-            <p className="text-[11px] font-semibold text-ink-muted">نقاط الخبرة XP</p>
-            <p className="text-lg sm:text-xl font-extrabold text-warning-hover tabular-nums">
-              <bdi dir="ltr"><CountUpNumber value={report.xpPoints} /></bdi> XP
-            </p>
-            <p className="text-[11px] text-ink-muted tabular-nums">
-              الكلمات المتقنة: <bdi dir="ltr">{metrics.masteredVocabCount}</bdi>
-            </p>
-          </div>
-
-          <div
-            style={{ '--stagger': 3 } as CSSProperties}
-            className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3.5 space-y-1 studio-card-lift animate-card-enter"
-          >
-            <p className="text-[11px] font-semibold text-ink-muted">
-              الخطوات الموثقة وإنجاز الخطة
-            </p>
-            <p className="text-lg sm:text-xl font-extrabold text-ink tabular-nums">
-              <bdi dir="ltr">
-                <CountUpNumber value={report.verifiedStepsCount} /> / {report.totalStepsCount}
-              </bdi>
-              <span className="text-xs font-bold text-primary ms-2">
-                (<bdi dir="ltr"><CountUpNumber value={metrics.completionPct} />%</bdi>)
-              </span>
-            </p>
-            <p className="text-[11px] text-ink-muted tabular-nums">
-              {isMasteryMode ? (
-                <>
-                  المهام:{' '}
-                  <bdi dir="ltr">
-                    {metrics.completedTasks} / {metrics.totalTasks}
-                  </bdi>{' '}
-                  · نهاية المسار بالإتقان
-                </>
-              ) : (
-                <>
-                  المهام:{' '}
-                  <bdi dir="ltr">
-                    {metrics.completedTasks} / {metrics.totalTasks}
-                  </bdi>{' '}
-                  · تقدير:{' '}
-                  <bdi dir="ltr">
-                    {metrics.daysRemaining ?? metrics.daysUntilInterview}
-                  </bdi>{' '}
-                  ي
-                </>
-              )}
-            </p>
-          </div>
-        </div>
-
-        {/* 4 Compact CEFR Level Mastery Bars (A0, A1, A2, B1) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-          {report.cefrBreakdown.map((stat, idx) => {
-            const isStageFocused =
-              focusedPathStage === 'all' || focusedPathStage === stat.level;
-            return (
-              <button
-                key={stat.level}
-                type="button"
-                onClick={() => setPathStageFilter(stat.level)}
-                style={{ '--stagger': idx } as CSSProperties}
-                className={`rounded-xl border p-3 space-y-2 text-start transition-colors cursor-pointer studio-card-lift animate-card-enter ${
-                  isStageFocused
-                    ? 'border-primary-border bg-primary-tint/20'
-                    : 'border-border-hairline bg-surface-muted/40 hover:border-primary/50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`studio-badge text-[10px] py-0.5 px-2 ${CEFR_BADGE_STYLES[stat.level]}`}
-                    >
-                      <bdi dir="ltr">{stat.level}</bdi>
-                    </span>
-                    <span className="text-xs font-bold text-ink">
-                      {CEFR_SHORT_LABELS[stat.level]}
-                    </span>
-                  </div>
-                  <span className="text-xs font-extrabold text-primary tabular-nums">
-                    <bdi dir="ltr">{stat.completionPct}%</bdi>
-                  </span>
-                </div>
-
-                <AnimatedProgressBar
-                  valuePct={stat.completionPct}
-                  label={`تقدم مستوى ${stat.level}`}
-                  heightClass="h-2"
-                />
-
-                <p className="text-[11px] text-ink-muted tabular-nums">
-                  منجز:{' '}
-                  <bdi dir="ltr">
-                    {stat.completedLessons} / {stat.totalLessons}
-                  </bdi>{' '}
-                  دروس
-                </p>
-              </button>
-            );
-          })}
+          </button>
         </div>
       </section>
 
-      {/* 2.2 خطة معلمك الشخصي لحصة اليوم — مُرتّبة علمياً وتلقائياً بدون أي حيرة */}
+      {/* 2. Personal Teacher 4-Strand Roadmap for Today's Single Session */}
       <section
         aria-label="خطة معلمك الشخصي لحصة اليوم"
-        className="studio-card p-5 sm:p-6 space-y-4 border-primary-border bg-primary-tint/15"
+        className="studio-card p-5 space-y-4 border-primary-border/60 bg-primary-tint/10"
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
-                <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>معلمك الشخصي يقود الحصة</span>
-              </span>
-              <span className="studio-badge bg-surface text-ink border-border-hairline text-[11px] tabular-nums">
-                مُنجز اليوم:{' '}
-                <bdi dir="ltr">
-                  {teacherPlan.completedStagesCount} / {teacherPlan.stages.length}
-                </bdi>{' '}
-                مراحل · <bdi dir="ltr">~{teacherPlan.totalMinutes}</bdi> دقيقة
-              </span>
-            </div>
-
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
             <h3 className="text-base sm:text-lg font-extrabold text-ink">
-              حصة اليوم المُصمّمة لك تلقائياً: {teacherPlan.activeLessonTitleAr}
+              توزيع معلمك الشخصي لحصة اليوم (<bdi dir="ltr">~{teacherPlan.totalMinutes}</bdi> د)
             </h3>
-            <p className="text-xs sm:text-sm text-ink leading-relaxed">
-              {teacherPlan.teacherGreetingAr}{' '}
-              <span className="text-ink-muted">{teacherPlan.teacherWhyTodayAr}</span>
+            <p className="text-xs text-ink-muted">
+              {teacherPlan.teacherGreetingAr} {teacherPlan.teacherWhyTodayAr}
             </p>
           </div>
-
-          <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleLaunchTeacherStage(activeTeacherStage.actionKind)}
-              className="studio-btn studio-btn-primary py-2.5 px-5 text-xs sm:text-sm shadow-sm"
-            >
-              <Play className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {teacherPlan.completedStagesCount >= teacherPlan.stages.length
-                  ? `متابعة الكيبورد السريع (${teacherPlan.recommendedTypingTitleAr})`
-                  : `أكمل مع معلمك: ${activeTeacherStage.titleAr.replace(/^[\d١٢٣٤]+\.\s*/, '')}`}
-              </span>
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              aria-expanded={showTeacherMethodology}
-              onClick={() => setShowTeacherMethodology((prev) => !prev)}
-              className="studio-btn studio-btn-ghost py-1 px-2.5 text-[11px] text-primary"
-            >
-              <span>
-                {showTeacherMethodology
-                  ? 'إخفاء الأساس العلمي لتقسيم معلمك'
-                  : 'كيف يقسّم معلمك الحصة علمياً (بدون تدخل منك)؟'}
-              </span>
-            </button>
-          </div>
+          <span className="studio-badge bg-surface text-ink border-border-hairline text-xs tabular-nums">
+            أنجزت <bdi dir="ltr">{teacherPlan.completedStagesCount} / 4</bdi> مراحل
+          </span>
         </div>
-
-        {showTeacherMethodology ? (
-          <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 text-xs text-ink leading-relaxed animate-accordion-down">
-            <strong className="text-primary">الأساس العلمي لتوزيع الحصة التلقائي: </strong>
-            {teacherPlan.methodologySummaryAr}
-          </div>
-        ) : null}
 
         <AnimatedProgressBar
           valuePct={
-            (teacherPlan.completedStagesCount /
-              Math.max(1, teacherPlan.stages.length)) *
+            (teacherPlan.completedStagesCount / Math.max(1, teacherPlan.stages.length)) *
             100
           }
           label="تقدمك في حصة اليوم مع معلمك"
           heightClass="h-2"
         />
 
-        {/* 4 Guided Sequential Strands Inside Today's Single Session */}
         <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {teacherPlan.stages.map((stage, idx) => {
             const isDone = stage.status === 'done';
@@ -700,16 +352,16 @@ export function TodayWorkspace({
                 <button
                   type="button"
                   onClick={() => handleLaunchTeacherStage(stage.actionKind)}
-                  className={`w-full h-full rounded-2xl border p-4 text-start flex flex-col justify-between gap-2.5 transition-all cursor-pointer studio-card-lift ${
+                  className={`w-full h-full rounded-2xl border p-3.5 text-start flex flex-col justify-between gap-2 transition-all cursor-pointer studio-card-lift ${
                     isDone
                       ? 'border-success-border bg-success-tint/30'
                       : isActive
-                        ? 'border-primary bg-surface ring-2 ring-primary/25 shadow-sm'
-                        : 'border-border-hairline bg-surface-muted/45 hover:border-primary/40'
+                        ? 'border-primary bg-surface ring-1 ring-primary/30 shadow-sm'
+                        : 'border-border-hairline bg-surface-muted/45'
                   }`}
                 >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1 text-[11px]">
                       <span
                         className={`studio-badge ${
                           isDone
@@ -719,30 +371,19 @@ export function TodayWorkspace({
                               : 'bg-surface text-ink-muted border-border-hairline'
                         }`}
                       >
-                        {isDone ? '✓ مُنجز' : isActive ? '▶ دورك الآن' : 'المرحلة التالية'}
+                        {isDone ? '✓ مُنجز' : isActive ? '▶ الآن' : 'التالي'}
                       </span>
-                      <span className="text-[11px] font-bold text-ink-muted tabular-nums">
-                        <bdi dir="ltr">{stage.estMinutes}</bdi> د ·{' '}
-                        <bdi dir="ltr">{stage.weightPct}%</bdi>
+                      <span className="text-[11px] text-ink-muted tabular-nums">
+                        {stage.estMinutes} د
                       </span>
                     </div>
-
                     <h4 className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
                       {stage.titleAr}
                     </h4>
-                    <p className="text-[11px] text-ink-muted leading-relaxed">
-                      {stage.teacherNoteAr}
-                    </p>
                   </div>
 
                   <span className="text-[11px] font-bold text-primary inline-flex items-center gap-1">
-                    <span>
-                      {isDone
-                        ? 'مراجعة سريعة'
-                        : isActive
-                          ? 'ابدأ مع معلمك الآن'
-                          : 'افتح المرحلة'}
-                    </span>
+                    <span>{isDone ? 'مراجعة' : 'افتح الصفحة'}</span>
                     <ArrowLeft className="h-3 w-3" aria-hidden="true" />
                   </span>
                 </button>
@@ -751,267 +392,148 @@ export function TodayWorkspace({
           })}
         </ol>
 
-        <div className="rounded-xl border border-border-hairline bg-surface/85 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-ink-muted">
-            📌 ضمن نفس خطة المعلم اليوم: كتابة سريعة (<strong className="text-ink">{teacherPlan.recommendedTypingTitleAr}</strong>) ومصطلح عمل (<bdi dir="ltr" className="font-bold text-primary">{teacherPlan.workTermSpotAr}</bdi>).
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted pt-1">
+          <span>
+            ⌨️ تدريب الكيبورد المقترح اليوم: <strong className="text-ink">{teacherPlan.recommendedTypingTitleAr}</strong>
           </span>
           {onOpenTypingLab ? (
             <button
               type="button"
               onClick={onOpenTypingLab}
-              className="studio-btn py-1 px-3 text-[11px]"
+              className="studio-btn py-1 px-2.5 text-[11px]"
             >
               <Keyboard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              <span>افتح أساسيات الكيبورد ١٠ أصابع</span>
+              <span>صفحة الكيبورد السريع</span>
             </button>
           ) : null}
         </div>
       </section>
 
-      {/* 2.5 ماذا عليك اليوم + خطتك المتغيرة حسب أدائك وتقدمك */}
-      <section
-        aria-label="ماذا عليك اليوم والخطة المتغيرة"
-        className="grid grid-cols-1 lg:grid-cols-12 gap-4"
-      >
-        {/* ماذا عليك اليوم */}
-        <div className="studio-card p-5 lg:col-span-5 flex flex-col justify-between gap-4 bg-surface">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
-                <Target className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-                <span>ماذا عليك اليوم</span>
-              </h3>
-              <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
-                اليوم <bdi dir="ltr">{activeDayNumber}</bdi>
-              </span>
-            </div>
-
-            <ul className="space-y-2 text-xs sm:text-sm">
-              <li className="rounded-xl border border-primary-border/60 bg-primary-tint/25 p-3 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="text-[11px] font-bold text-primary block">
-                    ١. خطوتك الأساسية المفتوحة
-                  </span>
-                  <span className="font-bold text-ink truncate block">
-                    خطوة <bdi dir="ltr">{activeUnlockedLesson.orderIndex}</bdi>: {activeUnlockedLesson.titleAr}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenLessonModal(activeUnlockedLesson)}
-                  className="studio-btn studio-btn-primary py-1.5 px-3 text-xs shrink-0"
-                >
-                  {isCurrentStepDone ? 'مراجعة' : 'ابدأ'}
-                </button>
-              </li>
-
-              <li className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="text-[11px] font-bold text-ink-muted block">
-                    ٢. مهام اليوم المجدولة
-                  </span>
-                  <span className="font-bold text-ink tabular-nums">
-                    <bdi dir="ltr">{todayCompletedCount} / {todayTasks.length}</bdi> مهام منجزة ·{' '}
-                    <bdi dir="ltr">{activeDay?.totalMinutes ?? 0}</bdi> د
-                  </span>
-                </div>
-                <a
-                  href="#today-scheduled-tasks"
-                  className="studio-btn py-1 px-2.5 text-xs shrink-0"
-                >
-                  عرض المهام
-                </a>
-              </li>
-
-              <li className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="text-[11px] font-bold text-ink-muted block">
-                    ٣. مفردات ومهارات تحتاج تثبيتاً
-                  </span>
-                  <span className="font-bold text-ink tabular-nums">
-                    <bdi dir="ltr">{unmasteredVocabCount}</bdi> عبارة جاهزة للمراجعة الصوتية
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenPronunciationLab}
-                  className="studio-btn py-1 px-2.5 text-xs shrink-0"
-                >
-                  مختبر الأصوات
-                </button>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        {/* خطة متغيرة حسب أدائك وتقدمك */}
-        <div className="studio-card p-5 lg:col-span-7 flex flex-col justify-between gap-4 border-primary-border/70 bg-surface">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-                  <span>خطة متغيرة حسب أدائك وتقدمك</span>
-                </h3>
-                <p className="text-xs text-ink-muted">
-                  تراقب درجات النطق، الاختبارات، ومصطلحات العمل لتكييف مهامك تلقائياً دون ازدحام.
-                </p>
-              </div>
-              <span
-                className={`studio-badge text-[11px] ${
-                  liveAdaptive.weakAreasAr.length > 0
-                    ? 'bg-warning-tint text-warning-hover border-warning-border'
-                    : 'bg-success-tint text-success border-success-border'
-                }`}
-              >
-                {liveAdaptive.weakAreasAr.length > 0
-                  ? `${liveAdaptive.weakAreasAr.length} نقاط للتركيز`
-                  : 'مسار متوازن'}
-              </span>
-            </div>
-
-            <p className="text-xs sm:text-sm font-semibold text-ink leading-relaxed rounded-xl border border-border-hairline bg-surface-muted/45 p-3">
-              {liveAdaptive.summaryAr}
-            </p>
-
-            {liveAdaptive.weakAreasAr.length > 0 ? (
-              <div className="space-y-2">
-                <ul className="space-y-1.5 text-xs text-ink-muted">
-                  {(showAllWeakAreas
-                    ? liveAdaptive.weakAreasAr
-                    : liveAdaptive.weakAreasAr.slice(0, 2)
-                  ).map((area, idx) => (
-                    <li
-                      key={idx}
-                      className="flex items-start gap-2 rounded-lg bg-warning-tint/35 border border-warning-border/60 px-3 py-1.5 text-ink"
-                    >
-                      <span className="font-bold text-warning-hover shrink-0">•</span>
-                      <span>{area}</span>
-                    </li>
-                  ))}
-                </ul>
-                {liveAdaptive.weakAreasAr.length > 2 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllWeakAreas((prev) => !prev)}
-                    className="studio-btn studio-btn-ghost py-1 px-2 text-xs text-primary"
-                  >
-                    {showAllWeakAreas ? (
-                      <>
-                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>إخفاء النقاط الإضافية</span>
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>عرض كل التفاصيل ({liveAdaptive.weakAreasAr.length})</span>
-                      </>
-                    )}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-
-            {liveAdaptive.focusLessonIds.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-bold text-ink-muted">
-                  دروس مقترحة للتقوية:
-                </span>
-                {liveAdaptive.focusLessonIds.map((lid) => {
-                  const targetLesson = getLessonById(lid);
-                  if (!targetLesson) return null;
-                  const unlocked = isLessonUnlocked(
-                    effectiveState,
-                    targetLesson.orderIndex,
-                  );
-                  return (
-                    <button
-                      key={lid}
-                      type="button"
-                      onClick={() =>
-                        unlocked
-                          ? onOpenLessonModal(targetLesson)
-                          : handleLockedStepClick(targetLesson)
-                      }
-                      className="studio-btn py-1 px-2.5 text-[11px]"
-                    >
-                      {!unlocked ? (
-                        <Lock className="h-3 w-3 text-ink-subtle" aria-hidden="true" />
-                      ) : null}
-                      <span>
-                        خطوة <bdi dir="ltr">{targetLesson.orderIndex}</bdi>: {targetLesson.titleAr}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-hairline">
-            <div className="text-[11px] text-ink-muted">
-              {adaptiveAppliedNote ? (
-                <span className="font-bold text-success">{adaptiveAppliedNote}</span>
-              ) : effectiveLastAdaptive ? (
-                <span>
-                  آخر تكييف: {effectiveLastAdaptive.summaryAr}
-                  {effectiveLastAdaptive.remedialTasksAdded > 0
-                    ? ` (+${effectiveLastAdaptive.remedialTasksAdded} مهام تقوية)`
-                    : ''}
-                </span>
-              ) : (
-                <span>تُضاف مهام التقوية في جدول اليوم دون ضغط زائد على وقتك.</span>
-              )}
-            </div>
-
-            {onAdaptScheduleToProgress ? (
-              <button
-                type="button"
-                onClick={() => {
-                  const res = onAdaptScheduleToProgress();
-                  playFeedbackTone('step', audio.soundEffects);
-                  setAdaptiveAppliedNote(
-                    res.remedialTasksAdded > 0
-                      ? `✓ تم تحديث الخطة وإضافة ${res.remedialTasksAdded} مهام تقوية مخصصة!`
-                      : `✓ ${res.summaryAr}`,
-                  );
-                }}
-                className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm shrink-0"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>حدّث خطتي حسب مستواي الآن 🔄</span>
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </section>
-
-      {/* 2.6 AI Thinking Brain Plan Modifier ("العقل المفكر AI 🧠 — عدّل خطتي بذكاء") */}
-      {onThinkAndModifyPlan ? (
+      {/* 3. Today's Focused Tasks + Compact AI Thinking Brain */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <section
-          aria-label="العقل المفكر لتعديل الخطة بالذكاء الاصطناعي"
-          className="studio-card p-5 border-primary-border bg-primary-tint/20 space-y-4"
+          id="today-scheduled-tasks"
+          className="studio-card p-5 space-y-3.5 lg:col-span-7"
         >
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
-                  <Brain className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>العقل المفكر <bdi dir="ltr">AI</bdi></span>
-                </span>
-                <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[11px]">
-                  يحلل درجات النطق + الاختبارات + المهام ويعدّل جدولك تلقائياً
-                </span>
-              </div>
-              <h3 className="text-base sm:text-lg font-extrabold text-ink">
-                العقل المفكر <bdi dir="ltr">AI</bdi> 🧠 — عدّل خطتي بذكاء
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-extrabold text-ink">
+                مهام اليوم ({todayTasks.length})
               </h3>
-              <p className="text-xs sm:text-sm text-ink-muted">
-                اكتب طلباً اختيارياً (أو اضغط مباشرة) ليقرّر الذكاء الاصطناعي كيف يرتب أولوياتك اليوم وغداً.
+              <p className="text-xs text-ink-muted tabular-nums">
+                الإنجاز الكلي في المسار: {metrics.completionPct}% ({metrics.completedTasks} / {metrics.totalTasks})
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenTimeline}
+              className="studio-btn py-1.5 px-3 text-xs"
+            >
+              <span>عرض الخطة الكاملة</span>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {todayTasks.slice(0, 4).map((task) => {
+              const isCompleted = task.status === 'completed';
+              const res = task.resourceId
+                ? getResourceById(task.resourceId, state.customResources)
+                : undefined;
+              return (
+                <div
+                  key={task.id}
+                  className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    isCompleted
+                      ? 'border-success-border bg-success-tint/20'
+                      : 'border-border-hairline bg-surface-muted/35'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" aria-hidden="true" />
+                        <span>{task.estMinutes} د</span>
+                      </span>
+                      {isCompleted ? (
+                        <span className="text-success font-bold">منجز ✓</span>
+                      ) : null}
+                    </div>
+                    <p className="text-xs sm:text-sm font-bold text-ink truncate">
+                      {task.titleAr}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {res ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTaskInStudio(res.id, task)}
+                        className="studio-btn py-1 px-2.5 text-[11px]"
+                      >
+                        <Film className="h-3 w-3 text-primary" aria-hidden="true" />
+                        <span>الفيديو</span>
+                      </button>
+                    ) : null}
+                    {task.kind === 'quiz' && task.quizId ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenQuiz(task.quizId!)}
+                        className="studio-btn py-1 px-2.5 text-[11px]"
+                      >
+                        <GraduationCap className="h-3 w-3 text-primary" aria-hidden="true" />
+                        <span>الاختبار</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isCompleted) playFeedbackTone('success', audio.soundEffects);
+                        onToggleTaskStatus(task.id);
+                      }}
+                      className={`studio-btn py-1 px-2.5 text-[11px] ${
+                        isCompleted ? 'is-selected' : 'studio-btn-primary'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <span>{isCompleted ? 'تراجع' : 'تم ✓'}</span>
+                    </button>
+                    {!isCompleted ? (
+                      <button
+                        type="button"
+                        onClick={() => onDelayTask(task.id, 'تأجيل طوعي من صفحة اليوم')}
+                        className="studio-btn studio-btn-ghost py-1 px-2 text-[11px]"
+                      >
+                        <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                        <span>أجّل</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {onThinkAndModifyPlan ? (
+          <section
+            aria-label="العقل المفكر لتعديل الخطة بالذكاء الاصطناعي"
+            className="studio-card p-5 border-primary-border/70 bg-primary-tint/15 space-y-3.5 lg:col-span-5"
+          >
+            <div className="space-y-1">
+              <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
+                <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>العقل المفكر التفاعلي AI</span>
+              </span>
+              <h3 className="text-base font-extrabold text-ink">
+                اطلب من معلمك تعديل خطتك فوراً
+              </h3>
+              <p className="text-xs text-ink-muted leading-relaxed">
+                يحلّل درجات الاختبارات والفيديو والنطق ويُعدّل مهام اليوم وغداً تلقائياً.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap gap-1.5">
               {[
                 'ركّز غداً على مصطلحات التداول',
                 'خفف حمل اليوم',
@@ -1021,1044 +543,106 @@ export function TodayWorkspace({
                   key={presetReq}
                   type="button"
                   onClick={() => setBrainRequestInput(presetReq)}
-                  className="studio-btn py-1 px-2.5 text-[11px]"
+                  className="studio-btn py-1 px-2 text-[11px]"
                 >
                   {presetReq}
                 </button>
               ))}
             </div>
-          </div>
 
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (isBrainThinking) return;
-              setIsBrainThinking(true);
-              setBrainActionErrorAr(null);
-              try {
-                await onThinkAndModifyPlan(brainRequestInput.trim() || undefined);
-                playFeedbackTone('success', audio.soundEffects);
-              } catch {
-                setBrainActionErrorAr('تعذر تحديث الخطة الآن — حاول مرة أخرى.');
-              } finally {
-                setIsBrainThinking(false);
-              }
-            }}
-            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
-          >
-            <input
-              type="text"
-              value={brainRequestInput}
-              onChange={(e) => setBrainRequestInput(e.target.value)}
-              placeholder="مثال: ركّز غداً على مصطلحات التداول / خفف اليوم / اسألني في الشبكات..."
-              className="studio-input flex-1 text-xs sm:text-sm"
-            />
-            <button
-              type="submit"
-              disabled={isBrainThinking}
-              data-loading={isBrainThinking ? 'true' : undefined}
-              className="studio-btn studio-btn-primary py-2.5 px-5 text-xs sm:text-sm shrink-0"
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (isBrainThinking) return;
+                setIsBrainThinking(true);
+                setBrainActionErrorAr(null);
+                try {
+                  await onThinkAndModifyPlan(brainRequestInput.trim() || undefined);
+                  playFeedbackTone('success', audio.soundEffects);
+                } catch {
+                  setBrainActionErrorAr('تعذر تحديث الخطة الآن — حاول مرة أخرى.');
+                } finally {
+                  setIsBrainThinking(false);
+                }
+              }}
+              className="space-y-2.5"
             >
-              {isBrainThinking ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  <span>العقل المفكر يحلّل خطتك...</span>
-                </>
-              ) : (
-                <>
-                  <Brain className="h-4 w-4" aria-hidden="true" />
-                  <span>العقل المفكر AI 🧠 — عدّل خطتي بذكاء</span>
-                </>
-              )}
-            </button>
-          </form>
-
-          {brainActionErrorAr ? (
-            <p className="text-xs font-bold text-danger">{brainActionErrorAr}</p>
-          ) : null}
-
-          {effectiveAiBrainDecision ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className="rounded-2xl border border-primary-border bg-surface p-4 space-y-2.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-extrabold text-ink">
-                    {effectiveAiBrainDecision.headlineAr}
-                  </span>
-                  <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
-                    {effectiveAiBrainDecision.focusDomainAr}
-                  </span>
-                  <span
-                    className={`studio-badge text-[11px] ${
-                      effectiveAiBrainDecision.difficultyAdjustment === 'ease'
-                        ? 'bg-success-tint text-success border-success-border'
-                        : effectiveAiBrainDecision.difficultyAdjustment === 'accelerate'
-                          ? 'bg-warning-tint text-warning-hover border-warning-border'
-                          : 'bg-surface-muted text-ink border-border-hairline'
-                    }`}
-                  >
-                    {effectiveAiBrainDecision.difficultyAdjustment === 'ease'
-                      ? 'تخفيف ذكي للحمل'
-                      : effectiveAiBrainDecision.difficultyAdjustment === 'accelerate'
-                        ? 'تسريع التحدي'
-                        : 'وتيرة متوازنة'}
-                  </span>
-                </div>
-                {effectiveAiBrainDecision.model ? (
-                  <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[10px]">
-                    <bdi dir="ltr">
-                      {effectiveAiBrainDecision.providerId ?? 'ai'} ·{' '}
-                      {effectiveAiBrainDecision.model}
-                    </bdi>
-                  </span>
-                ) : null}
-              </div>
-
-              <p className="text-xs sm:text-sm text-ink leading-relaxed">
-                {effectiveAiBrainDecision.reasoningAr}
-              </p>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-border-hairline">
-                <span className="font-semibold text-primary">
-                  💡 {effectiveAiBrainDecision.highlightTipAr}
-                </span>
-                <span className="text-ink-muted tabular-nums">
-                  مهام ذكية مضافة:{' '}
-                  <bdi dir="ltr">{effectiveAiBrainDecision.newAdaptiveTasks.length}</bdi>
-                  {effectiveAiBrainDecision.postponeTaskIds?.length ? (
+              <input
+                type="text"
+                value={brainRequestInput}
+                onChange={(e) => setBrainRequestInput(e.target.value)}
+                placeholder="مثال: خفف اليوم / اقترح كتاباً وفيديو للنطق..."
+                className="studio-input text-xs sm:text-sm"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={isBrainThinking}
+                  data-loading={isBrainThinking ? 'true' : undefined}
+                  className="studio-btn studio-btn-primary py-2 px-4 text-xs flex-1"
+                >
+                  {isBrainThinking ? (
                     <>
-                      {' '}
-                      · مؤجلة لتخفيف الضغط:{' '}
-                      <bdi dir="ltr">{effectiveAiBrainDecision.postponeTaskIds.length}</bdi>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>جاري التعديل...</span>
                     </>
-                  ) : null}
-                </span>
-              </div>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {/* 3. Interactive Duolingo-Style Sequential Skill Path (12 Steps from Zero) */}
-      <section
-        aria-label="مسار التعلّم خطوة بخطوة"
-        className="studio-card p-5 sm:p-6 space-y-5"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <h3 className="text-lg font-extrabold text-ink flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-primary" aria-hidden="true" />
-              <span>مسار التعلّم خطوة بخطوة — ١٢ خطوة متدرجة من الصفر</span>
-            </h3>
-            <p className="text-xs sm:text-sm text-ink-muted">
-              لا تنتقل للخطوة التالية إلا بعد فهم القاعدة وحلّ تمارين الخطوة واجتياز تقييم{' '}
-              <bdi dir="ltr">AI</bdi> بنجاح (<bdi dir="ltr">70%+</bdi>).
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <span
-              className={`studio-badge text-xs ${
-                isStrictLock
-                  ? 'bg-primary-tint text-primary border-primary-border'
-                  : 'bg-warning-tint text-warning-hover border-warning-border'
-              }`}
-            >
-              {isStrictLock ? (
-                <>
-                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>القفل التسلسلي: مفعّل</span>
-                </>
-              ) : (
-                <>
-                  <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>التصفح الحر: مفتوح</span>
-                </>
-              )}
-            </span>
-            {onToggleStrictStepLock ? (
-              <button
-                type="button"
-                onClick={() => onToggleStrictStepLock(!isStrictLock)}
-                className="studio-btn py-1.5 px-3 text-xs"
-              >
-                {isStrictLock ? 'فتح كل الخطوات مؤقتاً' : 'تفعيل القفل التسلسلي'}
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        {/* Helpful Arabic Toast when clicking a locked lesson */}
-        {lockedToastAr ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="rounded-xl border border-warning-border bg-warning-tint/70 px-4 py-3 flex items-start justify-between gap-3"
-          >
-            <div className="flex items-start gap-2.5 text-xs sm:text-sm text-ink font-semibold">
-              <Lock className="h-4 w-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{lockedToastAr}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setLockedToastAr(null)}
-              aria-label="إغلاق التنبيه"
-              className="studio-btn studio-btn-ghost p-1 rounded-lg shrink-0"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        ) : null}
-
-        {/* Stage Filter Pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(['A0', 'A1', 'A2', 'B1'] as CefrLevel[]).map((level) => {
-            const isExpanded = focusedPathStage === level;
-            const stageStat = report.cefrBreakdown.find((s) => s.level === level);
-            return (
-              <button
-                key={`stage-tab-${level}`}
-                type="button"
-                aria-pressed={isExpanded}
-                onClick={() => setPathStageFilter(level)}
-                className={`studio-btn py-1.5 px-3 text-xs ${
-                  isExpanded ? 'is-selected' : ''
-                }`}
-              >
-                <bdi dir="ltr">{level}</bdi>
-                <span>· {CEFR_SHORT_LABELS[level]}</span>
-                {stageStat ? (
-                  <span className="opacity-75 tabular-nums">
-                    (<bdi dir="ltr">{stageStat.completedLessons}/{stageStat.totalLessons}</bdi>)
-                  </span>
+                  ) : (
+                    <>
+                      <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>عدّل خطتي بذكاء الآن</span>
+                    </>
+                  )}
+                </button>
+                {onAdaptScheduleToProgress ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = onAdaptScheduleToProgress();
+                      setAdaptiveAppliedNote(res.summaryAr);
+                    }}
+                    className="studio-btn py-2 px-3 text-xs"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span>تحديث تلقائي</span>
+                  </button>
                 ) : null}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            aria-pressed={focusedPathStage === 'all'}
-            onClick={() =>
-              setPathStageFilter((prev) =>
-                prev === 'all' ? 'active_stage' : 'all',
-              )
-            }
-            className={`studio-btn py-1.5 px-3 text-xs ms-auto ${
-              focusedPathStage === 'all' ? 'is-selected' : 'studio-btn-ghost'
-            }`}
-          >
-            {focusedPathStage === 'all'
-              ? 'التركيز على المرحلة الحالية'
-              : 'عرض الـ 12 خطوة بالتفصيل'}
-          </button>
-        </div>
-
-        {/* Sequential Connected Step Nodes Grouped by CEFR Phase */}
-        <div className="space-y-4">
-          {lessonsByStage.map(({ level, items }) => {
-            const stageExpanded =
-              focusedPathStage === 'all' || focusedPathStage === level;
-            const stageStat = report.cefrBreakdown.find((s) => s.level === level);
-            return (
-              <div
-                key={`group-${level}`}
-                className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 transition-colors ${
-                  stageExpanded
-                    ? 'border-primary-border/60 bg-surface'
-                    : 'border-border-hairline bg-surface-muted/35'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`studio-badge text-xs ${CEFR_BADGE_STYLES[level]}`}
-                    >
-                      <bdi dir="ltr">{level}</bdi>
-                    </span>
-                    <span className="text-xs sm:text-sm font-extrabold text-ink">
-                      مرحلة {CEFR_SHORT_LABELS[level]}
-                    </span>
-                    {stageStat ? (
-                      <span className="text-[11px] text-ink-muted tabular-nums">
-                        (<bdi dir="ltr">{stageStat.completedLessons} / {stageStat.totalLessons}</bdi> منجز)
-                      </span>
-                    ) : null}
-                  </div>
-                  {!stageExpanded ? (
-                    <button
-                      type="button"
-                      onClick={() => setPathStageFilter(level)}
-                      className="studio-btn studio-btn-ghost py-1 px-2.5 text-[11px] text-primary"
-                    >
-                      توسيع مرحلة <bdi dir="ltr">{level}</bdi>
-                    </button>
-                  ) : null}
-                </div>
-
-                <ol
-                  className={
-                    stageExpanded
-                      ? "relative space-y-3 before:content-[''] before:absolute before:top-6 before:bottom-6 before:start-5 sm:before:start-6 before:w-0.5 before:bg-border-hairline"
-                      : 'grid grid-cols-1 md:grid-cols-3 gap-2.5'
-                  }
+                <button
+                  type="button"
+                  onClick={() => onOpenAiWithContext(todayTasks[0] ?? prescribedVideo ?? null)}
+                  className="studio-btn py-2 px-3 text-xs"
                 >
-                  {items.map((lesson) => {
-                    const verification = verifiedMap[lesson.id];
-                    const isVerifiedPassed = Boolean(verification?.passed);
-                    const isCompleted =
-                      completedLessonsSet.has(lesson.id) || isVerifiedPassed;
-                    const unlocked = isLessonUnlocked(
-                      effectiveState,
-                      lesson.orderIndex,
-                    );
-                    const isFrontierStep =
-                      lesson.orderIndex === report.unlockedStepNumber;
-                    const isActiveNext =
-                      unlocked && !isCompleted && isFrontierStep;
-                    const isFreeBrowse =
-                      unlocked && !isCompleted && !isActiveNext;
-
-                    if (!stageExpanded) {
-                      return (
-                        <li
-                          key={lesson.id}
-                          data-lesson-id={lesson.id}
-                          data-order-index={lesson.orderIndex}
-                          data-step-state={
-                            isCompleted
-                              ? 'completed'
-                              : isActiveNext
-                                ? 'active'
-                                : isFreeBrowse
-                                  ? 'browse'
-                                  : 'locked'
-                          }
-                          onClick={() => {
-                            if (!unlocked) {
-                              handleLockedStepClick(lesson);
-                            }
-                          }}
-                          className={`rounded-xl border p-3 flex flex-col justify-between gap-2 transition-colors ${
-                            isCompleted
-                              ? 'border-success-border bg-success-tint/25'
-                              : isActiveNext
-                                ? 'border-primary bg-primary-tint/25'
-                                : isFreeBrowse
-                                  ? 'border-border-strong bg-surface'
-                                  : 'border-border-hairline bg-surface-muted/65 opacity-85 cursor-pointer'
-                          }`}
-                        >
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span className="font-extrabold text-ink-muted tabular-nums">
-                                خطوة <bdi dir="ltr">{lesson.orderIndex}</bdi>
-                              </span>
-                              {isCompleted ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 text-success" />
-                              ) : !unlocked ? (
-                                <Lock className="h-3.5 w-3.5 text-ink-subtle" />
-                              ) : isActiveNext ? (
-                                <span className="text-[10px] font-bold text-primary">
-                                  مفتوح الآن
-                                </span>
-                              ) : (
-                                <span className="text-[10px] font-bold text-warning-hover">
-                                  تصفح حر
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="text-xs font-extrabold text-ink leading-snug">
-                              {lesson.titleAr}
-                            </h4>
-                          </div>
-                          {unlocked ? (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenLessonModal(lesson);
-                              }}
-                              className={`studio-btn py-1 px-2.5 text-[11px] w-full ${
-                                isActiveNext ? 'studio-btn-primary' : ''
-                              }`}
-                            >
-                              {isCompleted
-                                ? 'مراجعة ✓'
-                                : isFreeBrowse
-                                  ? 'تصفح الخطوة'
-                                  : 'ابدأ الآن'}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled
-                              aria-disabled="true"
-                              data-locked="true"
-                              title={`مقفل حتى اجتياز الخطوة ${lesson.orderIndex - 1} باختبار AI`}
-                              className="studio-btn py-1 px-2.5 text-[11px] w-full"
-                            >
-                              <Lock className="h-3 w-3" aria-hidden="true" />
-                              <span>مقفل (<bdi dir="ltr">{lesson.orderIndex - 1}</bdi>)</span>
-                            </button>
-                          )}
-                        </li>
-                      );
-                    }
-
-                    return (
-                      <li
-                        key={lesson.id}
-                        data-lesson-id={lesson.id}
-                        data-order-index={lesson.orderIndex}
-                        data-step-state={
-                          isCompleted
-                            ? 'completed'
-                            : isActiveNext
-                              ? 'active'
-                              : isFreeBrowse
-                                ? 'browse'
-                                : 'locked'
-                        }
-                        onClick={() => {
-                          if (!unlocked) {
-                            handleLockedStepClick(lesson);
-                          }
-                        }}
-                        className="relative ps-12 sm:ps-14"
-                      >
-                        {/* Node Indicator Circle on the Vertical Trail */}
-                        <span
-                          aria-hidden="true"
-                          className={`absolute start-1 sm:start-2 top-5 flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-extrabold tabular-nums transition-colors ${
-                            isCompleted
-                              ? 'bg-success text-white border-success'
-                              : isActiveNext
-                                ? 'bg-primary text-primary-foreground border-primary ring-4 ring-primary/20 animate-soft-beacon'
-                                : isFreeBrowse
-                                  ? 'bg-warning-tint text-warning border-warning-border'
-                                  : 'bg-surface-muted text-ink-subtle border-border-strong'
-                          }`}
-                        >
-                          {isCompleted ? (
-                            <CheckCircle2 className="h-4 w-4" />
-                          ) : !unlocked ? (
-                            <Lock className="h-3.5 w-3.5" />
-                          ) : (
-                            <bdi dir="ltr">{lesson.orderIndex}</bdi>
-                          )}
-                        </span>
-
-                        {/* Step Card */}
-                        <div
-                          className={`rounded-2xl border p-4 transition-all ${
-                            isCompleted
-                              ? 'border-success-border bg-success-tint/25'
-                              : isActiveNext
-                                ? 'border-primary bg-primary-tint/25 ring-2 ring-primary/25 shadow-sm'
-                                : isFreeBrowse
-                                  ? 'border-border-strong bg-surface'
-                                  : 'border-border-hairline bg-surface-muted/65 opacity-85 cursor-pointer'
-                          }`}
-                        >
-                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                            <div className="space-y-1.5 min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                <span
-                                  className={`studio-badge ${CEFR_BADGE_STYLES[lesson.cefrLevel]}`}
-                                >
-                                  <bdi dir="ltr">{lesson.cefrLevel}</bdi>
-                                </span>
-                                <span className="studio-badge bg-surface text-ink-muted border-border-hairline tabular-nums">
-                                  الخطوة <bdi dir="ltr">{lesson.orderIndex} / 12</bdi> · اليوم{' '}
-                                  <bdi dir="ltr">{lesson.dayNumber}</bdi>
-                                </span>
-
-                                {isCompleted ? (
-                                  <span className="studio-badge bg-success text-white border-success tabular-nums">
-                                    ✅ منجز بنجاح
-                                    {verification ? (
-                                      <>
-                                        {' '}
-                                        · نتيجة AI:{' '}
-                                        <bdi dir="ltr">{verification.scorePct}%</bdi>
-                                      </>
-                                    ) : null}
-                                  </span>
-                                ) : isActiveNext ? (
-                                  <span className="studio-badge bg-primary text-primary-foreground border-primary">
-                                    ▶ خطوتك الآن — مفتوح
-                                  </span>
-                                ) : isFreeBrowse ? (
-                                  <span className="studio-badge bg-warning-tint text-warning border-warning-border">
-                                    🔓 متاح للتصفح الحر (الفتح المؤقت)
-                                  </span>
-                                ) : (
-                                  <span className="studio-badge bg-surface-muted text-ink-muted border-border-strong">
-                                    🔒 مقفل — أنجز ونجح في الخطوة السابقة أولاً
-                                  </span>
-                                )}
-                              </div>
-
-                              <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                                {lesson.titleAr}
-                              </h4>
-                              <p className="text-xs text-ink-muted leading-relaxed">
-                                {lesson.goalAr}
-                              </p>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              {unlocked ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onOpenLessonModal(lesson);
-                                  }}
-                                  className={`studio-btn py-2 px-4 text-xs sm:text-sm ${
-                                    isActiveNext ? 'studio-btn-primary' : ''
-                                  }`}
-                                >
-                                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>
-                                    {isCompleted
-                                      ? 'مراجعة الدرس ✓'
-                                      : isFreeBrowse
-                                        ? 'تصفح الخطوة'
-                                        : 'ابدأ الخطوة الآن'}
-                                  </span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled
-                                  aria-disabled="true"
-                                  data-locked="true"
-                                  title={`مقفل حتى اجتياز الخطوة ${lesson.orderIndex - 1} باختبار AI`}
-                                  className="studio-btn py-2 px-4 text-xs sm:text-sm"
-                                >
-                                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>
-                                    مقفل — أنجز الخطوة <bdi dir="ltr">{lesson.orderIndex - 1}</bdi>
-                                  </span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
+                  <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>حوار</span>
+                </button>
               </div>
-            );
-          })}
-        </div>
-      </section>
+            </form>
 
-      {/* 4. Compact Female Voice & Pace Quick Strip + Expandable Studio Tools */}
-      <section className="studio-card p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs">
-              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>صوت المعلمة: <bdi dir="ltr">{activeNeuralVoice.shortName}</bdi></span>
-            </span>
-            <span className="studio-badge bg-surface-muted text-ink border-border-hairline text-xs tabular-nums">
-              الوتيرة: {activePace === 'light' ? 'خفيفة' : activePace === 'balanced' ? 'متوازنة' : 'مكثفة'} (<bdi dir="ltr">{state.settings.dailyHours}</bdi> س/يوم)
-            </span>
-            {nextVocabToReview ? (
-              <span className="hidden md:inline-flex studio-badge bg-surface text-ink-muted border-border-hairline text-xs">
-                كلمة اليوم: <bdi dir="ltr" className="font-latin font-bold text-ink">{nextVocabToReview.wordEn}</bdi> ({nextVocabToReview.meaningAr})
-              </span>
+            {brainActionErrorAr ? (
+              <p className="text-xs font-semibold text-danger">{brainActionErrorAr}</p>
             ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                speakEnglish('Hello Hossam! Let us practice English step by step.', {
-                  accent: audio.accent,
-                  rate: audio.rate,
-                  voicePreference,
-                  preferredVoiceName: audio.preferredVoiceName,
-                  preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
-                })
-              }
-              className="studio-btn py-1.5 px-3 text-xs"
-            >
-              <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              <span>تجربة الصوت</span>
-            </button>
-            <button
-              type="button"
-              aria-expanded={showVoiceAndPaceTools}
-              onClick={() => setShowVoiceAndPaceTools((prev) => !prev)}
-              className="studio-btn py-1.5 px-3 text-xs"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              <span>{showVoiceAndPaceTools ? 'إخفاء إعدادات الصوت والوتيرة' : 'تغيير الصوت والوتيرة والمفردات'}</span>
-              {showVoiceAndPaceTools ? (
-                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        {showVoiceAndPaceTools ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2 border-t border-border-hairline animate-accordion-down">
-            {/* Female Voice Studio Quick Selector */}
-            <div className="rounded-2xl border border-border-hairline bg-surface-muted/35 p-4 lg:col-span-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-ink flex items-center gap-2">
-                  <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
-                  <span>استوديو صوت المعلمة (أنثى واضحة)</span>
-                </h3>
-                <span className="studio-badge bg-success-tint text-success border-success-border text-[10px]">
-                  <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                  <span>صوت فتاة مفعّل</span>
-                </span>
-              </div>
-
-              <p className="text-xs text-ink-muted leading-relaxed">
-                الصوت النشط الآن:{' '}
-                <strong className="text-ink">{selectedVoiceLabelAr}</strong> —{' '}
-                {activeNeuralVoice.descriptionAr}
+            {adaptiveAppliedNote ? (
+              <p role="status" className="text-xs font-semibold text-primary">
+                {adaptiveAppliedNote}
               </p>
-
-              <div className="space-y-1.5">
-                <span className="text-[11px] font-bold text-ink-muted block">
-                  اختر صوت المعلمة البشري المريح (Neural Studio):
-                </span>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {NEURAL_FEMALE_VOICES.map((voice) => {
-                    const selected = activeNeuralVoice.id === voice.id;
-                    return (
-                      <button
-                        key={voice.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() =>
-                          onUpdateAudioSettings({
-                            accent: voice.accent,
-                            voicePreference: 'female',
-                            preferredNeuralVoiceId: voice.id,
-                          })
-                        }
-                        className={`studio-btn py-1 px-2.5 text-[11px] ${
-                          selected ? 'is-selected' : ''
-                        }`}
-                      >
-                        <bdi dir="ltr">{voice.shortName}</bdi>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {([0.7, 0.95, 1.15] as AudioSpeed[]).map((spd) => (
-                    <button
-                      key={spd}
-                      type="button"
-                      onClick={() => onUpdateAudioSettings({ rate: spd })}
-                      aria-pressed={audio.rate === spd}
-                      className={`studio-btn py-1 px-2.5 text-xs tabular-nums ${
-                        audio.rate === spd ? 'is-selected' : ''
-                      }`}
-                    >
-                      <bdi dir="ltr">{spd}x</bdi>
-                    </button>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateAudioSettings({ soundEffects: !audio.soundEffects })
-                  }
-                  aria-pressed={audio.soundEffects}
-                  className={`studio-btn py-1 px-2 text-[11px] ${
-                    audio.soundEffects ? 'is-selected' : ''
-                  }`}
-                >
-                  {audio.soundEffects ? 'المؤثرات: مفعّلة 🔔' : 'المؤثرات: صامت'}
-                </button>
-              </div>
-
-              <div className="pt-1 border-t border-border-hairline flex items-center justify-between gap-2">
-                <span className="text-xs text-ink-muted">
-                  تريد اختيار صوت فتاة محدد من جهازك؟
-                </span>
-                <button
-                  type="button"
-                  onClick={onOpenPronunciationLab}
-                  className="studio-btn studio-btn-ghost py-1 px-2.5 text-xs text-primary"
-                >
-                  <span>اختيار من مختبر الأصوات</span>
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            {/* Pace Selector + Smart Vocab Card */}
-            <div className="rounded-2xl border border-border-hairline bg-surface-muted/35 p-4 lg:col-span-7 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-ink flex items-center gap-2">
-                  <SlidersHorizontal className="h-4 w-4 text-primary" aria-hidden="true" />
-                  <span>وتيرة الجدول المناسبة ليومك</span>
-                </h3>
-                <span className="text-xs text-ink-muted tabular-nums">
-                  السعة الحالية: <bdi dir="ltr">{state.settings.dailyHours}</bdi> س/يوم ·{' '}
-                  <bdi dir="ltr">{daySummaries.length}</bdi> يوم
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {(['light', 'balanced', 'intensive'] as const).map((presetKey) => {
-                  const preset = PACE_PRESETS[presetKey];
-                  const isSelected = activePace === presetKey;
-                  return (
-                    <button
-                      key={presetKey}
-                      type="button"
-                      onClick={() => onApplyPacePreset(presetKey)}
-                      aria-pressed={isSelected}
-                      className={`studio-card-interactive p-3.5 text-start space-y-1 ${
-                        isSelected ? 'is-selected' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span className="text-xs font-extrabold text-ink">
-                          {presetKey === 'light'
-                            ? 'خفيف ومريح'
-                            : presetKey === 'balanced'
-                              ? 'متوازن (موصى به)'
-                              : 'مكثف سريع'}
-                        </span>
-                        <Zap
-                          className={`h-3.5 w-3.5 ${
-                            isSelected ? 'text-primary' : 'text-ink-subtle'
-                          }`}
-                          aria-hidden="true"
-                        />
-                      </div>
-                      <p className="text-[11px] text-primary font-semibold tabular-nums">
-                        <bdi dir="ltr">
-                          {preset.daysCount} يوم · {preset.dailyHours} س/يوم
-                        </bdi>
-                      </p>
-                      <p className="text-[11px] text-ink-muted leading-snug">
-                        {preset.subtitleAr}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Smart Word of Today Card */}
-              {nextVocabToReview ? (
-                <div className="rounded-xl border border-primary-border bg-primary-tint/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="studio-badge bg-primary text-primary-foreground border-primary text-[10px]">
-                        <Sparkles className="h-3 w-3" aria-hidden="true" />
-                        <span>مراجعة سريعة بالصوت</span>
-                      </span>
-                      <span className="text-xs text-ink-muted tabular-nums">
-                        متبقي للمراجعة: <bdi dir="ltr">{unmasteredVocabCount}</bdi> عبارة
-                      </span>
-                    </div>
-                    <p className="text-base font-extrabold text-ink font-latin text-start">
-                      <bdi dir="ltr">{nextVocabToReview.wordEn}</bdi>{' '}
-                      <span className="text-xs font-normal text-primary ms-2">
-                        ({nextVocabToReview.phoneticAr})
-                      </span>
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      {nextVocabToReview.meaningAr} —{' '}
-                      <bdi dir="ltr" className="font-latin text-ink">
-                        {nextVocabToReview.exampleEn}
-                      </bdi>
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        speakEnglish(
-                          `${nextVocabToReview.wordEn}. ${nextVocabToReview.exampleEn}`,
-                          {
-                            accent: audio.accent,
-                            rate: 0.7,
-                            voicePreference,
-                            preferredVoiceName: audio.preferredVoiceName,
-                            preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
-                          },
-                        );
-                      }}
-                      className="studio-btn py-2 px-3 text-xs"
-                    >
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>بطيء 0.7x</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        speakEnglish(
-                          `${nextVocabToReview.wordEn}. ${nextVocabToReview.exampleEn}`,
-                          {
-                            accent: audio.accent,
-                            rate: audio.rate,
-                            voicePreference,
-                            preferredVoiceName: audio.preferredVoiceName,
-                            preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
-                          },
-                        );
-                      }}
-                      className="studio-btn studio-btn-primary py-2 px-3 text-xs"
-                    >
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>اسمع</span>
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-      </section>
-
-      {/* 4.5 Work English & Percentages Quick Launch */}
-      {onOpenWorkHub ? (
-        <section
-          aria-label="إنجليزية الشغل والنسب المئوية"
-          className="studio-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-primary-border bg-primary-tint/20"
-        >
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
-                <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>مخصص لعملك اليومي</span>
-              </span>
-              <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[11px]">
-                النسب <bdi dir="ltr">%</bdi> · التداول <bdi dir="ltr">XAUUSD</bdi> ·{' '}
-                <bdi dir="ltr">AI</bdi> · البرمجة · الشبكات
-              </span>
-            </div>
-            <h3 className="text-base font-extrabold text-ink">
-              مركز إنجليزية شغلك والنسب المئوية (بدون انتظار قفل الخطوات)
-            </h3>
-            <p className="text-xs sm:text-sm text-ink-muted">
-              تعلّم قراءة <bdi dir="ltr">0.25% / 12.5% / 99.9%</bdi> ومصطلحات{' '}
-              <bdi dir="ltr">SMC / Prompts / FastAPI / React / Docker / Cloudflare</bdi> مباشرة في أي وقت.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenWorkHub}
-              className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
-            >
-              <Briefcase className="h-4 w-4" aria-hidden="true" />
-              <span>
-                افتح شغلي والنسب <bdi dir="ltr">%</bdi>
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenQuiz('quiz-work-percentages-numbers')}
-              className="studio-btn py-2 px-3.5 text-xs sm:text-sm"
-            >
-              <GraduationCap className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>
-                اختبار النسب <bdi dir="ltr">%</bdi>
-              </span>
-            </button>
-          </div>
-        </section>
-      ) : null}
-
-      {/* 5. Today's Scheduled Tasks Checklist + 4-Skill Filter */}
-      <section id="today-scheduled-tasks" className="studio-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-lg font-extrabold text-ink flex items-center gap-2">
-              <ListChecks className="h-5 w-5 text-primary" aria-hidden="true" />
-              <span>
-                مهامي اليومية المجدولة (اليوم <bdi dir="ltr">{activeDayNumber}</bdi>)
-              </span>
-            </h3>
-            <p className="text-xs text-ink-muted mt-0.5 tabular-nums">
-              أنجزت <bdi dir="ltr">{todayCompletedCount}</bdi> من{' '}
-              <bdi dir="ltr">{todayTasks.length}</bdi> مهام بإجمالي{' '}
-              <bdi dir="ltr">{activeDay?.totalMinutes ?? 0}</bdi> دقيقة اليوم
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {todayQuizId ? (
-              <button
-                type="button"
-                onClick={() => onOpenQuiz(todayQuizId)}
-                className="studio-btn text-xs py-1.5 px-3"
-              >
-                <GraduationCap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>اختبار اليوم</span>
-              </button>
             ) : null}
-            <button
-              type="button"
-              onClick={onOpenTimeline}
-              className="studio-btn text-xs py-1.5 px-3"
-            >
-              <span>عرض الخطة الكاملة</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="space-y-3">
-          {todayTasks.map((task, idx) => {
-            const isCompleted = task.status === 'completed';
-            const isAiBrainTask = task.id.startsWith('task-ai-');
-            const isAdaptiveTask = task.id.startsWith('task-adaptive-');
-            const skillTrack = classifyTaskSkillTrack(task);
-            const trackMeta = SKILL_TRACK_BADGE[skillTrack];
-            const slotInfo = SLOT_METADATA[task.slot];
-            const res = task.resourceId
-              ? getResourceById(task.resourceId, state.customResources)
-              : undefined;
-
-            return (
-              <article
-                key={task.id}
-                style={{ '--stagger': idx } as CSSProperties}
-                className={`rounded-2xl border p-4 transition-colors studio-card-lift animate-card-enter ${
-                  isCompleted
-                    ? 'border-success-border bg-success-tint/30'
-                    : isAiBrainTask || isAdaptiveTask
-                      ? 'border-primary-border bg-primary-tint/15'
-                      : 'border-border-hairline bg-surface-muted/40'
-                }`}
+            {effectiveAiBrainDecision ? (
+              <div
+                role="status"
+                className="rounded-xl border border-primary-border/60 bg-surface p-3 text-xs space-y-1"
               >
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="studio-badge bg-surface text-ink border-border-hairline">
-                        {slotInfo.labelAr}
-                      </span>
-                      <span className={`studio-badge ${trackMeta.badgeClass}`}>
-                        {trackMeta.labelAr}
-                      </span>
-                      {isAiBrainTask ? (
-                        <span className="studio-badge bg-primary text-primary-foreground border-primary">
-                          العقل المفكر AI 🧠
-                        </span>
-                      ) : isAdaptiveTask ? (
-                        <span className="studio-badge bg-primary text-primary-foreground border-primary">
-                          تقوية ذكية تلقائية
-                        </span>
-                      ) : null}
-                      <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
-                        <Clock className="h-3 w-3" aria-hidden="true" />
-                        <span>
-                          <bdi dir="ltr">{task.estMinutes}</bdi> دقيقة
-                        </span>
-                      </span>
-                      {task.priority === 'critical' ? (
-                        <span className="studio-badge bg-primary-tint text-primary border-primary-border">
-                          أساسي اليوم
-                        </span>
-                      ) : null}
-                      {isCompleted ? (
-                        <span className="studio-badge bg-success text-white border-success">
-                          منجز ✓
-                        </span>
-                      ) : null}
-                    </div>
-
-                    <h4 className="text-sm sm:text-base font-bold text-ink">
-                      {task.titleAr}
-                    </h4>
-                    <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-                      {task.descriptionAr}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {res ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenTaskInStudio(res.id, task)}
-                        className="studio-btn py-1.5 px-3 text-xs"
-                      >
-                        <Film className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                        <span>مشاهدة الفيديو</span>
-                      </button>
-                    ) : null}
-                    {task.kind === 'quiz' && task.quizId ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenQuiz(task.quizId!)}
-                        className="studio-btn py-1.5 px-3 text-xs"
-                      >
-                        <GraduationCap
-                          className="h-3.5 w-3.5 text-primary"
-                          aria-hidden="true"
-                        />
-                        <span>بدء الاختبار</span>
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => onOpenAiWithContext(task)}
-                      className="studio-btn py-1.5 px-3 text-xs"
-                    >
-                      <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                      <span>تدرب مع AI</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!isCompleted) {
-                          playFeedbackTone('success', audio.soundEffects);
-                        }
-                        onToggleTaskStatus(task.id);
-                      }}
-                      aria-pressed={isCompleted}
-                      className={`studio-btn py-1.5 px-3 text-xs ${
-                        isCompleted ? 'is-selected' : 'studio-btn-primary'
-                      }`}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isCompleted ? 'تراجع' : 'تم الإنجاز ✓'}</span>
-                    </button>
-                    {!isCompleted ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onDelayTask(task.id, 'تأجيل طوعي من صفحة اليوم')
-                        }
-                        title="تأجيل هذه المهمة ليوم لاحق"
-                        className="studio-btn studio-btn-ghost py-1.5 px-2.5 text-xs"
-                      >
-                        <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>أجّل</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
+                <p className="font-extrabold text-primary">
+                  🧠 {effectiveAiBrainDecision.headlineAr}
+                </p>
+                <p className="text-ink-muted leading-relaxed">
+                  {effectiveAiBrainDecision.reasoningAr}
+                </p>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+      </div>
     </div>
   );
 }
+
+export default TodayWorkspace;

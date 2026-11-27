@@ -11,6 +11,7 @@ import {
   buildHossamSystemPrompt,
   buildMergedKeyPoolMap,
   diagnoseSpokenWithAi,
+  evaluatePostVideoUnderstandingWithAi,
   generateLocalCoachReply,
   parseApiKeyPool,
   sendAiTutorMessage,
@@ -814,5 +815,50 @@ describe('V9 Merged Multi-Key AI Pool & 429 Rotation', () => {
     expect(upstreamFetch).toHaveBeenCalledTimes(3);
     expect(upstreamFetch.mock.calls[0][0]).toContain('api.groq.com');
     expect(upstreamFetch.mock.calls[2][0]).toContain('generativelanguage.googleapis.com');
+  });
+
+  it('evaluates post-video understanding online and offline and triggers adaptive plan recommendation when score < 70', async () => {
+    const state = createInitialAppState();
+    const onlineFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        ok: true,
+        provider: 'groq',
+        model: 'llama-3.3-70b-versatile',
+        reply: JSON.stringify({
+          scorePct: 89,
+          passed: true,
+          teacherFeedbackAr: 'أحسنت يا حسام، استوعبت القاعدة بنجاح!',
+          shouldAdaptSchedule: true,
+          recommendedPlanRequestAr: 'انتقل لتطبيق النطق والمحادثة للدرس التالي.',
+        }),
+      }),
+    }) as unknown as typeof fetch;
+
+    const onlineRes = await evaluatePostVideoUnderstandingWithAi({
+      videoTitleAr: 'VOA Level 1 Greetings',
+      lessonTitleAr: 'الخطوة ١: الحروف والتحية',
+      studentSummary: 'I learned the five vowels and My name is Hossam.',
+      quizScorePct: 100,
+      state,
+      fetchFn: onlineFetch,
+    });
+    expect(onlineRes.passed).toBe(true);
+    expect(onlineRes.scorePct).toBe(89);
+    expect(onlineRes.shouldAdaptSchedule).toBe(true);
+
+    const offlineFetch = vi.fn().mockRejectedValue(new Error('Offline')) as unknown as typeof fetch;
+    const offlineWeak = await evaluatePostVideoUnderstandingWithAi({
+      videoTitleAr: 'VOA Grammar Video',
+      studentSummary: '',
+      quizScorePct: 40,
+      missedQuestionsAr: ['قاعدة Verb to Be'],
+      state,
+      fetchFn: offlineFetch,
+    });
+    expect(offlineWeak.passed).toBe(false);
+    expect(offlineWeak.shouldAdaptSchedule).toBe(true);
+    expect(offlineWeak.recommendedPlanRequestAr).toContain('مراجعة');
   });
 });

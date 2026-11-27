@@ -36,11 +36,14 @@ import type {
   LessonDraftProgress,
   PersonalTeacherDailyPlan,
   PlaylistEpisode,
+  PostVideoComprehensionRecord,
   Quiz,
   QuizProgress,
   RescheduleLogEntry,
   RescheduleResult,
+  StudyActivityBucket,
   StudyTask,
+  StudyTelemetry,
   TaskPriority,
   TaskStatus,
   TeacherSessionStage,
@@ -1452,6 +1455,7 @@ export function createInitialAppState(
     strictStepLock: true,
     masteryMode: settings.masteryMode ?? true,
     adaptiveNotesAr: settings.adaptiveNotesAr ?? [],
+    studyTelemetry: createEmptyStudyTelemetry(settings.currentDate),
     xpPoints: 0,
     updatedAt: new Date().toISOString(),
   };
@@ -3964,5 +3968,279 @@ export function buildPersonalTeacherDailyPlan(
     recommendedTypingTitleAr: recommendedTyping.titleAr,
     workTermSpotAr: `${workTerm.termEn} (${workTerm.meaningAr})`,
     stages,
+  };
+}
+
+const VALID_TELEMETRY_BUCKETS: StudyActivityBucket[] = [
+  'lessons',
+  'video_books',
+  'quizzes',
+  'speaking',
+  'typing',
+  'ai_tutor',
+  'general',
+];
+
+function createZeroBuckets(): Record<StudyActivityBucket, number> {
+  return {
+    lessons: 0,
+    video_books: 0,
+    quizzes: 0,
+    speaking: 0,
+    typing: 0,
+    ai_tutor: 0,
+    general: 0,
+  };
+}
+
+export function createEmptyStudyTelemetry(dateIso?: string): StudyTelemetry {
+  const safeDate =
+    dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso)
+      ? dateIso
+      : new Date().toISOString().slice(0, 10);
+  return {
+    totalActiveSeconds: 0,
+    byDateSeconds: {},
+    byBucketSeconds: createZeroBuckets(),
+    sessionsCount: 1,
+    lastActiveDate: safeDate,
+    activeDates: [safeDate],
+    readBookIds: [],
+    completedVideoIds: [],
+    postVideoChecks: {},
+  };
+}
+
+export function sanitizeStudyTelemetry(raw: unknown): StudyTelemetry | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const empty = createEmptyStudyTelemetry();
+
+  const byDateSeconds: Record<string, number> = {};
+  if (obj.byDateSeconds && typeof obj.byDateSeconds === 'object') {
+    for (const [k, v] of Object.entries(obj.byDateSeconds as Record<string, unknown>)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        byDateSeconds[k] = Math.round(v);
+      }
+    }
+  }
+
+  const byBucketSeconds = createZeroBuckets();
+  if (obj.byBucketSeconds && typeof obj.byBucketSeconds === 'object') {
+    const rawBuckets = obj.byBucketSeconds as Record<string, unknown>;
+    for (const bucket of VALID_TELEMETRY_BUCKETS) {
+      const val = rawBuckets[bucket];
+      if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+        byBucketSeconds[bucket] = Math.round(val);
+      }
+    }
+  }
+
+  const totalFromDates = Object.values(byDateSeconds).reduce((s, n) => s + n, 0);
+  const rawTotal =
+    typeof obj.totalActiveSeconds === 'number' && Number.isFinite(obj.totalActiveSeconds)
+      ? Math.max(0, Math.round(obj.totalActiveSeconds))
+      : 0;
+  const totalActiveSeconds = Math.max(rawTotal, totalFromDates);
+
+  const readBookIds = Array.isArray(obj.readBookIds)
+    ? Array.from(new Set(obj.readBookIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)))
+    : [];
+  const completedVideoIds = Array.isArray(obj.completedVideoIds)
+    ? Array.from(new Set(obj.completedVideoIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)))
+    : [];
+  const activeDates = Array.isArray(obj.activeDates)
+    ? Array.from(
+        new Set([
+          ...obj.activeDates.filter((x): x is string => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)),
+          ...Object.keys(byDateSeconds),
+        ]),
+      ).sort()
+    : Object.keys(byDateSeconds).sort();
+
+  const postVideoChecks: Record<string, PostVideoComprehensionRecord> = {};
+  if (obj.postVideoChecks && typeof obj.postVideoChecks === 'object') {
+    for (const [k, v] of Object.entries(obj.postVideoChecks as Record<string, unknown>)) {
+      if (
+        v &&
+        typeof v === 'object' &&
+        typeof (v as Record<string, unknown>).scorePct === 'number' &&
+        typeof (v as Record<string, unknown>).passed === 'boolean'
+      ) {
+        const item = v as Record<string, unknown>;
+        postVideoChecks[k] = {
+          resourceId: typeof item.resourceId === 'string' ? item.resourceId : k,
+          lessonId: typeof item.lessonId === 'string' ? item.lessonId : undefined,
+          videoTitleAr: typeof item.videoTitleAr === 'string' ? item.videoTitleAr : '',
+          scorePct: Math.max(0, Math.min(100, Math.round(item.scorePct as number))),
+          passed: Boolean(item.passed),
+          studentSummary:
+            typeof item.studentSummary === 'string' ? item.studentSummary : undefined,
+          teacherFeedbackAr:
+            typeof item.teacherFeedbackAr === 'string' ? item.teacherFeedbackAr : '',
+          completedAt:
+            typeof item.completedAt === 'string'
+              ? item.completedAt
+              : new Date().toISOString(),
+        };
+      }
+    }
+  }
+
+  return {
+    totalActiveSeconds,
+    byDateSeconds,
+    byBucketSeconds,
+    sessionsCount:
+      typeof obj.sessionsCount === 'number' && Number.isFinite(obj.sessionsCount)
+        ? Math.max(1, Math.round(obj.sessionsCount))
+        : 1,
+    lastActiveDate:
+      typeof obj.lastActiveDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.lastActiveDate)
+        ? obj.lastActiveDate
+        : activeDates[activeDates.length - 1] ?? empty.lastActiveDate,
+    activeDates,
+    readBookIds,
+    completedVideoIds,
+    postVideoChecks,
+  };
+}
+
+export function mergeStudyTelemetry(
+  primary?: StudyTelemetry,
+  secondary?: StudyTelemetry,
+): StudyTelemetry | undefined {
+  if (!primary && !secondary) return undefined;
+  const a = primary ?? createEmptyStudyTelemetry();
+  const b = secondary ?? createEmptyStudyTelemetry();
+
+  const byDateSeconds: Record<string, number> = { ...b.byDateSeconds };
+  for (const [dateKey, secs] of Object.entries(a.byDateSeconds)) {
+    byDateSeconds[dateKey] = Math.max(byDateSeconds[dateKey] ?? 0, secs);
+  }
+
+  const byBucketSeconds = createZeroBuckets();
+  for (const bucket of VALID_TELEMETRY_BUCKETS) {
+    byBucketSeconds[bucket] = Math.max(
+      a.byBucketSeconds[bucket] ?? 0,
+      b.byBucketSeconds[bucket] ?? 0,
+    );
+  }
+
+  const postVideoChecks: Record<string, PostVideoComprehensionRecord> = {
+    ...b.postVideoChecks,
+  };
+  for (const [k, v] of Object.entries(a.postVideoChecks)) {
+    const existing = postVideoChecks[k];
+    if (!existing || v.scorePct >= existing.scorePct || (v.passed && !existing.passed)) {
+      postVideoChecks[k] = v;
+    }
+  }
+
+  const totalFromDates = Object.values(byDateSeconds).reduce((s, n) => s + n, 0);
+  const totalActiveSeconds = Math.max(a.totalActiveSeconds, b.totalActiveSeconds, totalFromDates);
+
+  return {
+    totalActiveSeconds,
+    byDateSeconds,
+    byBucketSeconds,
+    sessionsCount: Math.max(a.sessionsCount, b.sessionsCount),
+    lastActiveDate: a.lastActiveDate >= b.lastActiveDate ? a.lastActiveDate : b.lastActiveDate,
+    activeDates: Array.from(new Set([...a.activeDates, ...b.activeDates])).sort(),
+    readBookIds: Array.from(new Set([...a.readBookIds, ...b.readBookIds])),
+    completedVideoIds: Array.from(new Set([...a.completedVideoIds, ...b.completedVideoIds])),
+    postVideoChecks,
+  };
+}
+
+export function recordActiveStudySeconds(
+  state: AppState,
+  bucket: StudyActivityBucket,
+  deltaSeconds: number,
+  dateIso?: string,
+): AppState {
+  const cleanDelta = Math.max(0, Math.round(deltaSeconds));
+  if (cleanDelta === 0) return state;
+
+  const today =
+    dateIso && /^\d{4}-\d{2}-\d{2}$/.test(dateIso)
+      ? dateIso
+      : new Date().toISOString().slice(0, 10);
+  const base = state.studyTelemetry ?? createEmptyStudyTelemetry(today);
+
+  const isNewDay = base.lastActiveDate !== today;
+  const nextActiveDates = base.activeDates.includes(today)
+    ? base.activeDates
+    : [...base.activeDates, today].sort();
+
+  return {
+    ...state,
+    studyTelemetry: {
+      ...base,
+      totalActiveSeconds: base.totalActiveSeconds + cleanDelta,
+      byDateSeconds: {
+        ...base.byDateSeconds,
+        [today]: (base.byDateSeconds[today] ?? 0) + cleanDelta,
+      },
+      byBucketSeconds: {
+        ...base.byBucketSeconds,
+        [bucket]: (base.byBucketSeconds[bucket] ?? 0) + cleanDelta,
+      },
+      sessionsCount: base.sessionsCount + (isNewDay ? 1 : 0),
+      lastActiveDate: today,
+      activeDates: nextActiveDates,
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function toggleBookReadStatus(
+  state: AppState,
+  bookId: string,
+  read?: boolean,
+): AppState {
+  const base = state.studyTelemetry ?? createEmptyStudyTelemetry(state.settings.currentDate);
+  const exists = base.readBookIds.includes(bookId);
+  const shouldMarkRead = read ?? !exists;
+  if (shouldMarkRead === exists) return state;
+
+  const nextReadBookIds = shouldMarkRead
+    ? [...base.readBookIds, bookId]
+    : base.readBookIds.filter((id) => id !== bookId);
+
+  return {
+    ...state,
+    studyTelemetry: {
+      ...base,
+      readBookIds: nextReadBookIds,
+    },
+    xpPoints: (state.xpPoints ?? 0) + (shouldMarkRead && !exists ? 20 : 0),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function recordPostVideoComprehension(
+  state: AppState,
+  record: PostVideoComprehensionRecord,
+): AppState {
+  const base = state.studyTelemetry ?? createEmptyStudyTelemetry(state.settings.currentDate);
+  const prev = base.postVideoChecks[record.resourceId];
+  const earnedXp = !prev?.passed && record.passed ? 30 : 10;
+  const completedVideoIds = record.passed
+    ? Array.from(new Set([...base.completedVideoIds, record.resourceId]))
+    : base.completedVideoIds;
+
+  return {
+    ...state,
+    studyTelemetry: {
+      ...base,
+      completedVideoIds,
+      postVideoChecks: {
+        ...base.postVideoChecks,
+        [record.resourceId]: record,
+      },
+    },
+    xpPoints: (state.xpPoints ?? 0) + earnedXp,
+    updatedAt: new Date().toISOString(),
   };
 }

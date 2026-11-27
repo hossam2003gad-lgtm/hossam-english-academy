@@ -20,11 +20,16 @@ import {
   getStudyDates,
   isLessonUnlocked,
   markSegmentWatched,
+  mergeStudyTelemetry,
+  recordActiveStudySeconds,
   recordAiLessonVerification,
+  recordPostVideoComprehension,
   recordPronunciationScore,
   recordQuizResult,
   rescheduleOnDelay,
+  sanitizeStudyTelemetry,
   saveLessonDraft,
+  toggleBookReadStatus,
   toggleEpisodeWatched,
   toggleLessonCompleted,
   toggleStrictStepLock,
@@ -35,6 +40,11 @@ import {
   updateSettingsAndRebalance,
   updateVideoTimeLimit,
 } from '@/utils/scheduler';
+import {
+  CURATED_EXTERNAL_CHANNELS,
+  FREE_ENGLISH_BOOKS_LIBRARY,
+  getLessonTeacherPrescription,
+} from '@/data/learningLibrary';
 import {
   STORAGE_KEY,
   exportBackupJson,
@@ -1291,5 +1301,61 @@ describe('V5 Mastery Mode migration & Adaptive Dynamic Schedule Engine', () => {
     expect(cloudHydrated.settings.audio?.preferredNeuralVoiceId).toBe(
       'en-US-AvaNeural',
     );
+  });
+
+  it('tracks active study hours, read free books, post-video checks, and preserves telemetry across storage & cloudSync', () => {
+    const storage = createMemoryStorage();
+    let state = createInitialAppState({ currentDate: '2026-11-28' });
+
+    // Free curated library & multi-source lesson prescriptions are populated
+    expect(FREE_ENGLISH_BOOKS_LIBRARY.length).toBeGreaterThanOrEqual(10);
+    expect(CURATED_EXTERNAL_CHANNELS.length).toBeGreaterThanOrEqual(5);
+    const lesson1Prescription = getLessonTeacherPrescription(INTERACTIVE_LESSONS[0]);
+    expect(lesson1Prescription.primaryBookId).toBe('book-voa-level1-pdf');
+    expect(lesson1Prescription.videoQuizQuestions.length).toBe(3);
+
+    // Record real active seconds in lessons & video_books
+    state = recordActiveStudySeconds(state, 'lessons', 900, '2026-11-28');
+    state = recordActiveStudySeconds(state, 'video_books', 450, '2026-11-29');
+    expect(state.studyTelemetry?.totalActiveSeconds).toBe(1350);
+    expect(state.studyTelemetry?.byBucketSeconds.lessons).toBe(900);
+    expect(state.studyTelemetry?.byDateSeconds['2026-11-29']).toBe(450);
+
+    // Toggle book read awards +20 XP once
+    const xpBeforeBook = state.xpPoints ?? 0;
+    state = toggleBookReadStatus(state, 'book-voa-level1-pdf', true);
+    expect(state.studyTelemetry?.readBookIds).toContain('book-voa-level1-pdf');
+    expect(state.xpPoints).toBe(xpBeforeBook + 20);
+
+    // Record post-video comprehension
+    state = recordPostVideoComprehension(state, {
+      resourceId: 'res-zamerican-letters',
+      lessonId: INTERACTIVE_LESSONS[0].id,
+      videoTitleAr: 'الحروف الإنجليزية',
+      scorePct: 88,
+      passed: true,
+      studentSummary: 'Understood the 5 English vowels and My name is.',
+      teacherFeedbackAr: 'ممتاز!',
+      completedAt: '2026-11-28T15:00:00Z',
+    });
+    expect(state.studyTelemetry?.completedVideoIds).toContain('res-zamerican-letters');
+    expect(state.studyTelemetry?.postVideoChecks['res-zamerican-letters']?.scorePct).toBe(88);
+
+    // Persist & hydrate via storage and cloudSync + merge telemetry
+    saveAppState(state, storage);
+    const loaded = loadAppState(storage);
+    expect(loaded.studyTelemetry?.totalActiveSeconds).toBe(1350);
+    expect(loaded.studyTelemetry?.readBookIds).toEqual(['book-voa-level1-pdf']);
+    expect(sanitizeStudyTelemetry(null)).toBeUndefined();
+
+    const cloudHydrated = hydrateCloudState(loaded)!;
+    const extraRemote = recordActiveStudySeconds(cloudHydrated, 'typing', 300, '2026-11-30');
+    const mergedTelemetry = mergeStudyTelemetry(
+      loaded.studyTelemetry,
+      extraRemote.studyTelemetry,
+    );
+    expect(mergedTelemetry?.byBucketSeconds.lessons).toBe(900);
+    expect(mergedTelemetry?.byBucketSeconds.typing).toBe(300);
+    expect(mergedTelemetry?.activeDates).toContain('2026-11-30');
   });
 });

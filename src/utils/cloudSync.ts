@@ -4,10 +4,12 @@ import { getLessonById } from '@/data/lessons';
 import { getSupabaseClient } from '@/lib/supabase';
 import {
   generateSchedule,
+  mergeStudyTelemetry,
   normalizeUserSettings,
   sanitizeAdaptivePlanAnalysis,
   sanitizeAiBrainPlanDecision,
   sanitizeLessonDrafts,
+  sanitizeStudyTelemetry,
 } from '@/utils/scheduler';
 import type {
   AdaptivePlanAnalysis,
@@ -305,6 +307,7 @@ export function hydrateCloudState(
     lastAiBrainDecision,
     adaptiveNotesAr,
     typingProgress,
+    studyTelemetry: sanitizeStudyTelemetry(raw.studyTelemetry),
     xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'
@@ -337,6 +340,9 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if (Object.keys(state.pronunciationScores ?? {}).length > 0) return true;
   if (Object.keys(state.aiVerifiedLessons ?? {}).length > 0) return true;
   if (Object.keys(state.lessonDrafts ?? {}).length > 0) return true;
+  if ((state.studyTelemetry?.totalActiveSeconds ?? 0) > 0) return true;
+  if ((state.studyTelemetry?.readBookIds.length ?? 0) > 0) return true;
+  if (Object.keys(state.studyTelemetry?.postVideoChecks ?? {}).length > 0) return true;
   if (state.strictStepLock === false) return true;
   if (state.settings.masteryMode === false) return true;
   if (state.lastAdaptiveUpdate) return true;
@@ -1245,6 +1251,7 @@ export function reconcileStates(
       ...(secondary.typingProgress ?? {}),
       ...(primary.typingProgress ?? {}),
     },
+    studyTelemetry: mergeStudyTelemetry(primary.studyTelemetry, secondary.studyTelemetry),
     xpPoints: mergedXpPoints,
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),
   };

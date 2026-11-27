@@ -1732,6 +1732,61 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
     linkedQuizId: 'quiz-work-domains-terminology',
     tags: ['اختياري', 'شبكات', 'VPS', 'أمن'],
   },
+  {
+    id: 'res-voa-lets-learn-1',
+    kind: 'playlist',
+    track: 'optional',
+    titleAr: 'سلسلة VOA الرسمية للمبتدئين: Let\'s Learn English — المستوى الأول (A1)',
+    titleEn: "VOA Let's Learn English Level 1",
+    channel: 'VOA Learning English',
+    category: 'conversation',
+    descriptionAr:
+      'دروس أمريكية واضحة وبطيئة الإيقاع للمبتدئين مع أوراق عمل PDF ونصوص مسموعة.',
+    whyRecommendedAr:
+      'مصدر عالمي مجاني يختاره المعلم لتنويع الاستماع إلى متحدثين أصليين بمعدل سرعة مريح.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q',
+    playlistId: 'PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q',
+    estMinutes: 45,
+    episodes: [
+      { index: 1, videoId: 'WR2sB5w8uY0', title: 'Lesson 1: Welcome!', titleAr: 'الدرس ١: الترحيب والتعريف', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/playlist?list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q' },
+      { index: 2, videoId: '7v9_kF0lF9k', title: 'Lesson 2: Hello, I\'m Anna!', titleAr: 'الدرس ٢: أهلاً أنا آنا (تقديم النفس)', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/playlist?list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q' },
+    ],
+    defaultRange: { startEpisode: 1, endEpisode: 2 },
+    dayHint: 5,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    interviewTypes: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day4-listening-comprehension',
+    tags: ['VOA', 'A1', 'أمريكي', 'مجاني'],
+  },
+  {
+    id: 'res-voa-lets-learn-2',
+    kind: 'playlist',
+    track: 'optional',
+    titleAr: 'سلسلة VOA الرسمية للمستوى الثاني: Let\'s Learn English — Level 2 (A2)',
+    titleEn: "VOA Let's Learn English Level 2",
+    channel: 'VOA Learning English',
+    category: 'listening',
+    descriptionAr:
+      'حلقات محادثة وقصص يومية للمستوى A2 مع نصوص وخطط دروس مجانية كاملة PDF.',
+    whyRecommendedAr:
+      'ممتاز لتعزيز الفهم السماعي في المواقف العملية اليومية والعمل.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLd9hCvj34W5hWkRym8sljiEvEBJ1JGIu5',
+    playlistId: 'PLd9hCvj34W5hWkRym8sljiEvEBJ1JGIu5',
+    estMinutes: 40,
+    episodes: [
+      { index: 1, videoId: 'hL1B4sP6s4Y', title: 'Level 2 Lesson 1: Budget Cuts', titleAr: 'الدرس ١: الحديث عن العمل والميزانية', estMinutes: 7, isHighYield: true, url: 'https://www.youtube.com/playlist?list=PLd9hCvj34W5hWkRym8sljiEvEBJ1JGIu5' },
+    ],
+    defaultRange: { startEpisode: 1, endEpisode: 1 },
+    dayHint: 14,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'work_career'],
+    interviewTypes: ['daily_fluency', 'work_career'],
+    linkedQuizId: 'quiz-bbc-listening-connectors',
+    tags: ['VOA', 'A2', 'محادثة', 'مجاني'],
+  },
 ];
 
 export const RECOMMENDED_RESOURCES: VideoResource[] = CURRICULUM_RESOURCES.filter(

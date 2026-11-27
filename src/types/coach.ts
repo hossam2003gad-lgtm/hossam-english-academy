@@ -677,6 +677,62 @@ export interface TypingLessonResult {
   completedAt: string;
 }
 
+export type StudyActivityBucket =
+  | 'lessons'
+  | 'video_books'
+  | 'quizzes'
+  | 'speaking'
+  | 'typing'
+  | 'ai_tutor'
+  | 'general';
+
+export interface PostVideoQuizQuestion {
+  id: string;
+  questionAr: string;
+  questionEn: string;
+  options: string[];
+  correctIndex: number;
+  explanationAr: string;
+}
+
+export interface PostVideoComprehensionRecord {
+  resourceId: string;
+  lessonId?: string;
+  videoTitleAr: string;
+  scorePct: number;
+  passed: boolean;
+  studentSummary?: string;
+  teacherFeedbackAr: string;
+  completedAt: string;
+}
+
+export interface FreeBookResource {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  sourceName: string;
+  cefrLevel: CefrLevel | 'A0-B1';
+  format: 'pdf' | 'web_book' | 'graded_reader' | 'audio_book';
+  domain: 'general' | 'grammar' | 'reading' | 'listening' | 'work_tech';
+  url: string;
+  descriptionAr: string;
+  chaptersHintAr: string;
+  estMinutes: number;
+  isDownloadablePdf?: boolean;
+}
+
+export interface StudyTelemetry {
+  totalActiveSeconds: number;
+  byDateSeconds: Record<string, number>;
+  byBucketSeconds: Record<StudyActivityBucket, number>;
+  sessionsCount: number;
+  lastActiveDate: string;
+  activeDates: string[];
+  readBookIds: string[];
+  completedVideoIds: string[];
+  postVideoChecks: Record<string, PostVideoComprehensionRecord>;
+}
+
 export interface AppState {
   version: number;
   settings: UserSettings;
@@ -713,6 +769,8 @@ export interface AppState {
   adaptiveNotesAr?: string[];
   /** Best speed & accuracy records for English Touch Typing lessons */
   typingProgress?: Record<string, TypingLessonResult>;
+  /** Real tracked study hours/minutes, read books, finished videos, and post-video comprehension checks */
+  studyTelemetry?: StudyTelemetry;
   /** Gamified personal XP points */
   xpPoints?: number;
   updatedAt: string;

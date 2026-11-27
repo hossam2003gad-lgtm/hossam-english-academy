@@ -8,6 +8,7 @@ import {
   sanitizeAdaptivePlanAnalysis,
   sanitizeAiBrainPlanDecision,
   sanitizeLessonDrafts,
+  sanitizeStudyTelemetry,
 } from '@/utils/scheduler';
 import type {
   AiChatMessage,
@@ -273,6 +274,7 @@ function hydrateAppState(raw: unknown): AppState | null {
     lastAiBrainDecision,
     adaptiveNotesAr,
     typingProgress,
+    studyTelemetry: sanitizeStudyTelemetry(raw.studyTelemetry),
     xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'

@@ -5,6 +5,7 @@ import {
   BookOpen,
   Bot,
   CheckCircle2,
+  ExternalLink,
   Film,
   GraduationCap,
   Headphones,
@@ -26,16 +27,20 @@ import type {
   DetailedPronunciationDiagnosis,
   InteractiveLesson,
   LessonDraftProgress,
+  PostVideoComprehensionRecord,
   VideoResource,
 } from '@/types/coach';
 import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
-import { getResourceById } from '@/data/curriculum';
+import { buildYouTubeEmbedUrl, getResourceById } from '@/data/curriculum';
+import { getFreeBookById, getLessonTeacherPrescription } from '@/data/learningLibrary';
 import { ALPHABET_LETTERS, getLessonByOrderIndex } from '@/data/lessons';
 import { getFingerGuideForChar } from '@/data/typingLessons';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
 import {
   diagnoseSpokenWithAi,
+  evaluatePostVideoUnderstandingWithAi,
   verifyStudentAnswerWithAi,
+  type PostVideoUnderstandingEvaluation,
   type SpokenAiDiagnosisResult,
 } from '@/utils/aiTutor';
 import {
@@ -61,12 +66,22 @@ export interface LessonPlayerModalProps {
   aiVerifiedLessons?: Record<string, AiLessonVerification>;
   lessonDraft?: LessonDraftProgress;
   strictStepLock?: boolean;
+  /** Read free books/files IDs & post-video checks for integrated Step 2 tracking */
+  readBookIds?: string[];
+  postVideoChecks?: Record<string, PostVideoComprehensionRecord>;
+  /** Render flat as a full dedicated Lesson Page without modal backdrop */
+  renderMode?: 'page' | 'modal';
   onSaveLessonDraft?: (
     lessonId: string,
     draftPatch: Partial<LessonDraftProgress>,
   ) => void;
   onToggleLessonCompleted: (lessonId: string) => void;
   onToggleVocabMastered: (vocabId: string) => void;
+  onToggleBookRead?: (bookId: string) => void;
+  onRecordPostVideoCheck?: (
+    record: PostVideoComprehensionRecord,
+    adaptPlanRequestAr?: string,
+  ) => void;
   onRecordPronunciationScore: (drillId: string, scorePct: number) => void;
   onRecordAiVerification?: (verification: AiLessonVerification) => void;
   onSaveAiVerification?: (verification: AiLessonVerification) => void;
@@ -92,9 +107,14 @@ export function LessonPlayerModal({
   aiVerifiedLessons,
   lessonDraft,
   strictStepLock = true,
+  readBookIds = [],
+  postVideoChecks = {},
+  renderMode = 'page',
   onSaveLessonDraft,
   onToggleLessonCompleted,
   onToggleVocabMastered,
+  onToggleBookRead,
+  onRecordPostVideoCheck,
   onRecordPronunciationScore,
   onRecordAiVerification,
   onSaveAiVerification,
@@ -114,8 +134,14 @@ export function LessonPlayerModal({
   const [audioMatchChoice, setAudioMatchChoice] = useState<number | null>(null);
   const [audioMatchSolved, setAudioMatchSolved] = useState(false);
 
-  // Step 2 inner completion tracking
+  // Step 2 inner completion tracking (Video + Free Book Reading + Post-Video Comprehension Quiz)
   const [videoTakeawaysConfirmed, setVideoTakeawaysConfirmed] = useState(false);
+  const [selectedVideoChoice, setSelectedVideoChoice] = useState<'primary' | 'alternative'>('primary');
+  const [videoQuizAnswers, setVideoQuizAnswers] = useState<Record<string, number>>({});
+  const [videoSummaryInput, setVideoSummaryInput] = useState('');
+  const [videoEvalBusy, setVideoEvalBusy] = useState(false);
+  const [videoEvalResult, setVideoEvalResult] =
+    useState<PostVideoUnderstandingEvaluation | null>(null);
 
   // Step 3 inner completion tracking
   const [practicedPhraseIndices, setPracticedPhraseIndices] = useState<number[]>([]);
@@ -230,6 +256,11 @@ export function LessonPlayerModal({
     );
     setAudioMatchSolved(initAudioSolved);
     setVideoTakeawaysConfirmed(initVideoConfirmed);
+    setSelectedVideoChoice('primary');
+    setVideoQuizAnswers({});
+    setVideoSummaryInput('');
+    setVideoEvalBusy(false);
+    setVideoEvalResult(null);
     setPracticedPhraseIndices(initPracticed);
     setDictationInput(
       savedDraft?.dictationInput ||
@@ -408,8 +439,25 @@ export function LessonPlayerModal({
 
   const isCompleted =
     completedLessonIds.includes(lesson.id) || Boolean(existingVerification?.passed);
-  const linkedResource = lesson.linkedResourceId
-    ? getResourceById(lesson.linkedResourceId, customResources)
+  const prescription = getLessonTeacherPrescription(lesson);
+  const primaryVideoRes = getResourceById(
+    prescription.primaryVideoResourceId,
+    customResources,
+  );
+  const alternativeVideoRes = getResourceById(
+    prescription.alternativeVideoResourceId,
+    customResources,
+  );
+  const activeStep2VideoRes =
+    selectedVideoChoice === 'alternative' && alternativeVideoRes
+      ? alternativeVideoRes
+      : primaryVideoRes ?? alternativeVideoRes;
+  const prescribedBook = getFreeBookById(prescription.primaryBookId);
+  const isPrescribedBookRead = Boolean(
+    prescribedBook && readBookIds.includes(prescribedBook.id),
+  );
+  const savedPostVideoCheck = activeStep2VideoRes
+    ? postVideoChecks[activeStep2VideoRes.id]
     : undefined;
   const nextSequentialLesson = getLessonByOrderIndex(lesson.orderIndex + 1);
 
@@ -889,21 +937,40 @@ export function LessonPlayerModal({
   };
 
   const nextHintAr = getNextStepRequirementHintAr();
+  const isModalMode = renderMode === 'modal';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto animate-backdrop-fade"
-      role="dialog"
-      aria-modal="true"
+      className={
+        isModalMode
+          ? 'fixed inset-0 z-50 flex items-center justify-center bg-ink/55 backdrop-blur-sm p-3 sm:p-5 overflow-y-auto animate-backdrop-fade'
+          : 'space-y-4'
+      }
+      role={isModalMode ? 'dialog' : undefined}
+      aria-modal={isModalMode ? 'true' : undefined}
       aria-labelledby="lesson-modal-title"
     >
-      <div className="studio-card w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden bg-surface animate-modal-pop">
-        {/* Header */}
-        <header className="flex items-start justify-between gap-3 p-4 sm:p-5 border-b border-border-hairline bg-surface-muted/50">
-          <div className="space-y-1 flex-1 min-w-0">
+      <div
+        className={
+          isModalMode
+            ? 'studio-card w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden bg-surface animate-modal-pop'
+            : 'studio-card w-full flex flex-col overflow-hidden bg-surface'
+        }
+      >
+        {/* Dedicated Full-Page Lesson Header */}
+        <header className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-6 border-b border-border-hairline bg-surface-muted/45">
+          <div className="space-y-1.5 flex-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                className="studio-btn py-1 px-2.5 text-xs bg-surface"
+              >
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>العودة للدروس</span>
+              </button>
               <span className="studio-badge bg-primary text-primary-foreground border-primary tabular-nums">
-                خطوة <bdi dir="ltr">{lesson.orderIndex} / 12</bdi> ·{' '}
+                صفحة الدرس <bdi dir="ltr">{lesson.orderIndex} / 12</bdi> ·{' '}
                 <bdi dir="ltr">{lesson.cefrLevel}</bdi>
               </span>
               <span className="studio-badge bg-surface text-ink border-border-hairline font-latin">
@@ -921,7 +988,7 @@ export function LessonPlayerModal({
             </div>
             <h2
               id="lesson-modal-title"
-              className="text-lg sm:text-xl font-extrabold text-ink"
+              className="text-lg sm:text-2xl font-extrabold text-ink"
             >
               {lesson.titleAr}
             </h2>
@@ -937,14 +1004,16 @@ export function LessonPlayerModal({
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleCloseModal}
-            aria-label="إغلاق نافذة الدرس"
-            className="studio-btn studio-btn-ghost p-2 rounded-xl shrink-0"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          {isModalMode ? (
+            <button
+              type="button"
+              onClick={handleCloseModal}
+              aria-label="إغلاق نافذة الدرس"
+              className="studio-btn studio-btn-ghost p-2 rounded-xl shrink-0"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          ) : null}
         </header>
 
         {/* 4-Step Locked Tabs */}
@@ -1516,59 +1585,162 @@ export function LessonPlayerModal({
             </div>
           ) : null}
 
-          {/* ================= STEP 2 ================= */}
+          {/* ================= STEP 2: Video + Reading Book + Post-Video Quiz ================= */}
           {step === 2 ? (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
-                    <Film className="h-5 w-5 text-primary" aria-hidden="true" />
-                    <span>مرجع الفيديو المرتبط بهذا الدرس</span>
-                  </h3>
-                  {linkedResource ? (
-                    <span className="studio-badge bg-primary-tint text-primary border-primary-border">
-                      {linkedResource.channel}
+            <div className="space-y-5">
+              {/* 2A. Personal Teacher Video Prescription + Embedded Player */}
+              <div className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
+                      <Film className="h-5 w-5 text-primary" aria-hidden="true" />
+                      <span>شاهد فيديو الحصة (اختيار المعلم الشخصي)</span>
+                    </h3>
+                    <p className="text-xs text-ink-muted mt-0.5">
+                      {prescription.teacherIntroAr}
+                    </p>
+                  </div>
+
+                  {alternativeVideoRes && primaryVideoRes ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedVideoChoice('primary')}
+                        className={`studio-btn py-1 px-2.5 text-xs ${
+                          selectedVideoChoice === 'primary' ? 'is-selected' : ''
+                        }`}
+                      >
+                        الأساسي ({primaryVideoRes.channel})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedVideoChoice('alternative')}
+                        className={`studio-btn py-1 px-2.5 text-xs ${
+                          selectedVideoChoice === 'alternative' ? 'is-selected' : ''
+                        }`}
+                      >
+                        بديل عالمي ({alternativeVideoRes.channel})
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
+                {activeStep2VideoRes ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-ink">{activeStep2VideoRes.titleAr}</span>
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                        {activeStep2VideoRes.channel}
+                      </span>
+                    </div>
+
+                    <div className="aspect-video w-full overflow-hidden rounded-xl border border-border-hairline bg-slate-950">
+                      <iframe
+                        key={activeStep2VideoRes.id}
+                        src={buildYouTubeEmbedUrl(activeStep2VideoRes)}
+                        title={activeStep2VideoRes.titleAr}
+                        className="h-full w-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        allowFullScreen
+                        referrerPolicy="strict-origin-when-cross-origin"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={activeStep2VideoRes.youtubeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="studio-btn py-1.5 px-3 text-xs"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        <span>فتح على يوتيوب</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          persistDraft({
+                            lastStep: 2,
+                            videoTakeawaysConfirmed,
+                            dictationInput,
+                            aiAnswerInput,
+                          });
+                          onOpenResourceVideo(activeStep2VideoRes.id);
+                        }}
+                        className="studio-btn py-1.5 px-3 text-xs"
+                      >
+                        <Film className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        <span>أو افتح في مكتبة الفيديو والكتب</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* 2B. Teacher's Prescribed Reading File & Free Internet Book */}
+              <div className="rounded-2xl border border-primary-border/60 bg-primary-tint/15 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-base font-extrabold text-ink flex items-center gap-2">
+                    <BookOpen className="h-5 w-5 text-primary" aria-hidden="true" />
+                    <span>{prescription.readingTitleAr}</span>
+                  </h4>
+                  {prescribedBook ? (
+                    <span className="studio-badge bg-surface text-primary border-primary-border text-[11px]">
+                      {prescribedBook.sourceName}
                     </span>
                   ) : null}
                 </div>
 
-                {linkedResource ? (
-                  <div className="space-y-3">
-                    <p className="text-base font-bold text-ink">
-                      {linkedResource.titleAr}
-                    </p>
-                    <p className="text-sm text-ink-muted leading-relaxed">
-                      {linkedResource.descriptionAr}
+                <div className="rounded-xl bg-surface border border-border-hairline p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin">
+                      {prescription.readingSnippetEn}
                     </p>
                     <button
                       type="button"
-                      onClick={() => {
-                        persistDraft({
-                          lastStep: 2,
-                          videoTakeawaysConfirmed,
-                          dictationInput,
-                          aiAnswerInput,
-                        });
-                        onClose();
-                        onOpenResourceVideo(linkedResource.id);
-                      }}
-                      className="studio-btn py-2 px-4 text-xs sm:text-sm"
+                      onClick={() => speakEnglish(prescription.readingSnippetEn, audio)}
+                      className="studio-btn py-1.5 px-3 text-xs shrink-0"
                     >
-                      <Film className="h-4 w-4 text-primary" aria-hidden="true" />
-                      <span>تشغيل الفيديو في استوديو المشاهدة</span>
+                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <span>اسمع القراءة</span>
                     </button>
                   </div>
-                ) : (
-                  <p className="text-sm text-ink-muted">
-                    راجع الخلاصات العملية أدناه ثم أكّد فهمك لفتح خطوة التحدث والإملاء.
+                  <p className="text-xs text-ink-muted leading-relaxed">
+                    {prescription.readingGuideAr}
                   </p>
-                )}
+                </div>
+
+                {prescribedBook ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <a
+                      href={prescribedBook.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="studio-btn studio-btn-primary py-2 px-4 text-xs"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>افتح الكتاب المجاني: {prescribedBook.titleAr}</span>
+                    </a>
+                    {onToggleBookRead ? (
+                      <button
+                        type="button"
+                        onClick={() => onToggleBookRead(prescribedBook.id)}
+                        className={`studio-btn py-2 px-3 text-xs ${
+                          isPrescribedBookRead ? 'is-selected' : ''
+                        }`}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{isPrescribedBookRead ? 'تمت قراءة الملف والكتاب ✓' : 'أتممت القراءة ✓'}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
 
               {lesson.videoTakeawaysAr && lesson.videoTakeawaysAr.length > 0 ? (
                 <div className="rounded-2xl border border-border-hairline bg-surface p-5 space-y-3">
                   <h4 className="text-sm sm:text-base font-bold text-ink">
-                    أهم الخلاصات التي نركّز عليها من الفيديو:
+                    أهم الخلاصات التي نركّز عليها:
                   </h4>
                   <ul className="space-y-2">
                     {lesson.videoTakeawaysAr.map((tip, i) => (
@@ -1587,34 +1759,199 @@ export function LessonPlayerModal({
                 </div>
               ) : null}
 
-              <div className="rounded-2xl border border-primary-border bg-primary-tint/30 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <p className="text-sm font-bold text-ink">
-                    تأكيد فهم خلاصات الدرس
-                  </p>
-                  <p className="text-xs text-ink-muted">
-                    اضغط الزر التالي لفتح الخطوة ٣ (التحدث بالمايك والإملاء).
-                  </p>
+              {/* 2C. Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟" + خطة تتغير تلقائياً) */}
+              <div className="rounded-2xl border border-border-strong bg-surface p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-base font-extrabold text-ink flex items-center gap-2">
+                      <GraduationCap className="h-5 w-5 text-primary" aria-hidden="true" />
+                      <span>اختبار ما بعد الفيديو: أخبر معلمك ماذا فهمت</span>
+                    </h4>
+                    <p className="text-xs text-ink-muted">
+                      أجب عن الأسئلة السريعة واكتب جملة عما فهمته ليقيّمك المعلم الشخصي ويعدّل خطتك إذا لزم الأمر.
+                    </p>
+                  </div>
+                  {savedPostVideoCheck ? (
+                    <span
+                      className={`studio-badge tabular-nums ${
+                        savedPostVideoCheck.passed
+                          ? 'bg-success-tint text-success border-success-border'
+                          : 'bg-warning-tint text-warning-hover border-warning-border'
+                      }`}
+                    >
+                      النتيجة السابقة: {savedPostVideoCheck.scorePct}%
+                    </span>
+                  ) : null}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVideoTakeawaysConfirmed(true);
-                    persistDraft({ videoTakeawaysConfirmed: true, lastStep: 2 });
-                    playFeedbackTone('step', audio.soundEffects);
-                  }}
-                  aria-pressed={videoTakeawaysConfirmed}
-                  className={`studio-btn py-2 px-4 text-xs sm:text-sm ${
-                    videoTakeawaysConfirmed ? 'is-selected' : 'studio-btn-primary'
-                  }`}
-                >
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  <span>
-                    {videoTakeawaysConfirmed
-                      ? 'تم تأكيد فهم الخلاصات ✓'
-                      : 'فهمت خلاصات الفيديو ✓'}
-                  </span>
-                </button>
+
+                <div className="space-y-3">
+                  {prescription.videoQuizQuestions.map((vq, qIdx) => {
+                    const picked = videoQuizAnswers[vq.id];
+                    return (
+                      <div
+                        key={vq.id}
+                        className="rounded-xl border border-border-hairline bg-surface-muted/35 p-3.5 space-y-2"
+                      >
+                        <p className="text-xs sm:text-sm font-bold text-ink">
+                          {qIdx + 1}. {vq.questionAr}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {vq.options.map((opt, oIdx) => {
+                            const selected = picked === oIdx;
+                            return (
+                              <button
+                                key={oIdx}
+                                type="button"
+                                onClick={() =>
+                                  setVideoQuizAnswers((prev) => ({
+                                    ...prev,
+                                    [vq.id]: oIdx,
+                                  }))
+                                }
+                                className={`studio-card-interactive p-2.5 text-xs font-semibold text-start ${
+                                  selected ? 'is-selected border-primary bg-primary-tint/35' : ''
+                                }`}
+                              >
+                                <bdi dir="ltr">{opt}</bdi>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-2">
+                  <label
+                    htmlFor={`video-summary-${lesson.id}`}
+                    className="block text-xs font-bold text-ink"
+                  >
+                    لخّص ماذا فهمت من الفيديو بجملة أو جملتين (بالعربية أو الإنجليزية):
+                  </label>
+                  <textarea
+                    id={`video-summary-${lesson.id}`}
+                    rows={2}
+                    value={videoSummaryInput}
+                    onChange={(e) => setVideoSummaryInput(e.target.value)}
+                    placeholder="مثال: فهمت أن الحروف المتحركة 5 حروف ونقول My name is Hossam دون حذف is..."
+                    className="studio-input text-sm"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    disabled={videoEvalBusy}
+                    onClick={async () => {
+                      if (videoEvalBusy) return;
+                      setVideoEvalBusy(true);
+                      try {
+                        const qs = prescription.videoQuizQuestions;
+                        let correct = 0;
+                        const missedAr: string[] = [];
+                        for (const q of qs) {
+                          if (videoQuizAnswers[q.id] === q.correctIndex) {
+                            correct += 1;
+                          } else {
+                            missedAr.push(q.questionAr);
+                          }
+                        }
+                        const quizPct =
+                          qs.length > 0 ? Math.round((correct / qs.length) * 100) : 80;
+                        const evaluation = await evaluatePostVideoUnderstandingWithAi({
+                          videoTitleAr: activeStep2VideoRes?.titleAr ?? lesson.titleAr,
+                          lessonTitleAr: lesson.titleAr,
+                          studentSummary: videoSummaryInput,
+                          quizScorePct: quizPct,
+                          missedQuestionsAr: missedAr,
+                          state: effectiveState,
+                        });
+                        setVideoEvalResult(evaluation);
+                        setVideoTakeawaysConfirmed(true);
+                        persistDraft({ videoTakeawaysConfirmed: true, lastStep: 2 });
+                        if (onRecordPostVideoCheck && activeStep2VideoRes) {
+                          onRecordPostVideoCheck(
+                            {
+                              resourceId: activeStep2VideoRes.id,
+                              lessonId: lesson.id,
+                              videoTitleAr: activeStep2VideoRes.titleAr,
+                              scorePct: evaluation.scorePct,
+                              passed: evaluation.passed,
+                              studentSummary: videoSummaryInput.trim() || undefined,
+                              teacherFeedbackAr: evaluation.teacherFeedbackAr,
+                              completedAt: new Date().toISOString(),
+                            },
+                            evaluation.shouldAdaptSchedule
+                              ? evaluation.recommendedPlanRequestAr
+                              : undefined,
+                          );
+                        }
+                        playFeedbackTone(
+                          evaluation.passed ? 'success' : 'step',
+                          audio.soundEffects,
+                        );
+                      } finally {
+                        setVideoEvalBusy(false);
+                      }
+                    }}
+                    className="studio-btn studio-btn-primary py-2.5 px-4 text-xs sm:text-sm"
+                  >
+                    {videoEvalBusy ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        <span>المعلم يقيّم فهمك ويحدث الخطة...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        <span>تحقق من فهمي للفيديو وحدّث الخطة</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVideoTakeawaysConfirmed(true);
+                      persistDraft({ videoTakeawaysConfirmed: true, lastStep: 2 });
+                      playFeedbackTone('step', audio.soundEffects);
+                    }}
+                    aria-pressed={videoTakeawaysConfirmed}
+                    className={`studio-btn py-2 px-3 text-xs ${
+                      videoTakeawaysConfirmed ? 'is-selected' : ''
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {videoTakeawaysConfirmed
+                        ? 'تم تأكيد الخطوة ٢ ✓'
+                        : 'تأكيد سريع بدون اختبار'}
+                    </span>
+                  </button>
+                </div>
+
+                {videoEvalResult ? (
+                  <div
+                    role="status"
+                    className={`rounded-xl border p-3.5 space-y-1.5 text-xs sm:text-sm ${
+                      videoEvalResult.passed
+                        ? 'border-success-border bg-success-tint/35 text-ink'
+                        : 'border-warning-border bg-warning-tint/45 text-ink'
+                    }`}
+                  >
+                    <p className="font-extrabold">
+                      نتيجة فهم الفيديو: {videoEvalResult.scorePct}%{' '}
+                      {videoEvalResult.passed ? '🎉 ممتاز!' : '📌 تم إضافة مراجعة في خطتك'}
+                    </p>
+                    <p className="leading-relaxed">{videoEvalResult.teacherFeedbackAr}</p>
+                    {videoEvalResult.shouldAdaptSchedule && videoEvalResult.recommendedPlanRequestAr ? (
+                      <p className="text-xs font-bold text-primary">
+                        🧠 تحديث الخطة التلقائي: {videoEvalResult.recommendedPlanRequestAr}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
 
               {step3Unlocked ? (
@@ -2496,7 +2833,7 @@ export function LessonPlayerModal({
               onClick={handleCloseModal}
               className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
             >
-              <span>إغلاق والعودة للخطة</span>
+              <span>إنهاء والعودة للدروس</span>
             </button>
           )}
         </footer>
@@ -2504,3 +2841,5 @@ export function LessonPlayerModal({
     </div>
   );
 }
+
+export const LessonWorkspacePage = LessonPlayerModal;

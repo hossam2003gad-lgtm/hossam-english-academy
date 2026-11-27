@@ -1899,6 +1899,140 @@ export async function thinkAndModifyScheduleWithAi(
   return fallbackDecision;
 }
 
+export interface EvaluatePostVideoUnderstandingOptions {
+  videoTitleAr: string;
+  lessonTitleAr?: string;
+  studentSummary: string;
+  quizScorePct: number;
+  missedQuestionsAr?: string[];
+  state: AppState;
+  fetchFn?: typeof fetch;
+}
+
+export interface PostVideoUnderstandingEvaluation {
+  scorePct: number;
+  passed: boolean;
+  teacherFeedbackAr: string;
+  shouldAdaptSchedule: boolean;
+  recommendedPlanRequestAr?: string;
+  providerId: AiProviderId;
+  model: string;
+}
+
+/**
+ * Evaluates Hossam's post-video comprehension (quiz score + his own summary of what he understood)
+ * via the Merged Multi-Key AI Pool and instructs the Personal Teacher whether to reinforce/adapt the plan.
+ */
+export async function evaluatePostVideoUnderstandingWithAi(
+  options: EvaluatePostVideoUnderstandingOptions,
+): Promise<PostVideoUnderstandingEvaluation> {
+  const {
+    videoTitleAr,
+    lessonTitleAr,
+    studentSummary,
+    quizScorePct,
+    missedQuestionsAr = [],
+    state,
+    fetchFn,
+  } = options;
+
+  const cleanSummary = studentSummary.trim();
+  const safeQuizScore = Math.max(0, Math.min(100, Math.round(quizScorePct)));
+  const summaryBonus = cleanSummary.length >= 24 ? 8 : cleanSummary.length >= 8 ? 4 : 0;
+  const localScore = Math.min(
+    100,
+    Math.round(cleanSummary.length > 0 ? Math.max(safeQuizScore, (safeQuizScore + Math.min(100, 65 + summaryBonus * 4)) / 2) : safeQuizScore),
+  );
+  const localPassed = localScore >= 70;
+  const localFallback: PostVideoUnderstandingEvaluation = {
+    scorePct: localScore,
+    passed: localPassed,
+    teacherFeedbackAr: localPassed
+      ? `ممتاز يا حسام! أظهرت فهماً واضحاً للفيديو (${localScore}٪)${cleanSummary ? ' ولخّصت الفكرة بأسلوب جيد' : ''}. سنكمل خطتك بثبات مع تطبيق عملي بالنطق.`
+      : `شكراً على المحاولة (${localScore}٪). رصدت أن هناك نقاطاً في الفيديو تحتاج تثبيتاً${missedQuestionsAr[0] ? ` (خاصة: ${missedQuestionsAr[0]})` : ''} — سأعدّل لك الخطة الآن بإضافة مراجعة مركّزة قصيرة.`,
+    shouldAdaptSchedule: !localPassed || cleanSummary.length >= 12,
+    recommendedPlanRequestAr: localPassed
+      ? `أنهيت فيديو "${videoTitleAr}" بنسبة فهم ${localScore}%، تقدّم للخطوة التالية وركز على تطبيقها العملي`
+      : `واجهت صعوبة في فهم فيديو "${videoTitleAr}" (${localScore}%)، خفف الضغط وأضف مراجعة مبسطة وقراءة كتاب مساعد`,
+    providerId: 'local',
+    model: 'hossam-coach-v2',
+  };
+
+  const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const configuredProviderId = aiSettings.providerId ?? 'auto';
+  const fetchImpl = fetchFn ?? globalThis.fetch;
+
+  if (configuredProviderId === 'local' || typeof fetchImpl !== 'function') {
+    return localFallback;
+  }
+
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    {
+      role: 'system',
+      content: [
+        'You are Hossam’s private AI English Teacher evaluating what he understood right after watching a study video.',
+        'Respond ONLY with valid JSON:',
+        '{"scorePct": number, "passed": boolean, "teacherFeedbackAr": string, "shouldAdaptSchedule": boolean, "recommendedPlanRequestAr": string}',
+        'Set passed=true when scorePct >= 70. Write warm, clear, specific Arabic feedback addressing what he wrote and any missed points.',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `Video watched: "${videoTitleAr}"`,
+        lessonTitleAr ? `Lesson context: "${lessonTitleAr}"` : '',
+        `Post-video comprehension quiz score: ${safeQuizScore}%`,
+        missedQuestionsAr.length > 0 ? `Missed questions: ${missedQuestionsAr.join(' ; ')}` : 'Missed questions: None',
+        cleanSummary ? `Hossam's explanation of what he understood: "${cleanSummary}"` : 'Hossam did not write a free-text summary yet.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const { proxyRes, proxyProvider, chosenModel } = await callProxyWithAutoPoolFallback(
+    aiSettings,
+    messages,
+    fetchImpl,
+    { temperature: 0.3, maxTokens: 600 },
+  );
+
+  if (proxyRes?.reply) {
+    const parsed = extractJsonObjectFromText(proxyRes.reply);
+    if (parsed) {
+      const scoreRaw = typeof parsed.scorePct === 'number' ? parsed.scorePct : localScore;
+      const normalizedScore = Math.max(0, Math.min(100, Math.round(scoreRaw)));
+      const passed =
+        typeof parsed.passed === 'boolean' ? parsed.passed : normalizedScore >= 70;
+      const feedbackAr =
+        typeof parsed.teacherFeedbackAr === 'string' && parsed.teacherFeedbackAr.trim()
+          ? parsed.teacherFeedbackAr.trim()
+          : localFallback.teacherFeedbackAr;
+      const shouldAdapt =
+        typeof parsed.shouldAdaptSchedule === 'boolean'
+          ? parsed.shouldAdaptSchedule
+          : !passed;
+      const reqAr =
+        typeof parsed.recommendedPlanRequestAr === 'string' &&
+        parsed.recommendedPlanRequestAr.trim()
+          ? parsed.recommendedPlanRequestAr.trim()
+          : localFallback.recommendedPlanRequestAr;
+
+      return {
+        scorePct: normalizedScore,
+        passed,
+        teacherFeedbackAr: feedbackAr,
+        shouldAdaptSchedule: shouldAdapt,
+        recommendedPlanRequestAr: reqAr,
+        providerId: proxyRes.provider ?? proxyProvider,
+        model: proxyRes.model ?? chosenModel,
+      };
+    }
+  }
+
+  return localFallback;
+}
+
 export {
   AI_PROVIDERS,
   FREE_API_KEY_GUIDE,

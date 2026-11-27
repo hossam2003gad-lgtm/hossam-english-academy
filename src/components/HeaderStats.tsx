@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Bot,
   Briefcase,
   CalendarClock,
@@ -20,6 +21,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  UserCheck,
   Volume2,
 } from 'lucide-react';
 import type {
@@ -37,13 +39,15 @@ import { formatArabicDate, type ScheduleMetrics } from '@/utils/scheduler';
 
 export type ActiveTab =
   | 'today'
-  | 'work'
-  | 'timeline'
-  | 'phonetics'
-  | 'typing'
+  | 'lessons'
   | 'studio'
   | 'quiz'
-  | 'ai';
+  | 'phonetics'
+  | 'typing'
+  | 'work'
+  | 'ai'
+  | 'timeline'
+  | 'profile';
 
 export type CloudSyncStatus = 'local' | 'ready' | 'syncing' | 'synced' | 'error';
 
@@ -387,18 +391,52 @@ export function HeaderStats({
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'timeline'}
-              onClick={() => onChangeTab('timeline')}
+              aria-selected={activeTab === 'lessons'}
+              onClick={() => onChangeTab('lessons')}
               className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-                activeTab === 'timeline'
+                activeTab === 'lessons'
                   ? activePillRect.ready
                     ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
                     : 'is-selected'
                   : 'studio-btn-ghost'
               }`}
             >
-              <ListChecks className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>الخطة الكاملة</span>
+              <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>الدروس</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'studio'}
+              onClick={() => onChangeTab('studio')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'studio'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <PlaySquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>الكتب والفيديو</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'quiz'}
+              onClick={() => onChangeTab('quiz')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'quiz'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>الاختبارات</span>
             </button>
 
             <button
@@ -457,40 +495,6 @@ export function HeaderStats({
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'studio'}
-              onClick={() => onChangeTab('studio')}
-              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-                activeTab === 'studio'
-                  ? activePillRect.ready
-                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
-                    : 'is-selected'
-                  : 'studio-btn-ghost'
-              }`}
-            >
-              <PlaySquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>استوديو الفيديو</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'quiz'}
-              onClick={() => onChangeTab('quiz')}
-              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-                activeTab === 'quiz'
-                  ? activePillRect.ready
-                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
-                    : 'is-selected'
-                  : 'studio-btn-ghost'
-              }`}
-            >
-              <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>الاختبارات</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
               aria-selected={activeTab === 'ai'}
               onClick={() => onChangeTab('ai')}
               className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
@@ -505,6 +509,40 @@ export function HeaderStats({
               <span>
                 المعلم الذكي <bdi dir="ltr">AI</bdi>
               </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'timeline'}
+              onClick={() => onChangeTab('timeline')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'timeline'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <ListChecks className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>الخطة الكاملة</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'profile'}
+              onClick={() => onChangeTab('profile')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'profile'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <UserCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>ملفي وساعاتي</span>
             </button>
           </div>
         </nav>

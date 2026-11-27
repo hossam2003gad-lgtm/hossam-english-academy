@@ -12,8 +12,10 @@ import type {
   EpisodeRange,
   InteractiveLesson,
   LessonDraftProgress,
+  PostVideoComprehensionRecord,
   QuizProgress,
   RescheduleResult,
+  StudyActivityBucket,
   StudyTask,
   UserSettings,
   VideoResource,
@@ -49,13 +51,16 @@ import {
   getLearnerProgressReport,
   getScheduleMetrics,
   markSegmentWatched,
+  recordActiveStudySeconds,
   recordAiLessonVerification,
+  recordPostVideoComprehension,
   recordPronunciationScore,
   recordQuizResult,
   recordTypingResult,
   removeCustomResource,
   rescheduleOnDelay,
   saveLessonDraft,
+  toggleBookReadStatus,
   toggleEpisodeWatched,
   toggleLessonCompleted,
   toggleStrictStepLock,
@@ -82,9 +87,11 @@ import {
 } from '@/components/HeaderStats';
 import { TodayWorkspace } from '@/components/TodayWorkspace';
 import { PronunciationLab } from '@/components/PronunciationLab';
-import { LessonPlayerModal } from '@/components/LessonPlayerModal';
+import { LessonWorkspacePage } from '@/components/LessonPlayerModal';
+import { LessonsDirectoryPage } from '@/components/LessonsDirectoryPage';
+import { ProfilePage } from '@/components/ProfilePage';
 import { ScheduleTimeline } from '@/components/ScheduleTimeline';
-import { SetupModal, type SetupSection } from '@/components/SetupModal';
+import { type SetupSection } from '@/components/SetupModal';
 import { YouTubeStudio } from '@/components/YouTubeStudio';
 import { QuizEngine } from '@/components/QuizEngine';
 import { AiTutorChat } from '@/components/AiTutorChat';
@@ -111,7 +118,6 @@ export function App() {
     StudyTask | VideoResource | null
   >(null);
   const [focusAiInfoToken, setFocusAiInfoToken] = useState(0);
-  const [setupOpen, setSetupOpen] = useState(false);
   const [setupSection, setSetupSection] = useState<SetupSection>('general');
   const [showRescheduleBanner, setShowRescheduleBanner] = useState(false);
 
@@ -132,6 +138,33 @@ export function App() {
   useEffect(() => {
     saveAppState(state);
   }, [state]);
+
+  // Automatic real-time study hours & minutes telemetry heartbeat (15s active ticks while visible)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const bucketForView: StudyActivityBucket = activeLessonModal
+      ? 'lessons'
+      : activeTab === 'studio'
+        ? 'video_books'
+        : activeTab === 'quiz'
+          ? 'quizzes'
+          : activeTab === 'phonetics'
+            ? 'speaking'
+            : activeTab === 'typing'
+              ? 'typing'
+              : activeTab === 'ai'
+                ? 'ai_tutor'
+                : 'general';
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        setState((prev) => recordActiveStudySeconds(prev, bucketForView, 15, todayIso));
+      }
+    }, 15_000);
+
+    return () => window.clearInterval(intervalId);
+  }, [activeTab, activeLessonModal]);
 
   const performPullAndReconcile = useCallback(
     async (
@@ -412,7 +445,24 @@ export function App() {
     );
   };
 
+  const handleChangeTab = (nextTab: ActiveTab) => {
+    setActiveLessonModal(null);
+    setActiveLessonInitialStep(undefined);
+    setActiveTab(nextTab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenLessonPage = (
+    lesson: InteractiveLesson,
+    initialStep?: 1 | 2 | 3 | 4,
+  ) => {
+    setActiveLessonInitialStep(initialStep);
+    setActiveLessonModal(lesson);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleOpenVideoTask = (task: StudyTask) => {
+    setActiveLessonModal(null);
     setStudioResourceId(task.resourceId);
     setStudioTaskId(task.id);
     setActiveTab('studio');
@@ -420,6 +470,7 @@ export function App() {
   };
 
   const handleQuickOpenResource = (resourceId: string) => {
+    setActiveLessonModal(null);
     setStudioResourceId(resourceId);
     setStudioTaskId(undefined);
     setActiveTab('studio');
@@ -427,13 +478,29 @@ export function App() {
   };
 
   const handleOpenQuizTask = (quizId: string) => {
+    setActiveLessonModal(null);
     setActiveQuizId(quizId);
     setActiveTab('quiz');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleToggleBookRead = (bookId: string) => {
+    setState((prev) => toggleBookReadStatus(prev, bookId));
+  };
+
+  const handleRecordPostVideoCheck = (
+    record: PostVideoComprehensionRecord,
+    adaptPlanRequestAr?: string,
+  ) => {
+    setState((prev) => recordPostVideoComprehension(prev, record));
+    if (adaptPlanRequestAr?.trim()) {
+      void handleThinkAndModifyPlan(adaptPlanRequestAr);
+    }
+  };
+
   // AI Tutor Handlers
   const handleOpenAiTutor = (context?: StudyTask | VideoResource | null) => {
+    setActiveLessonModal(null);
     setAiLessonContext(context ?? null);
     setActiveTab('ai');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -614,10 +681,12 @@ export function App() {
     });
   };
 
-  // Setup Modal Handlers
+  // Inline Profile Settings Navigation (replaces popup modal cleanly)
   const handleOpenSetup = (section: SetupSection = 'general') => {
+    setActiveLessonModal(null);
     setSetupSection(section);
-    setSetupOpen(true);
+    setActiveTab('profile');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleApplySettings = (patch: Partial<UserSettings>): RescheduleResult => {
@@ -768,9 +837,12 @@ export function App() {
         metrics={metrics}
         progressReport={progressReport}
         strictStepLock={state.strictStepLock ?? true}
-        activeTab={activeTab}
-        onChangeTab={setActiveTab}
-        onOpenAiInfo={handleOpenAiInfo}
+        activeTab={activeLessonModal ? 'lessons' : activeTab}
+        onChangeTab={handleChangeTab}
+        onOpenAiInfo={() => {
+          setActiveLessonModal(null);
+          handleOpenAiInfo();
+        }}
         onOpenSetup={() => handleOpenSetup('general')}
         onOpenCloudSetup={() => handleOpenSetup('cloud')}
         cloudConnected={Boolean(cloudUser)}
@@ -783,7 +855,56 @@ export function App() {
       />
 
       <main className="studio-container flex-1 py-5 sm:py-6">
-        <div key={activeTab} className="animate-tab-enter">
+        <div
+          key={activeLessonModal ? `lesson-${activeLessonModal.id}` : activeTab}
+          className="animate-tab-enter"
+        >
+        {activeLessonModal ? (
+          <LessonWorkspacePage
+            isOpen
+            renderMode="page"
+            lesson={activeLessonModal}
+            initialStep={activeLessonInitialStep}
+            state={state}
+            customResources={state.customResources}
+            audio={
+              state.settings.audio ?? {
+                accent: 'en-US',
+                rate: 0.95,
+                soundEffects: true,
+                voicePreference: 'female',
+              }
+            }
+            completedLessonIds={state.completedLessonIds ?? []}
+            masteredVocabIds={state.masteredVocabIds ?? []}
+            aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
+            lessonDraft={state.lessonDrafts?.[activeLessonModal.id]}
+            strictStepLock={state.strictStepLock ?? true}
+            readBookIds={state.studyTelemetry?.readBookIds ?? []}
+            postVideoChecks={state.studyTelemetry?.postVideoChecks ?? {}}
+            onSaveLessonDraft={handleSaveLessonDraft}
+            onToggleLessonCompleted={handleToggleLessonCompleted}
+            onToggleVocabMastered={handleToggleVocabMastered}
+            onToggleBookRead={handleToggleBookRead}
+            onRecordPostVideoCheck={handleRecordPostVideoCheck}
+            onRecordPronunciationScore={handleRecordPronunciationScore}
+            onRecordAiVerification={handleRecordAiVerification}
+            onToggleStrictStepLock={handleToggleStrictStepLock}
+            onOpenNextLesson={(nextLesson) => {
+              setActiveLessonInitialStep(undefined);
+              setActiveLessonModal(nextLesson);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenResourceVideo={handleQuickOpenResource}
+            onOpenAiWithLesson={handleOpenAiWithLesson}
+            onOpenQuiz={handleOpenQuizTask}
+            onClose={() => {
+              setActiveLessonInitialStep(undefined);
+              setActiveLessonModal(null);
+            }}
+          />
+        ) : (
+        <>
         {activeTab === 'today' ? (
           <TodayWorkspace
             state={state}
@@ -796,10 +917,7 @@ export function App() {
             onAdaptScheduleToProgress={handleAdaptScheduleToProgress}
             onThinkAndModifyPlan={handleThinkAndModifyPlan}
             onToggleStrictStepLock={handleToggleStrictStepLock}
-            onOpenLessonModal={(lesson, step) => {
-              setActiveLessonInitialStep(step);
-              setActiveLessonModal(lesson);
-            }}
+            onOpenLessonModal={handleOpenLessonPage}
             onOpenTaskInStudio={(resId, task) => {
               setStudioResourceId(resId);
               setStudioTaskId(task.id);
@@ -808,26 +926,27 @@ export function App() {
             }}
             onOpenQuiz={handleOpenQuizTask}
             onOpenAiWithContext={(ctx) => handleOpenAiTutor(ctx)}
-            onOpenPronunciationLab={() => {
-              setActiveTab('phonetics');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenWorkHub={() => {
-              setActiveTab('work');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenTypingLab={() => {
-              setActiveTab('typing');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenTimeline={() => {
-              setActiveTab('timeline');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
+            onOpenPronunciationLab={() => handleChangeTab('phonetics')}
+            onOpenWorkHub={() => handleChangeTab('work')}
+            onOpenTypingLab={() => handleChangeTab('typing')}
+            onOpenLessonsDirectory={() => handleChangeTab('lessons')}
+            onOpenProfile={() => handleChangeTab('profile')}
+            onOpenTimeline={() => handleChangeTab('timeline')}
             onToggleTaskStatus={handleToggleTaskStatus}
             onDelayTask={(taskId, reason) => handleDelayTask(taskId, reason)}
             onApplyPacePreset={handleApplyPacePreset}
             onUpdateAudioSettings={handleUpdateAudioSettings}
+          />
+        ) : null}
+
+        {activeTab === 'lessons' ? (
+          <LessonsDirectoryPage
+            state={state}
+            aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
+            strictStepLock={state.strictStepLock ?? true}
+            onOpenLessonPage={handleOpenLessonPage}
+            onOpenLibrary={() => handleChangeTab('studio')}
+            onToggleStrictStepLock={handleToggleStrictStepLock}
           />
         ) : null}
 
@@ -899,7 +1018,7 @@ export function App() {
             onOpenSetup={handleOpenSetup}
             onQuickOpenResource={handleQuickOpenResource}
             onOpenAiTutor={handleOpenAiTutor}
-            onOpenInteractiveLesson={(lesson) => setActiveLessonModal(lesson)}
+            onOpenInteractiveLesson={(lesson) => handleOpenLessonPage(lesson)}
           />
         ) : null}
 
@@ -912,6 +1031,11 @@ export function App() {
             settings={state.settings}
             watchedEpisodes={state.watchedEpisodes}
             watchedSegments={state.watchedSegments}
+            state={state}
+            readBookIds={state.studyTelemetry?.readBookIds ?? []}
+            postVideoChecks={state.studyTelemetry?.postVideoChecks ?? {}}
+            onToggleBookRead={handleToggleBookRead}
+            onRecordPostVideoCheck={handleRecordPostVideoCheck}
             onSelectResource={(resId) => {
               setStudioResourceId(resId);
               setStudioTaskId(undefined);
@@ -930,7 +1054,7 @@ export function App() {
             onAddCustomResource={(res) =>
               handleAddCustomResource(res, { scheduleImmediately: true })
             }
-            onClose={() => setActiveTab('timeline')}
+            onClose={() => handleChangeTab('timeline')}
           />
         ) : null}
 
@@ -943,7 +1067,7 @@ export function App() {
             onSelectQuiz={(quizId) => setActiveQuizId(quizId)}
             onSaveQuizProgress={handleSaveQuizProgress}
             onCompleteLinkedTask={handleCompleteLinkedQuizTask}
-            onClose={() => setActiveTab('today')}
+            onClose={() => handleChangeTab('today')}
           />
         ) : null}
 
@@ -958,84 +1082,47 @@ export function App() {
             onUpdateAiSettings={handleUpdateAiSettings}
             onUpdateAudioSettings={handleUpdateAudioSettings}
             onThinkAndModifyPlan={handleThinkAndModifyPlan}
-            onClose={() => setActiveTab('today')}
+            onClose={() => handleChangeTab('today')}
           />
         ) : null}
+
+        {activeTab === 'profile' ? (
+          <ProfilePage
+            state={state}
+            initialSettingsSection={setupSection}
+            onOpenLessonPage={handleOpenLessonPage}
+            onOpenQuiz={handleOpenQuizTask}
+            onOpenLibrary={() => handleChangeTab('studio')}
+            onToggleBookRead={handleToggleBookRead}
+            onApplySettings={handleApplySettings}
+            onUpdateAudioSettings={handleUpdateAudioSettings}
+            onToggleStrictStepLock={handleToggleStrictStepLock}
+            onUpdatePlaylistLimit={handleUpdatePlaylistLimit}
+            onUpdateVideoTimeLimit={handleUpdateVideoTimeLimit}
+            onAddCustomResource={(res) =>
+              handleAddCustomResource(res, { scheduleImmediately: true })
+            }
+            onRemoveCustomResource={handleRemoveCustomResource}
+            onImportBackup={handleImportBackup}
+            onResetAll={handleResetAll}
+            cloudUser={cloudUser}
+            cloudSyncStatus={cloudSyncStatus}
+            cloudLastSyncedAt={cloudLastSyncedAt}
+            cloudConfigVersion={cloudConfigVersion}
+            onCloudConfigUpdated={handleCloudConfigUpdated}
+            onCloudSignIn={handleCloudSignIn}
+            onCloudSignUp={handleCloudSignUp}
+            onCloudStartInstantSync={handleCloudStartInstantSync}
+            onCloudLinkEmail={handleCloudLinkEmail}
+            onCloudSignOut={handleCloudSignOut}
+            onCloudPushNow={handleCloudPushNow}
+            onCloudPullNow={handleCloudPullNow}
+          />
+        ) : null}
+        </>
+        )}
         </div>
       </main>
-
-      <LessonPlayerModal
-        isOpen={Boolean(activeLessonModal)}
-        lesson={activeLessonModal}
-        initialStep={activeLessonInitialStep}
-        state={state}
-        customResources={state.customResources}
-        audio={
-          state.settings.audio ?? {
-            accent: 'en-US',
-            rate: 0.95,
-            soundEffects: true,
-            voicePreference: 'female',
-          }
-        }
-        completedLessonIds={state.completedLessonIds ?? []}
-        masteredVocabIds={state.masteredVocabIds ?? []}
-        aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
-        lessonDraft={
-          activeLessonModal
-            ? state.lessonDrafts?.[activeLessonModal.id]
-            : undefined
-        }
-        strictStepLock={state.strictStepLock ?? true}
-        onSaveLessonDraft={handleSaveLessonDraft}
-        onToggleLessonCompleted={handleToggleLessonCompleted}
-        onToggleVocabMastered={handleToggleVocabMastered}
-        onRecordPronunciationScore={handleRecordPronunciationScore}
-        onRecordAiVerification={handleRecordAiVerification}
-        onToggleStrictStepLock={handleToggleStrictStepLock}
-        onOpenNextLesson={(nextLesson) => {
-          setActiveLessonInitialStep(undefined);
-          setActiveLessonModal(nextLesson);
-        }}
-        onOpenResourceVideo={handleQuickOpenResource}
-        onOpenAiWithLesson={handleOpenAiWithLesson}
-        onOpenQuiz={handleOpenQuizTask}
-        onClose={() => {
-          setActiveLessonInitialStep(undefined);
-          setActiveLessonModal(null);
-        }}
-      />
-
-      <SetupModal
-        isOpen={setupOpen}
-        initialSection={setupSection}
-        state={state}
-        strictStepLock={state.strictStepLock ?? true}
-        onClose={() => setSetupOpen(false)}
-        onApplySettings={handleApplySettings}
-        onUpdateAudioSettings={handleUpdateAudioSettings}
-        onToggleStrictStepLock={handleToggleStrictStepLock}
-        onUpdatePlaylistLimit={handleUpdatePlaylistLimit}
-        onUpdateVideoTimeLimit={handleUpdateVideoTimeLimit}
-        onAddCustomResource={handleAddCustomResource}
-        onRemoveCustomResource={handleRemoveCustomResource}
-        onImportBackup={handleImportBackup}
-        onResetAll={handleResetAll}
-        cloudConnected={Boolean(cloudUser)}
-        cloudIsAnonymous={Boolean(cloudUser?.is_anonymous)}
-        cloudUserEmail={cloudUser?.email ?? null}
-        cloudSyncStatus={cloudSyncStatus}
-        cloudLastSyncedAt={cloudLastSyncedAt}
-        cloudConfigVersion={cloudConfigVersion}
-        onCloudConfigUpdated={handleCloudConfigUpdated}
-        onCloudSignIn={handleCloudSignIn}
-        onCloudSignUp={handleCloudSignUp}
-        onCloudStartInstantSync={handleCloudStartInstantSync}
-        onCloudLinkEmail={handleCloudLinkEmail}
-        onCloudSignOut={handleCloudSignOut}
-        onCloudPushNow={handleCloudPushNow}
-        onCloudPullNow={handleCloudPullNow}
-      />
 
       <SpeakingVoiceBar />
     </div>

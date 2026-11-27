@@ -10,6 +10,7 @@ import {
   GraduationCap,
   Link2,
   ListVideo,
+  Loader2,
   Play,
   PlusCircle,
   RotateCcw,
@@ -18,8 +19,11 @@ import {
   Timer,
 } from 'lucide-react';
 import type {
+  AppState,
+  CefrLevel,
   EpisodeRange,
   PlaylistEpisode,
+  PostVideoComprehensionRecord,
   StudyTask,
   UserSettings,
   VideoResource,
@@ -33,7 +37,17 @@ import {
   getResourceById,
   getSelectedEpisodes,
 } from '@/data/curriculum';
+import { INTERACTIVE_LESSONS } from '@/data/lessons';
+import {
+  CURATED_EXTERNAL_CHANNELS,
+  FREE_ENGLISH_BOOKS_LIBRARY,
+  buildComprehensionQuestionsForResource,
+} from '@/data/learningLibrary';
 import { QUIZZES, getQuizzesForResource } from '@/data/quizzes';
+import {
+  evaluatePostVideoUnderstandingWithAi,
+  type PostVideoUnderstandingEvaluation,
+} from '@/utils/aiTutor';
 
 export interface YouTubeStudioProps {
   /** Combined curriculum + custom resources; falls back to CURRICULUM_RESOURCES if omitted */
@@ -45,6 +59,14 @@ export interface YouTubeStudioProps {
   settings: UserSettings;
   watchedEpisodes: Record<string, number[]>;
   watchedSegments: Record<string, string[]>;
+  state?: AppState;
+  readBookIds?: string[];
+  postVideoChecks?: Record<string, PostVideoComprehensionRecord>;
+  onToggleBookRead?: (bookId: string) => void;
+  onRecordPostVideoCheck?: (
+    record: PostVideoComprehensionRecord,
+    adaptPlanRequestAr?: string,
+  ) => void;
   onSelectResource?: (resourceId: string) => void;
   onSelectQuiz?: (quizId: string) => void;
   onUpdatePlaylistLimit: (resourceId: string, range: EpisodeRange) => void;
@@ -223,6 +245,11 @@ export function YouTubeStudio({
   settings,
   watchedEpisodes,
   watchedSegments,
+  state,
+  readBookIds = [],
+  postVideoChecks = {},
+  onToggleBookRead,
+  onRecordPostVideoCheck,
   onSelectResource,
   onSelectQuiz,
   onUpdatePlaylistLimit,
@@ -253,6 +280,13 @@ export function YouTubeStudio({
   const [internalResourceId, setInternalResourceId] = useState<string>(resolvedResourceId);
   const [previewResource, setPreviewResource] = useState<VideoResource | null>(null);
   const [trackFilter, setTrackFilter] = useState<TrackFilter>('all');
+  const [libraryTab, setLibraryTab] = useState<'videos' | 'books'>('videos');
+  const [bookCefrFilter, setBookCefrFilter] = useState<'all' | CefrLevel | 'A0-B1'>('all');
+  const [videoCompAnswers, setVideoCompAnswers] = useState<Record<string, number>>({});
+  const [videoCompSummary, setVideoCompSummary] = useState('');
+  const [videoCompBusy, setVideoCompBusy] = useState(false);
+  const [videoCompEval, setVideoCompEval] =
+    useState<PostVideoUnderstandingEvaluation | null>(null);
 
   // Paste URL state
   const [pasteUrl, setPasteUrl] = useState('');
@@ -692,30 +726,70 @@ export function YouTubeStudio({
     : activeEpisodes;
 
   const isRecommended = activeResource.track !== 'optional' && !activeResource.isCustom;
+  const linkedLessonForVideo = INTERACTIVE_LESSONS.find(
+    (l) => l.linkedResourceId === activeResource.id,
+  );
+  const comprehensionQs = useMemo(
+    () => buildComprehensionQuestionsForResource(activeResource, linkedLessonForVideo),
+    [activeResource, linkedLessonForVideo],
+  );
+  const savedVideoCheck = postVideoChecks[activeResource.id];
+  const readBooksSet = new Set(readBookIds);
+  const visibleBooks = useMemo(
+    () =>
+      bookCefrFilter === 'all'
+        ? FREE_ENGLISH_BOOKS_LIBRARY
+        : FREE_ENGLISH_BOOKS_LIBRARY.filter((b) => b.cefrLevel === bookCefrFilter),
+    [bookCefrFilter],
+  );
 
   return (
     <section
-      aria-label="استوديو المشاهدة والتدريب التفاعلي لحسام"
+      aria-label="مكتبة الكتب المجانية واستوديو الفيديو واختبار الفهم"
       className="space-y-5"
     >
-      {/* Top Bar: Resource Selector + Custom URL Quick Adder */}
+      {/* Top Bar: Clean Library Switch (Videos & Comprehension vs Free Books Library) */}
       <div className="studio-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary-tint text-primary">
-              <Film className="h-5 w-5" aria-hidden="true" />
+              {libraryTab === 'books' ? (
+                <BookOpen className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <Film className="h-5 w-5" aria-hidden="true" />
+              )}
             </span>
             <div>
               <h2 className="text-lg font-bold text-ink">
-                استوديو المشاهدة الذكي (<bdi dir="ltr">YouTube Studio</bdi>)
+                مكتبة الكتب المجانية واستوديو الفيديو (<bdi dir="ltr">Open Library & Video</bdi>)
               </h2>
               <p className="text-sm text-ink-muted">
-                شغّل دروس اللغة الإنجليزية أو مقاطعك الزمنية وقوائم التشغيل مع متابعة التقدم وإعادة الجدولة الفورية
+                اقرأ كتباً وملفات PDF مجانية من الإنترنت، شاهد فيديوهات من مصادر متنوعة، واختبر فهمك بعد كل فيديو ليحدّث المعلم خطتك
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setLibraryTab('videos')}
+              className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
+                libraryTab === 'videos' ? 'studio-btn-primary' : ''
+              }`}
+            >
+              <Film className="h-4 w-4" aria-hidden="true" />
+              <span>استوديو الفيديو + اختبار الفهم</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLibraryTab('books')}
+              className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
+                libraryTab === 'books' ? 'studio-btn-primary' : ''
+              }`}
+            >
+              <BookOpen className="h-4 w-4" aria-hidden="true" />
+              <span>الكتب والملفات المجانية ({FREE_ENGLISH_BOOKS_LIBRARY.length})</span>
+            </button>
             {onClose ? (
               <button
                 type="button"
@@ -727,6 +801,121 @@ export function YouTubeStudio({
             ) : null}
           </div>
         </div>
+
+        {libraryTab === 'books' ? (
+          <div className="space-y-4 pt-2 border-t border-border-hairline">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `كل المستويات (${FREE_ENGLISH_BOOKS_LIBRARY.length})` },
+                    { id: 'A0', label: 'A0 · الصفر' },
+                    { id: 'A1', label: 'A1 · مبتدئ' },
+                    { id: 'A2', label: 'A2 · تواصل' },
+                    { id: 'B1', label: 'B1 · متوسط' },
+                    { id: 'A0-B1', label: 'شامل A0–B1' },
+                  ] as const
+                ).map((lvl) => (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    onClick={() => setBookCefrFilter(lvl.id)}
+                    className={`studio-btn text-xs py-1 px-2.5 ${
+                      bookCefrFilter === lvl.id ? 'is-selected' : ''
+                    }`}
+                  >
+                    {lvl.label}
+                  </button>
+                ))}
+              </div>
+              <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums">
+                مقروء: {readBooksSet.size} / {FREE_ENGLISH_BOOKS_LIBRARY.length}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {visibleBooks.map((book) => {
+                const isRead = readBooksSet.has(book.id);
+                return (
+                  <article
+                    key={book.id}
+                    className={`studio-card p-4 flex flex-col justify-between gap-3 ${
+                      isRead ? 'border-success-border bg-success-tint/15' : 'bg-surface-muted/35'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                          <bdi dir="ltr">{book.cefrLevel}</bdi> ·{' '}
+                          {book.isDownloadablePdf ? 'PDF مجاني' : 'كتاب ويب مجاني'}
+                        </span>
+                        <span className="text-ink-subtle font-bold tabular-nums">
+                          ~{book.estMinutes} د
+                        </span>
+                      </div>
+                      <h3 className="text-sm font-extrabold text-ink leading-snug">
+                        {book.titleAr}
+                      </h3>
+                      <p className="text-xs text-ink-muted leading-relaxed">
+                        {book.descriptionAr}
+                      </p>
+                      <p className="text-[11px] font-semibold text-primary">
+                        📌 {book.chaptersHintAr}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border-hairline">
+                      <a
+                        href={book.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="studio-btn studio-btn-primary py-1.5 px-3 text-xs flex-1"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{book.isDownloadablePdf ? 'فتح / تحميل PDF' : 'قراءة الكتاب'}</span>
+                      </a>
+                      {onToggleBookRead ? (
+                        <button
+                          type="button"
+                          onClick={() => onToggleBookRead(book.id)}
+                          className={`studio-btn py-1.5 px-2.5 text-xs ${
+                            isRead ? 'is-selected' : ''
+                          }`}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{isRead ? 'مقروء ✓' : 'تمت القراءة'}</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Curated Diverse External Channels Strip */}
+            <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3 space-y-2">
+              <p className="text-xs font-extrabold text-ink">
+                قنوات ومصادر فيديو عالمية يرشّح منها المعلم (غير مقيد بقائمة واحدة):
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {CURATED_EXTERNAL_CHANNELS.map((ch) => (
+                  <a
+                    key={ch.id}
+                    href={ch.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`${ch.accentLabelAr} — ${ch.focusAr}`}
+                    className="studio-btn py-1 px-2.5 text-[11px]"
+                  >
+                    <bdi dir="ltr">{ch.name}</bdi>
+                    <span className="text-ink-muted">({ch.levelRangeAr})</span>
+                    <ExternalLink className="h-3 w-3 text-primary" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            </div>
 
         {/* Filter pills */}
         <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="تصفية مسارات الفيديو">
@@ -871,8 +1060,12 @@ export function YouTubeStudio({
             </p>
           ) : null}
         </div>
+          </>
+        )}
       </div>
 
+      {libraryTab === 'videos' ? (
+        <>
       {/* Feedback Banner */}
       {actionBannerAr ? (
         <div
@@ -1034,6 +1227,131 @@ export function YouTubeStudio({
                     <GraduationCap className="h-4 w-4" aria-hidden="true" />
                     <span>اختبرني على هذا الجزء</span>
                   </button>
+                ) : null}
+              </div>
+
+              {/* Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟") inside Video Studio */}
+              <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <span>اختبار الفهم بعد الفيديو — ليعرف معلمك ماذا فهمت ويحدّث خطتك</span>
+                  </p>
+                  {savedVideoCheck ? (
+                    <span className="studio-badge bg-success-tint text-success border-success-border text-[11px] tabular-nums">
+                      آخر فحص: {savedVideoCheck.scorePct}%
+                    </span>
+                  ) : null}
+                </div>
+
+                {comprehensionQs.map((cq, qIdx) => (
+                  <div key={cq.id} className="space-y-1.5">
+                    <p className="text-xs font-bold text-ink">
+                      {qIdx + 1}. {cq.questionAr}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                      {cq.options.map((opt, oIdx) => (
+                        <button
+                          key={oIdx}
+                          type="button"
+                          onClick={() =>
+                            setVideoCompAnswers((prev) => ({
+                              ...prev,
+                              [cq.id]: oIdx,
+                            }))
+                          }
+                          className={`studio-card-interactive p-2 text-[11px] text-start ${
+                            videoCompAnswers[cq.id] === oIdx
+                              ? 'is-selected border-primary bg-primary-tint/30'
+                              : ''
+                          }`}
+                        >
+                          <bdi dir="ltr">{opt}</bdi>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={videoCompSummary}
+                    onChange={(e) => setVideoCompSummary(e.target.value)}
+                    placeholder="اكتب بجملة قصيرة ماذا فهمت من الفيديو..."
+                    className="studio-input text-xs flex-1"
+                  />
+                  <button
+                    type="button"
+                    disabled={videoCompBusy}
+                    onClick={async () => {
+                      if (videoCompBusy || !state) return;
+                      setVideoCompBusy(true);
+                      try {
+                        let right = 0;
+                        const missedAr: string[] = [];
+                        for (const q of comprehensionQs) {
+                          if (videoCompAnswers[q.id] === q.correctIndex) right += 1;
+                          else missedAr.push(q.questionAr);
+                        }
+                        const score =
+                          comprehensionQs.length > 0
+                            ? Math.round((right / comprehensionQs.length) * 100)
+                            : 80;
+                        const evalRes = await evaluatePostVideoUnderstandingWithAi({
+                          videoTitleAr: activeResource.titleAr,
+                          studentSummary: videoCompSummary,
+                          quizScorePct: score,
+                          missedQuestionsAr: missedAr,
+                          state,
+                        });
+                        setVideoCompEval(evalRes);
+                        if (onRecordPostVideoCheck) {
+                          onRecordPostVideoCheck(
+                            {
+                              resourceId: activeResource.id,
+                              videoTitleAr: activeResource.titleAr,
+                              scorePct: evalRes.scorePct,
+                              passed: evalRes.passed,
+                              studentSummary: videoCompSummary.trim() || undefined,
+                              teacherFeedbackAr: evalRes.teacherFeedbackAr,
+                              completedAt: new Date().toISOString(),
+                            },
+                            evalRes.shouldAdaptSchedule
+                              ? evalRes.recommendedPlanRequestAr
+                              : undefined,
+                          );
+                        }
+                      } finally {
+                        setVideoCompBusy(false);
+                      }
+                    }}
+                    className="studio-btn studio-btn-primary text-xs py-2 px-3.5 shrink-0"
+                  >
+                    {videoCompBusy ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        <span>جاري التقييم...</span>
+                      </>
+                    ) : (
+                      <span>تقييم فهمي وتحديث الخطة</span>
+                    )}
+                  </button>
+                </div>
+
+                {videoCompEval ? (
+                  <div
+                    role="status"
+                    className={`rounded-lg border p-2.5 text-xs ${
+                      videoCompEval.passed
+                        ? 'border-success-border bg-success-tint/35 text-ink'
+                        : 'border-warning-border bg-warning-tint/40 text-ink'
+                    }`}
+                  >
+                    <p className="font-bold">
+                      تقييم الفهم: {videoCompEval.scorePct}% — {videoCompEval.teacherFeedbackAr}
+                    </p>
+                  </div>
                 ) : null}
               </div>
 
@@ -1556,6 +1874,8 @@ export function YouTubeStudio({
           )}
         </div>
       </div>
+        </>
+      ) : null}
     </section>
   );
 }
