@@ -39,7 +39,6 @@ import type {
   AiTutorSettings,
   AppState,
   AudioSettings,
-  DailyMood,
   InteractiveLesson,
   LessonStageGateState,
   StudyTask,
@@ -257,30 +256,52 @@ const STARTER_CHIPS: StarterChip[] = [
   },
 ];
 
-const MOOD_BADGES: Record<DailyMood, { labelAr: string; cls: string }> = {
-  energized: {
-    labelAr:'المزاج: طاقة عالية',
-    cls: 'bg-success-tint text-success border-success-border',
-  },
-  steady: {
-    labelAr:'المزاج: تركيز متوازن',
-    cls: 'bg-primary-tint text-primary border-primary-border',
-  },
-  tired: {
-    labelAr:'المزاج: هادئ / متعب',
-    cls: 'bg-warning-tint text-warning-hover border-warning-border',
-  },
-};
-
 function isArabicDominant(text: string): boolean {
   const arabicMatches = text.match(/[\u0600-\u06FF]/g) ?? [];
   const latinMatches = text.match(/[A-Za-z]/g) ?? [];
   return arabicMatches.length >= latinMatches.length && arabicMatches.length > 0;
 }
 
+/** Parses clean inline **bold** segments while stripping distracting raw asterisks from tutor replies. */
+function renderCleanMarkdownSegments(text: string): Array<{ text: string; bold: boolean }> {
+  const normalized = text
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#{1,4}\s+/gm, '')
+    .trim();
+  const segments: Array<{ text: string; bold: boolean }> = [];
+  const boldRegex = /\*\*([^*]+)\*\*/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = boldRegex.exec(normalized)) !== null) {
+    if (match.index > lastIdx) {
+      const plain = normalized
+        .slice(lastIdx, match.index)
+        .replace(/(^|[\s("'])\*([^*\n]+)\*(?=$|[\s.,!?;:)"'])/g, '$1$2')
+        .replace(/\*/g, '');
+      if (plain) segments.push({ text: plain, bold: false });
+    }
+    const boldInner = match[1].replace(/\*/g, '').trim();
+    if (boldInner) segments.push({ text: boldInner, bold: true });
+    lastIdx = boldRegex.lastIndex;
+  }
+
+  if (lastIdx < normalized.length) {
+    const tail = normalized
+      .slice(lastIdx)
+      .replace(/(^|[\s("'])\*([^*\n]+)\*(?=$|[\s.,!?;:)"'])/g, '$1$2')
+      .replace(/\*/g, '');
+    if (tail) segments.push({ text: tail, bold: false });
+  }
+
+  return segments.length > 0 ? segments : [{ text: normalized.replace(/\*/g, ''), bold: false }];
+}
+
 function hasLatinLetters(text: string): boolean {
   return /[A-Za-z]{2,}/.test(text);
 }
+
+const EMOJI_STRIP_REGEX = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu;
 
 function extractEnglishForSpeech(content: string): { text: string; lang: string } {
   const lines = content
@@ -289,7 +310,7 @@ function extractEnglishForSpeech(content: string): { text: string; lang: string 
     .filter(Boolean);
 
   const englishLines = lines.filter((line) => {
-    const clean = line.replace(/[✅❌💡📊🎯📌☕✈️🤝]/g, '').trim();
+    const clean = line.replace(EMOJI_STRIP_REGEX, '').trim();
     if (!clean) return false;
     const latin = (clean.match(/[A-Za-z]/g) ?? []).length;
     const arabic = (clean.match(/[\u0600-\u06FF]/g) ?? []).length;
@@ -300,7 +321,8 @@ function extractEnglishForSpeech(content: string): { text: string; lang: string 
     return {
       text: englishLines
         .join('. ')
-        .replace(/[✅❌💡📊🎯📌☕✈️🤝"]/g, '')
+        .replace(EMOJI_STRIP_REGEX, '')
+        .replace(/"/g, '')
         .trim(),
       lang: 'en-US',
     };
@@ -315,7 +337,7 @@ function extractEnglishForSpeech(content: string): { text: string; lang: string 
   }
 
   return {
-    text: content.replace(/[✅❌💡📊🎯📌☕✈️🤝]/g, '').trim(),
+    text: content.replace(EMOJI_STRIP_REGEX, '').trim(),
     lang: isArabicDominant(content) ? 'ar-SA' : 'en-US',
   };
 }
@@ -430,9 +452,7 @@ export function AiTutorChat({
     useState<SocraticDiscussionEvaluation | null>(null);
   const [internalLiveCallOpen, setInternalLiveCallOpen] = useState(false);
 
-  const dailyMood: DailyMood =
-    state.dailyMood ?? state.settings.dailyMood ?? 'steady';
-  const moodMeta = MOOD_BADGES[dailyMood];
+  const dailyMood = state.dailyMood ?? state.settings.dailyMood ?? 'steady';
   const lastUserMessage = useMemo(() => {
     for (let i = chatHistory.length - 1; i >= 0; i -= 1) {
       if (chatHistory[i].role === 'user') return chatHistory[i].content;
@@ -1303,7 +1323,6 @@ export function AiTutorChat({
           <span className="studio-badge bg-surface-muted text-ink border-border-hairline">
             الهدف: {currentGoalLabel}
           </span>
-          <span className={`studio-badge ${moodMeta.cls}`}>{moodMeta.labelAr}</span>
           {hesitationDetected ? (
             <span
               role="status"
@@ -1859,7 +1878,15 @@ export function AiTutorChat({
                 ) : null}
               </div>
               <p className="text-xs sm:text-sm text-ink whitespace-pre-line leading-relaxed">
-                {nativeUpgradeCard.upgradeReply}
+                {renderCleanMarkdownSegments(nativeUpgradeCard.upgradeReply).map((seg, segIdx) =>
+                  seg.bold ? (
+                    <strong key={segIdx} className="font-extrabold">
+                      {seg.text}
+                    </strong>
+                  ) : (
+                    <span key={segIdx}>{seg.text}</span>
+                  ),
+                )}
               </p>
             </div>
           ) : null}
@@ -2140,6 +2167,16 @@ export function AiTutorChat({
                         }
                         const arabicLine = isArabicDominant(trimmedLine);
                         const latinLine = !arabicLine && hasLatinLetters(trimmedLine);
+                        const parsedSegments = renderCleanMarkdownSegments(trimmedLine);
+                        const contentNodes = parsedSegments.map((seg, segIdx) =>
+                          seg.bold ? (
+                            <strong key={segIdx} className="font-extrabold">
+                              {seg.text}
+                            </strong>
+                          ) : (
+                            <span key={segIdx}>{seg.text}</span>
+                          ),
+                        );
                         return (
                           <p
                             key={i}
@@ -2149,9 +2186,9 @@ export function AiTutorChat({
                             }`}
                           >
                             {latinLine ? (
-                              <bdi dir="ltr">{trimmedLine}</bdi>
+                              <bdi dir="ltr">{contentNodes}</bdi>
                             ) : (
-                              trimmedLine
+                              contentNodes
                             )}
                           </p>
                         );

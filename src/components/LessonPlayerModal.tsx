@@ -21,6 +21,7 @@ import {
   ArrowRight,
   Bot,
   CheckCircle2,
+  Clock,
   Compass,
   Download,
   ExternalLink,
@@ -150,6 +151,27 @@ export interface LessonPlayerModalProps {
 }
 
 type LessonStep = 1 | 2 | 3 | 4;
+
+function isFormOrInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return Boolean(
+    target.closest(
+      'input, textarea, select, button, a, summary, [contenteditable="true"], [role="button"], [role="tab"], [role="link"]',
+    ),
+  );
+}
+
+function PrimaryEnterKeyHint() {
+  return (
+    <kbd
+      dir="ltr"
+      className="inline-flex items-center rounded border border-white/35 bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-current"
+    >
+      Enter
+    </kbd>
+  );
+}
 
 const SEMANTIC_ROLE_STYLES: Record<
   SemanticRole,
@@ -451,16 +473,102 @@ export function LessonPlayerModal({
     };
   }, []);
 
+  const keyboardShortcutRef = useRef<{
+    isOpen: boolean;
+    lessonId: string;
+    linkedQuizId?: string;
+    step: LessonStep;
+    liveVoiceOpen: boolean;
+    renderMode: 'page' | 'modal';
+    selectedWordPopupOpen: boolean;
+    stage1Complete: boolean;
+    stage2Complete: boolean;
+    stage3Complete: boolean;
+    hasNextSequentialLesson: boolean;
+    canUnlockStep: (target: LessonStep) => boolean;
+    navigateToStep: (target: LessonStep) => void;
+    markWorkbookStudied: () => void;
+    launchQuiz: () => void;
+    openNextLesson: () => void;
+    clearWordPopup: () => void;
+    closeModal: () => void;
+  } | null>(null);
+
   useEffect(() => {
-    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !liveVoiceOpen) {
-        onClose();
+      if (e.isComposing || e.repeat) return;
+      const ctx = keyboardShortcutRef.current;
+      if (!ctx || !ctx.isOpen || ctx.liveVoiceOpen) return;
+
+      if (document.querySelector('.driver-popover')) return;
+      const dialogCount = document.querySelectorAll('[role="dialog"][aria-modal="true"]').length;
+      if (ctx.renderMode === 'page' && dialogCount > 0) return;
+      if (ctx.renderMode === 'modal' && dialogCount > 1) return;
+
+      if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        if (ctx.selectedWordPopupOpen) {
+          ctx.clearWordPopup();
+        } else {
+          ctx.closeModal();
+        }
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === 'ArrowLeft') {
+          if (ctx.step < 4) {
+            e.preventDefault();
+            const target = (ctx.step + 1) as LessonStep;
+            if (ctx.canUnlockStep(target)) {
+              ctx.navigateToStep(target);
+            }
+          }
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          if (ctx.step > 1) {
+            e.preventDefault();
+            ctx.navigateToStep((ctx.step - 1) as LessonStep);
+          }
+          return;
+        }
+      }
+
+      if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (isFormOrInteractiveTarget(e.target)) return;
+
+        if (ctx.step === 1 && ctx.stage1Complete) {
+          e.preventDefault();
+          ctx.navigateToStep(2);
+          return;
+        }
+        if (ctx.step === 2 && ctx.stage2Complete) {
+          e.preventDefault();
+          ctx.markWorkbookStudied();
+          ctx.navigateToStep(3);
+          return;
+        }
+        if (ctx.step === 3 && ctx.stage3Complete) {
+          e.preventDefault();
+          ctx.navigateToStep(4);
+          return;
+        }
+        if (ctx.step === 4) {
+          if (ctx.linkedQuizId) {
+            e.preventDefault();
+            ctx.launchQuiz();
+          } else if (ctx.hasNextSequentialLesson) {
+            e.preventDefault();
+            ctx.openNextLesson();
+          }
+        }
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, liveVoiceOpen, onClose]);
+  }, []);
 
   const effectiveState = useMemo<AppState>(() => {
     if (state) {
@@ -529,7 +637,10 @@ export function LessonPlayerModal({
     return () => window.clearTimeout(timer);
   }, [isOpen, currentLessonId, currentLessonOrderIndex, step]);
 
-  if (!isOpen || !lesson) return null;
+  if (!isOpen || !lesson) {
+    keyboardShortcutRef.current = null;
+    return null;
+  }
 
   const isCompleted =
     completedLessonIds.includes(lesson.id) || Boolean(existingVerification?.passed);
@@ -622,6 +733,36 @@ export function LessonPlayerModal({
     setStepNoticeAr(null);
     setStep(targetStep);
     persistDraft({ lastStep: targetStep });
+  };
+
+  keyboardShortcutRef.current = {
+    isOpen,
+    lessonId: lesson.id,
+    linkedQuizId: lesson.linkedQuizId,
+    step,
+    liveVoiceOpen,
+    renderMode,
+    selectedWordPopupOpen: Boolean(selectedWordPopup),
+    stage1Complete,
+    stage2Complete,
+    stage3Complete,
+    hasNextSequentialLesson: Boolean(nextSequentialLesson && onOpenNextLesson),
+    canUnlockStep: isStepUnlocked,
+    navigateToStep: handleNavigateStep,
+    markWorkbookStudied: () => onUpdateLessonGate?.(lesson.id, { workbookStudied: true }),
+    launchQuiz: () => {
+      if (!lesson.linkedQuizId) return;
+      onUpdateLessonGate?.(lesson.id, { quizPassed: true, quizScorePct: 80 });
+      onClose();
+      onOpenQuiz(lesson.linkedQuizId);
+    },
+    openNextLesson: () => {
+      if (nextSequentialLesson && onOpenNextLesson) {
+        onOpenNextLesson(nextSequentialLesson);
+      }
+    },
+    clearWordPopup: () => setSelectedWordPopup(null),
+    closeModal: onClose,
   };
 
   // Stage 1 helpers
@@ -1277,8 +1418,11 @@ export function LessonPlayerModal({
                   <div className="lg:col-span-5 space-y-3" data-tour="lesson-step1-edpuzzle">
                     <div className="studio-card p-4 space-y-3 border-primary-border/70">
                       <div className="flex items-center justify-between gap-2">
-                        <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                          ⏱ نقاط الفهم التفاعلية (<bdi dir="ltr">Edpuzzle Checkpoints</bdi>)
+                        <h4 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-1.5">
+                          <Clock className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                          <span>
+                            نقاط الفهم التفاعلية (<bdi dir="ltr">Edpuzzle Checkpoints</bdi>)
+                          </span>
                         </h4>
                         <span className="text-[11px] font-bold text-primary tabular-nums">
                           {passedCheckpointIds.length} / {videoCheckpoints.length}
@@ -1306,7 +1450,10 @@ export function LessonPlayerModal({
                                 onClick={() => handleSelectCheckpoint(cp)}
                                 className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums cursor-pointer"
                               >
-                                ⏱ اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi> (نقطة {idx + 1})
+                                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span>
+                                  اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi> (نقطة {idx + 1})
+                                </span>
                               </button>
                               {isPassed ? (
                                 <span className="studio-badge bg-success text-white border-success text-[10px]">
@@ -1388,6 +1535,7 @@ export function LessonPlayerModal({
                           >
                             <span>انتقل لملف الدراسة والـ PDF</span>
                             <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <PrimaryEnterKeyHint />
                           </button>
                         ) : null}
                       </div>
@@ -1835,7 +1983,9 @@ export function LessonPlayerModal({
                             >
                               <span>{item.word}</span>
                               <span className="text-[10px] opacity-75">{item.ipa}</span>
-                              {isSaved ? <span></span> : null}
+                              {isSaved ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              ) : null}
                             </button>
                           );
                         })}
@@ -2337,7 +2487,7 @@ export function LessonPlayerModal({
                           }`}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>أتممت الاسترجاع الشفهي </span>
+                          <span>أتممت الاسترجاع الشفهي</span>
                         </button>
                       </div>
 
@@ -2441,6 +2591,7 @@ export function LessonPlayerModal({
                     >
                       <span>الانتقال إلى المناقشة والمكالمة الحية</span>
                       <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <PrimaryEnterKeyHint />
                     </button>
                   ) : null}
                 </div>
@@ -2524,6 +2675,7 @@ export function LessonPlayerModal({
                     >
                       <span>الانتقال إلى اختبار تقييم الدرس</span>
                       <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <PrimaryEnterKeyHint />
                     </button>
                   </div>
                 ) : null}
@@ -2557,11 +2709,11 @@ export function LessonPlayerModal({
                   <div className="rounded-xl border border-border-hairline bg-surface p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                     <div className="space-y-0.5">
                       <span className="font-bold text-ink-muted">١. الفيديوهات التفاعلية</span>
-                      <p className="font-extrabold text-success">مكتمل </p>
+                      <p className="font-extrabold text-success">مكتمل</p>
                     </div>
                     <div className="space-y-0.5">
                       <span className="font-bold text-ink-muted">٢. كراسة الدراسة والـ PDF</span>
-                      <p className="font-extrabold text-success">مكتمل </p>
+                      <p className="font-extrabold text-success">مكتمل</p>
                     </div>
                     <div className="space-y-0.5">
                       <span className="font-bold text-ink-muted">٣. المناقشة السقراطية</span>
@@ -2584,6 +2736,7 @@ export function LessonPlayerModal({
                       >
                         <GraduationCap className="h-5 w-5 shrink-0" aria-hidden="true" />
                         <span>ابدأ اختبار تقييم الدرس الآن</span>
+                        <PrimaryEnterKeyHint />
                       </button>
                     ) : null}
 
@@ -2597,7 +2750,7 @@ export function LessonPlayerModal({
                         className="studio-btn min-h-[48px] px-5 text-sm bg-surface"
                       >
                         <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
-                        <span>توثيق إتمام الدرس </span>
+                        <span>توثيق إتمام الدرس</span>
                       </button>
                     ) : null}
 
@@ -2630,8 +2783,7 @@ export function LessonPlayerModal({
             disabled={step === 1}
             onClick={() => {
               const prevStep: LessonStep = step > 1 ? ((step - 1) as LessonStep) : 1;
-              setStep(prevStep);
-              persistDraft({ lastStep: prevStep });
+              handleNavigateStep(prevStep);
             }}
             className="studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm"
           >
@@ -2639,9 +2791,26 @@ export function LessonPlayerModal({
             <span>المرحلة السابقة</span>
           </button>
 
-          <div className="flex flex-col items-center text-center gap-0.5">
+          <div className="flex flex-col items-center text-center gap-1">
             <span className="text-xs font-extrabold text-ink-muted tabular-nums">
               مرحلة <bdi dir="ltr">{step} / 4</bdi>
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] text-ink-muted">
+              <kbd
+                dir="ltr"
+                className="inline-flex items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-ink"
+              >
+                Alt+سهم
+              </kbd>
+              <span>للتنقل بين المراحل</span>
+              <span aria-hidden="true">·</span>
+              <kbd
+                dir="ltr"
+                className="inline-flex items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-ink"
+              >
+                Enter
+              </kbd>
+              <span>للمرحلة التالية</span>
             </span>
           </div>
 
@@ -2657,6 +2826,7 @@ export function LessonPlayerModal({
               ) : null}
               <span>المرحلة التالية</span>
               <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {isStepUnlocked((step + 1) as LessonStep) ? <PrimaryEnterKeyHint /> : null}
             </button>
           ) : (
             <button

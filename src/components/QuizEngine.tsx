@@ -122,6 +122,50 @@ function isArabicDominant(text: string): boolean {
   return /[\u0600-\u06FF]/.test(text);
 }
 
+function isEditableQuizTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'SELECT') return true;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    return !(target as HTMLInputElement | HTMLTextAreaElement).disabled;
+  }
+  return Boolean(target.closest('[contenteditable="true"]'));
+}
+
+function isInteractiveQuizControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const interactive = target.closest(
+    'button, a, summary, [role="button"], [role="tab"], [role="link"]',
+  );
+  if (!interactive) return false;
+  if (interactive instanceof HTMLButtonElement && interactive.disabled) {
+    return false;
+  }
+  return interactive.getAttribute('aria-disabled') !== 'true';
+}
+
+function KeycapHint({
+  label,
+  onPrimary = false,
+}: {
+  label: string;
+  onPrimary?: boolean;
+}) {
+  return (
+    <kbd
+      dir="ltr"
+      className={
+        onPrimary
+          ? 'inline-flex items-center rounded border border-white/35 bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-current shrink-0'
+          : 'inline-flex items-center rounded border border-border-strong bg-surface-muted px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-ink-muted shrink-0'
+      }
+    >
+      {label}
+    </kbd>
+  );
+}
+
 function normalizeAnswerText(raw: string): string {
   return raw
     .replace(/[’‘`]/g, "'")
@@ -430,6 +474,8 @@ function QuestionInteractionCard({
                   <CheckCircle2 className="h-5 w-5 text-success shrink-0" aria-hidden="true" />
                 ) : answered && isSelected && !isRightOption ? (
                   <XCircle className="h-5 w-5 text-danger shrink-0" aria-hidden="true" />
+                ) : !answered && idx < 4 ? (
+                  <KeycapHint label={String(idx + 1)} />
                 ) : null}
               </button>
             );
@@ -465,6 +511,7 @@ function QuestionInteractionCard({
               onChange={(e) => onChangeDraftText(e.target.value)}
               onKeyDown={(e) => {
                 if (
+                  !e.nativeEvent.isComposing &&
                   e.key === 'Enter' &&
                   !e.shiftKey &&
                   !attempt?.answered &&
@@ -600,6 +647,7 @@ function QuestionInteractionCard({
               onChange={(e) => onChangeDraftText(e.target.value)}
               onKeyDown={(e) => {
                 if (
+                  !e.nativeEvent.isComposing &&
                   e.key === 'Enter' &&
                   !attempt?.answered &&
                   (draftSlots.some(Boolean) || draftText.trim())
@@ -1263,6 +1311,244 @@ function CapstoneExamRunner({
     Boolean,
   ).length;
 
+  const activeListeningMcq = listeningQs.find(
+    (q) => !listeningAttempts[q.id]?.answered,
+  );
+  const activeReadingMcq = readingQs.find(
+    (q) => !readingAttempts[q.id]?.answered,
+  );
+
+  const handleCapstoneMcqAnswer = (
+    q: McqQuestion,
+    optIdx: number,
+    attemptsMap: Record<string, QuestionAttempt>,
+    setAttemptsMap: React.Dispatch<React.SetStateAction<Record<string, QuestionAttempt>>>,
+  ) => {
+    if (attemptsMap[q.id]?.answered) return;
+    const isCorrect = optIdx === q.correctIndex;
+    playFeedbackTone(
+      isCorrect ? 'success' : 'error',
+      effectiveAudio.soundEffects,
+    );
+    setAttemptsMap((prev) => ({
+      ...prev,
+      [q.id]: {
+        questionId: q.id,
+        answered: true,
+        isCorrect,
+        selectedOptionIndex: optIdx,
+      },
+    }));
+  };
+
+  const handleCapstoneWrittenFix = (q: FixQuestion) => {
+    if (!draftText.trim()) return;
+    const isCorrect = evaluateFixAnswer(q, draftText);
+    playFeedbackTone(
+      isCorrect ? 'success' : 'error',
+      effectiveAudio.soundEffects,
+    );
+    setWrittenAttempts((prev) => ({
+      ...prev,
+      [q.id]: {
+        questionId: q.id,
+        answered: true,
+        isCorrect,
+        textAnswer: draftText.trim(),
+      },
+    }));
+  };
+
+  const handleCapstoneWrittenFill = (q: FillQuestion) => {
+    const joined = draftSlots.filter(Boolean).join(' ').trim();
+    if (!joined && !draftText.trim()) return;
+    const isCorrect = evaluateFillAnswer(q, draftSlots, draftText);
+    playFeedbackTone(
+      isCorrect ? 'success' : 'error',
+      effectiveAudio.soundEffects,
+    );
+    setWrittenAttempts((prev) => ({
+      ...prev,
+      [q.id]: {
+        questionId: q.id,
+        answered: true,
+        isCorrect,
+        fillSlots: [...draftSlots],
+        textAnswer: draftText.trim() || joined,
+      },
+    }));
+  };
+
+  const handleCapstoneWrittenInterview = (
+    q: InterviewPromptQuestion,
+    ratingVal?: number,
+  ) => {
+    const finalRating = Math.max(1, Math.min(5, ratingVal || selfRating || 3));
+    setSelfRating(finalRating);
+    setShowModelAnswer(true);
+    setWrittenAttempts((prev) => ({
+      ...prev,
+      [q.id]: {
+        questionId: q.id,
+        answered: true,
+        isCorrect: finalRating >= 3,
+        textAnswer: draftText.trim(),
+        selfRating: finalRating,
+        checkedRubric: [...rubricChecks],
+      },
+    }));
+  };
+
+  const capstoneShortcutRef = useRef<{
+    sectionIdx: 1 | 2 | 3 | 4 | 5;
+    listeningDone: boolean;
+    readingDone: boolean;
+    oralDone: boolean;
+    writtenDone: boolean;
+    activeListeningMcq?: McqQuestion;
+    activeReadingMcq?: McqQuestion;
+    currentWrittenQ?: QuizQuestion;
+    currentWrittenAnswered: boolean;
+    hasNextWritten: boolean;
+    draftText: string;
+    draftSlots: string[];
+    selfRating: number;
+    answerListeningMcq: (q: McqQuestion, optIdx: number) => void;
+    answerReadingMcq: (q: McqQuestion, optIdx: number) => void;
+    answerWrittenMcq: (q: McqQuestion, optIdx: number) => void;
+    submitWrittenFix: (q: FixQuestion) => void;
+    submitWrittenFill: (q: FillQuestion) => void;
+    saveWrittenInterview: (q: InterviewPromptQuestion) => void;
+    advanceSection: (next: 1 | 2 | 3 | 4) => void;
+    advanceWrittenQuestion: () => void;
+    finalizeCapstone: () => void;
+  } | null>(null);
+
+  capstoneShortcutRef.current = {
+    sectionIdx,
+    listeningDone,
+    readingDone,
+    oralDone,
+    writtenDone,
+    activeListeningMcq,
+    activeReadingMcq,
+    currentWrittenQ,
+    currentWrittenAnswered: Boolean(
+      currentWrittenQ && writtenAttempts[currentWrittenQ.id]?.answered,
+    ),
+    hasNextWritten: writtenIdx < writtenQuestions.length - 1,
+    draftText,
+    draftSlots,
+    selfRating,
+    answerListeningMcq: (q, optIdx) =>
+      handleCapstoneMcqAnswer(q, optIdx, listeningAttempts, setListeningAttempts),
+    answerReadingMcq: (q, optIdx) =>
+      handleCapstoneMcqAnswer(q, optIdx, readingAttempts, setReadingAttempts),
+    answerWrittenMcq: (q, optIdx) =>
+      handleCapstoneMcqAnswer(q, optIdx, writtenAttempts, setWrittenAttempts),
+    submitWrittenFix: handleCapstoneWrittenFix,
+    submitWrittenFill: handleCapstoneWrittenFill,
+    saveWrittenInterview: (q) => handleCapstoneWrittenInterview(q),
+    advanceSection: (next) => setSectionIdx(next),
+    advanceWrittenQuestion: () => setWrittenIdx((p) => p + 1),
+    finalizeCapstone: handleFinalizeCapstone,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], .driver-popover')) {
+        return;
+      }
+      const ctx = capstoneShortcutRef.current;
+      if (!ctx || ctx.sectionIdx === 5) return;
+
+      if (e.key >= '1' && e.key <= '4') {
+        if (isEditableQuizTarget(e.target)) return;
+        const optIdx = Number(e.key) - 1;
+        if (ctx.sectionIdx === 1 && ctx.activeListeningMcq) {
+          if (optIdx < ctx.activeListeningMcq.options.length) {
+            e.preventDefault();
+            ctx.answerListeningMcq(ctx.activeListeningMcq, optIdx);
+          }
+          return;
+        }
+        if (ctx.sectionIdx === 2 && ctx.activeReadingMcq) {
+          if (optIdx < ctx.activeReadingMcq.options.length) {
+            e.preventDefault();
+            ctx.answerReadingMcq(ctx.activeReadingMcq, optIdx);
+          }
+          return;
+        }
+        if (
+          ctx.sectionIdx === 4 &&
+          ctx.currentWrittenQ?.type === 'mcq' &&
+          !ctx.currentWrittenAnswered &&
+          optIdx < ctx.currentWrittenQ.options.length
+        ) {
+          e.preventDefault();
+          ctx.answerWrittenMcq(ctx.currentWrittenQ, optIdx);
+        }
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        if (isEditableQuizTarget(e.target) || isInteractiveQuizControl(e.target)) {
+          return;
+        }
+        if (ctx.sectionIdx === 1 && ctx.listeningDone) {
+          e.preventDefault();
+          ctx.advanceSection(2);
+          return;
+        }
+        if (ctx.sectionIdx === 2 && ctx.readingDone) {
+          e.preventDefault();
+          ctx.advanceSection(3);
+          return;
+        }
+        if (ctx.sectionIdx === 3 && ctx.oralDone) {
+          e.preventDefault();
+          ctx.advanceSection(4);
+          return;
+        }
+        if (ctx.sectionIdx === 4 && ctx.currentWrittenQ) {
+          if (!ctx.currentWrittenAnswered) {
+            if (ctx.currentWrittenQ.type === 'fix' && ctx.draftText.trim()) {
+              e.preventDefault();
+              ctx.submitWrittenFix(ctx.currentWrittenQ);
+            } else if (
+              ctx.currentWrittenQ.type === 'fill' &&
+              (ctx.draftSlots.some(Boolean) || ctx.draftText.trim())
+            ) {
+              e.preventDefault();
+              ctx.submitWrittenFill(ctx.currentWrittenQ);
+            } else if (
+              ctx.currentWrittenQ.type === 'interview_prompt' &&
+              (ctx.selfRating > 0 || ctx.draftText.trim())
+            ) {
+              e.preventDefault();
+              ctx.saveWrittenInterview(ctx.currentWrittenQ);
+            }
+            return;
+          }
+          if (ctx.hasNextWritten) {
+            e.preventDefault();
+            ctx.advanceWrittenQuestion();
+            return;
+          }
+          if (ctx.writtenDone) {
+            e.preventDefault();
+            ctx.finalizeCapstone();
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   return (
     <div className="space-y-5">
       {/* Capstone Overview & 4-Section Sequential Stepper */}
@@ -1443,23 +1729,14 @@ function CapstoneExamRunner({
                               key={optIdx}
                               type="button"
                               disabled={answered}
-                              onClick={() => {
-                                if (answered) return;
-                                const isCorrect = optIdx === q.correctIndex;
-                                playFeedbackTone(
-                                  isCorrect ? 'success' : 'error',
-                                  effectiveAudio.soundEffects,
-                                );
-                                setListeningAttempts((prev) => ({
-                                  ...prev,
-                                  [q.id]: {
-                                    questionId: q.id,
-                                    answered: true,
-                                    isCorrect,
-                                    selectedOptionIndex: optIdx,
-                                  },
-                                }));
-                              }}
+                              onClick={() =>
+                                handleCapstoneMcqAnswer(
+                                  q,
+                                  optIdx,
+                                  listeningAttempts,
+                                  setListeningAttempts,
+                                )
+                              }
                               className={`studio-card w-full min-h-[44px] p-3 flex items-center justify-between gap-2 text-start ${
                                 answered
                                   ? isRight
@@ -1477,6 +1754,8 @@ function CapstoneExamRunner({
                                 <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
                               ) : answered && isSelected ? (
                                 <XCircle className="h-4 w-4 text-danger shrink-0" aria-hidden="true" />
+                              ) : !answered && activeListeningMcq?.id === q.id && optIdx < 4 ? (
+                                <KeycapHint label={String(optIdx + 1)} />
                               ) : null}
                             </button>
                           );
@@ -1504,6 +1783,7 @@ function CapstoneExamRunner({
               {!listeningDone ? <Lock className="h-4 w-4" aria-hidden="true" /> : null}
               <span>التالي: قسم القراءة والفهم ({listeningPct}%)</span>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              {listeningDone ? <KeycapHint label="Enter" onPrimary /> : null}
             </button>
           </div>
         </div>
@@ -1592,23 +1872,14 @@ function CapstoneExamRunner({
                               key={optIdx}
                               type="button"
                               disabled={answered}
-                              onClick={() => {
-                                if (answered) return;
-                                const isCorrect = optIdx === q.correctIndex;
-                                playFeedbackTone(
-                                  isCorrect ? 'success' : 'error',
-                                  effectiveAudio.soundEffects,
-                                );
-                                setReadingAttempts((prev) => ({
-                                  ...prev,
-                                  [q.id]: {
-                                    questionId: q.id,
-                                    answered: true,
-                                    isCorrect,
-                                    selectedOptionIndex: optIdx,
-                                  },
-                                }));
-                              }}
+                              onClick={() =>
+                                handleCapstoneMcqAnswer(
+                                  q,
+                                  optIdx,
+                                  readingAttempts,
+                                  setReadingAttempts,
+                                )
+                              }
                               className={`studio-card w-full min-h-[44px] p-3 flex items-center justify-between gap-2 text-start ${
                                 answered
                                   ? isRight
@@ -1626,6 +1897,8 @@ function CapstoneExamRunner({
                                 <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
                               ) : answered && isSelected ? (
                                 <XCircle className="h-4 w-4 text-danger shrink-0" aria-hidden="true" />
+                              ) : !answered && activeReadingMcq?.id === q.id && optIdx < 4 ? (
+                                <KeycapHint label={String(optIdx + 1)} />
                               ) : null}
                             </button>
                           );
@@ -1661,6 +1934,7 @@ function CapstoneExamRunner({
               {!readingDone ? <Lock className="h-4 w-4" aria-hidden="true" /> : null}
               <span>التالي: المحادثة الشفهية ({readingPct}%)</span>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              {readingDone ? <KeycapHint label="Enter" onPrimary /> : null}
             </button>
           </div>
         </div>
@@ -1876,6 +2150,7 @@ function CapstoneExamRunner({
               {!oralDone ? <Lock className="h-4 w-4" aria-hidden="true" /> : null}
               <span>التالي: الاختبار التحريري ({oralPct}%)</span>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              {oralDone ? <KeycapHint label="Enter" onPrimary /> : null}
             </button>
           </div>
         </div>
@@ -1961,40 +2236,10 @@ function CapstoneExamRunner({
               setTimerRunning(false);
               setTimerSeconds(60);
             }}
-            onAnswerMcq={(q, optIdx) => {
-              if (writtenAttempts[q.id]?.answered) return;
-              const isCorrect = optIdx === q.correctIndex;
-              playFeedbackTone(
-                isCorrect ? 'success' : 'error',
-                effectiveAudio.soundEffects,
-              );
-              setWrittenAttempts((prev) => ({
-                ...prev,
-                [q.id]: {
-                  questionId: q.id,
-                  answered: true,
-                  isCorrect,
-                  selectedOptionIndex: optIdx,
-                },
-              }));
-            }}
-            onCheckFix={(q) => {
-              if (!draftText.trim()) return;
-              const isCorrect = evaluateFixAnswer(q, draftText);
-              playFeedbackTone(
-                isCorrect ? 'success' : 'error',
-                effectiveAudio.soundEffects,
-              );
-              setWrittenAttempts((prev) => ({
-                ...prev,
-                [q.id]: {
-                  questionId: q.id,
-                  answered: true,
-                  isCorrect,
-                  textAnswer: draftText.trim(),
-                },
-              }));
-            }}
+            onAnswerMcq={(q, optIdx) =>
+              handleCapstoneMcqAnswer(q, optIdx, writtenAttempts, setWrittenAttempts)
+            }
+            onCheckFix={handleCapstoneWrittenFix}
             onTapWordChip={(word, q) => {
               if (writtenAttempts[q.id]?.answered) return;
               const nBlanks = countSentenceBlanks(q.sentenceTemplate);
@@ -2018,41 +2263,8 @@ function CapstoneExamRunner({
               setDraftSlots(nextSlots);
               setActiveSlotIdx(slotIdx);
             }}
-            onCheckFill={(q) => {
-              const joined = draftSlots.filter(Boolean).join(' ').trim();
-              if (!joined && !draftText.trim()) return;
-              const isCorrect = evaluateFillAnswer(q, draftSlots, draftText);
-              playFeedbackTone(
-                isCorrect ? 'success' : 'error',
-                effectiveAudio.soundEffects,
-              );
-              setWrittenAttempts((prev) => ({
-                ...prev,
-                [q.id]: {
-                  questionId: q.id,
-                  answered: true,
-                  isCorrect,
-                  fillSlots: [...draftSlots],
-                  textAnswer: draftText.trim() || joined,
-                },
-              }));
-            }}
-            onSaveInterviewPrompt={(q, ratingVal) => {
-              const finalRating = Math.max(1, Math.min(5, ratingVal || selfRating || 3));
-              setSelfRating(finalRating);
-              setShowModelAnswer(true);
-              setWrittenAttempts((prev) => ({
-                ...prev,
-                [q.id]: {
-                  questionId: q.id,
-                  answered: true,
-                  isCorrect: finalRating >= 3,
-                  textAnswer: draftText.trim(),
-                  selfRating: finalRating,
-                  checkedRubric: [...rubricChecks],
-                },
-              }));
-            }}
+            onCheckFill={handleCapstoneWrittenFill}
+            onSaveInterviewPrompt={handleCapstoneWrittenInterview}
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border-hairline">
@@ -2082,6 +2294,9 @@ function CapstoneExamRunner({
                   ) : null}
                   <span>السؤال التالي</span>
                   <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  {writtenAttempts[currentWrittenQ.id]?.answered ? (
+                    <KeycapHint label="Enter" onPrimary />
+                  ) : null}
                 </button>
               ) : null}
 
@@ -2097,6 +2312,9 @@ function CapstoneExamRunner({
                   <Award className="h-4 w-4" aria-hidden="true" />
                 )}
                 <span>إصدار النتيجة والشهادة</span>
+                {writtenIdx === writtenQuestions.length - 1 && writtenDone ? (
+                  <KeycapHint label="Enter" onPrimary />
+                ) : null}
               </button>
             </div>
           </div>
@@ -2737,6 +2955,110 @@ export function QuizEngine({
   };
 
   const wrongQuestionsInRun = activeQuestions.filter((q) => !attempts[q.id]?.isCorrect);
+
+  const quizShortcutRef = useRef<{
+    enabled: boolean;
+    currentQuestion?: QuizQuestion;
+    currentAttempt?: QuestionAttempt;
+    currentIndex: number;
+    totalQuestions: number;
+    answeredCount: number;
+    draftText: string;
+    draftSlots: string[];
+    selfRating: number;
+    answerMcq: (q: McqQuestion, optIdx: number) => void;
+    checkFix: (q: FixQuestion) => void;
+    checkFill: (q: FillQuestion) => void;
+    saveInterview: (q: InterviewPromptQuestion, rating: number) => void;
+    advanceNext: () => void;
+    finalize: () => void;
+  } | null>(null);
+
+  quizShortcutRef.current = {
+    enabled:
+      assessmentMode !== 'capstone' &&
+      !showSummary &&
+      Boolean(activeQuiz) &&
+      Boolean(currentQuestion),
+    currentQuestion,
+    currentAttempt,
+    currentIndex,
+    totalQuestions: activeQuestions.length,
+    answeredCount,
+    draftText,
+    draftSlots,
+    selfRating,
+    answerMcq: handleMcqAnswer,
+    checkFix: handleCheckFix,
+    checkFill: handleCheckFill,
+    saveInterview: handleSaveInterviewPrompt,
+    advanceNext: () =>
+      setCurrentIndex((prev) => Math.min(activeQuestions.length - 1, prev + 1)),
+    finalize: finalizeAndPersistQuiz,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], .driver-popover')) {
+        return;
+      }
+
+      const ctx = quizShortcutRef.current;
+      if (!ctx || !ctx.enabled || !ctx.currentQuestion) return;
+
+      if (e.key >= '1' && e.key <= '4') {
+        if (isEditableQuizTarget(e.target)) return;
+        if (ctx.currentQuestion.type === 'mcq' && !ctx.currentAttempt?.answered) {
+          const optIdx = Number(e.key) - 1;
+          if (optIdx >= 0 && optIdx < ctx.currentQuestion.options.length) {
+            e.preventDefault();
+            ctx.answerMcq(ctx.currentQuestion, optIdx);
+          }
+        }
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        if (isEditableQuizTarget(e.target) || isInteractiveQuizControl(e.target)) {
+          return;
+        }
+        if (!ctx.currentAttempt?.answered) {
+          if (ctx.currentQuestion.type === 'fix' && ctx.draftText.trim()) {
+            e.preventDefault();
+            ctx.checkFix(ctx.currentQuestion);
+          } else if (
+            ctx.currentQuestion.type === 'fill' &&
+            (ctx.draftSlots.some(Boolean) || ctx.draftText.trim())
+          ) {
+            e.preventDefault();
+            ctx.checkFill(ctx.currentQuestion);
+          } else if (
+            ctx.currentQuestion.type === 'interview_prompt' &&
+            (ctx.selfRating > 0 || ctx.draftText.trim())
+          ) {
+            e.preventDefault();
+            ctx.saveInterview(ctx.currentQuestion, ctx.selfRating || 3);
+          }
+          return;
+        }
+
+        if (ctx.currentIndex < ctx.totalQuestions - 1) {
+          e.preventDefault();
+          ctx.advanceNext();
+          return;
+        }
+        if (ctx.answeredCount >= ctx.totalQuestions) {
+          e.preventDefault();
+          ctx.finalize();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
     <section aria-label="هرم التقييمات والاختبارات التفاعلية" className="space-y-5">
@@ -3394,6 +3716,9 @@ export function QuizEngine({
                         ) : null}
                         <span>السؤال التالي</span>
                         <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        {currentAttempt?.answered ? (
+                          <KeycapHint label="Enter" onPrimary />
+                        ) : null}
                       </button>
                     ) : null}
 
@@ -3416,9 +3741,25 @@ export function QuizEngine({
                       <span>
                         إنهاء وحفظ النتيجة ({answeredCount}/{activeQuestions.length})
                       </span>
+                      {currentIndex === activeQuestions.length - 1 &&
+                      answeredCount === activeQuestions.length ? (
+                        <KeycapHint label="Enter" onPrimary />
+                      ) : null}
                     </button>
                   </div>
                 </div>
+
+                <p className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[11px] text-ink-muted">
+                  <span className="inline-flex items-center gap-1">
+                    <KeycapHint label="1–4" />
+                    <span>لاختيار الإجابة</span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1">
+                    <KeycapHint label="Enter" />
+                    <span>للانتقال أو إنهاء الاختبار</span>
+                  </span>
+                </p>
               </div>
             </div>
           )}

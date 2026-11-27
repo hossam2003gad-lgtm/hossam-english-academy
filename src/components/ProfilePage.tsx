@@ -56,7 +56,7 @@ import {
   QUIZZES,
 } from '@/data/quizzes';
 import { TYPING_LESSONS } from '@/data/typingLessons';
-import { downloadAnkiCsv, downloadWorkbookPdf } from '@/utils/workbookPdf';
+import { downloadAnkiCsv, downloadSiteGuidePdf, downloadWorkbookPdf } from '@/utils/workbookPdf';
 import { speakEnglish } from '@/utils/audio';
 import { AnimatedProgressBar, CountUpNumber } from '@/components/MotionPrimitives';
 import { SetupModal, type SetupSection } from '@/components/SetupModal';
@@ -1098,9 +1098,17 @@ export function ProfilePage({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
                   <FileDown className="h-4 w-4 text-primary" aria-hidden="true" />
-                  <span>ملفات الدراسة والتمارين القابلة للتحميل (<bdi dir="ltr">12 PDF Workbooks</bdi>)</span>
+                  <span>ملفات الدراسة والتمارين ودليل الموقع (<bdi dir="ltr">PDF</bdi>)</span>
                 </h3>
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => downloadSiteGuidePdf({ userName: state.settings.userName })}
+                    className="studio-btn studio-btn-primary min-h-[36px] py-1 px-3 text-[11px]"
+                  >
+                    <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>تحميل دليل شرح الموقع PDF</span>
+                  </button>
                   {(['all', 'A0', 'A1', 'A2', 'B1'] as const).map((lvl) => (
                     <button
                       key={lvl}
@@ -1190,7 +1198,7 @@ export function ProfilePage({
                   type="search"
                   value={bookSearch}
                   onChange={(e) => setBookSearch(e.target.value)}
-                  placeholder="ابحث (ELLLO, VOA, LibreTexts, YouGlish)..."
+                  placeholder="ابحث (Cambridge, BBC, Breaking News, VOA, YouGlish)..."
                   aria-label="البحث في مكتبة الكتب والمنصات المجانية"
                   className="studio-input min-h-[38px] text-xs flex-1 min-w-[10rem]"
                 />

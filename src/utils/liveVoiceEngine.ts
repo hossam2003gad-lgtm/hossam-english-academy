@@ -241,10 +241,48 @@ export function encodePcm16ToWavBlob(
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
+const EMOJI_STRIP_RE =
+  /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}\uFE0F\u200D\u20E3]/gu;
+
+/**
+ * Strips Unicode emojis/pictographs/flags/modifiers using `/u` and removes any
+ * stray lone UTF-16 surrogates or U+FFFD replacement characters without splitting
+ * valid non-emoji astral pairs.
+ */
+function stripEmojisSafely(text: string, replacement = ''): string {
+  const withoutEmojis = text.replace(EMOJI_STRIP_RE, replacement);
+  let out = '';
+  for (let i = 0; i < withoutEmojis.length; i += 1) {
+    const code = withoutEmojis.charCodeAt(i);
+    if (code === 0xfffd) {
+      if (replacement) out += replacement;
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next =
+        i + 1 < withoutEmojis.length ? withoutEmojis.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += withoutEmojis[i] + withoutEmojis[i + 1];
+        i += 1;
+      } else if (replacement) {
+        out += replacement;
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      if (replacement) out += replacement;
+      continue;
+    }
+    out += withoutEmojis[i];
+  }
+  return out;
+}
+
 /** Splits spoken English text into crisp sentences for low-latency sentence-streaming TTS. */
 export function splitSentencesForStreaming(text: string): string[] {
-  const clean = text
-    .replace(/[*_`#🔊🎤✅❌💡👩🎧🎙️🧠🔄📌📊🎯☕✈️🤝]/g, ' ')
+  if (!text) return [];
+  const clean = stripEmojisSafely(text, ' ')
+    .replace(/[*_`#]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!clean) return [];
@@ -266,46 +304,147 @@ export function splitSentencesForStreaming(text: string): string[] {
   return merged.length > 0 ? merged : [clean];
 }
 
+/** Strips markdown syntax markers (*, **, _, __, `, #) cleanly for display & speech synthesis. */
+export function stripMarkdownFormatting(text: string): string {
+  if (!text) return '';
+  const withoutMarkdown = text
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(^|[\s("'])\*([^*\n]+)\*(?=$|[\s.,!?;:)"'])/g, '$1$2')
+    .replace(/(^|[\s("'])_([^_\n]+)_(?=$|[\s.,!?;:)"'])/g, '$1$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[*_`#]/g, '');
+  return stripEmojisSafely(withoutMarkdown)
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface SpeechRecognitionResultSlice {
+  text: string;
+  resultsLength: number;
+}
+
+/**
+ * Extracts ONLY newly spoken segments at or after `cursorIndex` from a continuous
+ * SpeechRecognitionResultList so finalized prior-turn sentences never re-accumulate
+ * into subsequent voice turns.
+ */
+export function extractIncrementalSpeechTranscript(
+  results: ArrayLike<{ isFinal?: boolean; 0?: { transcript?: string } }> | undefined,
+  cursorIndex: number,
+): SpeechRecognitionResultSlice {
+  if (!results || typeof results.length !== 'number' || results.length <= 0) {
+    return { text: '', resultsLength: 0 };
+  }
+  const safeCursor = Math.max(0, Math.min(cursorIndex, results.length));
+  const chunks: string[] = [];
+
+  for (let i = safeCursor; i < results.length; i += 1) {
+    const seg = results[i]?.[0]?.transcript?.trim() ?? '';
+    if (!seg) continue;
+    const prev = chunks[chunks.length - 1];
+    if (prev && prev.toLowerCase() === seg.toLowerCase()) continue;
+    chunks.push(seg);
+  }
+
+  return {
+    text: chunks.join(' ').replace(/\s+/g, ' ').trim(),
+    resultsLength: results.length,
+  };
+}
+
 /** Extracts clean spoken English lines from a bilingual tutor reply. */
 export function extractSpeakableEnglishFromReply(reply: string): string {
-  const lines = reply
+  const withoutArabicParens = reply
+    .replace(/\*?\([^()]*[\u0600-\u06FF][^()]*\)\*?/g, ' ')
+    .trim();
+
+  const lines = withoutArabicParens
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .map((l) => stripMarkdownFormatting(l))
     .filter(Boolean);
 
-  const englishLines = lines.filter((line) => {
-    const clean = line.replace(/[✅❌💡📊🎯📌☕✈️🤝]/g, '').trim();
+  const pureEnglishLines = lines.filter((clean) => {
     if (!clean) return false;
     const latin = (clean.match(/[A-Za-z]/g) ?? []).length;
     const arabic = (clean.match(/[\u0600-\u06FF]/g) ?? []).length;
-    return latin > arabic && latin >= 4;
+    return arabic === 0 && latin >= 4;
   });
 
-  if (englishLines.length > 0) {
-    return englishLines
-      .join(' ')
-      .replace(/[✅❌💡📊🎯📌☕✈️🤝"]/g, '')
+  if (pureEnglishLines.length > 0) {
+    return stripEmojisSafely(pureEnglishLines.join(' '))
       .replace(/\s+/g, ' ')
       .trim();
   }
 
-  const strippedArabic = reply
-    .replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g, ' ')
-    .replace(/[✅❌💡📊🎯📌☕✈️🤝"«»()[\]{}]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const englishLines = lines.filter((clean) => {
+    if (!clean) return false;
+    const latin = (clean.match(/[A-Za-z]/g) ?? []).length;
+    const arabic = (clean.match(/[\u0600-\u06FF]/g) ?? []).length;
+    return latin > arabic * 2 && latin >= 4;
+  });
+
+  if (englishLines.length > 0) {
+    return stripEmojisSafely(
+      englishLines
+        .join(' ')
+        .replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g, ' '),
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  const strippedArabic = stripMarkdownFormatting(
+    withoutArabicParens
+      .replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g, ' ')
+      .replace(/[«»[\]{}]/g, ' '),
+  );
 
   return /[A-Za-z]{2,}/.test(strippedArabic) ? strippedArabic : '';
 }
 
-/** Extracts concise Arabic guidance line from a bilingual tutor reply for optional transcript toggle. */
+/** Extracts concise Arabic guidance without repeating the English bubble text or raw markdown. */
 export function extractArabicSupportLine(reply: string): string | undefined {
-  const arabicLines = reply
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => /[\u0600-\u06FF]/.test(l));
-  if (arabicLines.length === 0) return undefined;
-  return arabicLines.join(' · ').slice(0, 260);
+  const hints: string[] = [];
+
+  for (const rawLine of reply.split(/\r?\n/)) {
+    const cleanLine = stripMarkdownFormatting(rawLine);
+    if (!cleanLine) continue;
+
+    const arabicCount = (cleanLine.match(/[\u0600-\u06FF]/g) ?? []).length;
+    if (arabicCount < 2) continue;
+
+    const inlineArabicMatches = cleanLine.match(/\([^()]*[\u0600-\u06FF][^()]*\)/g) ?? [];
+    const outsideParens = cleanLine
+      .replace(/\([^()]*[\u0600-\u06FF][^()]*\)/g, ' ')
+      .trim();
+    const outsideLatinCount = (outsideParens.match(/[A-Za-z]/g) ?? []).length;
+    const outsideArabicCount = (outsideParens.match(/[\u0600-\u06FF]/g) ?? []).length;
+    const isEnglishLineWithInlineArabic =
+      inlineArabicMatches.length > 0 && outsideLatinCount >= 4 && outsideArabicCount < 2;
+
+    const latinCount = (cleanLine.match(/[A-Za-z]/g) ?? []).length;
+    if (!isEnglishLineWithInlineArabic && arabicCount >= latinCount * 0.45) {
+      if (!hints.includes(cleanLine)) {
+        hints.push(cleanLine);
+      }
+      continue;
+    }
+
+    // Extract inline Arabic parenthetical coaching hints such as *(جاوب: I'm good, thank you.)*
+    for (const match of inlineArabicMatches) {
+      const inner = match.replace(/^[(\s]+|[)\s]+$/g, '').trim();
+      if (inner && !hints.includes(inner)) {
+        hints.push(inner);
+      }
+    }
+  }
+
+  if (hints.length === 0) return undefined;
+  const cleaned = stripEmojisSafely(hints.join(' · '));
+  const truncated = Array.from(cleaned).slice(0, 260).join('').trim();
+  return truncated || undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -631,7 +770,6 @@ export function createLiveVoiceController(
   let rmsTimer: ReturnType<typeof setInterval> | null = null;
   let pendingEouTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingBufferedAudio: Float32Array[] = [];
-  let vadSpeechStartMs = 0;
   let speechActivityStartMs = 0;
   let speechRec: {
     lang: string;
@@ -643,9 +781,104 @@ export function createLiveVoiceController(
     onend: (() => void) | null;
     start: () => void;
     stop: () => void;
+    abort?: () => void;
   } | null = null;
   let speechRecTranscriptBuffer = '';
+  let speechRecResultCursor = 0;
+  let speechRecLastResultCount = 0;
+  let speechRecEpoch = 0;
+  let speechRecPausedForAi = false;
+  let speechRecBlockedByPermission = false;
+  let lastVoiceUtteranceNormalized = '';
+  let lastVoiceUtteranceAtMs = 0;
+  let turnIdCounter = 0;
+  let turnEpoch = 0;
   let processingTurn = false;
+  let startBrowserSpeechRecognitionImpl: (() => void) | null = null;
+
+  const nextTurnId = (prefix: string) => `${prefix}-${Date.now()}-${++turnIdCounter}`;
+
+  const clearPendingEouTimer = () => {
+    if (pendingEouTimer !== null) {
+      clearTimeout(pendingEouTimer);
+      pendingEouTimer = null;
+    }
+  };
+
+  const detachAndStopSpeechRec = () => {
+    const rec = speechRec;
+    speechRecEpoch += 1;
+    speechRec = null;
+    if (!rec) return;
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try {
+      if (typeof rec.abort === 'function') {
+        rec.abort();
+      } else {
+        rec.stop();
+      }
+    } catch {
+      // Ignore abort/stop errors
+    }
+  };
+
+  /**
+   * Captures the buffered partial/final user transcript, clears it immediately,
+   * advances the recognition result cursor past seen segments, and resets/restarts
+   * SpeechRecognition cleanly when active so Chrome drops all previous turns.
+   */
+  const consumeBufferedSpeechTranscript = (): string => {
+    const captured = speechRecTranscriptBuffer.trim();
+    speechRecTranscriptBuffer = '';
+    speechRecResultCursor = speechRecLastResultCount;
+    config.onLivePartialUserText?.('');
+
+    if (
+      speechRec &&
+      !stopped &&
+      !isMuted &&
+      !speechRecPausedForAi &&
+      !isAiAudioPlaying &&
+      activeTrack === 'hybrid-vad'
+    ) {
+      try {
+        if (typeof speechRec.abort === 'function') {
+          speechRec.abort();
+        } else {
+          speechRec.stop();
+        }
+      } catch {
+        // Ignore abort/stop errors; cursor already isolates prior segments
+      }
+    }
+
+    return captured;
+  };
+
+  /** Stops SpeechRecognition during AI TTS playback so tutor audio never echoes into Turn N+1. */
+  const pauseSpeechRecognitionForAiOutput = () => {
+    speechRecPausedForAi = true;
+    clearPendingEouTimer();
+    pendingBufferedAudio = [];
+    speechRecTranscriptBuffer = '';
+    speechRecResultCursor = speechRecLastResultCount;
+    config.onLivePartialUserText?.('');
+    detachAndStopSpeechRec();
+  };
+
+  /** Starts a fresh SpeechRecognition session with zeroed cursor once AI playback ends or is interrupted. */
+  const resumeFreshSpeechRecognitionAfterPlayback = () => {
+    speechRecPausedForAi = false;
+    speechRecTranscriptBuffer = '';
+    speechRecResultCursor = 0;
+    speechRecLastResultCount = 0;
+    config.onLivePartialUserText?.('');
+    if (!stopped && !isMuted && activeTrack === 'hybrid-vad') {
+      startBrowserSpeechRecognitionImpl?.();
+    }
+  };
 
   const setPhase = (next: LiveVoicePhase) => {
     phase = next;
@@ -681,6 +914,7 @@ export function createLiveVoiceController(
   /** Immediately halts every queued/playing AudioBufferSourceNode & pending TTS fetch (<50ms Barge-In). */
   const interruptPlayback = () => {
     const wasPlaying = isAiAudioPlaying || activeAudioNodes.size > 0;
+    const wasPausedForAi = speechRecPausedForAi;
     playbackGeneration += 1;
     nextPlayTime = 0;
     isAiAudioPlaying = false;
@@ -737,6 +971,9 @@ export function createLiveVoiceController(
     }
     if (!stopped && !isMuted && phase === 'speaking') {
       setPhase('listening');
+    }
+    if (!stopped && activeTrack === 'hybrid-vad' && (wasPlaying || wasPausedForAi)) {
+      resumeFreshSpeechRecognitionAfterPlayback();
     }
   };
 
@@ -881,118 +1118,136 @@ export function createLiveVoiceController(
     }
 
     const myGen = playbackGeneration;
+    isAiAudioPlaying = true;
     setPhase('speaking');
-
-    const kokoroPipeline = config.useLocalKokoro ? await loadKokoroAtRuntime() : null;
-    if (stopped || myGen !== playbackGeneration) return;
-
-    // Prefetch sentence 0 immediately
-    let nextBufferPromise: Promise<ArrayBuffer | null> | null = !kokoroPipeline
-      ? fetchNeuralTtsBuffer(sentences[0], myGen)
-      : null;
-
-    for (let i = 0; i < sentences.length; i += 1) {
-      if (stopped || myGen !== playbackGeneration) break;
-      const sentence = sentences[i];
-
-      if (kokoroPipeline) {
-        try {
-          const out = await kokoroPipeline.generate(sentence, {
-            voice: 'af_bella',
-            speed: config.state.settings.audio?.rate ?? 1,
-          });
-          if (stopped || myGen !== playbackGeneration) break;
-          if (out?.audio?.length) {
-            const sampleRate = out.sampling_rate ?? 24000;
-            const ctx = ensurePlaybackCtx(sampleRate);
-            if (ctx) {
-              const buf = ctx.createBuffer(1, out.audio.length, sampleRate);
-              buf.getChannelData(0).set(out.audio);
-              await new Promise<void>((resolve) => {
-                const source = ctx.createBufferSource();
-                source.buffer = buf;
-                source.connect(ctx.destination);
-                activeAudioNodes.add(source);
-                isAiAudioPlaying = true;
-                const watcher = setInterval(() => {
-                  if (stopped || myGen !== playbackGeneration) {
-                    clearInterval(watcher);
-                    try {
-                      source.stop(0);
-                    } catch {
-                      // Ignore
-                    }
-                    activeAudioNodes.delete(source);
-                    resolve();
-                  }
-                }, 30);
-                source.onended = () => {
-                  clearInterval(watcher);
-                  activeAudioNodes.delete(source);
-                  if (activeAudioNodes.size === 0) isAiAudioPlaying = false;
-                  resolve();
-                };
-                source.start(0);
-              });
-              continue;
-            }
-          }
-        } catch {
-          // Fall back cleanly to /api/tts for remaining sentences
-        }
-      }
-
-      const currentBufferPromise = nextBufferPromise ?? fetchNeuralTtsBuffer(sentence, myGen);
-      nextBufferPromise =
-        i + 1 < sentences.length ? fetchNeuralTtsBuffer(sentences[i + 1], myGen) : null;
-
-      const audioBuf = await currentBufferPromise;
-      if (stopped || myGen !== playbackGeneration) break;
-
-      if (audioBuf) {
-        const played = await playEncodedAudioBytesWithBargeIn(audioBuf, myGen);
-        if (!played) break;
-      } else {
-        // Fallback to Web Speech API sentence playback
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const finish = () => {
-            if (settled) return;
-            settled = true;
-            clearInterval(guard);
-            resolve();
-          };
-          const guard = setInterval(() => {
-            if (stopped || myGen !== playbackGeneration) {
-              stopSpeaking();
-              finish();
-            }
-          }, 40);
-          const ok = speakEnglish(sentence, {
-            accent: config.state.settings.audio?.accent ?? 'en-US',
-            rate: config.state.settings.audio?.rate ?? 0.95,
-            voicePreference: 'female',
-            useNeuralTts: false,
-            onEnd: finish,
-            onError: finish,
-          });
-          if (!ok) finish();
-        });
-      }
+    if (activeTrack === 'hybrid-vad') {
+      pauseSpeechRecognitionForAiOutput();
     }
 
-    isAiAudioPlaying = false;
-    if (!stopped && myGen === playbackGeneration) {
-      setPhase(isMuted ? 'muted' : 'listening');
+    try {
+      const kokoroPipeline = config.useLocalKokoro ? await loadKokoroAtRuntime() : null;
+      if (stopped || myGen !== playbackGeneration) return;
+
+      // Prefetch sentence 0 immediately
+      let nextBufferPromise: Promise<ArrayBuffer | null> | null = !kokoroPipeline
+        ? fetchNeuralTtsBuffer(sentences[0], myGen)
+        : null;
+
+      for (let i = 0; i < sentences.length; i += 1) {
+        if (stopped || myGen !== playbackGeneration) break;
+        isAiAudioPlaying = true;
+        const sentence = sentences[i];
+
+        if (kokoroPipeline) {
+          try {
+            const out = await kokoroPipeline.generate(sentence, {
+              voice: 'af_bella',
+              speed: config.state.settings.audio?.rate ?? 1,
+            });
+            if (stopped || myGen !== playbackGeneration) break;
+            if (out?.audio?.length) {
+              const sampleRate = out.sampling_rate ?? 24000;
+              const ctx = ensurePlaybackCtx(sampleRate);
+              if (ctx) {
+                const buf = ctx.createBuffer(1, out.audio.length, sampleRate);
+                buf.getChannelData(0).set(out.audio);
+                await new Promise<void>((resolve) => {
+                  const source = ctx.createBufferSource();
+                  source.buffer = buf;
+                  source.connect(ctx.destination);
+                  activeAudioNodes.add(source);
+                  isAiAudioPlaying = true;
+                  const watcher = setInterval(() => {
+                    if (stopped || myGen !== playbackGeneration) {
+                      clearInterval(watcher);
+                      try {
+                        source.stop(0);
+                      } catch {
+                        // Ignore
+                      }
+                      activeAudioNodes.delete(source);
+                      resolve();
+                    }
+                  }, 30);
+                  source.onended = () => {
+                    clearInterval(watcher);
+                    activeAudioNodes.delete(source);
+                    if (activeAudioNodes.size === 0) isAiAudioPlaying = false;
+                    resolve();
+                  };
+                  source.start(0);
+                });
+                continue;
+              }
+            }
+          } catch {
+            // Fall back cleanly to /api/tts for remaining sentences
+          }
+        }
+
+        const currentBufferPromise = nextBufferPromise ?? fetchNeuralTtsBuffer(sentence, myGen);
+        nextBufferPromise =
+          i + 1 < sentences.length ? fetchNeuralTtsBuffer(sentences[i + 1], myGen) : null;
+
+        const audioBuf = await currentBufferPromise;
+        if (stopped || myGen !== playbackGeneration) break;
+
+        if (audioBuf) {
+          const played = await playEncodedAudioBytesWithBargeIn(audioBuf, myGen);
+          if (!played) break;
+        } else {
+          // Fallback to Web Speech API sentence playback
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              clearInterval(guard);
+              resolve();
+            };
+            const guard = setInterval(() => {
+              if (stopped || myGen !== playbackGeneration) {
+                stopSpeaking();
+                finish();
+              }
+            }, 40);
+            const ok = speakEnglish(sentence, {
+              accent: config.state.settings.audio?.accent ?? 'en-US',
+              rate: config.state.settings.audio?.rate ?? 0.95,
+              voicePreference: 'female',
+              useNeuralTts: false,
+              onEnd: finish,
+              onError: finish,
+            });
+            if (!ok) finish();
+          });
+        }
+      }
+    } finally {
+      isAiAudioPlaying = false;
+      if (!stopped && myGen === playbackGeneration) {
+        setPhase(isMuted ? 'muted' : 'listening');
+        if (activeTrack === 'hybrid-vad') {
+          resumeFreshSpeechRecognitionAfterPlayback();
+        }
+      }
     }
   };
 
   const handleTrack2UserUtterance = async (
     rawTranscript: string,
     audioFloat32?: Float32Array,
+    source: 'voice' | 'text' = 'voice',
   ) => {
-    if (stopped || processingTurn) return;
+    if (stopped) return;
+    if (source === 'voice' && processingTurn) return;
+
+    speechRecTranscriptBuffer = '';
+    config.onLivePartialUserText?.('');
+
+    const myTurnEpoch = ++turnEpoch;
     processingTurn = true;
+    let handedOffToSpeech = false;
 
     try {
       let finalText = rawTranscript.trim();
@@ -1004,16 +1259,37 @@ export function createLiveVoiceController(
         }
       }
 
+      if (stopped || myTurnEpoch !== turnEpoch) return;
+
+      finalText = stripMarkdownFormatting(finalText);
       if (!finalText) {
-        if (!stopped) setPhase(isMuted ? 'muted' : 'listening');
+        if (!stopped && !isAiAudioPlaying) setPhase(isMuted ? 'muted' : 'listening');
         return;
+      }
+
+      const now = Date.now();
+      const normalizedVoice = finalText.toLowerCase().replace(/\s+/g, ' ').trim();
+      if (
+        source === 'voice' &&
+        normalizedVoice &&
+        normalizedVoice === lastVoiceUtteranceNormalized &&
+        now - lastVoiceUtteranceAtMs < 1800
+      ) {
+        if (!stopped && !isAiAudioPlaying) {
+          setPhase(isMuted ? 'muted' : 'listening');
+        }
+        return;
+      }
+      if (source === 'voice' && normalizedVoice) {
+        lastVoiceUtteranceNormalized = normalizedVoice;
+        lastVoiceUtteranceAtMs = now;
       }
 
       const hesitant = detectLearnerHesitation(finalText, config.dailyMood);
       config.onHesitationChange?.(hesitant);
       config.onLivePartialUserText?.('');
 
-      const userTurnId = `lv-user-${Date.now()}`;
+      const userTurnId = nextTurnId('lv-user');
       upsertTurn({
         id: userTurnId,
         role: 'user',
@@ -1045,18 +1321,20 @@ export function createLiveVoiceController(
         fsrsDueWords: config.fsrsDueWords,
       });
 
-      if (stopped) return;
+      if (stopped || myTurnEpoch !== turnEpoch) return;
       chatHistory.push(result.assistantMessage);
 
       const cleanReply = redactClientSecrets(result.reply);
-      const textEn = extractSpeakableEnglishFromReply(cleanReply) || cleanReply;
-      const textAr = extractArabicSupportLine(cleanReply);
+      const extractedEn = extractSpeakableEnglishFromReply(cleanReply);
+      const textEn = stripMarkdownFormatting(extractedEn || cleanReply);
+      const rawTextAr = extractArabicSupportLine(cleanReply);
+      const textAr = rawTextAr ? stripMarkdownFormatting(rawTextAr) : undefined;
 
       upsertTurn({
         id: result.assistantMessage.id,
         role: 'assistant',
         textEn,
-        textAr,
+        textAr: textAr || undefined,
         timestamp: result.assistantMessage.createdAt,
         providerLabel:
           result.providerId === 'local'
@@ -1064,13 +1342,17 @@ export function createLiveVoiceController(
             : `${result.providerId} · ${result.model}`,
       });
 
+      processingTurn = false;
+      handedOffToSpeech = true;
       await speakSentencesStreaming(cleanReply);
     } catch {
-      if (!stopped) {
+      if (!stopped && myTurnEpoch === turnEpoch && !isAiAudioPlaying) {
         setPhase(isMuted ? 'muted' : 'listening');
       }
     } finally {
-      processingTurn = false;
+      if (!handedOffToSpeech && myTurnEpoch === turnEpoch) {
+        processingTurn = false;
+      }
     }
   };
 
@@ -1349,38 +1631,29 @@ export function createLiveVoiceController(
     return merged;
   };
 
-  const clearPendingEouTimer = () => {
-    if (pendingEouTimer !== null) {
-      clearTimeout(pendingEouTimer);
-      pendingEouTimer = null;
-    }
-  };
-
   const flushTrack2BufferedUtterance = () => {
     clearPendingEouTimer();
-    const captured = speechRecTranscriptBuffer.trim();
-    speechRecTranscriptBuffer = '';
+    const captured = consumeBufferedSpeechTranscript();
     const mergedAudio = concatFloat32Chunks(pendingBufferedAudio);
     pendingBufferedAudio = [];
     if (captured || (mergedAudio && mergedAudio.length >= 3200)) {
-      void handleTrack2UserUtterance(captured, mergedAudio);
+      void handleTrack2UserUtterance(captured, mergedAudio, 'voice');
     }
   };
 
   const disposeTrack2 = async () => {
     clearPendingEouTimer();
     pendingBufferedAudio = [];
+    speechRecTranscriptBuffer = '';
+    speechRecResultCursor = 0;
+    speechRecLastResultCount = 0;
+    speechRecPausedForAi = false;
 
     if (rmsTimer !== null) {
       clearInterval(rmsTimer);
       rmsTimer = null;
     }
-    try {
-      speechRec?.stop();
-    } catch {
-      // Ignore
-    }
-    speechRec = null;
+    detachAndStopSpeechRec();
 
     if (micVadInstance) {
       try {
@@ -1403,7 +1676,14 @@ export function createLiveVoiceController(
 
   const startBrowserSpeechRecognitionCompanion = () => {
     const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor || stopped) return;
+    if (!Ctor || stopped || isMuted || speechRecPausedForAi || activeTrack !== 'hybrid-vad') {
+      return;
+    }
+    detachAndStopSpeechRec();
+    const myEpoch = speechRecEpoch;
+    speechRecResultCursor = 0;
+    speechRecLastResultCount = 0;
+
     try {
       const rec = new Ctor() as unknown as NonNullable<typeof speechRec>;
       rec.lang = config.state.settings.audio?.accent ?? 'en-US';
@@ -1412,20 +1692,20 @@ export function createLiveVoiceController(
       rec.maxAlternatives = 1;
 
       rec.onresult = (ev) => {
-        if (stopped || isMuted) return;
-        let interim = '';
-        let finalized = '';
-        for (let i = 0; i < ev.results.length; i += 1) {
-          const item = ev.results[i];
-          const text = item?.[0]?.transcript?.trim() ?? '';
-          if (!text) continue;
-          if (item.isFinal) {
-            finalized += `${text} `;
-          } else {
-            interim += `${text} `;
-          }
+        if (
+          stopped ||
+          isMuted ||
+          speechRecPausedForAi ||
+          isAiAudioPlaying ||
+          myEpoch !== speechRecEpoch
+        ) {
+          return;
         }
-        const combined = `${finalized}${interim}`.trim();
+        const { text: combined, resultsLength } = extractIncrementalSpeechTranscript(
+          ev.results,
+          speechRecResultCursor,
+        );
+        speechRecLastResultCount = resultsLength;
         if (combined) {
           speechRecTranscriptBuffer = combined;
           config.onLivePartialUserText?.(combined);
@@ -1433,24 +1713,30 @@ export function createLiveVoiceController(
           config.onHesitationChange?.(
             eouGrace > 0 || detectLearnerHesitation(combined, config.dailyMood),
           );
-          const speechDurMs = vadSpeechStartMs > 0 ? Date.now() - vadSpeechStartMs : 40;
-          if (isAiAudioPlaying && shouldAcceptBargeIn(combined, speechDurMs)) {
-            interruptPlayback();
-          }
         }
       };
 
-      rec.onerror = () => {
-        // Non-fatal: RMS/MicVAD or text composer remain active
+      rec.onerror = (ev) => {
+        if (myEpoch !== speechRecEpoch) return;
+        if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+          speechRecBlockedByPermission = true;
+        }
       };
 
       rec.onend = () => {
-        if (!stopped && !isMuted && activeTrack === 'hybrid-vad') {
-          try {
-            rec.start();
-          } catch {
-            // Browser may block auto-restart without gesture
-          }
+        if (myEpoch !== speechRecEpoch) return;
+        if (speechRec === rec) {
+          speechRec = null;
+        }
+        if (
+          !stopped &&
+          !isMuted &&
+          !speechRecPausedForAi &&
+          !isAiAudioPlaying &&
+          !speechRecBlockedByPermission &&
+          activeTrack === 'hybrid-vad'
+        ) {
+          startBrowserSpeechRecognitionCompanion();
         }
       };
 
@@ -1460,6 +1746,7 @@ export function createLiveVoiceController(
       speechRec = null;
     }
   };
+  startBrowserSpeechRecognitionImpl = startBrowserSpeechRecognitionCompanion;
 
   const startWebAudioRmsFallback = async (existingStream?: MediaStream | null) => {
     if (
@@ -1529,14 +1816,18 @@ export function createLiveVoiceController(
             interruptPlayback();
           }
         } else if (speakingNow) {
+          if (isAiAudioPlaying || speechRecPausedForAi) {
+            speakingNow = false;
+            rmsSpeechStartMs = 0;
+            return;
+          }
           const graceMs = evaluateEndOfUtteranceGraceMs(speechRecTranscriptBuffer);
           if (now - lastSpeechMs > 1150 + graceMs) {
             speakingNow = false;
             rmsSpeechStartMs = 0;
-            const captured = speechRecTranscriptBuffer.trim();
-            speechRecTranscriptBuffer = '';
+            const captured = consumeBufferedSpeechTranscript();
             if (captured) {
-              void handleTrack2UserUtterance(captured);
+              void handleTrack2UserUtterance(captured, undefined, 'voice');
             }
           }
         }
@@ -1608,7 +1899,6 @@ export function createLiveVoiceController(
           onSpeechStart: () => {
             if (stopped || isMuted) return;
             clearPendingEouTimer();
-            vadSpeechStartMs = Date.now();
             if (
               isAiAudioPlaying &&
               shouldAcceptBargeIn(
@@ -1620,8 +1910,7 @@ export function createLiveVoiceController(
             }
           },
           onSpeechEnd: (audio) => {
-            if (stopped || isMuted) return;
-            vadSpeechStartMs = 0;
+            if (stopped || isMuted || isAiAudioPlaying || speechRecPausedForAi) return;
             pendingBufferedAudio.push(audio);
             const captured = speechRecTranscriptBuffer.trim();
             const graceMs = evaluateEndOfUtteranceGraceMs(captured);
@@ -1663,9 +1952,9 @@ export function createLiveVoiceController(
         ? `Hi Hossam! I am ready for our live voice practice on ${config.lesson.titleEn}. Go ahead and say one sentence when you are ready!`
         : 'Hi Hossam! I am listening. How is your English practice going today?';
       const greetingTurn: LiveTranscriptTurn = {
-        id: `lv-greet-${Date.now()}`,
+        id: nextTurnId('lv-greet'),
         role: 'assistant',
-        textEn: greetingEn,
+        textEn: stripMarkdownFormatting(greetingEn),
         textAr: config.lesson
           ? `مرحباً حسام! أنا أستمع لك الآن — جرّب نطق جملة بسيطة عن درس "${config.lesson.titleAr}".`
           : 'مرحباً حسام! أنا أستمع لك الآن — تكلّم بحرية وسأرد عليك فوراً.',
@@ -1959,20 +2248,26 @@ export function createLiveVoiceController(
 
       if (muted) {
         config.onMicLevel?.(0);
+        clearPendingEouTimer();
+        pendingBufferedAudio = [];
+        speechRecTranscriptBuffer = '';
+        config.onLivePartialUserText?.('');
         if (micVadInstance) {
           void micVadInstance.pause().catch(() => {});
         }
-        try {
-          speechRec?.stop();
-        } catch {
-          // Ignore
-        }
+        detachAndStopSpeechRec();
         if (!isAiAudioPlaying) setPhase('muted');
       } else {
+        speechRecBlockedByPermission = false;
         if (micVadInstance) {
           void micVadInstance.start().catch(() => {});
         }
-        if (activeTrack === 'hybrid-vad' && !speechRec) {
+        if (
+          activeTrack === 'hybrid-vad' &&
+          !speechRec &&
+          !speechRecPausedForAi &&
+          !isAiAudioPlaying
+        ) {
           startBrowserSpeechRecognitionCompanion();
         }
         if (!isAiAudioPlaying) setPhase('listening');
@@ -1984,10 +2279,13 @@ export function createLiveVoiceController(
     async sendTextTurn(text: string) {
       const trimmed = text.trim();
       if (!trimmed || stopped) return;
+      clearPendingEouTimer();
+      pendingBufferedAudio = [];
+      consumeBufferedSpeechTranscript();
       interruptPlayback();
 
       if (activeTrack === 'livekit-webrtc' && livekitRoom) {
-        const turnId = `lk-text-${Date.now()}`;
+        const turnId = nextTurnId('lk-text');
         upsertTurn({
           id: turnId,
           role: 'user',
@@ -2010,7 +2308,7 @@ export function createLiveVoiceController(
       }
 
       if (activeTrack === 'gemini-live' && geminiSession) {
-        const turnId = `gl-text-${Date.now()}`;
+        const turnId = nextTurnId('gl-text');
         upsertTurn({
           id: turnId,
           role: 'user',
@@ -2029,7 +2327,7 @@ export function createLiveVoiceController(
         }
       }
 
-      await handleTrack2UserUtterance(trimmed);
+      await handleTrack2UserUtterance(trimmed, undefined, 'text');
     },
 
     getTranscript() {

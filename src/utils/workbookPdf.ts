@@ -157,10 +157,10 @@ class WorkbookPdfWriter {
     }
   }
 
-  public addTitleHeader(workbook: InteractiveWorkbook): void {
+  public addCustomTitleHeader(titleEn: string, metaLineEn: string): void {
     this.doc.setFillColor(15, 118, 110);
     this.doc.setFont('helvetica', 'bold');
-    const title = sanitizePdfAsciiText(workbook.titleEn);
+    const title = sanitizePdfAsciiText(titleEn);
     let titleFontSize = 14;
     this.doc.setFontSize(titleFontSize);
     let titleLines = this.doc.splitTextToSize(title, this.maxWidth - 24) as string[];
@@ -179,13 +179,17 @@ class WorkbookPdfWriter {
 
     this.doc.setFont('helvetica', 'normal');
     this.doc.setFontSize(9.5);
-    const meta = sanitizePdfAsciiText(
-      `Lesson ${workbook.orderIndex} | CEFR ${workbook.cefrLevel} | Est. ${workbook.estimatedMinutes} min | Hossam English Academy`,
-    );
-    this.doc.text(meta, this.margin + 12, this.y + headerHeight - 14);
+    this.doc.text(sanitizePdfAsciiText(metaLineEn), this.margin + 12, this.y + headerHeight - 14);
 
     this.y += headerHeight + 14;
     this.doc.setTextColor(15, 23, 42);
+  }
+
+  public addTitleHeader(workbook: InteractiveWorkbook): void {
+    this.addCustomTitleHeader(
+      workbook.titleEn,
+      `Lesson ${workbook.orderIndex} | CEFR ${workbook.cefrLevel} | Est. ${workbook.estimatedMinutes} min | Hossam English Academy`,
+    );
   }
 
   public addArabicCanvasCard(lines: string[]): void {
@@ -427,6 +431,127 @@ export function downloadWorkbookPdf(workbook: InteractiveWorkbook): void {
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = `${workbook.lessonId}-workbook.pdf`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Generates a complete, clean bilingual PDF guide (`%PDF-`) explaining how to use
+ * Hossam English Academy v2: the 3 tabs, 4-stage lesson flow, typing dojo, FSRS,
+ * Live Voice Call controls, and the upgraded curated free learning websites.
+ */
+export function generateSiteGuidePdfBlob(options?: { userName?: string }): Blob {
+  const writer = new WorkbookPdfWriter();
+  const learnerName = sanitizePdfAsciiText(options?.userName || 'Hossam') || 'Hossam';
+
+  writer.addCustomTitleHeader(
+    'Hossam English Academy v2 - Complete Site User Guide',
+    `Prepared for ${learnerName} | Step-by-Step Platform Manual & Free Resources`,
+  );
+
+  writer.addArabicCanvasCard([
+    `دليل استخدام أكاديمية حسام لتعلم الإنجليزية (النسخة المبسطة)`,
+    `١. حصتي الآن: ٤ خطوات متسلسلة لكل درس (فيديو -> كراسة تفاعلية -> مكالمة صوتية -> اختبار).`,
+    `٢. الكيبورد السريع: تدريب ١٠ أصابع مع نموذج اليدين المتحرك لربط كل حرف بإصبعه الصحيح.`,
+    `٣. تقدمي والامتحانات: السجل الكامل، التكرار المتباعد FSRS، الاختبارات التراكمية، والكتب المجانية.`,
+  ]);
+
+  writer.addSectionHeading('1. Three Clean Tabs - Everything You Need Without Clutter');
+  writer.addParagraph(
+    'Focuses directly on your active lesson through 4 locked-order steps: Watch Video + Reading Check, Study Interactive Workbook + PDF, Practice Speaking via Live Voice Call, and Pass the 100% English Quiz (>= 75%).',
+    { boldPrefix: 'Tab 1 - My Lesson Now:' },
+  );
+  writer.addParagraph(
+    'Interactive QWERTY typing trainer with animated 10-finger color-coded guide directly below the keyboard, home-row anchors (F and J), live WPM speed, Accuracy percentage, and 12 progressive lessons.',
+    { boldPrefix: 'Tab 2 - Touch Typing Dojo:' },
+  );
+  writer.addParagraph(
+    'Shows real time tracked per skill, unit quizzes, 4 Periodic Checkpoints (after Lessons 3, 6, 9, 12), 3 Capstone Level Exams (A0, A1, A2/B1), FSRS card reviews + Anki CSV export, 12 Lesson PDF Workbooks, and the curated Free Resources Library.',
+    { boldPrefix: 'Tab 3 - Progress & Exams:' },
+  );
+
+  writer.addSectionHeading('2. How Every Lesson Works (The 4 Sequential Stages)');
+  writer.addArabicCanvasCard([
+    'نظام الخطوات الأربع inside "حصتي الآن":',
+    'الخطوة ١: شاهد الفيديو الموصى به ثم أجب عن أسئلة الفهم القصيرة.',
+    'الخطوة ٢: افهم القاعدة بألوان التراكيب واحفظ الكلمات في نظام المراجعة الذكي FSRS.',
+    'الخطوة ٣: تدرّب بصوتك في المكالمة الصوتية الحية أو عبر القراءة والكتابة.',
+    'الخطوة ٤: اجتز اختبار الدرس بالإنجليزية (>= ٧٥٪) ليُفتح لك الدرس التالي تلقائياً.',
+  ]);
+  writer.addParagraph(
+    'Watch curated lessons from ZAmericanEnglish, Rachel\'s English, BBC Learning English, or VOA, then pass the quick post-video comprehension check.',
+    { boldPrefix: 'Step 1 (Video & Reading):' },
+  );
+  writer.addParagraph(
+    'Explore active discovery rules, Mango-style color-coded chunks ([SUBJ] + [VERB] + [OBJ]), clickable word bank with Arabic phonetic contrast alerts (/p/ vs /b/, /v/ vs /f/), YouGlish real-video links, and 4 interactive drills.',
+    { boldPrefix: 'Step 2 (Workbook & FSRS):' },
+  );
+  writer.addParagraph(
+    'Open a hands-free Live Voice Call powered by LiveKit WebRTC / Hybrid VAD + EOU turn detection. Speak naturally using the Answer -> Add -> Ask structure; AI never resends old turns twice. You can mute, type silently, or tap Barge-In anytime.',
+    { boldPrefix: 'Step 3 (Live Voice Coach):' },
+  );
+  writer.addParagraph(
+    'Questions and hints appear in clear English to stop translation dependency, while explanations after submission appear in Arabic for full clarity.',
+    { boldPrefix: 'Step 4 (English-Only Mastery Quiz):' },
+  );
+
+  writer.addSectionHeading('3. Assessment Pyramid, FSRS Memory & Touch Typing');
+  writer.addParagraph(
+    'All saved words enter your FSRS spaced-repetition deck (Again / Hard / Good / Easy ratings). Export any time as UTF-8 CSV for Anki Desktop or AnkiDroid.',
+    { boldPrefix: 'FSRS + Anki Export:' },
+  );
+  writer.addParagraph(
+    'Every 3 lessons unlocks a Cumulative Checkpoint quiz (Lessons 3, 6, 9, 12). Finishing each CEFR tier unlocks the full 4-section Capstone Exam (Listening, Reading, Oral Rubric, Written).',
+    { boldPrefix: 'Checkpoints & Capstone Exams:' },
+  );
+  writer.addParagraph(
+    'Place your left index on F and right index on J (with raised tactile bars). Watch the glowing finger cue in the 10-finger SVG hands underneath the keyboard before pressing each key.',
+    { boldPrefix: '10-Finger Typing Method:' },
+  );
+
+  writer.addSectionHeading('4. Upgraded Free English Learning Websites & Recommended Routine');
+  writer.addArabicCanvasCard([
+    'أفضل المصادر العالمية المجانية المضافة حديثاً للمنصة:',
+    'Cambridge Write & Improve (تصحيح كتابة مجاني بالذكاء الاصطناعي) · Breaking News English (٧ مستويات مع PDF)',
+    'BBC 6 Minute English · Randall ESL Lab · TED-Ed · Forvo · Speechling · Oxford Dictionary · ReadTheory',
+  ]);
+
+  const curatedSites = [
+    ['Cambridge Write & Improve', 'https://writeandimprove.com/', 'Instant AI grammar & CEFR feedback on short paragraphs/work emails.'],
+    ['Breaking News English', 'https://breakingnewsenglish.com/', '7 difficulty levels with free printable PDFs and multi-speed UK/US audio.'],
+    ['BBC 6 Minute English', 'https://www.bbc.co.uk/learningenglish/english/features/6-minute-english', 'Real-world audio discussions with transcripts, vocab lists & PDFs.'],
+    ["Randall's ESL Lab", 'https://www.esl-lab.com/', 'Graded everyday & work listening quizzes (Easy to Difficult).'],
+    ['TED-Ed Lessons', 'https://ed.ted.com/lessons', 'Animated talks with subtitles, Think quizzes, and Dig Deeper reading.'],
+    ['Forvo & YouGlish', 'https://forvo.com/languages/en/ | https://youglish.com/english', 'Verify native pronunciation across US/UK voices in real context.'],
+    ['Speechling & ReadTheory', 'https://speechling.com/ | https://readtheory.org/', 'Shadowing speaking feedback and adaptive reading comprehension.'],
+    ["Oxford Learner's Dictionary", 'https://www.oxfordlearnersdictionaries.com/', 'Standard IPA phonetic transcriptions, audio, and Oxford 3000 core words.'],
+  ];
+
+  for (const [name, url, note] of curatedSites) {
+    writer.addParagraph(`${note} (${url})`, { boldPrefix: `${name}:`, indent: 4, fontSize: 9.2 });
+  }
+
+  writer.addParagraph(
+    '10 min active lesson video + workbook -> 10 min FSRS card review + 1 live voice round -> 5 min 10-finger typing practice -> 10 min reading/writing on Breaking News English or Cambridge Write & Improve.',
+    { boldPrefix: 'Recommended Daily 35-Min Habit:' },
+  );
+
+  const arrayBuffer = writer.doc.output('arraybuffer');
+  return new Blob([arrayBuffer], { type: 'application/pdf' });
+}
+
+/**
+ * Browser helper that triggers downloading the comprehensive site user guide PDF.
+ */
+export function downloadSiteGuidePdf(options?: { userName?: string }): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return;
+  const blob = generateSiteGuidePdfBlob(options);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'hossam-english-academy-guide.pdf';
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);

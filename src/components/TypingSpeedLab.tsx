@@ -515,6 +515,7 @@ export function TypingSpeedLab({
   const [inspectedFingerId, setInspectedFingerId] = useState<FingerZoneId | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const primaryNextBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (initialLessonId) {
@@ -568,18 +569,6 @@ export function TypingSpeedLab({
     }, 650);
     return () => window.clearTimeout(timer);
   }, []);
-
-  // Close fundamentals modal cleanly with Escape
-  useEffect(() => {
-    if (!showFundamentalsModal) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowFundamentalsModal(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showFundamentalsModal]);
 
   const elapsedMs = startedAtMs ? Math.max(200, nowMs - startedAtMs) : 0;
   const remainingTimedSec = useMemo(() => {
@@ -777,6 +766,122 @@ export function TypingSpeedLab({
       ) ?? null
     );
   }, [activeLesson.orderIndex]);
+
+  const prevLesson = useMemo(() => {
+    return (
+      TYPING_LESSONS.find(
+        (l) => l.orderIndex === activeLesson.orderIndex - 1,
+      ) ?? null
+    );
+  }, [activeLesson.orderIndex]);
+
+  const hasNextPrompt =
+    !activeTimedPreset && safePromptIndex + 1 < activeLesson.prompts.length;
+
+  const handlePrimaryNextAction = () => {
+    if (hasNextPrompt) {
+      resetCurrentExercise(activeLesson.id, safePromptIndex + 1, null);
+      return;
+    }
+    if (nextLesson) {
+      resetCurrentExercise(nextLesson.id, 0);
+      return;
+    }
+    resetCurrentExercise(activeLesson.id, safePromptIndex, timedDurationSec);
+  };
+
+  const keyboardShortcutStateRef = useRef({
+    showFundamentalsModal,
+    promptCompleted,
+    nextLesson,
+    prevLesson,
+    handlePrimaryNextAction,
+    resetCurrentExercise,
+  });
+  keyboardShortcutStateRef.current = {
+    showFundamentalsModal,
+    promptCompleted,
+    nextLesson,
+    prevLesson,
+    handlePrimaryNextAction,
+    resetCurrentExercise,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      const current = keyboardShortcutStateRef.current;
+
+      if (current.showFundamentalsModal) {
+        if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          setShowFundamentalsModal(false);
+          setTimeout(() => inputRef.current?.focus(), 40);
+        }
+        return;
+      }
+
+      if (document.querySelector('[role="dialog"][aria-modal="true"], .driver-popover')) {
+        return;
+      }
+
+      if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        inputRef.current?.focus();
+        return;
+      }
+
+      if (e.repeat) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === 'Enter') {
+        if (current.nextLesson) {
+          e.preventDefault();
+          current.resetCurrentExercise(current.nextLesson.id, 0);
+        }
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === 'ArrowLeft' && current.nextLesson) {
+          e.preventDefault();
+          current.resetCurrentExercise(current.nextLesson.id, 0);
+          return;
+        }
+        if (e.key === 'ArrowRight' && current.prevLesson) {
+          e.preventDefault();
+          current.resetCurrentExercise(current.prevLesson.id, 0);
+          return;
+        }
+      }
+
+      if (
+        current.promptCompleted &&
+        e.key === 'Enter' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
+        const target = e.target;
+        if (target instanceof HTMLElement && target !== inputRef.current) {
+          if (target.closest('input, textarea, select, [contenteditable="true"]')) {
+            return;
+          }
+          const interactive = target.closest(
+            'button, a, [role="button"], [role="tab"], [role="link"]',
+          );
+          if (interactive && interactive !== primaryNextBtnRef.current) {
+            return;
+          }
+        }
+        e.preventDefault();
+        current.handlePrimaryNextAction();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const activeSaved = typingProgress[activeLesson.id];
 
@@ -1070,6 +1175,43 @@ export function TypingSpeedLab({
           <p className="text-xs sm:text-sm text-ink-muted text-center">
             {activeMeaningAr}
           </p>
+          <p
+            aria-label="اختصارات لوحة المفاتيح للتدريب"
+            className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11px] font-medium text-ink-muted text-center"
+          >
+            <span className="inline-flex items-center gap-1">
+              <kbd
+                dir="ltr"
+                className="inline-flex items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-ink"
+              >
+                Enter
+              </kbd>
+              <span>للانتقال التلقائي بعد نهاية السطر</span>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span
+              className="inline-flex items-center gap-1"
+              title="Alt + سهم يسار للدرس التالي · Alt + سهم يمين للدرس السابق"
+            >
+              <kbd
+                dir="ltr"
+                className="inline-flex items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-ink"
+              >
+                Alt+سهم
+              </kbd>
+              <span>للتنقل بين الدروس</span>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1">
+              <kbd
+                dir="ltr"
+                className="inline-flex items-center rounded border border-border-strong bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-ink"
+              >
+                Esc
+              </kbd>
+              <span>للتركيز على الكتابة</span>
+            </span>
+          </p>
         </div>
 
         {/* Slim 1-Line Completion Strip (No Clutter) */}
@@ -1083,40 +1225,70 @@ export function TypingSpeedLab({
               </span>
             </span>
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  resetCurrentExercise(
-                    activeLesson.id,
-                    safePromptIndex,
-                    timedDurationSec,
-                  )
-                }
-                className="studio-btn min-h-[38px] py-1 px-3 text-xs"
-              >
-                إعادة
-              </button>
-              {!activeTimedPreset && safePromptIndex + 1 < activeLesson.prompts.length ? (
+              {hasNextPrompt || nextLesson ? (
                 <button
                   type="button"
                   onClick={() =>
-                    resetCurrentExercise(activeLesson.id, safePromptIndex + 1, null)
+                    resetCurrentExercise(
+                      activeLesson.id,
+                      safePromptIndex,
+                      timedDurationSec,
+                    )
                   }
+                  className="studio-btn min-h-[38px] py-1 px-3 text-xs"
+                >
+                  إعادة
+                </button>
+              ) : null}
+              {hasNextPrompt ? (
+                <button
+                  ref={primaryNextBtnRef}
+                  type="button"
+                  onClick={handlePrimaryNextAction}
                   className="studio-btn studio-btn-primary min-h-[38px] py-1 px-4 text-xs"
                 >
                   <span>السطر التالي</span>
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <kbd
+                    dir="ltr"
+                    className="inline-flex items-center rounded border border-white/35 bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-current"
+                  >
+                    Enter
+                  </kbd>
                 </button>
               ) : nextLesson ? (
                 <button
+                  ref={primaryNextBtnRef}
                   type="button"
-                  onClick={() => resetCurrentExercise(nextLesson.id, 0)}
+                  onClick={handlePrimaryNextAction}
                   className="studio-btn studio-btn-primary min-h-[38px] py-1 px-4 text-xs"
                 >
                   <span>الدرس التالي ({nextLesson.orderIndex})</span>
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <kbd
+                    dir="ltr"
+                    className="inline-flex items-center rounded border border-white/35 bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-current"
+                  >
+                    Enter
+                  </kbd>
                 </button>
-              ) : null}
+              ) : (
+                <button
+                  ref={primaryNextBtnRef}
+                  type="button"
+                  onClick={handlePrimaryNextAction}
+                  className="studio-btn studio-btn-primary min-h-[38px] py-1 px-4 text-xs"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>إعادة التمرين</span>
+                  <kbd
+                    dir="ltr"
+                    className="inline-flex items-center rounded border border-white/35 bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-current"
+                  >
+                    Enter
+                  </kbd>
+                </button>
+              )}
             </div>
           </div>
         ) : null}

@@ -12,6 +12,7 @@ import {
   CloudOff,
   Compass,
   FastForward,
+  FileDown,
   Keyboard,
   Moon,
   RefreshCw,
@@ -22,6 +23,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { downloadSiteGuidePdf } from '@/utils/workbookPdf';
 import type {
   DailyMood,
   LearnerProgressReport,
@@ -546,6 +548,24 @@ export function HeaderStats({
                 </span>
                 <span className="text-xs text-ink-muted tabular-nums">
                   <bdi dir="ltr">{settings.currentDate}</bdi>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setToolsMenuOpen(false);
+                  downloadSiteGuidePdf({ userName: settings.userName });
+                }}
+                className="w-full min-h-[44px] rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-start text-xs font-semibold text-ink hover:bg-surface-muted transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <FileDown className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>دليل شرح الموقع الكامل</span>
+                </span>
+                <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[10px]">
+                  <bdi dir="ltr">PDF</bdi>
                 </span>
               </button>
 

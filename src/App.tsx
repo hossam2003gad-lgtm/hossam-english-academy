@@ -28,7 +28,12 @@ import type {
   VideoTimeRange,
 } from '@/types/coach';
 import { CURRICULUM_RESOURCES, PACE_PRESETS } from '@/data/curriculum';
-import { INTERACTIVE_LESSONS, getLessonByOrderIndex } from '@/data/lessons';
+import {
+  INTERACTIVE_LESSONS,
+  getLessonById,
+  getLessonByOrderIndex,
+} from '@/data/lessons';
+import { TYPING_LESSONS } from '@/data/typingLessons';
 import {
   CAPSTONE_LEVEL_EXAMS,
   PERIODIC_CHECKPOINT_QUIZZES,
@@ -132,6 +137,29 @@ import { WorkEnglishHub } from '@/components/WorkEnglishHub';
 import { TypingSpeedLab } from '@/components/TypingSpeedLab';
 import { LiveVoiceCallModal } from '@/components/LiveVoiceCallModal';
 import { SpeakingVoiceBar } from '@/components/MotionPrimitives';
+import {
+  buildPathFromAppRoute,
+  buildRouteSignature,
+  getDocumentTitleForRoute,
+  getSafeBaseRouteForHost,
+  isManagedHistoryState,
+  isNonRootOrSubdomainRoute,
+  parseAppRouteFromLocation,
+  resolveSubdomainInitialRoute,
+  type AppRouteState,
+  type LessonStep,
+} from '@/utils/appRouter';
+
+function readInitialAppRoute(): AppRouteState {
+  if (typeof window === 'undefined') {
+    return { tab: 'today' };
+  }
+  return parseAppRouteFromLocation(
+    window.location.pathname,
+    window.location.search,
+    window.location.hostname,
+  );
+}
 
 function readInitialAppTheme(): 'light' | 'dark' {
   try {
@@ -187,36 +215,57 @@ function SubViewReturnBar({
 }
 
 export function App() {
+  const initialRouteRef = useRef<AppRouteState | null>(null);
+  if (!initialRouteRef.current) {
+    initialRouteRef.current = readInitialAppRoute();
+  }
+  const initialRoute = initialRouteRef.current;
+
   const [state, setState] = useState<AppState>(() => loadAppState());
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialAppTheme);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('today');
-  const [subViewReturnTab, setSubViewReturnTab] = useState<'today' | 'profile'>('today');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialRoute.tab);
+  const [subViewReturnTab, setSubViewReturnTab] = useState<'today' | 'profile'>(
+    initialRoute.tab === 'profile' ? 'profile' : 'today',
+  );
   const [profileSubView, setProfileSubView] = useState<'achievements' | 'settings'>(
-    'achievements',
+    initialRoute.profileSubView ?? 'achievements',
   );
   const [activeLessonModal, setActiveLessonModal] =
-    useState<InteractiveLesson | null>(null);
+    useState<InteractiveLesson | null>(() =>
+      initialRoute.lessonId ? getLessonById(initialRoute.lessonId) ?? null : null,
+    );
   const [activeLessonInitialStep, setActiveLessonInitialStep] = useState<
-    1 | 2 | 3 | 4 | undefined
+    LessonStep | undefined
+  >(initialRoute.lessonStep);
+  const [lessonPopForcedStep, setLessonPopForcedStep] = useState<
+    LessonStep | undefined
   >(undefined);
+  const [lessonRouteRevision, setLessonRouteRevision] = useState(0);
   const [studioResourceId, setStudioResourceId] = useState<string | undefined>(
-    undefined,
+    initialRoute.studioResourceId,
   );
   const [studioTaskId, setStudioTaskId] = useState<string | undefined>(undefined);
-  const [activeQuizId, setActiveQuizId] = useState<string | undefined>(
-    QUIZZES[0]?.id,
+  const [activeQuizId, setActiveQuizId] = useState<string | undefined>(() =>
+    (!initialRoute.quizMode || initialRoute.quizMode === 'units') &&
+    initialRoute.quizId
+      ? initialRoute.quizId
+      : QUIZZES[0]?.id,
   );
   const [quizAssessmentMode, setQuizAssessmentMode] =
-    useState<AssessmentPyramidMode>('units');
-  const [activeCheckpointId, setActiveCheckpointId] = useState<string | undefined>(
-    PERIODIC_CHECKPOINT_QUIZZES[0]?.id,
+    useState<AssessmentPyramidMode>(initialRoute.quizMode ?? 'units');
+  const [activeCheckpointId, setActiveCheckpointId] = useState<string | undefined>(() =>
+    initialRoute.quizMode === 'checkpoints' && initialRoute.quizId
+      ? initialRoute.quizId
+      : PERIODIC_CHECKPOINT_QUIZZES[0]?.id,
   );
-  const [activeCapstoneId, setActiveCapstoneId] = useState<string | undefined>(
-    CAPSTONE_LEVEL_EXAMS[0]?.id,
+  const [activeCapstoneId, setActiveCapstoneId] = useState<string | undefined>(() =>
+    initialRoute.quizMode === 'capstone' && initialRoute.quizId
+      ? initialRoute.quizId
+      : CAPSTONE_LEVEL_EXAMS[0]?.id,
   );
   const [activeTypingLessonId, setActiveTypingLessonId] = useState<
     string | undefined
-  >(undefined);
+  >(initialRoute.typingLessonId);
   const [aiLessonContext, setAiLessonContext] = useState<
     StudyTask | VideoResource | null
   >(null);
@@ -226,9 +275,20 @@ export function App() {
     lessonContext?: StudyTask | VideoResource | null;
     mode?: AiTutorMode;
     roleplayScenarioTitleEn?: string;
-  }>({ isOpen: false });
+  }>(() => {
+    if (!initialRoute.openVoice) return { isOpen: false };
+    return {
+      isOpen: true,
+      lesson: initialRoute.lessonId
+        ? getLessonById(initialRoute.lessonId) ?? undefined
+        : undefined,
+      mode: state.settings.aiTutor?.defaultMode ?? 'daily_chat',
+    };
+  });
   const [focusAiInfoToken, setFocusAiInfoToken] = useState(0);
-  const [setupSection, setSetupSection] = useState<SetupSection>('general');
+  const [setupSection, setSetupSection] = useState<SetupSection>(
+    initialRoute.setupSection ?? 'general',
+  );
   const [showRescheduleBanner, setShowRescheduleBanner] = useState(false);
 
   // Supabase Cloud Sync State
@@ -244,6 +304,305 @@ export function App() {
   const skipNextPushRef = useRef(false);
   const syncedUserIdRef = useRef<string | null>(null);
   const lastFreezeCheckedDateRef = useRef<string | null>(null);
+
+  // Router & Browser History API state refs
+  const observedLessonStepRef = useRef<LessonStep | undefined>(
+    initialRoute.lessonId
+      ? initialRoute.lessonStep ??
+        state.lessonDrafts?.[initialRoute.lessonId]?.lastStep ??
+        1
+      : undefined,
+  );
+  const activeLessonModalIdRef = useRef<string | null>(
+    activeLessonModal?.id ?? null,
+  );
+  activeLessonModalIdRef.current = activeLessonModal?.id ?? null;
+  const hasInitializedHistoryRef = useRef(false);
+  const lastSyncedSignatureRef = useRef<string>('');
+  const suppressedPushSignatureRef = useRef<string | null>(null);
+
+  const currentHostname =
+    typeof window !== 'undefined' ? window.location.hostname : '';
+  const isVoiceSubdomain = useMemo(
+    () => Boolean(resolveSubdomainInitialRoute(currentHostname).openVoice),
+    [currentHostname],
+  );
+
+  const currentRoute = useMemo<AppRouteState>(() => {
+    const route: AppRouteState = {
+      tab: activeTab,
+    };
+    if (activeTab === 'profile') {
+      route.profileSubView = profileSubView;
+      if (profileSubView === 'settings' && setupSection !== 'general') {
+        route.setupSection = setupSection;
+      }
+    }
+    if (activeTab === 'typing' && activeTypingLessonId) {
+      route.typingLessonId = activeTypingLessonId;
+    }
+    if (activeTab === 'studio' && studioResourceId) {
+      route.studioResourceId = studioResourceId;
+    }
+    if (activeTab === 'quiz') {
+      if (quizAssessmentMode !== 'units') {
+        route.quizMode = quizAssessmentMode;
+        const id =
+          quizAssessmentMode === 'checkpoints'
+            ? activeCheckpointId
+            : activeCapstoneId;
+        if (id) route.quizId = id;
+      } else if (activeQuizId && activeQuizId !== QUIZZES[0]?.id) {
+        route.quizId = activeQuizId;
+      }
+    }
+    if (activeLessonModal) {
+      route.lessonId = activeLessonModal.id;
+      if (activeLessonInitialStep) {
+        route.lessonStep = activeLessonInitialStep;
+      }
+    }
+    if (liveVoiceState.isOpen) {
+      route.openVoice = true;
+    } else if (isVoiceSubdomain && activeTab === 'today' && !activeLessonModal) {
+      route.openVoice = false;
+    }
+    return route;
+  }, [
+    activeTab,
+    profileSubView,
+    setupSection,
+    activeTypingLessonId,
+    studioResourceId,
+    quizAssessmentMode,
+    activeCheckpointId,
+    activeCapstoneId,
+    activeQuizId,
+    activeLessonModal,
+    activeLessonInitialStep,
+    liveVoiceState.isOpen,
+    isVoiceSubdomain,
+  ]);
+
+  const applyRouteToAppState = useCallback(
+    (targetRoute: AppRouteState, fallbackLessonStep?: LessonStep) => {
+      if (targetRoute.openVoice) {
+        const voiceLesson = targetRoute.lessonId
+          ? getLessonById(targetRoute.lessonId) ?? undefined
+          : undefined;
+        setLiveVoiceState((prev) => ({
+          ...prev,
+          isOpen: true,
+          lesson: voiceLesson ?? prev.lesson,
+          mode:
+            prev.mode ??
+            latestStateRef.current.settings.aiTutor?.defaultMode ??
+            'daily_chat',
+        }));
+      } else {
+        setLiveVoiceState({ isOpen: false });
+      }
+
+      if (targetRoute.lessonId) {
+        const resolvedLesson = getLessonById(targetRoute.lessonId) ?? null;
+        if (resolvedLesson) {
+          const resolvedStep: LessonStep =
+            targetRoute.lessonStep ?? fallbackLessonStep ?? 1;
+          const sameLessonOpen = activeLessonModalIdRef.current === resolvedLesson.id;
+          const stepChanged = observedLessonStepRef.current !== resolvedStep;
+          if (sameLessonOpen && stepChanged) {
+            setLessonPopForcedStep(resolvedStep);
+            setLessonRouteRevision((rev) => rev + 1);
+          } else {
+            setLessonPopForcedStep(undefined);
+          }
+          observedLessonStepRef.current = resolvedStep;
+          setActiveLessonInitialStep(targetRoute.lessonStep);
+          setActiveLessonModal(resolvedLesson);
+        } else {
+          observedLessonStepRef.current = undefined;
+          setLessonPopForcedStep(undefined);
+          setActiveLessonInitialStep(undefined);
+          setActiveLessonModal(null);
+        }
+      } else {
+        observedLessonStepRef.current = undefined;
+        setLessonPopForcedStep(undefined);
+        setActiveLessonInitialStep(undefined);
+        setActiveLessonModal(null);
+      }
+
+      setActiveTab(targetRoute.tab);
+      if (targetRoute.tab === 'profile') {
+        setProfileSubView(targetRoute.profileSubView ?? 'achievements');
+        setSetupSection(targetRoute.setupSection ?? 'general');
+        setSubViewReturnTab('profile');
+      } else if (targetRoute.tab === 'today') {
+        setSubViewReturnTab('today');
+      }
+
+      if (targetRoute.tab === 'typing') {
+        setActiveTypingLessonId(targetRoute.typingLessonId);
+      }
+
+      if (targetRoute.tab === 'studio' && targetRoute.studioResourceId) {
+        setStudioResourceId(targetRoute.studioResourceId);
+        setStudioTaskId(undefined);
+      }
+
+      if (targetRoute.tab === 'quiz') {
+        const nextMode = targetRoute.quizMode ?? 'units';
+        setQuizAssessmentMode(nextMode);
+        if (nextMode === 'checkpoints' && targetRoute.quizId) {
+          setActiveCheckpointId(targetRoute.quizId);
+        } else if (nextMode === 'capstone' && targetRoute.quizId) {
+          setActiveCapstoneId(targetRoute.quizId);
+        } else if (targetRoute.quizId) {
+          setActiveQuizId(targetRoute.quizId);
+        }
+      }
+
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [],
+  );
+
+  // Update contextual <title> matching active section
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const typingTitle =
+      activeTab === 'typing' && activeTypingLessonId
+        ? TYPING_LESSONS.find((l) => l.id === activeTypingLessonId)?.titleAr
+        : undefined;
+    document.title = getDocumentTitleForRoute(currentRoute, {
+      lessonTitleAr: activeLessonModal?.titleAr,
+      typingLessonTitleAr: typingTitle,
+    });
+  }, [currentRoute, activeLessonModal?.titleAr, activeTab, activeTypingLessonId]);
+
+  // Synchronize view transitions with Browser History API (pushState / replaceState)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.history) return;
+    const hostname = window.location.hostname;
+    const nextPath = buildPathFromAppRoute(currentRoute, hostname);
+    const nextSig = buildRouteSignature(currentRoute, hostname);
+    const resolvedStepForState = currentRoute.lessonId
+      ? currentRoute.lessonStep ?? observedLessonStepRef.current ?? 1
+      : undefined;
+
+    if (!hasInitializedHistoryRef.current) {
+      hasInitializedHistoryRef.current = true;
+      const alreadyManaged = isManagedHistoryState(window.history.state);
+
+      if (!alreadyManaged && isNonRootOrSubdomainRoute(currentRoute, hostname)) {
+        const baseRoute = getSafeBaseRouteForHost(hostname);
+        const basePath = buildPathFromAppRoute(baseRoute, hostname);
+        window.history.replaceState(
+          { __heaManaged: true, __heaBase: true, route: baseRoute },
+          '',
+          basePath,
+        );
+        if (currentRoute.lessonId && currentRoute.openVoice) {
+          const lessonOnlyRoute: AppRouteState = {
+            ...currentRoute,
+            openVoice: false,
+          };
+          window.history.pushState(
+            {
+              __heaManaged: true,
+              resolvedLessonStep: resolvedStepForState,
+              route: lessonOnlyRoute,
+            },
+            '',
+            buildPathFromAppRoute(lessonOnlyRoute, hostname),
+          );
+        }
+        window.history.pushState(
+          {
+            __heaManaged: true,
+            resolvedLessonStep: resolvedStepForState,
+            route: currentRoute,
+          },
+          '',
+          nextPath,
+        );
+      } else {
+        window.history.replaceState(
+          {
+            __heaManaged: true,
+            __heaBase: !isNonRootOrSubdomainRoute(currentRoute, hostname),
+            resolvedLessonStep: resolvedStepForState,
+            route: currentRoute,
+          },
+          '',
+          nextPath,
+        );
+      }
+
+      lastSyncedSignatureRef.current = nextSig;
+      return;
+    }
+
+    if (suppressedPushSignatureRef.current === nextSig) {
+      suppressedPushSignatureRef.current = null;
+      lastSyncedSignatureRef.current = nextSig;
+      return;
+    }
+    suppressedPushSignatureRef.current = null;
+
+    if (nextSig === lastSyncedSignatureRef.current) {
+      return;
+    }
+
+    const currentBrowserPath = `${window.location.pathname}${window.location.search}`;
+    lastSyncedSignatureRef.current = nextSig;
+
+    if (currentBrowserPath === nextPath) {
+      window.history.replaceState(
+        {
+          __heaManaged: true,
+          resolvedLessonStep: resolvedStepForState,
+          route: currentRoute,
+        },
+        '',
+        nextPath,
+      );
+      return;
+    }
+
+    window.history.pushState(
+      {
+        __heaManaged: true,
+        resolvedLessonStep: resolvedStepForState,
+        route: currentRoute,
+      },
+      '',
+      nextPath,
+    );
+  }, [currentRoute]);
+
+  // Step backward / forward cleanly on browser popstate without leaving the website
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = (event: PopStateEvent) => {
+      const hostname = window.location.hostname;
+      const managed = isManagedHistoryState(event.state) ? event.state : null;
+      const targetRoute = managed
+        ? managed.route
+        : parseAppRouteFromLocation(
+            window.location.pathname,
+            window.location.search,
+            hostname,
+          );
+      const targetSig = buildRouteSignature(targetRoute, hostname);
+      suppressedPushSignatureRef.current = targetSig;
+      lastSyncedSignatureRef.current = targetSig;
+      applyRouteToAppState(targetRoute, managed?.resolvedLessonStep);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [applyRouteToAppState]);
 
   // Persist every state change in localStorage
   useEffect(() => {
@@ -756,9 +1115,15 @@ export function App() {
     });
   };
 
-  const openSubView = (nextTab: ActiveTab, returnTo?: 'today' | 'profile') => {
-    setActiveLessonModal(null);
+  const clearActiveLessonState = () => {
+    observedLessonStepRef.current = undefined;
+    setLessonPopForcedStep(undefined);
     setActiveLessonInitialStep(undefined);
+    setActiveLessonModal(null);
+  };
+
+  const openSubView = (nextTab: ActiveTab, returnTo?: 'today' | 'profile') => {
+    clearActiveLessonState();
     if (returnTo) {
       setSubViewReturnTab(returnTo);
     } else if (activeTab === 'profile') {
@@ -771,8 +1136,7 @@ export function App() {
   };
 
   const handleChangeTab = (nextTab: ActiveTab) => {
-    setActiveLessonModal(null);
-    setActiveLessonInitialStep(undefined);
+    clearActiveLessonState();
     if (nextTab === 'profile') {
       setProfileSubView('achievements');
       setSubViewReturnTab('profile');
@@ -791,13 +1155,16 @@ export function App() {
     lesson: InteractiveLesson,
     initialStep?: 1 | 2 | 3 | 4,
   ) => {
+    const savedStep = latestStateRef.current.lessonDrafts?.[lesson.id]?.lastStep;
+    observedLessonStepRef.current = initialStep ?? savedStep ?? 1;
+    setLessonPopForcedStep(undefined);
     setActiveLessonInitialStep(initialStep);
     setActiveLessonModal(lesson);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenVideoTask = (task: StudyTask) => {
-    setActiveLessonModal(null);
+    clearActiveLessonState();
     setStudioResourceId(task.resourceId);
     setStudioTaskId(task.id);
     setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
@@ -806,7 +1173,7 @@ export function App() {
   };
 
   const handleQuickOpenResource = (resourceId: string) => {
-    setActiveLessonModal(null);
+    clearActiveLessonState();
     setStudioResourceId(resourceId);
     setStudioTaskId(undefined);
     setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
@@ -815,7 +1182,7 @@ export function App() {
   };
 
   const handleOpenQuizTask = (quizId: string) => {
-    setActiveLessonModal(null);
+    clearActiveLessonState();
     setQuizAssessmentMode('units');
     setActiveQuizId(quizId);
     setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
@@ -827,7 +1194,7 @@ export function App() {
     checkpointId: string,
     returnTo: 'today' | 'profile' = 'profile',
   ) => {
-    setActiveLessonModal(null);
+    clearActiveLessonState();
     setQuizAssessmentMode('checkpoints');
     setActiveCheckpointId(checkpointId);
     setSubViewReturnTab(returnTo);
@@ -839,7 +1206,7 @@ export function App() {
     examId: string,
     returnTo: 'today' | 'profile' = 'profile',
   ) => {
-    setActiveLessonModal(null);
+    clearActiveLessonState();
     setQuizAssessmentMode('capstone');
     setActiveCapstoneId(examId);
     setSubViewReturnTab(returnTo);
@@ -863,7 +1230,7 @@ export function App() {
 
   // AI Tutor Handlers
   const handleOpenAiTutor = (context?: StudyTask | VideoResource | null) => {
-    setActiveLessonModal(null);
+    clearActiveLessonState();
     setAiLessonContext(context ?? null);
     setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
     setActiveTab('ai');
@@ -917,9 +1284,26 @@ export function App() {
     draftPatch: Partial<LessonDraftProgress>,
   ) => {
     setState((prev) => saveLessonDraft(prev, lessonId, draftPatch));
+    if (
+      activeLessonModal &&
+      activeLessonModal.id === lessonId &&
+      draftPatch.lastStep !== undefined
+    ) {
+      const isPureStepNavigation =
+        Object.keys(draftPatch).length === 1 &&
+        draftPatch.lastStep !== observedLessonStepRef.current;
+      if (isPureStepNavigation) {
+        observedLessonStepRef.current = draftPatch.lastStep;
+        setLessonPopForcedStep(undefined);
+        setActiveLessonInitialStep(draftPatch.lastStep);
+      } else {
+        observedLessonStepRef.current = draftPatch.lastStep;
+      }
+    }
   };
 
   const handleOpenAiInfo = () => {
+    clearActiveLessonState();
     setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
     setActiveTab('ai');
     setFocusAiInfoToken((prev) => prev + 1);
@@ -1074,7 +1458,7 @@ export function App() {
 
   // Inline Profile Settings Navigation (replaces popup modal cleanly)
   const handleOpenSetup = (section: SetupSection = 'general') => {
-    setActiveLessonModal(null);
+    clearActiveLessonState();
     setSetupSection(section);
     setProfileSubView('settings');
     setSubViewReturnTab('profile');
@@ -1242,7 +1626,6 @@ export function App() {
         activeTab={resolvedHeaderTab}
         onChangeTab={handleChangeTab}
         onOpenAiInfo={() => {
-          setActiveLessonModal(null);
           handleOpenAiInfo();
         }}
         onOpenSetup={() => handleOpenSetup('general')}
@@ -1263,7 +1646,7 @@ export function App() {
         onToggleTheme={handleToggleTheme}
         onChangeDailyMood={handleChangeDailyMood}
         onOpenFsrsReview={() => {
-          setActiveLessonModal(null);
+          clearActiveLessonState();
           setProfileSubView('achievements');
           setSubViewReturnTab('profile');
           setActiveTab('profile');
@@ -1283,7 +1666,11 @@ export function App() {
         data-weekly-lessons={weeklyReport.lessonsCompleted}
       >
         <div
-          key={activeLessonModal ? `lesson-${activeLessonModal.id}` : activeTab}
+          key={
+            activeLessonModal
+              ? `lesson-${activeLessonModal.id}-${lessonRouteRevision}`
+              : activeTab
+          }
           className="animate-tab-enter"
         >
         {activeLessonModal ? (
@@ -1291,7 +1678,7 @@ export function App() {
             isOpen
             renderMode="page"
             lesson={activeLessonModal}
-            initialStep={activeLessonInitialStep}
+            initialStep={lessonPopForcedStep ?? activeLessonInitialStep}
             state={state}
             customResources={state.customResources}
             audio={
@@ -1318,6 +1705,10 @@ export function App() {
             onRecordAiVerification={handleRecordAiVerification}
             onToggleStrictStepLock={handleToggleStrictStepLock}
             onOpenNextLesson={(nextLesson) => {
+              const savedStep =
+                latestStateRef.current.lessonDrafts?.[nextLesson.id]?.lastStep;
+              observedLessonStepRef.current = savedStep ?? 1;
+              setLessonPopForcedStep(undefined);
               setActiveLessonInitialStep(undefined);
               setActiveLessonModal(nextLesson);
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1326,8 +1717,7 @@ export function App() {
             onOpenAiWithLesson={handleOpenAiWithLesson}
             onOpenQuiz={handleOpenQuizTask}
             onClose={() => {
-              setActiveLessonInitialStep(undefined);
-              setActiveLessonModal(null);
+              clearActiveLessonState();
             }}
             lessonGate={state.lessonGates?.[activeLessonModal.id]}
             fsrsCards={state.fsrsCards ?? []}
@@ -1480,8 +1870,13 @@ export function App() {
             }
             typingProgress={state.typingProgress ?? {}}
             onRecordTypingResult={handleRecordTypingResult}
-            initialLessonId={activeTypingLessonId}
-            onSelectTypingLesson={(lessonId) => setActiveTypingLessonId(lessonId)}
+            initialLessonId={activeTypingLessonId ?? TYPING_LESSONS[0]?.id}
+            onSelectTypingLesson={(lessonId) => {
+              const currentEffectiveId =
+                activeTypingLessonId ?? TYPING_LESSONS[0]?.id;
+              if (lessonId === currentEffectiveId) return;
+              setActiveTypingLessonId(lessonId);
+            }}
           />
         ) : null}
 

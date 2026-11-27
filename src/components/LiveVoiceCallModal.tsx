@@ -8,7 +8,6 @@ import {
   PhoneOff,
   Radio,
   Send,
-  ShieldCheck,
   Sparkles,
   Volume2,
   Zap,
@@ -18,13 +17,11 @@ import type {
   AiTutorMode,
   AppState,
   AudioSettings,
-  DailyMood,
   InteractiveLesson,
   StudyTask,
   VideoResource,
 } from '@/types/coach';
 import {
-  TUTOR_AFFECTIVE_SKILLS,
   evaluateSocraticDiscussion,
   type SocraticDiscussionEvaluation,
 } from '@/utils/aiTutor';
@@ -50,21 +47,6 @@ export interface LiveVoiceCallModalProps {
   onSocraticComplete?: (evaluation: SocraticDiscussionEvaluation) => void;
   onClose: () => void;
 }
-
-const MOOD_LABEL_MAP: Record<DailyMood, { labelAr: string; badgeClass: string }> = {
-  energized: {
-    labelAr:'طاقة عالية',
-    badgeClass: 'bg-success-tint text-success border-success-border',
-  },
-  steady: {
-    labelAr:'تركيز متوازن',
-    badgeClass: 'bg-primary-tint text-primary border-primary-border',
-  },
-  tired: {
-    labelAr:'مزاج هادئ / مرهق',
-    badgeClass: 'bg-warning-tint text-warning-hover border-warning-border',
-  },
-};
 
 const TRACK_BADGE_META: Record<
   LiveVoiceTrack,
@@ -120,9 +102,7 @@ export function LiveVoiceCallModal({
   const bargeInTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const dailyMood: DailyMood =
-    state.dailyMood ?? state.settings.dailyMood ?? 'steady';
-  const moodMeta = MOOD_LABEL_MAP[dailyMood];
+  const dailyMood = state.dailyMood ?? state.settings.dailyMood ?? 'steady';
   const activeTrackMeta = TRACK_BADGE_META[track];
   const activeBadgeText =
     phase === 'connecting' ? trackLabelAr : activeTrackMeta.label;
@@ -135,19 +115,6 @@ export function LiveVoiceCallModal({
     [state.fsrsCards],
   );
 
-  const activeSkills = useMemo(() => {
-    const core = [
-      TUTOR_AFFECTIVE_SKILLS[0],
-      TUTOR_AFFECTIVE_SKILLS[1],
-      TUTOR_AFFECTIVE_SKILLS[2],
-      TUTOR_AFFECTIVE_SKILLS[4],
-      TUTOR_AFFECTIVE_SKILLS[5],
-    ];
-    if (lesson) core.push(TUTOR_AFFECTIVE_SKILLS[3]);
-    if (fsrsDueWords.length > 0) core.push(TUTOR_AFFECTIVE_SKILLS[6]);
-    return core;
-  }, [lesson, fsrsDueWords.length]);
-
   useEffect(() => {
     if (!isOpen) return;
 
@@ -158,7 +125,7 @@ export function LiveVoiceCallModal({
     setMicLevel(0);
     setIsMuted(false);
     setBargeInActive(false);
-    setHesitant(dailyMood === 'tired');
+    setHesitant(false);
     setNoticeAr(null);
     setSocraticSummary(null);
     setEndingEvalBusy(false);
@@ -288,9 +255,9 @@ export function LiveVoiceCallModal({
       aria-labelledby="live-voice-call-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 backdrop-blur-md p-3 sm:p-6 overflow-y-auto animate-backdrop-fade"
     >
-      <div className="studio-card w-full max-w-3xl rounded-3xl bg-surface border border-border-hairline shadow-[var(--shadow-modal)] overflow-hidden flex flex-col max-h-[92vh] animate-modal-pop">
+      <div className="studio-card w-full max-w-3xl rounded-3xl bg-surface border border-border-hairline shadow-[var(--shadow-modal)] overflow-hidden flex flex-col max-h-[94vh] animate-modal-pop">
         {/* Top Call Status Header */}
-        <header className="p-4 sm:px-6 border-b border-border-hairline bg-surface-muted/45 flex flex-wrap items-center justify-between gap-3">
+        <header className="p-3.5 sm:px-5 border-b border-border-hairline bg-surface-muted/45 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span
@@ -308,9 +275,6 @@ export function LiveVoiceCallModal({
                 ) : (
                   <span>{activeBadgeText}</span>
                 )}
-              </span>
-              <span className={`studio-badge text-xs ${moodMeta.badgeClass}`}>
-                {moodMeta.labelAr}
               </span>
               {bargeInActive ? (
                 <span
@@ -358,36 +322,19 @@ export function LiveVoiceCallModal({
           </div>
         </header>
 
-        {/* Active Pedagogical Skills Ribbon */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-border-hairline bg-surface flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-bold text-ink-muted me-1">
-            المهارات المفعّلة الآن:
-          </span>
-          {activeSkills.map((skill) => (
-            <span
-              key={skill.id}
-              title={skill.directive}
-              className="studio-badge bg-surface-muted text-ink border-border-hairline text-[10px]"
-            >
-              <ShieldCheck className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
-              <bdi dir="ltr">{skill.titleEn}</bdi>
-            </span>
-          ))}
-        </div>
-
-        {/* Center Orb + Live Transcript + Coach Cues */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-          {/* Concentric Reactive Voice Orb */}
-          <div className="flex flex-col items-center justify-center py-3 space-y-3">
-            <div className="relative flex items-center justify-center h-36 w-36">
+        {/* Center Orb + Coach Cues + Live Transcript (Single Clean Scroll Container) */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:px-5 sm:py-4 space-y-4">
+          {/* Compact Reactive Voice Orb */}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 py-1">
+            <div className="relative flex items-center justify-center h-24 w-24 shrink-0">
               <span
                 aria-hidden="true"
                 className="absolute inset-0 rounded-full bg-primary/10 border border-primary-border/40 transition-transform duration-150"
-                style={{ transform: `scale(${orbScale + 0.14})` }}
+                style={{ transform: `scale(${orbScale + 0.12})` }}
               />
               <span
                 aria-hidden="true"
-                className="absolute inset-3 rounded-full bg-primary/15 border border-primary-border/60 transition-transform duration-100"
+                className="absolute inset-2.5 rounded-full bg-primary/15 border border-primary-border/60 transition-transform duration-100"
                 style={{ transform: `scale(${orbScale})` }}
               />
               <button
@@ -400,7 +347,7 @@ export function LiveVoiceCallModal({
                       ? 'إلغاء كتم المايكروفون'
                       : 'كتم المايكروفون'
                 }
-                className={`relative z-10 h-20 w-20 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer ${
+                className={`relative z-10 h-16 w-16 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer ${
                   isMuted
                     ? 'bg-surface-muted text-ink-muted border-2 border-border-strong'
                     : phase === 'speaking'
@@ -411,18 +358,18 @@ export function LiveVoiceCallModal({
                 }`}
               >
                 {isMuted ? (
-                  <MicOff className="h-8 w-8" aria-hidden="true" />
+                  <MicOff className="h-7 w-7" aria-hidden="true" />
                 ) : phase === 'speaking' ? (
-                  <Volume2 className="h-8 w-8 animate-pulse" aria-hidden="true" />
+                  <Volume2 className="h-7 w-7 animate-pulse" aria-hidden="true" />
                 ) : phase === 'thinking' || phase === 'connecting' ? (
-                  <Loader2 className="h-8 w-8 animate-spin" aria-hidden="true" />
+                  <Loader2 className="h-7 w-7 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Mic className="h-8 w-8" aria-hidden="true" />
+                  <Mic className="h-7 w-7" aria-hidden="true" />
                 )}
               </button>
             </div>
 
-            <div className="text-center space-y-1">
+            <div className="text-center sm:text-start space-y-1">
               <p className="text-sm font-extrabold text-ink">
                 {phase === 'connecting'
                   ? 'جاري فتح قناة الصوت المباشرة...'
@@ -436,7 +383,11 @@ export function LiveVoiceCallModal({
               </p>
               {noticeAr ? (
                 <p className="text-xs font-semibold text-warning-hover">{noticeAr}</p>
-              ) : null}
+              ) : (
+                <p className="text-xs text-ink-muted">
+                  تحدث جملة قصيرة وانتظر ثانية للرد التلقائي بدون تكرار الكلام السابق.
+                </p>
+              )}
             </div>
           </div>
 
@@ -498,7 +449,7 @@ export function LiveVoiceCallModal({
             role="log"
             aria-live="polite"
             aria-label="النص المباشر للمكالمة الصوتية"
-            className="rounded-2xl border border-border-hairline bg-canvas/60 p-4 space-y-3 min-h-[11rem] max-h-[18rem] overflow-y-auto"
+            className="rounded-2xl border border-border-hairline bg-canvas/60 p-4 space-y-3 min-h-[12rem]"
           >
             {turns.length === 0 && !partialUserText && !partialAiText ? (
               <p className="text-xs text-ink-muted text-center py-6">
@@ -525,17 +476,18 @@ export function LiveVoiceCallModal({
                         {isUser ? state.settings.userName || 'حسام' : 'المعلم الشخصي AI'}
                       </span>
                       {turn.interrupted ? (
-                        <span className="font-bold">[تمت المقاطعة ]</span>
+                        <span className="font-bold">[تمت المقاطعة]</span>
                       ) : turn.providerLabel ? (
                         <bdi dir="ltr">{turn.providerLabel}</bdi>
                       ) : null}
                     </div>
-                    <p dir="ltr" className="font-latin font-semibold text-start">
-                      {turn.textEn}
+                    <p dir="ltr" className="font-latin font-semibold text-start break-words">
+                      <bdi dir="ltr">{turn.textEn}</bdi>
                     </p>
                     {showArabicTranscript && turn.textAr ? (
                       <p
-                        className={`text-xs pt-1 border-t ${
+                        dir="rtl"
+                        className={`text-xs pt-1 border-t break-words ${
                           isUser
                             ? 'border-primary-foreground/25 text-primary-foreground/95'
                             : 'border-border-hairline text-ink-muted'

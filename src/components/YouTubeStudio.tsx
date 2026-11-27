@@ -1397,8 +1397,11 @@ export function YouTubeStudio({
               {linkedLessonForVideo && lessonCheckpoints.length > 0 ? (
                 <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 sm:p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs sm:text-sm font-extrabold text-ink">
-                      ⏱ نقاط الفهم التفاعلية أثناء المشاهدة (<bdi dir="ltr">Edpuzzle Checkpoints</bdi>)
+                    <p className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
+                      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        نقاط الفهم التفاعلية أثناء المشاهدة (<bdi dir="ltr">Edpuzzle Checkpoints</bdi>)
+                      </span>
                     </p>
                     <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
                       <bdi dir="ltr">{passedStudioCheckpoints.length}/{lessonCheckpoints.length}</bdi>
@@ -1426,7 +1429,10 @@ export function YouTubeStudio({
                               onClick={() => handleJumpToLessonCheckpoint(cp)}
                               className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums cursor-pointer"
                             >
-                              ⏱ اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi> (نقطة {idx + 1})
+                              <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi> (نقطة {idx + 1})
+                              </span>
                             </button>
                             {isPassed ? (
                               <span className="studio-badge bg-success text-white border-success text-[10px]">

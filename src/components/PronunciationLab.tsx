@@ -752,7 +752,7 @@ export function PronunciationLab({
                   audio.accent === acc ? 'is-selected' : ''
                 }`}
               >
-                {acc === 'en-US' ? 'أمريكي أنثى 🇺🇸' : 'بريطاني أنثى 🇬🇧'}
+                {acc === 'en-US' ? 'أمريكي أنثى (US)' : 'بريطاني أنثى (UK)'}
               </button>
             ))}
             {([0.7, 0.95, 1.15] as AudioSpeed[]).map((spd) => (

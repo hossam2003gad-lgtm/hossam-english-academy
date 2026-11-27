@@ -24,9 +24,11 @@ import {
 import type { FsrsCardRecord, QuizQuestion } from '@/types/coach';
 import {
   exportFsrsCardsToAnkiCsv,
+  generateSiteGuidePdfBlob,
   generateWorkbookPdfBlob,
   sanitizePdfAsciiText,
 } from '@/utils/workbookPdf';
+import { FREE_ENGLISH_BOOKS_LIBRARY } from '@/data/learningLibrary';
 
 const ARABIC_RE = /[\u0600-\u06FF]/;
 
@@ -443,5 +445,34 @@ describe('100% English Quiz Prompts, Periodic Checkpoints & Capstone Exams', () 
     expect(CHECKPOINT_STUDY_SUMMARIES.map((s) => s.checkpointId)).toEqual(
       PERIODIC_CHECKPOINT_QUIZZES.map((cp) => cp.id),
     );
+  });
+
+  it('generates valid comprehensive site-guide %PDF- blob and includes upgraded curated learning websites', async () => {
+    const guideBlob = generateSiteGuidePdfBlob({ userName: 'Hossam' });
+    expect(guideBlob.type).toBe('application/pdf');
+    expect(guideBlob.size).toBeGreaterThan(2200);
+    const guideText = new TextDecoder().decode(await guideBlob.arrayBuffer());
+    expect(guideText.startsWith('%PDF-')).toBe(true);
+    expect(guideText).toContain('Hossam English Academy v2 - Complete Site User Guide');
+    expect(guideText).toContain('Cambridge Write & Improve');
+    expect(guideText).toContain('Breaking News English');
+    expect(guideText).toContain('BBC 6 Minute English');
+
+    const expectedUpgradedIds = [
+      'book-cambridge-write-improve',
+      'book-breaking-news-english',
+      'book-bbc-6-minute-english',
+      'book-randall-esl-lab',
+      'book-ted-ed-lessons',
+      'book-forvo-english',
+      'book-speechling-coaching',
+      'book-oxford-learners-dict',
+      'book-readtheory-adaptive',
+    ];
+    for (const id of expectedUpgradedIds) {
+      const found = FREE_ENGLISH_BOOKS_LIBRARY.find((b) => b.id === id);
+      expect(found, `Missing curated platform ${id}`).toBeDefined();
+      expect(found?.url.startsWith('https://')).toBe(true);
+    }
   });
 });

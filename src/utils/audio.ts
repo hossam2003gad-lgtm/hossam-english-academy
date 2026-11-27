@@ -27,40 +27,40 @@ export interface NeuralFemaleVoiceOption {
 export const NEURAL_FEMALE_VOICES: NeuralFemaleVoiceOption[] = [
   {
     id: 'en-US-AvaNeural',
-    shortName: 'Ava Natural 🇺🇸',
-    labelAr: 'Ava Natural 🇺🇸 — دافئ وهادئ (افتراضي)',
+    shortName: 'Ava Natural (US)',
+    labelAr: 'Ava Natural (US) — دافئ وهادئ (افتراضي)',
     descriptionAr: 'نبرة أنثوية طبيعية مريحة جداً للمحادثات الطويلة وسماع النطق السليم.',
     accent: 'en-US',
     badgeAr: 'صوت استوديو افتراضي',
   },
   {
     id: 'en-US-AriaNeural',
-    shortName: 'Aria Natural 🇺🇸',
-    labelAr: 'Aria Natural 🇺🇸 — محادثة واضحة وطبيعية',
+    shortName: 'Aria Natural (US)',
+    labelAr: 'Aria Natural (US) — محادثة واضحة وطبيعية',
     descriptionAr: 'نبرة واضحة ومتوازنة ممتازة للتقليد اليومي والتلفظ الواضح.',
     accent: 'en-US',
     badgeAr: 'محادثة واضحة',
   },
   {
     id: 'en-US-JennyNeural',
-    shortName: 'Jenny Natural 🇺🇸',
-    labelAr: 'Jenny Natural 🇺🇸 — نبرة ودودة ولطيفة',
+    shortName: 'Jenny Natural (US)',
+    labelAr: 'Jenny Natural (US) — نبرة ودودة ولطيفة',
     descriptionAr: 'صوت ودود ومريح يشبه المعلمة الشخصية للمبتدئين.',
     accent: 'en-US',
     badgeAr: 'ودود ولطيف',
   },
   {
     id: 'en-GB-SoniaNeural',
-    shortName: 'Sonia Natural 🇬🇧',
-    labelAr: 'Sonia Natural 🇬🇧 — بريطاني هادئ وواضح',
+    shortName: 'Sonia Natural (UK)',
+    labelAr: 'Sonia Natural (UK) — بريطاني هادئ وواضح',
     descriptionAr: 'لهجة بريطانية راقية وواضحة ومريحة للأذن.',
     accent: 'en-GB',
     badgeAr: 'بريطاني هادئ',
   },
   {
     id: 'en-GB-LibbyNeural',
-    shortName: 'Libby Natural 🇬🇧',
-    labelAr: 'Libby Natural 🇬🇧 — بريطاني ودود وطبيعي',
+    shortName: 'Libby Natural (UK)',
+    labelAr: 'Libby Natural (UK) — بريطاني ودود وطبيعي',
     descriptionAr: 'لهجة بريطانية شابة وطبيعية للمحادثة اليومية.',
     accent: 'en-GB',
     badgeAr: 'بريطاني طبيعي',
@@ -398,7 +398,7 @@ let currentSpeechState: SpeechPlaybackState = {
   isSpeaking: false,
   isLoading: false,
   textPreview: '',
-  voiceLabel: 'Ava Natural 🇺🇸',
+  voiceLabel: 'Ava Natural (US)',
 };
 
 const speechListeners = new Set<(state: SpeechPlaybackState) => void>();
@@ -547,7 +547,7 @@ function speakWithWebSpeech(clean: string, options: SpeakOptions): boolean {
 
 export function speakEnglish(text: string, options: SpeakOptions = {}): boolean {
   const clean = text
-    .replace(/[*_`#🔊🎤✅❌💡👩🎧🎙️🧠🔄]/g, ' ')
+    .replace(/[*_`#]|[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!clean) {
