@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Film,
   GraduationCap,
+  Headphones,
   HelpCircle,
   Loader2,
   Lock,
@@ -22,6 +23,7 @@ import type {
   AiLessonVerification,
   AppState,
   AudioSettings,
+  DetailedPronunciationDiagnosis,
   InteractiveLesson,
   LessonDraftProgress,
   VideoResource,
@@ -29,14 +31,20 @@ import type {
 import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
 import { getResourceById } from '@/data/curriculum';
 import { getLessonByOrderIndex } from '@/data/lessons';
-import { verifyStudentAnswerWithAi } from '@/utils/aiTutor';
 import {
-  evaluateSpokenTranscript,
+  diagnoseSpokenWithAi,
+  verifyStudentAnswerWithAi,
+  type SpokenAiDiagnosisResult,
+} from '@/utils/aiTutor';
+import {
+  createMicAudioMonitor,
+  diagnosePronunciationIssues,
   getSpeechRecognitionCtor,
   normalizeSpeechWords,
   playFeedbackTone,
+  playRecordedAudioUrl,
   speakEnglish,
-  type PronunciationEvaluation,
+  type MicAudioMonitor,
 } from '@/utils/audio';
 
 export interface LessonPlayerModalProps {
@@ -111,8 +119,17 @@ export function LessonPlayerModal({
   const [dictationChecked, setDictationChecked] = useState<boolean | null>(null);
   const [showDictationHint, setShowDictationHint] = useState(false);
   const [listeningPhraseIdx, setListeningPhraseIdx] = useState<number | null>(null);
+  const [micLevelPct, setMicLevelPct] = useState(0);
+  const [micPeakPct, setMicPeakPct] = useState(0);
+  const [micRecordedUrls, setMicRecordedUrls] = useState<
+    Record<number, { audioUrl: string | null; audioDetected: boolean; peakLevelPct: number }>
+  >({});
+  const [playingRecordedIdx, setPlayingRecordedIdx] = useState<number | null>(null);
   const [micResults, setMicResults] = useState<
-    Record<number, PronunciationEvaluation>
+    Record<number, DetailedPronunciationDiagnosis>
+  >({});
+  const [aiDeepDiag, setAiDeepDiag] = useState<
+    Record<number, { loading: boolean; result?: SpokenAiDiagnosisResult }>
   >({});
   const [micNoticeAr, setMicNoticeAr] = useState<string | null>(null);
 
@@ -131,6 +148,10 @@ export function LessonPlayerModal({
   const prevStep2UnlockedRef = useRef(false);
   const prevStep3UnlockedRef = useRef(false);
   const prevStep4UnlockedRef = useRef(false);
+  const micMonitorRef = useRef<MicAudioMonitor | null>(null);
+  const speechRecRef = useRef<{ stop: () => void } | null>(null);
+  const recordedAudioRef = useRef<HTMLAudioElement | null>(null);
+  const micPeakRef = useRef(0);
 
   const verifiedMap = aiVerifiedLessons ?? state?.aiVerifiedLessons ?? {};
   const existingVerification = lesson ? verifiedMap[lesson.id] : undefined;
@@ -213,8 +234,23 @@ export function LessonPlayerModal({
     setDictationChecked(initDictationSolved ? true : null);
     setShowDictationHint(false);
     setListeningPhraseIdx(null);
+    setMicLevelPct(0);
+    setMicPeakPct(0);
+    micPeakRef.current = 0;
+    setMicRecordedUrls({});
+    setPlayingRecordedIdx(null);
     setMicResults({});
+    setAiDeepDiag({});
     setMicNoticeAr(null);
+    try {
+      speechRecRef.current?.stop();
+    } catch {
+      // Ignore stop errors
+    }
+    speechRecRef.current = null;
+    micMonitorRef.current?.cleanup();
+    recordedAudioRef.current?.pause();
+    recordedAudioRef.current = null;
     setAiAnswerInput(
       savedVerif?.studentAnswerEn || savedDraft?.aiAnswerInput || '',
     );
@@ -231,6 +267,34 @@ export function LessonPlayerModal({
     prevStep3UnlockedRef.current = canStep3;
     prevStep4UnlockedRef.current = canStep4;
   }, [isOpen, lesson?.id]);
+
+  useEffect(() => {
+    if (isOpen) return;
+    try {
+      speechRecRef.current?.stop();
+    } catch {
+      // Ignore stop errors
+    }
+    speechRecRef.current = null;
+    micMonitorRef.current?.cleanup();
+    recordedAudioRef.current?.pause();
+    recordedAudioRef.current = null;
+    setListeningPhraseIdx(null);
+    setAiListeningMic(false);
+    setPlayingRecordedIdx(null);
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      micMonitorRef.current?.cleanup();
+      recordedAudioRef.current?.pause();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -399,6 +463,7 @@ export function LessonPlayerModal({
       rate: customRate ?? audio.rate,
       voicePreference,
       preferredVoiceName: audio.preferredVoiceName,
+      preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
     });
   };
 
@@ -446,24 +511,143 @@ export function LessonPlayerModal({
     }
   };
 
-  const startMicCheck = (phraseIdx: number, targetEn: string) => {
+  const handleToggleRecordedPlayback = (
+    phraseIdx: number,
+    audioUrl: string | null,
+  ) => {
+    if (!audioUrl) return;
+    if (playingRecordedIdx === phraseIdx) {
+      recordedAudioRef.current?.pause();
+      setPlayingRecordedIdx(null);
+      return;
+    }
+    recordedAudioRef.current?.pause();
+    const player = playRecordedAudioUrl(audioUrl, {
+      onStart: () => setPlayingRecordedIdx(phraseIdx),
+      onEnd: () =>
+        setPlayingRecordedIdx((prev) => (prev === phraseIdx ? null : prev)),
+      onError: () => {
+        setPlayingRecordedIdx(null);
+        setMicNoticeAr('تعذر تشغيل تسجيلك الصوتي في المتصفح الحالي.');
+      },
+    });
+    recordedAudioRef.current = player;
+  };
+
+  const handleRunAiDiagnosis = async (
+    phraseIdx: number,
+    targetEn: string,
+    diag: DetailedPronunciationDiagnosis,
+  ) => {
+    setAiDeepDiag((prev) => ({ ...prev, [phraseIdx]: { loading: true } }));
+    try {
+      const result = await diagnoseSpokenWithAi({
+        targetEn,
+        spokenEn: diag.spokenNormalized || targetEn,
+        peakLevelPct: diag.peakLevelPct,
+        state: effectiveState,
+        lessonContextAr: lesson.titleAr,
+      });
+      setAiDeepDiag((prev) => ({
+        ...prev,
+        [phraseIdx]: { loading: false, result },
+      }));
+    } catch {
+      setAiDeepDiag((prev) => ({ ...prev, [phraseIdx]: { loading: false } }));
+    }
+  };
+
+  const startMicCheck = async (phraseIdx: number, targetEn: string) => {
+    if (listeningPhraseIdx === phraseIdx) {
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      if (!speechRecRef.current && micMonitorRef.current) {
+        const mon = await micMonitorRef.current.stop();
+        const peak = Math.max(mon.peakLevelPct, micPeakRef.current);
+        const diag = diagnosePronunciationIssues(targetEn, '', peak);
+        setMicRecordedUrls((prev) => ({
+          ...prev,
+          [phraseIdx]: {
+            audioUrl: mon.audioUrl,
+            audioDetected: mon.audioDetected,
+            peakLevelPct: peak,
+          },
+        }));
+        setMicResults((prev) => ({ ...prev, [phraseIdx]: diag }));
+        markPhrasePracticed(phraseIdx);
+        setListeningPhraseIdx(null);
+      }
+      return;
+    }
+
     const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
+    if (!micMonitorRef.current) {
+      micMonitorRef.current = createMicAudioMonitor();
+    }
+    if (!Ctor && !micMonitorRef.current.isSupported) {
       setMicNoticeAr(
-        'تقييم الميكروفون (SpeechRecognition) مدعوم في Chrome و Edge. يمكنك الاستماع للنطق والضغط على "تدربتُ بصوت عالٍ ✓".',
+        'تقييم الميكروفون (SpeechRecognition) مدعوم في Chrome و Edge. يمكنك الاستماع للنطق والضغط على "نطقتُها بصوت عالٍ ✓".',
       );
       return;
     }
+
+    setMicNoticeAr(null);
+    setMicLevelPct(0);
+    setMicPeakPct(0);
+    micPeakRef.current = 0;
+    setAiDeepDiag((prev) => {
+      const next = { ...prev };
+      delete next[phraseIdx];
+      return next;
+    });
+    setListeningPhraseIdx(phraseIdx);
+
+    const monitorStart = await micMonitorRef.current.start({
+      onLevel: (lvl, peak) => {
+        micPeakRef.current = peak;
+        setMicLevelPct(lvl);
+        setMicPeakPct(peak);
+      },
+    });
+
+    if (!Ctor) {
+      if (!monitorStart.started) {
+        setListeningPhraseIdx(null);
+        setMicNoticeAr(
+          monitorStart.reasonAr ??
+            'تقييم الميكروفون (SpeechRecognition) مدعوم في Chrome و Edge.',
+        );
+      }
+      return;
+    }
+
     try {
+      let handledResult = false;
       const rec = new Ctor();
+      speechRecRef.current = rec;
       rec.lang = audio.accent;
       rec.interimResults = false;
       rec.maxAlternatives = 1;
-      setMicNoticeAr(null);
-      setListeningPhraseIdx(phraseIdx);
-      rec.onresult = (event) => {
+
+      rec.onresult = async (event) => {
+        handledResult = true;
         const spoken = event.results?.[0]?.[0]?.transcript ?? '';
-        const evalRes = evaluateSpokenTranscript(targetEn, spoken);
+        const mon = micMonitorRef.current
+          ? await micMonitorRef.current.stop()
+          : null;
+        const peak = Math.max(mon?.peakLevelPct ?? 0, micPeakRef.current);
+        const evalRes = diagnosePronunciationIssues(targetEn, spoken, peak);
+        setMicRecordedUrls((prev) => ({
+          ...prev,
+          [phraseIdx]: {
+            audioUrl: mon?.audioUrl ?? null,
+            audioDetected: Boolean(mon?.audioDetected || evalRes.audioDetected),
+            peakLevelPct: peak,
+          },
+        }));
         setMicResults((prev) => ({ ...prev, [phraseIdx]: evalRes }));
         markPhrasePracticed(phraseIdx);
         onRecordPronunciationScore(
@@ -474,20 +658,87 @@ export function LessonPlayerModal({
           evalRes.accuracyPct >= 75 ? 'success' : 'step',
           audio.soundEffects,
         );
-      };
-      rec.onerror = () => {
+        speechRecRef.current = null;
         setListeningPhraseIdx(null);
-        setMicNoticeAr('تعذر سماع الصوت — تحقق من صلاحية المايكروفون.');
       };
-      rec.onend = () => setListeningPhraseIdx(null);
+
+      rec.onerror = async () => {
+        if (handledResult) return;
+        const mon = micMonitorRef.current
+          ? await micMonitorRef.current.stop()
+          : null;
+        if (mon?.audioUrl || mon?.audioDetected) {
+          const fallbackDiag = diagnosePronunciationIssues(
+            targetEn,
+            '',
+            mon.peakLevelPct,
+          );
+          setMicRecordedUrls((prev) => ({
+            ...prev,
+            [phraseIdx]: {
+              audioUrl: mon.audioUrl,
+              audioDetected: mon.audioDetected,
+              peakLevelPct: mon.peakLevelPct,
+            },
+          }));
+          setMicResults((prev) => ({ ...prev, [phraseIdx]: fallbackDiag }));
+          markPhrasePracticed(phraseIdx);
+        } else {
+          setMicNoticeAr('تعذر سماع الصوت — تحقق من صلاحية المايكروفون.');
+        }
+        speechRecRef.current = null;
+        setListeningPhraseIdx(null);
+      };
+
+      rec.onend = async () => {
+        if (!handledResult) {
+          const mon = micMonitorRef.current
+            ? await micMonitorRef.current.stop()
+            : null;
+          if (mon?.audioUrl || mon?.audioDetected) {
+            const fallbackDiag = diagnosePronunciationIssues(
+              targetEn,
+              '',
+              mon.peakLevelPct,
+            );
+            setMicRecordedUrls((prev) => ({
+              ...prev,
+              [phraseIdx]: {
+                audioUrl: mon.audioUrl,
+                audioDetected: mon.audioDetected,
+                peakLevelPct: mon.peakLevelPct,
+              },
+            }));
+            setMicResults((prev) => ({ ...prev, [phraseIdx]: fallbackDiag }));
+            markPhrasePracticed(phraseIdx);
+          }
+        }
+        speechRecRef.current = null;
+        setListeningPhraseIdx(null);
+      };
+
       rec.start();
     } catch {
+      await micMonitorRef.current.stop();
+      speechRecRef.current = null;
       setListeningPhraseIdx(null);
       setMicNoticeAr('تعذر بدء المايكروفون في هذا المتصفح.');
     }
   };
 
-  const startAiGateMic = () => {
+  const startAiGateMic = async () => {
+    if (aiListeningMic) {
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      await micMonitorRef.current?.stop();
+      speechRecRef.current = null;
+      setAiListeningMic(false);
+      return;
+    }
+
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setMicNoticeAr(
@@ -495,15 +746,33 @@ export function LessonPlayerModal({
       );
       return;
     }
+
+    if (!micMonitorRef.current) {
+      micMonitorRef.current = createMicAudioMonitor();
+    }
+    setMicNoticeAr(null);
+    setMicLevelPct(0);
+    setMicPeakPct(0);
+    micPeakRef.current = 0;
+    setAiListeningMic(true);
+
+    void micMonitorRef.current.start({
+      onLevel: (lvl, peak) => {
+        micPeakRef.current = peak;
+        setMicLevelPct(lvl);
+        setMicPeakPct(peak);
+      },
+    });
+
     try {
       const rec = new Ctor();
+      speechRecRef.current = rec;
       rec.lang = audio.accent;
       rec.interimResults = false;
       rec.maxAlternatives = 1;
-      setMicNoticeAr(null);
-      setAiListeningMic(true);
-      rec.onresult = (event) => {
+      rec.onresult = async (event) => {
         const spoken = event.results?.[0]?.[0]?.transcript ?? '';
+        await micMonitorRef.current?.stop();
         if (spoken.trim()) {
           setAiAnswerInput((prev) =>
             prev.trim() ? `${prev.trim()} ${spoken.trim()}` : spoken.trim(),
@@ -511,14 +780,24 @@ export function LessonPlayerModal({
           setAiUsedMic(true);
           playFeedbackTone('step', audio.soundEffects);
         }
+        speechRecRef.current = null;
+        setAiListeningMic(false);
       };
-      rec.onerror = () => {
+      rec.onerror = async () => {
+        await micMonitorRef.current?.stop();
+        speechRecRef.current = null;
         setAiListeningMic(false);
         setMicNoticeAr('تعذر تسجيل الصوت — تأكد من إذن المايكروفون.');
       };
-      rec.onend = () => setAiListeningMic(false);
+      rec.onend = async () => {
+        await micMonitorRef.current?.stop();
+        speechRecRef.current = null;
+        setAiListeningMic(false);
+      };
       rec.start();
     } catch {
+      await micMonitorRef.current.stop();
+      speechRecRef.current = null;
       setAiListeningMic(false);
       setMicNoticeAr('تعذر تشغيل المايكروفون حالياً.');
     }
@@ -1267,6 +1546,8 @@ export function LessonPlayerModal({
                   {lesson.speakingPhrases.map((phrase, idx) => {
                     const isListening = listeningPhraseIdx === idx;
                     const micRes = micResults[idx];
+                    const recordedInfo = micRecordedUrls[idx];
+                    const aiDiag = aiDeepDiag[idx];
                     const isPracticed = practicedPhraseIndices.includes(idx);
                     return (
                       <div
@@ -1309,11 +1590,11 @@ export function LessonPlayerModal({
                             className="studio-btn py-1.5 px-3 text-xs"
                           >
                             <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>عادي</span>
+                            <span>اسمع المعلمة 👩</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() => startMicCheck(idx, phrase.en)}
+                            onClick={() => void startMicCheck(idx, phrase.en)}
                             aria-pressed={isListening}
                             className={`studio-btn py-1.5 px-3 text-xs ${
                               isListening
@@ -1324,7 +1605,7 @@ export function LessonPlayerModal({
                             {isListening ? (
                               <>
                                 <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>جاري السماع... تحدث</span>
+                                <span>إيقاف التسجيل...</span>
                               </>
                             ) : (
                               <>
@@ -1349,22 +1630,163 @@ export function LessonPlayerModal({
                           </button>
                         </div>
 
+                        {isListening ? (
+                          <div
+                            role="status"
+                            className="rounded-xl border border-primary-border bg-primary-tint/35 p-3 space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="font-bold text-primary flex items-center gap-1.5">
+                                <span
+                                  className="inline-block h-2.5 w-2.5 rounded-full bg-danger animate-pulse"
+                                  aria-hidden="true"
+                                />
+                                <span>مستشعر الصوت يستمع لك...</span>
+                              </span>
+                              <span
+                                className={`studio-badge text-[11px] tabular-nums ${
+                                  micPeakPct >= 4
+                                    ? 'bg-success-tint text-success border-success-border'
+                                    : 'bg-surface text-ink-muted border-border-hairline'
+                                }`}
+                              >
+                                {micPeakPct >= 4
+                                  ? '✓ تم التقاط صوتك بنجاح'
+                                  : 'تحدث الآن بوضوح...'}
+                              </span>
+                            </div>
+                            <div
+                              aria-label="مستوى التقاط الميكروفون"
+                              className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden"
+                            >
+                              <div
+                                className={`h-full rounded-full transition-all duration-100 ${
+                                  micPeakPct >= 4 ? 'bg-success' : 'bg-primary'
+                                }`}
+                                style={{ width: `${Math.max(8, micLevelPct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ) : null}
+
                         {micRes ? (
                           <div
-                            className={`rounded-xl border p-3 text-xs space-y-1 ${
+                            className={`rounded-xl border p-3.5 text-xs space-y-2.5 ${
                               micRes.accuracyPct >= 75
-                                ? 'border-success-border bg-success-tint/50'
-                                : 'border-warning-border bg-warning-tint/50'
+                                ? 'border-success-border bg-success-tint/35'
+                                : 'border-warning-border bg-warning-tint/35'
                             }`}
                           >
-                            <p className="font-bold text-ink tabular-nums">
-                              دقة النطق: <bdi dir="ltr">{micRes.accuracyPct}%</bdi> —{' '}
-                              {micRes.feedbackAr}
-                            </p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="studio-badge bg-surface text-ink border-border-hairline tabular-nums">
+                                  دقة النطق: <bdi dir="ltr">{micRes.accuracyPct}%</bdi>
+                                </span>
+                                {micRes.audioDetected || recordedInfo?.audioDetected ? (
+                                  <span className="studio-badge bg-success-tint text-success border-success-border">
+                                    ✓ تم التقاط صوتك بنجاح
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => speakWithFemaleVoice(phrase.en)}
+                                  className="studio-btn py-1 px-2.5 text-[11px]"
+                                >
+                                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                  <span>اسمع المعلمة 👩</span>
+                                </button>
+                                {recordedInfo?.audioUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleToggleRecordedPlayback(
+                                        idx,
+                                        recordedInfo.audioUrl,
+                                      )
+                                    }
+                                    className={`studio-btn py-1 px-2.5 text-[11px] ${
+                                      playingRecordedIdx === idx ? 'is-selected' : ''
+                                    }`}
+                                  >
+                                    <Headphones className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                    <span>
+                                      {playingRecordedIdx === idx
+                                        ? 'إيقاف تسجيلك'
+                                        : 'اسمع تسجيلك 🎧'}
+                                    </span>
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  disabled={Boolean(aiDiag?.loading)}
+                                  onClick={() =>
+                                    void handleRunAiDiagnosis(idx, phrase.en, micRes)
+                                  }
+                                  className="studio-btn py-1 px-2.5 text-[11px]"
+                                >
+                                  {aiDiag?.loading ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                  )}
+                                  <span>تحليل أدق من المعلم الذكي AI</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <p className="font-bold text-ink">{micRes.feedbackAr}</p>
+
+                            {micRes.wordBreakdown.length > 0 ? (
+                              <div dir="ltr" className="flex flex-wrap items-center gap-1.5">
+                                {micRes.wordBreakdown.map((wb, wIdx) => (
+                                  <span
+                                    key={`${wb.word}-${wIdx}`}
+                                    title={wb.phoneticTipAr}
+                                    className={`px-2 py-0.5 rounded-lg border font-latin font-bold text-xs ${
+                                      wb.status === 'matched'
+                                        ? 'border-success-border bg-success-tint text-success'
+                                        : wb.status === 'close'
+                                          ? 'border-warning-border bg-warning-tint text-warning-hover'
+                                          : 'border-danger-border bg-danger-tint text-danger'
+                                    }`}
+                                  >
+                                    {wb.status === 'matched'
+                                      ? `✓ ${wb.word}`
+                                      : wb.status === 'close'
+                                        ? `~ ${wb.word}${wb.heardWord ? ` (${wb.heardWord})` : ''}`
+                                        : `✗ ${wb.word}`}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
+
+                            {micRes.issuesSummaryAr.length > 0 ? (
+                              <ul className="space-y-1 text-ink-muted pt-1 border-t border-border-hairline">
+                                {micRes.issuesSummaryAr.map((issue, iIdx) => (
+                                  <li key={iIdx}>• {issue}</li>
+                                ))}
+                              </ul>
+                            ) : null}
+
                             {micRes.spokenNormalized ? (
-                              <p dir="ltr" className="text-ink-muted font-latin">
+                              <p dir="ltr" className="text-ink-subtle font-latin">
                                 Heard: &ldquo;{micRes.spokenNormalized}&rdquo;
                               </p>
+                            ) : null}
+
+                            {aiDiag?.result ? (
+                              <div className="rounded-lg border border-primary-border bg-surface p-2.5 space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-primary">
+                                  <span>تحليل المعلم الذكي للنطق:</span>
+                                  <bdi dir="ltr">{aiDiag.result.model}</bdi>
+                                </div>
+                                <p className="text-xs text-ink whitespace-pre-line leading-relaxed">
+                                  {aiDiag.result.aiCoachFeedbackAr}
+                                </p>
+                              </div>
                             ) : null}
                           </div>
                         ) : null}
@@ -1677,10 +2099,49 @@ export function LessonPlayerModal({
                     </p>
                   ) : null}
 
+                  {aiListeningMic ? (
+                    <div
+                      role="status"
+                      className="rounded-xl border border-primary-border bg-primary-tint/35 p-3 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-primary flex items-center gap-1.5">
+                          <span
+                            className="inline-block h-2.5 w-2.5 rounded-full bg-danger animate-pulse"
+                            aria-hidden="true"
+                          />
+                          <span>مستشعر الصوت يستمع لك...</span>
+                        </span>
+                        <span
+                          className={`studio-badge text-[11px] tabular-nums ${
+                            micPeakPct >= 4
+                              ? 'bg-success-tint text-success border-success-border'
+                              : 'bg-surface text-ink-muted border-border-hairline'
+                          }`}
+                        >
+                          {micPeakPct >= 4
+                            ? '✓ تم التقاط صوتك بنجاح'
+                            : 'تحدث الآن بوضوح...'}
+                        </span>
+                      </div>
+                      <div
+                        aria-label="مستوى صوت الميكروفون"
+                        className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden"
+                      >
+                        <div
+                          className={`h-full rounded-full transition-all duration-100 ${
+                            micPeakPct >= 4 ? 'bg-success' : 'bg-primary'
+                          }`}
+                          style={{ width: `${Math.max(8, micLevelPct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={startAiGateMic}
+                      onClick={() => void startAiGateMic()}
                       aria-pressed={aiListeningMic}
                       className={`studio-btn py-2 px-3.5 text-xs ${
                         aiListeningMic ? 'bg-danger text-white border-danger' : ''
@@ -1689,7 +2150,7 @@ export function LessonPlayerModal({
                       {aiListeningMic ? (
                         <>
                           <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>يستمع الآن... تحدث</span>
+                          <span>إيقاف التسجيل...</span>
                         </>
                       ) : (
                         <>

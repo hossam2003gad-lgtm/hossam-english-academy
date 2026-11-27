@@ -58,6 +58,7 @@ import {
   saveCustomSupabaseConfig,
 } from '@/lib/supabase';
 import {
+  NEURAL_FEMALE_VOICES,
   getFemaleEnglishVoices,
   getSelectedVoiceLabelAr,
   speakEnglish,
@@ -166,6 +167,9 @@ export function SetupModal({
   } | null>(null);
 
   // General Settings Form State
+  const [masteryMode, setMasteryMode] = useState<boolean>(
+    state.settings.masteryMode !== false,
+  );
   const [startDate, setStartDate] = useState(state.settings.startDate);
   const [interviewDate, setInterviewDate] = useState(
     state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26',
@@ -195,6 +199,7 @@ export function SetupModal({
   const selectedVoiceLabelAr = getSelectedVoiceLabelAr(
     audioSettings.accent,
     audioSettings.preferredVoiceName,
+    audioSettings.preferredNeuralVoiceId,
   );
 
   // Murad L2 Limits State (Full & High-yield share PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1)
@@ -291,6 +296,7 @@ export function SetupModal({
   // Sync form inputs whenever modal is open and persisted settings update
   useEffect(() => {
     if (!isOpen) return;
+    setMasteryMode(state.settings.masteryMode !== false);
     setStartDate(state.settings.startDate);
     setInterviewDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26');
     setDailyHours(state.settings.dailyHours);
@@ -350,6 +356,7 @@ export function SetupModal({
   const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
     const res = onApplySettings({
+      masteryMode,
       startDate,
       targetDate: interviewDate,
       interviewDate,
@@ -803,7 +810,7 @@ export function SetupModal({
                 إعدادات الخطة، حدود الحلقات، والمصادر المخصصة
               </h2>
               <p className="text-xs text-ink-muted">
-                عدّل التواريخ والساعات أو حدد مقاطع مراد و <bdi dir="ltr">ZAmericanEnglish</bdi> وأحمد
+                عدّل نظام الإتقان والساعات أو حدد مقاطع مراد و <bdi dir="ltr">ZAmericanEnglish</bdi> وأحمد
                 ياغي ١٠٠ ساعة
               </p>
             </div>
@@ -828,7 +835,7 @@ export function SetupModal({
         >
           {(
             [
-              { id: 'general', label: 'المواعيد والساعات', icon: SlidersHorizontal },
+              { id: 'general', label: 'الإتقان والساعات', icon: SlidersHorizontal },
               { id: 'tracks', label: 'حدود الحلقات والمسارات', icon: Layers },
               { id: 'custom', label: 'فيديو / قائمة مخصصة', icon: PlusCircle },
               { id: 'backup', label: 'النسخ الاحتياطي JSON', icon: DatabaseBackup },
@@ -939,10 +946,60 @@ export function SetupModal({
                 </div>
               </div>
 
+              {/* Mastery-First Progression Toggle vs Optional Date */}
+              <div className="space-y-2">
+                <span className="block text-sm font-extrabold text-ink">
+                  نظام التقدم ونهاية المسار
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    aria-pressed={masteryMode}
+                    onClick={() => setMasteryMode(true)}
+                    className={`studio-card studio-card-interactive p-3 text-start space-y-1 ${
+                      masteryMode ? 'is-selected' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-extrabold text-ink">
+                        تعلّم مستمر حسب الإنجاز (موصى به)
+                      </span>
+                      {masteryMode ? (
+                        <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-ink-muted leading-relaxed">
+                      نهاية المسار بالإتقان واجتياز الخطوات (<bdi dir="ltr">A0 → B1</bdi>) بدون عد تنازلي أو ضغط موعد.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={!masteryMode}
+                    onClick={() => setMasteryMode(false)}
+                    className={`studio-card studio-card-interactive p-3 text-start space-y-1 ${
+                      !masteryMode ? 'is-selected' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-extrabold text-ink">
+                        تاريخ هدف اختياري
+                      </span>
+                      {!masteryMode ? (
+                        <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-ink-muted leading-relaxed">
+                      تقدير زمني اختياري لإنهاء المهام بحلول تاريخ محدد من اختيارك.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
               {/* Pace Presets */}
               <div className="space-y-2">
                 <span className="block text-sm font-extrabold text-ink">
-                  سرعة ومدة الخطة الجاهزة (٤ أسابيع أو أسبوع مكثف)
+                  وتيرة الدراسة اليومية وسعة الساعات
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {(['light', 'balanced', 'intensive'] as const).map((key) => {
@@ -970,7 +1027,7 @@ export function SetupModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
                 <div>
                   <label htmlFor="setup-start-date" className="block text-xs font-bold text-ink mb-1">
                     تاريخ بدء الدراسة
@@ -985,22 +1042,29 @@ export function SetupModal({
                   />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="setup-interview-date"
-                    className="block text-xs font-bold text-ink mb-1"
-                  >
-                    التاريخ المستهدف (نهاية الخطة)
-                  </label>
-                  <input
-                    id="setup-interview-date"
-                    type="date"
-                    dir="ltr"
-                    value={interviewDate}
-                    onChange={(e) => setInterviewDate(e.target.value)}
-                    className="studio-input tabular-nums"
-                  />
-                </div>
+                {!masteryMode ? (
+                  <div>
+                    <label
+                      htmlFor="setup-interview-date"
+                      className="block text-xs font-bold text-ink mb-1"
+                    >
+                      تاريخ الهدف الاختياري (تقدير زمني ثانوي)
+                    </label>
+                    <input
+                      id="setup-interview-date"
+                      type="date"
+                      dir="ltr"
+                      value={interviewDate}
+                      onChange={(e) => setInterviewDate(e.target.value)}
+                      className="studio-input tabular-nums"
+                    />
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-primary-border bg-primary-tint/35 px-3.5 py-2.5 text-xs text-ink-muted leading-relaxed">
+                    وضع <strong className="text-primary">الإتقان والإنجاز</strong> مفعّل — يتقدم جدولك
+                    بحسب إتقانك للخطوات بدون عد تنازلي.
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
@@ -1118,7 +1182,7 @@ export function SetupModal({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="flex items-center gap-1.5 text-sm font-extrabold text-ink">
                       <Volume2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-                      <span>صوت النطق الإنجليزي (صوت المعلمة)</span>
+                      <span>صوت المعلمة الطبيعي (أنثوي مريح)</span>
                     </span>
                     <button
                       type="button"
@@ -1128,6 +1192,7 @@ export function SetupModal({
                           rate: audioSettings.rate,
                           voicePreference: audioSettings.voicePreference ?? 'female',
                           preferredVoiceName: audioSettings.preferredVoiceName,
+                          preferredNeuralVoiceId: audioSettings.preferredNeuralVoiceId,
                         })
                       }
                       className="studio-btn text-xs py-1 px-2.5"
@@ -1135,6 +1200,35 @@ export function SetupModal({
                       <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                       <span>تجربة الصوت</span>
                     </button>
+                  </div>
+
+                  <div>
+                    <label htmlFor="setup-neural-voice" className="block text-[11px] font-bold text-ink-muted mb-1">
+                      صوت الاستوديو البشري المفضل (Neural Female Voice)
+                    </label>
+                    <select
+                      id="setup-neural-voice"
+                      value={audioSettings.preferredNeuralVoiceId ?? 'en-US-AvaNeural'}
+                      onChange={(e) => {
+                        const voice = NEURAL_FEMALE_VOICES.find((v) => v.id === e.target.value);
+                        onUpdateAudioSettings?.({
+                          voicePreference: 'female',
+                          preferredNeuralVoiceId: e.target.value,
+                          ...(voice ? { accent: voice.accent } : {}),
+                        });
+                        setFeedbackBanner({
+                          type: 'success',
+                          textAr: `تم اختيار صوت المعلمة الطبيعي: ${voice?.shortName ?? e.target.value}.`,
+                        });
+                      }}
+                      className="studio-input text-xs"
+                    >
+                      {NEURAL_FEMALE_VOICES.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.labelAr}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1165,7 +1259,7 @@ export function SetupModal({
 
                     <div>
                       <label htmlFor="setup-voice-name" className="block text-[11px] font-bold text-ink-muted mb-1">
-                        اختيار صوت أنثوي محدد
+                        بديل المتصفح المحلي (بدون إنترنت)
                       </label>
                       <select
                         id="setup-voice-name"
@@ -1176,13 +1270,13 @@ export function SetupModal({
                           setFeedbackBanner({
                             type: 'success',
                             textAr: nextName
-                              ? `تم اختيار الصوت: ${nextName}`
+                              ? `تم اختيار الصوت البديل: ${nextName}`
                               : 'تم تفعيل الاختيار التلقائي لأفضل صوت أنثوي.',
                           });
                         }}
                         className="studio-input text-xs"
                       >
-                        <option value="">تلقائي — أفضل صوت أنثوي ({selectedVoiceLabelAr})</option>
+                        <option value="">تلقائي — {selectedVoiceLabelAr}</option>
                         {femaleVoices.map((v) => (
                           <option key={v.name} value={v.name}>
                             {v.name} ({v.lang})

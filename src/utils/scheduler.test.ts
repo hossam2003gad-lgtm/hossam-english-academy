@@ -4,9 +4,12 @@ import {
   DEFAULT_USER_SETTINGS,
 } from '@/data/curriculum';
 import { INTERACTIVE_LESSONS } from '@/data/lessons';
-import { reconcileStates } from '@/utils/cloudSync';
+import { hydrateCloudState, reconcileStates } from '@/utils/cloudSync';
 import {
+  adaptScheduleToProgress,
   addCustomResource,
+  analyzeWeakSpots,
+  applyAiBrainPlanChanges,
   createInitialAppState,
   generateSchedule,
   getDaySummaries,
@@ -41,7 +44,7 @@ import {
   saveAppState,
   type StorageLike,
 } from '@/utils/storage';
-import type { AppState, VideoResource } from '@/types/coach';
+import type { AiBrainPlanDecision, AppState, VideoResource } from '@/types/coach';
 
 function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
   const store = new Map<string, string>();
@@ -640,8 +643,9 @@ describe('Storage & Backup JSON persistence', () => {
     storage.setItem(STORAGE_KEY, JSON.stringify(legacyPayload));
 
     const migrated = loadAppState(storage);
-    expect(migrated.version).toBe(4);
+    expect(migrated.version).toBe(5);
     expect(migrated.strictStepLock).toBe(true);
+    expect(migrated.settings.masteryMode).toBe(true);
     expect(migrated.aiVerifiedLessons).toEqual({});
     expect(migrated.settings.userName).toBe('حسام');
     expect(migrated.settings.learningGoal).toBe('daily_fluency');
@@ -861,7 +865,8 @@ describe('V4 sequential step-locking, AI lesson verification, and CEFR progress'
     saveAppState(local, storage);
 
     const loaded = loadAppState(storage);
-    expect(loaded.version).toBe(4);
+    expect(loaded.version).toBe(5);
+    expect(loaded.settings.masteryMode).toBe(true);
     expect(loaded.aiVerifiedLessons?.[INTERACTIVE_LESSONS[0].id]?.scorePct).toBe(91);
     expect(loaded.strictStepLock).toBe(true);
     expect(loaded.settings.audio?.voicePreference).toBe('female');
@@ -934,5 +939,357 @@ describe('V4 sequential step-locking, AI lesson verification, and CEFR progress'
     expect(mergedDraft?.videoTakeawaysConfirmed).toBe(true);
     expect(mergedDraft?.heardVocabIds.sort()).toEqual(['v-1', 'v-2', 'v-3']);
     expect(mergedDraft?.lastStep).toBe(3);
+  });
+});
+
+describe('V5 Mastery Mode migration & Adaptive Dynamic Schedule Engine', () => {
+  it('migrates legacy 2026-12-05 local and cloud states cleanly to masteryMode: true and 2026-12-26 while preserving all progress', () => {
+    const storage = createMemoryStorage();
+    const legacyV4 = {
+      version: 4,
+      settings: {
+        userName: 'حسام',
+        studentName: 'حسام',
+        currentLevel: 'A1-A2',
+        learningGoal: 'daily_fluency',
+        interviewType: 'daily_fluency',
+        targetDate: '2026-12-05',
+        interviewDate: '2026-12-05',
+        startDate: '2026-11-28',
+        currentDate: '2026-11-29',
+        dailyHours: 7,
+        pacePreset: 'intensive',
+        activeTrackIds: DEFAULT_USER_SETTINGS.activeTrackIds,
+        playlistLimits: {},
+        videoTimeLimits: {},
+      },
+      customResources: [],
+      tasks: [
+        {
+          id: 'task-quiz-quiz-a0-alphabet-greetings',
+          dayIndex: 1,
+          scheduledDate: '2026-11-28',
+          slot: 'evening2',
+          titleAr: 'اختبار اليوم ١',
+          descriptionAr: 'اختبار',
+          priority: 'critical',
+          estMinutes: 10,
+          kind: 'quiz',
+          quizId: 'quiz-a0-alphabet-greetings',
+          status: 'completed',
+          completedEpisodes: [],
+          completedMinutes: 10,
+        },
+      ],
+      watchedEpisodes: { 'res-murad-highyield': [3, 4, 5] },
+      watchedSegments: { 'res-ahmad-yaghi-100h': ['ay-speaking-a1'] },
+      quizProgress: {
+        'quiz-a0-alphabet-greetings': {
+          quizId: 'quiz-a0-alphabet-greetings',
+          completed: true,
+          bestScorePct: 95,
+          lastScorePct: 95,
+          attemptsCount: 1,
+          lastAttemptAt: '2026-11-28T14:00:00Z',
+          wrongQuestionIds: [],
+        },
+      },
+      rescheduleHistory: [],
+      completedLessonIds: ['lesson-1-alphabet-greetings'],
+      masteredVocabIds: ['v-d1-1', 'v-d1-2'],
+      pronunciationScores: { 'ph-p-b': 86 },
+      aiVerifiedLessons: {
+        'lesson-1-alphabet-greetings': {
+          lessonId: 'lesson-1-alphabet-greetings',
+          passed: true,
+          scorePct: 94,
+          feedbackAr: 'ممتاز يا حسام!',
+          studentAnswerEn: 'Good morning! My name is Hossam.',
+          verifiedAt: '2026-11-28T15:00:00Z',
+        },
+      },
+      xpPoints: 235,
+      updatedAt: '2026-11-29T10:00:00Z',
+    };
+
+    storage.setItem(STORAGE_KEY, JSON.stringify(legacyV4));
+    const migratedLocal = loadAppState(storage);
+
+    expect(migratedLocal.version).toBe(5);
+    expect(migratedLocal.settings.masteryMode).toBe(true);
+    expect(migratedLocal.masteryMode).toBe(true);
+    expect(migratedLocal.settings.targetDate).toBe('2026-12-26');
+    expect(migratedLocal.settings.interviewDate).toBe('2026-12-26');
+    expect(migratedLocal.settings.dailyHours).toBe(3);
+    expect(migratedLocal.settings.pacePreset).toBe('balanced');
+    expect(getDaySummaries(migratedLocal)).toHaveLength(28);
+
+    // All progress strictly preserved
+    expect(migratedLocal.watchedEpisodes['res-murad-highyield']).toEqual([3, 4, 5]);
+    expect(migratedLocal.watchedSegments['res-ahmad-yaghi-100h']).toEqual(['ay-speaking-a1']);
+    expect(migratedLocal.quizProgress['quiz-a0-alphabet-greetings']?.bestScorePct).toBe(95);
+    expect(migratedLocal.completedLessonIds).toEqual(['lesson-1-alphabet-greetings']);
+    expect(migratedLocal.masteredVocabIds).toEqual(['v-d1-1', 'v-d1-2']);
+    expect(migratedLocal.pronunciationScores).toEqual({ 'ph-p-b': 86 });
+    expect(migratedLocal.aiVerifiedLessons?.['lesson-1-alphabet-greetings']?.scorePct).toBe(94);
+    expect(migratedLocal.xpPoints).toBe(235);
+    expect(
+      migratedLocal.tasks.find((t) => t.id === 'task-quiz-quiz-a0-alphabet-greetings')?.status,
+    ).toBe('completed');
+
+    // Cloud hydration performs the exact same safe migration
+    const migratedCloud = hydrateCloudState(legacyV4)!;
+    expect(migratedCloud).not.toBeNull();
+    expect(migratedCloud.version).toBe(5);
+    expect(migratedCloud.settings.masteryMode).toBe(true);
+    expect(migratedCloud.settings.targetDate).toBe('2026-12-26');
+    expect(migratedCloud.settings.dailyHours).toBe(3);
+    expect(migratedCloud.xpPoints).toBe(235);
+    expect(migratedCloud.aiVerifiedLessons?.['lesson-1-alphabet-greetings']?.passed).toBe(true);
+
+    // Explicit masteryMode === false opts out of migration
+    const explicitOptOut = {
+      ...legacyV4,
+      settings: {
+        ...legacyV4.settings,
+        masteryMode: false,
+      },
+    };
+    storage.setItem(STORAGE_KEY, JSON.stringify(explicitOptOut));
+    const keptFixedDate = loadAppState(storage);
+    expect(keptFixedDate.settings.masteryMode).toBe(false);
+    expect(keptFixedDate.settings.targetDate).toBe('2026-12-05');
+    expect(keptFixedDate.settings.dailyHours).toBe(7);
+  });
+
+  it('analyzes weak spots and injects/refreshes dynamic remedial tasks without exceeding capacity or erasing completed items', () => {
+    let state = createInitialAppState();
+    const firstCompletedTask = state.tasks[0];
+    state = toggleTaskStatus(state, firstCompletedTask.id, 'completed');
+
+    // Clean state with no weak spots
+    const cleanAnalysis = analyzeWeakSpots(state);
+    expect(cleanAnalysis.weakAreasAr).toEqual([]);
+    expect(cleanAnalysis.remedialTasksAdded).toBe(0);
+
+    // Introduce weak pronunciation (< 75%), quiz misses, low AI verification (< 80%), and overdue task
+    state = recordPronunciationScore(state, 'ph-p-b', 54);
+    state = recordPronunciationScore(state, 'wt-trd-drawdown', 62);
+    state = recordQuizResult(state, {
+      quizId: 'quiz-work-percentages-numbers',
+      completed: false,
+      bestScorePct: 60,
+      lastScorePct: 60,
+      attemptsCount: 1,
+      lastAttemptAt: '2026-11-29T12:00:00Z',
+      wrongQuestionIds: ['q-work-pct-1', 'q-work-pct-2'],
+    });
+    state = recordAiLessonVerification(state, {
+      lessonId: INTERACTIVE_LESSONS[0].id,
+      passed: false,
+      scorePct: 65,
+      feedbackAr: 'تحتاج لمراجعة كتابة الجملة مع is.',
+      studentAnswerEn: 'Good morning my name Hossam',
+      verifiedAt: '2026-11-29T12:15:00Z',
+    });
+    state = {
+      ...state,
+      settings: {
+        ...state.settings,
+        currentDate: '2026-11-29',
+      },
+    };
+
+    const previewAnalysis = analyzeWeakSpots(state);
+    expect(previewAnalysis.weakAreasAr.length).toBeGreaterThanOrEqual(3);
+    expect(previewAnalysis.focusLessonIds).toContain(INTERACTIVE_LESSONS[0].id);
+    expect(previewAnalysis.remedialTasksAdded).toBeGreaterThan(0);
+
+    const adapted1 = adaptScheduleToProgress(state);
+    expect(adapted1.analysis.remedialTasksAdded).toBeGreaterThan(0);
+    expect(adapted1.state.lastAdaptiveUpdate).toEqual(adapted1.analysis);
+    expect((adapted1.state.adaptiveNotesAr ?? []).length).toBeGreaterThan(0);
+
+    const adaptiveTasks1 = adapted1.state.tasks.filter((t) =>
+      t.id.startsWith('task-adaptive-'),
+    );
+    expect(adaptiveTasks1.length).toBe(adapted1.analysis.remedialTasksAdded);
+    expect(
+      adaptiveTasks1.every((t) => t.scheduledDate >= '2026-11-29'),
+    ).toBe(true);
+
+    // Completed task must remain completed
+    expect(
+      adapted1.state.tasks.find((t) => t.id === firstCompletedTask.id)?.status,
+    ).toBe('completed');
+
+    // Every day must respect max daily capacity (dailyHours * 1.15)
+    const maxAllowed = getMaxDailyCapacityMinutes(
+      adapted1.state.settings.dailyHours,
+    );
+    for (const day of getDaySummaries(adapted1.state)) {
+      expect(day.totalMinutes).toBeLessThanOrEqual(maxAllowed);
+    }
+
+    // Complete one adaptive task, then re-run adaptScheduleToProgress -> completed adaptive task survives without duplicates
+    const completedAdaptiveId = adaptiveTasks1[0].id;
+    const withCompletedAdaptive = toggleTaskStatus(
+      adapted1.state,
+      completedAdaptiveId,
+      'completed',
+    );
+    const adapted2 = adaptScheduleToProgress(withCompletedAdaptive);
+    const preservedAdaptive = adapted2.state.tasks.find(
+      (t) => t.id === completedAdaptiveId,
+    );
+    expect(preservedAdaptive?.status).toBe('completed');
+    const idSet = new Set(adapted2.state.tasks.map((t) => t.id));
+    expect(idSet.size).toBe(adapted2.state.tasks.length);
+  });
+
+  it('applies AI Thinking Brain plan changes: injects task-ai-* tasks, postpones requested items, sets gentle ease pace, and preserves completed tasks', () => {
+    const storage = createMemoryStorage();
+    let state = createInitialAppState({ currentDate: '2026-11-28' });
+    state = updateAudioSettings(state, {
+      preferredNeuralVoiceId: 'en-US-AvaNeural',
+    });
+
+    const day1Tasks = state.tasks.filter((t) => t.scheduledDate === '2026-11-28');
+    const completedTask = day1Tasks[0];
+    const taskToPostpone = day1Tasks.find(
+      (t) => t.id !== completedTask.id && t.status !== 'completed',
+    )!;
+    state = toggleTaskStatus(state, completedTask.id, 'completed');
+
+    const firstDecision: AiBrainPlanDecision = {
+      reasoningAr: 'رصدنا حاجتك لتركيز إضافي على مصطلحات التداول مع تخفيف حمل اليوم.',
+      headlineAr: 'خطة مركزة لمصطلحات التداول وتخفيف ضغط اليوم',
+      difficultyAdjustment: 'ease',
+      focusDomainAr: 'التداول والذهب XAUUSD',
+      newAdaptiveTasks: [
+        {
+          titleAr: 'تدريب مصطلحات السيولة والذهب (XAUUSD)',
+          titleEn: 'XAUUSD Liquidity & Drawdown Drill',
+          descriptionAr: 'تطبيق ٥ جمل عملية على السيولة ونسبة المخاطرة ٢٪.',
+          slot: 'evening1',
+          estMinutes: 15,
+          priority: 'high',
+          workDomain: 'trading',
+        },
+        {
+          titleAr: 'مراجعة سريعة لقراءة النسب المئوية في التقارير',
+          descriptionAr: 'نطق 0.25% و 12.5% بصوت المعلمة.',
+          slot: 'evening2',
+          estMinutes: 15,
+          priority: 'normal',
+          workDomain: 'general',
+        },
+      ],
+      postponeTaskIds: [taskToPostpone.id],
+      highlightTipAr: 'ركز على نطق percent مفردة بدون s.',
+      providerId: 'pollinations',
+      model: 'openai',
+      usedFallback: false,
+      createdAt: '2026-11-28T11:00:00Z',
+    };
+
+    const applied1 = applyAiBrainPlanChanges(state, firstDecision);
+    expect(applied1.analysis.remedialTasksAdded).toBe(2);
+    expect(applied1.state.settings.pacePreset).toBe('light');
+    expect(applied1.state.lastAiBrainDecision?.headlineAr).toBe(
+      firstDecision.headlineAr,
+    );
+    expect(applied1.state.lastAdaptiveUpdate).toEqual(applied1.analysis);
+    expect((applied1.state.adaptiveNotesAr ?? []).length).toBeGreaterThan(0);
+    expect(applied1.state.rescheduleHistory[0]?.shiftedTasksCount).toBe(1);
+
+    // Completed task stays intact on 2026-11-28
+    const keptCompleted = applied1.state.tasks.find(
+      (t) => t.id === completedTask.id,
+    );
+    expect(keptCompleted?.status).toBe('completed');
+    expect(keptCompleted?.scheduledDate).toBe('2026-11-28');
+
+    // Postponed task moved forward to a future date and marked delayed
+    const movedTask = applied1.state.tasks.find(
+      (t) => t.id === taskToPostpone.id,
+    )!;
+    expect(movedTask.scheduledDate > '2026-11-28').toBe(true);
+    expect(movedTask.status).toBe('delayed');
+    expect(movedTask.delayCount).toBe(1);
+
+    // AI tasks exist with task-ai-* prefix and trading domain resource/quiz linked
+    const aiTasks1 = applied1.state.tasks.filter((t) =>
+      t.id.startsWith('task-ai-'),
+    );
+    expect(aiTasks1).toHaveLength(2);
+    expect(aiTasks1[0].resourceId).toBe('res-work-trading-english');
+    expect(aiTasks1[0].quizId).toBe('quiz-work-domains-terminology');
+
+    // Daily capacity buffer strictly respected across every day
+    const maxAllowed = getMaxDailyCapacityMinutes(
+      applied1.state.settings.dailyHours,
+    );
+    for (const day of getDaySummaries(applied1.state)) {
+      expect(day.totalMinutes).toBeLessThanOrEqual(maxAllowed);
+    }
+
+    // Complete first AI task, then apply a second AI Brain decision -> completed task stays while uncompleted AI tasks refresh
+    const completedAiTaskId = aiTasks1[0].id;
+    const uncompletedAiTaskId = aiTasks1[1].id;
+    const withCompletedAi = toggleTaskStatus(
+      applied1.state,
+      completedAiTaskId,
+      'completed',
+    );
+
+    const secondDecision: AiBrainPlanDecision = {
+      reasoningAr: 'حان وقت الانتقال إلى مصطلحات الشبكات والسيرفرات.',
+      headlineAr: 'تركيز جديد على الشبكات و Nginx',
+      difficultyAdjustment: 'steady',
+      focusDomainAr: 'الشبكات والسيرفرات',
+      newAdaptiveTasks: [
+        {
+          titleAr: 'تدريب تشخيص أخطاء Nginx و Cloudflare بالإنجليزية',
+          descriptionAr: 'اكتب وانطق جملتين عن 502 و SSL.',
+          slot: 'evening1',
+          estMinutes: 15,
+          priority: 'high',
+          workDomain: 'networking',
+        },
+      ],
+      highlightTipAr: 'استخدم latency و uptime في وصف حالة السيرفر.',
+      providerId: 'auto',
+      model: 'kilo-auto/free',
+      usedFallback: false,
+      createdAt: '2026-11-28T14:00:00Z',
+    };
+
+    const applied2 = applyAiBrainPlanChanges(withCompletedAi, secondDecision);
+    expect(
+      applied2.state.tasks.find((t) => t.id === completedAiTaskId)?.status,
+    ).toBe('completed');
+    expect(
+      applied2.state.tasks.find((t) => t.id === uncompletedAiTaskId),
+    ).toBeUndefined();
+    const newNetworkingAi = applied2.state.tasks.find((t) =>
+      t.id.startsWith('task-ai-networking'),
+    );
+    expect(newNetworkingAi).toBeDefined();
+    expect(newNetworkingAi?.resourceId).toBe('res-work-networking-terms');
+
+    // Persist through storage and cloudSync hydration cleanly
+    saveAppState(applied2.state, storage);
+    const loaded = loadAppState(storage);
+    expect(loaded.settings.audio?.preferredNeuralVoiceId).toBe('en-US-AvaNeural');
+    expect(loaded.lastAiBrainDecision?.headlineAr).toBe(secondDecision.headlineAr);
+
+    const cloudHydrated = hydrateCloudState(loaded)!;
+    expect(cloudHydrated.lastAiBrainDecision?.focusDomainAr).toBe(
+      'الشبكات والسيرفرات',
+    );
+    expect(cloudHydrated.settings.audio?.preferredNeuralVoiceId).toBe(
+      'en-US-AvaNeural',
+    );
   });
 });

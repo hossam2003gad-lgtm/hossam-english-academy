@@ -5,6 +5,8 @@ import {
   createInitialAppState,
   generateSchedule,
   normalizeUserSettings,
+  sanitizeAdaptivePlanAnalysis,
+  sanitizeAiBrainPlanDecision,
   sanitizeLessonDrafts,
 } from '@/utils/scheduler';
 import type {
@@ -12,6 +14,7 @@ import type {
   AiLessonVerification,
   AppState,
   StudyTask,
+  UserSettings,
   VideoResource,
 } from '@/types/coach';
 
@@ -79,11 +82,38 @@ function hydrateAppState(raw: unknown): AppState | null {
         )
       : rawActiveTracks?.filter((id) => knownIds.has(id));
 
+  const hadLegacy2026Dec05 =
+    rawSettings.targetDate === '2026-12-05' ||
+    rawSettings.interviewDate === '2026-12-05';
+  const shouldMigrateLegacyDec05 =
+    rawVersion < 5 &&
+    hadLegacy2026Dec05 &&
+    rawSettings.masteryMode !== false;
+
+  const legacySettingsPatch: Partial<UserSettings> = shouldMigrateLegacyDec05
+    ? {
+        masteryMode: true,
+        targetDate: '2026-12-26',
+        interviewDate: '2026-12-26',
+        dailyHours:
+          rawSettings.dailyHours === 7
+            ? 3
+            : typeof rawSettings.dailyHours === 'number'
+              ? rawSettings.dailyHours
+              : 3,
+        ...(rawSettings.dailyHours === 7 &&
+        rawSettings.pacePreset === 'intensive'
+          ? { pacePreset: 'balanced' as const }
+          : {}),
+      }
+    : {};
+
   const settings = normalizeUserSettings({
     ...(rawSettings as Partial<AppState['settings']>),
     ...(migratedActiveTracks && migratedActiveTracks.length > 0
       ? { activeTrackIds: migratedActiveTracks }
       : {}),
+    ...legacySettingsPatch,
   });
 
   const watchedEpisodes: Record<string, number[]> = isPlainObject(
@@ -175,20 +205,29 @@ function hydrateAppState(raw: unknown): AppState | null {
     ? (raw.tasks as StudyTask[])
     : undefined;
 
-  // On v1 -> v4 upgrade, rebuild schedule cleanly while preserving completed items
-  const tasks: StudyTask[] =
-    rawTasks && rawVersion >= 2
-      ? rawTasks
-      : generateSchedule(settings, {
-          customResources,
-          watchedEpisodes,
-          watchedSegments,
-          existingTasks: rawTasks,
-          quizProgress,
-        });
+  // On v1 -> v5 upgrade or legacy 2026-12-05 -> 2026-12-26 migration, rebuild schedule cleanly while preserving completed items
+  const shouldRebuildSchedule =
+    !rawTasks || rawVersion < 2 || shouldMigrateLegacyDec05;
+  const tasks: StudyTask[] = shouldRebuildSchedule
+    ? generateSchedule(settings, {
+        customResources,
+        watchedEpisodes,
+        watchedSegments,
+        existingTasks: rawTasks,
+        quizProgress,
+      })
+    : rawTasks;
+
+  const lastAdaptiveUpdate = sanitizeAdaptivePlanAnalysis(raw.lastAdaptiveUpdate);
+  const lastAiBrainDecision = sanitizeAiBrainPlanDecision(raw.lastAiBrainDecision);
+  const adaptiveNotesAr: string[] = Array.isArray(raw.adaptiveNotesAr)
+    ? (raw.adaptiveNotesAr as unknown[]).filter(
+        (x): x is string => typeof x === 'string' && x.trim().length > 0,
+      )
+    : (settings.adaptiveNotesAr ?? []);
 
   return {
-    version: 4,
+    version: 5,
     settings,
     customResources,
     tasks,
@@ -206,6 +245,10 @@ function hydrateAppState(raw: unknown): AppState | null {
     aiVerifiedLessons,
     lessonDrafts,
     strictStepLock,
+    masteryMode: settings.masteryMode ?? true,
+    lastAdaptiveUpdate,
+    lastAiBrainDecision,
+    adaptiveNotesAr,
     xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'

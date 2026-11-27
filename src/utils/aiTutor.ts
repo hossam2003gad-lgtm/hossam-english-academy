@@ -1,6 +1,8 @@
 import {
   AI_PROVIDERS,
   DEFAULT_AI_TUTOR_SETTINGS,
+  FREE_API_KEY_GUIDE,
+  RETIRED_PROVIDER_NOTICES,
   getAiProviderById,
 } from '@/data/aiProviders';
 import {
@@ -9,18 +11,28 @@ import {
 } from '@/data/curriculum';
 import { QUIZZES } from '@/data/quizzes';
 import {
+  diagnosePronunciationIssues,
   evaluateSpokenTranscript,
   normalizeSpeechWords,
 } from '@/utils/audio';
-import { getScheduleMetrics } from '@/utils/scheduler';
+import {
+  analyzeWeakSpots,
+  getLearnerProgressReport,
+  getScheduleMetrics,
+} from '@/utils/scheduler';
 import type {
+  AiBrainPlanDecision,
+  AiBrainTaskSpec,
   AiChatMessage,
   AiLessonVerification,
   AiProviderId,
   AiTutorMode,
   AppState,
+  DetailedPronunciationDiagnosis,
   InteractiveLesson,
   StudyTask,
+  TaskPriority,
+  TimeSlot,
   VideoResource,
 } from '@/types/coach';
 
@@ -246,13 +258,13 @@ export function buildHossamSystemPrompt(
 
   const modeDirectives: Record<AiTutorMode, string> = {
     daily_chat:
-      'Mode: Personal English Teacher Chat. Structure your reply clearly in 3 brief parts: (1) Friendly English response (2-3 clear A2-B1 sentences), (2) If Hossam made any mistake, show "❌ -> ✅" with a 1-sentence Arabic explanation, (3) End with ONE simple English question + Arabic hint so he replies naturally.',
+      'Mode: Personal Conversational Voice Teacher. Be warm, thoughtful, and truly engaging like a human tutor. Structure your reply cleanly: (1) Natural spoken English reply (2–3 crisp A2-B1 sentences reacting specifically to what Hossam said — great for voice dialogue!), (2) Only if Hossam made a grammar/wording slip, show "❌ -> ✅" + 1-sentence Arabic tip, (3) Close with ONE genuine follow-up question in English + tiny Arabic cue to keep a smooth two-way voice dialogue going.',
     grammar_fix:
       'Mode: Sentence Correction & Coach. Check Hossam’s sentence closely. Reply with: (1) ✅ Natural corrected English sentence, (2) 💡 Clear Arabic explanation of why, (3) Repeat-after-me similar example + prompt to write 1 new sentence.',
     lesson_quiz:
       'Mode: Interactive 1-Question Mini-Test. Give Hossam ONE practical question (MCQ, fill-in-the-blank, or translate into English) at A2-B1 level, or grade his previous answer warmly with Arabic feedback and ask the next question.',
     roleplay:
-      'Mode: Real-Life Spoken Roleplay. Stay in character (café, travel, daily chat, shopping, phone call) using clear A2-B1 English (2-3 short lines), give a tiny Arabic hint for a useful phrase he can say back, and keep the dialogue moving.',
+      'Mode: Real-Life Interactive Spoken Roleplay. Stay naturally in character (café, travel, daily chat, client/dev sync, hotel, phone call) using 2–3 spoken A2-B1 lines that react to Hossam, give a brief Arabic phrase hint he can speak back next, and keep the two-way dialogue flowing.',
   };
 
   const contextLines = [
@@ -511,6 +523,7 @@ interface ParsedProxyPayload {
   reply: string;
   provider?: AiProviderId;
   model?: string;
+  proxyBackendResponded?: boolean;
 }
 
 function extractReplyFromCompletionJson(payload: unknown): ParsedProxyPayload {
@@ -607,25 +620,34 @@ async function tryProxyApiCall(
   callConfig?: { temperature?: number; maxTokens?: number },
 ): Promise<ParsedProxyPayload | null> {
   try {
-    const res = await fetchWithTimeout(fetchImpl, '/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: providerId,
-        model,
-        apiKey: apiKey?.trim() || undefined,
-        messages,
-        temperature: callConfig?.temperature ?? 0.65,
-        max_tokens: callConfig?.maxTokens ?? 1200,
-      }),
-    });
-    if (!res.ok) return null;
+    const res = await fetchWithTimeout(
+      fetchImpl,
+      '/api/chat',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: providerId,
+          model,
+          apiKey: apiKey?.trim() || undefined,
+          messages,
+          temperature: callConfig?.temperature ?? 0.65,
+          max_tokens: callConfig?.maxTokens ?? 1200,
+        }),
+      },
+      26000,
+    );
     const contentType = res.headers?.get?.('content-type') ?? 'application/json';
     if (!contentType.includes('application/json')) return null;
+    if (!res.ok) {
+      return res.status >= 500
+        ? { reply: '', proxyBackendResponded: true }
+        : null;
+    }
     const data = (await res.json()) as Record<string, unknown>;
-    if (data.ok === false) return null;
+    if (data.ok === false) return { reply: '', proxyBackendResponded: true };
     const parsed = extractReplyFromCompletionJson(data);
-    return parsed.reply ? parsed : null;
+    return parsed.reply ? { ...parsed, proxyBackendResponded: true } : null;
   } catch {
     return null;
   }
@@ -742,6 +764,8 @@ export async function sendAiTutorMessage(
     }
   }
 
+  let proxyBackendResponded = false;
+
   if (
     requestedProviderId === 'auto' ||
     !providerInfo.requiresKey ||
@@ -755,6 +779,9 @@ export async function sendAiTutorMessage(
       messages,
       fetchImpl,
     );
+    if (proxyRes?.proxyBackendResponded) {
+      proxyBackendResponded = true;
+    }
     if (proxyRes?.reply) {
       const actualProvider = proxyRes.provider ?? requestedProviderId;
       const actualModel = proxyRes.model ?? requestedModel;
@@ -774,18 +801,21 @@ export async function sendAiTutorMessage(
     }
   }
 
-  // 2. If an explicit key-provider or specific provider failed, cascade through /api/chat 'auto' + direct OVHcloud
+  // 2. If an explicit key-provider or specific provider failed, cascade through /api/chat 'auto'
   if (requestedProviderId !== 'auto') {
     const autoProxyRes = await tryProxyApiCall(
       'auto',
-      'kilo-auto/free',
+      'openai',
       undefined,
       messages,
       fetchImpl,
     );
+    if (autoProxyRes?.proxyBackendResponded) {
+      proxyBackendResponded = true;
+    }
     if (autoProxyRes?.reply) {
-      const actualProvider = autoProxyRes.provider ?? 'kilo';
-      const actualModel = autoProxyRes.model ?? 'kilo-auto/free';
+      const actualProvider = autoProxyRes.provider ?? 'pollinations';
+      const actualModel = autoProxyRes.model ?? 'openai';
       const notice = `تعذر الوصول إلى ${providerInfo.nameEn} حالياً، فتم التحويل تلقائياً إلى الموديل المجاني (${actualModel}).`;
       return {
         ok: true,
@@ -804,34 +834,36 @@ export async function sendAiTutorMessage(
     }
   }
 
-  // Try direct OVHcloud Qwen3.8-27B as client-side CORS fallback
-  const ovhModel = getAiProviderById('ovhcloud').defaultModel;
-  const ovhDirect = await tryDirectBrowserCall(
-    'ovhcloud',
-    ovhModel,
-    undefined,
-    messages,
-    fetchImpl,
-  );
-  if (ovhDirect) {
-    const notice =
-      requestedProviderId === 'auto'
-        ? undefined
-        : `تم التحويل مؤقتاً إلى OVHcloud (${ovhModel}) المجاني لضمان استمرار المحادثة.`;
-    return {
-      ok: true,
-      reply: ovhDirect,
-      providerId: 'ovhcloud',
-      model: ovhModel,
-      usedFallback: requestedProviderId !== 'auto',
-      fallbackNoticeAr: notice,
-      assistantMessage: createAssistantMsg(
-        ovhDirect,
-        'ovhcloud',
-        ovhModel,
-        requestedProviderId !== 'auto',
-      ),
-    };
+  // Only attempt direct browser OVHcloud if /api/chat proxy was absent/unreachable (avoid duplicate 429s when server cascade already ran)
+  if (!proxyBackendResponded || requestedProviderId === 'kilo') {
+    const ovhModel = getAiProviderById('ovhcloud').defaultModel;
+    const ovhDirect = await tryDirectBrowserCall(
+      'ovhcloud',
+      ovhModel,
+      undefined,
+      messages,
+      fetchImpl,
+    );
+    if (ovhDirect) {
+      const notice =
+        requestedProviderId === 'auto'
+          ? undefined
+          : `تم التحويل مؤقتاً إلى OVHcloud (${ovhModel}) المجاني لضمان استمرار المحادثة.`;
+      return {
+        ok: true,
+        reply: ovhDirect,
+        providerId: 'ovhcloud',
+        model: ovhModel,
+        usedFallback: requestedProviderId !== 'auto',
+        fallbackNoticeAr: notice,
+        assistantMessage: createAssistantMsg(
+          ovhDirect,
+          'ovhcloud',
+          ovhModel,
+          requestedProviderId !== 'auto',
+        ),
+      };
+    }
   }
 
   // 3. Final safety net: Built-in Offline English Coach
@@ -1290,4 +1322,525 @@ export async function testAiProviderConnection(
   };
 }
 
-export { AI_PROVIDERS };
+export interface DiagnoseSpokenWithAiOptions {
+  targetEn: string;
+  spokenEn: string;
+  peakLevelPct?: number;
+  state?: AppState;
+  lessonContextAr?: string;
+  fetchFn?: typeof fetch;
+  useOnlineAi?: boolean;
+}
+
+export interface SpokenAiDiagnosisResult {
+  diagnosis: DetailedPronunciationDiagnosis;
+  aiCoachFeedbackAr: string;
+  usedOnlineAi: boolean;
+  providerId: AiProviderId;
+  model: string;
+}
+
+function buildLocalPronunciationCoachingAr(
+  diagnosis: DetailedPronunciationDiagnosis,
+): string {
+  if (diagnosis.issuesSummaryAr.length === 0) {
+    return diagnosis.feedbackAr;
+  }
+  return [diagnosis.feedbackAr, ...diagnosis.issuesSummaryAr.map((tip) => `• ${tip}`)].join(
+    '\n',
+  );
+}
+
+/**
+ * Combines instant local word-by-word phonetic diagnosis (`diagnosePronunciationIssues`)
+ * with an optional `/api/chat` bilingual pronunciation critique for Hossam when online.
+ */
+export async function diagnoseSpokenWithAi(
+  options: DiagnoseSpokenWithAiOptions,
+): Promise<SpokenAiDiagnosisResult> {
+  const {
+    targetEn,
+    spokenEn,
+    peakLevelPct,
+    state,
+    lessonContextAr,
+    fetchFn,
+    useOnlineAi = true,
+  } = options;
+
+  const diagnosis = diagnosePronunciationIssues(targetEn, spokenEn, peakLevelPct);
+  const localCoachFeedbackAr = buildLocalPronunciationCoachingAr(diagnosis);
+
+  const aiSettings = state?.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const configuredProviderId = aiSettings.providerId ?? 'auto';
+  const fetchImpl = fetchFn ?? globalThis.fetch;
+
+  if (
+    !useOnlineAi ||
+    !spokenEn.trim() ||
+    configuredProviderId === 'local' ||
+    typeof fetchImpl !== 'function'
+  ) {
+    return {
+      diagnosis,
+      aiCoachFeedbackAr: localCoachFeedbackAr,
+      usedOnlineAi: false,
+      providerId: 'local',
+      model: 'hossam-coach-v2',
+    };
+  }
+
+  const providerInfo = getAiProviderById(configuredProviderId);
+  const apiKey = aiSettings.apiKeys?.[configuredProviderId];
+  const proxyProvider: Exclude<AiProviderId, 'local'> =
+    providerInfo.requiresKey && !apiKey?.trim()
+      ? 'auto'
+      : configuredProviderId;
+  const chosenModel =
+    proxyProvider === configuredProviderId && aiSettings.model?.trim()
+      ? aiSettings.model.trim()
+      : getAiProviderById(proxyProvider).defaultModel;
+
+  const closePairs = diagnosis.wordBreakdown
+    .filter((w) => w.status === 'close')
+    .map((w) => `${w.word} (heard as: ${w.heardWord ?? '?'})`);
+
+  const critiqueMessages: Array<{
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+  }> = [
+    {
+      role: 'system',
+      content: [
+        'You are Hossam’s warm, concise Arabic+English pronunciation coach.',
+        'Give 2–3 crisp Arabic bullet points explaining exact tongue, lip, and airflow placement for any mispronounced or missed words, plus 1 short encouraging English repeat tip.',
+        'Never invent errors that are not in the transcript.',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `Target English sentence: "${targetEn}"`,
+        `Browser recognized speech: "${spokenEn}"`,
+        `Word accuracy: ${diagnosis.accuracyPct}%`,
+        closePairs.length > 0 ? `Close/confused words: ${closePairs.join('; ')}` : '',
+        diagnosis.missedWords.length > 0
+          ? `Missed words: ${diagnosis.missedWords.join(', ')}`
+          : '',
+        lessonContextAr ? `Context: ${lessonContextAr}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const proxyRes = await tryProxyApiCall(
+    proxyProvider,
+    chosenModel,
+    proxyProvider === configuredProviderId ? apiKey : undefined,
+    critiqueMessages,
+    fetchImpl,
+    { temperature: 0.35, maxTokens: 550 },
+  );
+
+  if (proxyRes?.reply) {
+    return {
+      diagnosis,
+      aiCoachFeedbackAr: proxyRes.reply,
+      usedOnlineAi: true,
+      providerId: proxyRes.provider ?? proxyProvider,
+      model: proxyRes.model ?? chosenModel,
+    };
+  }
+
+  return {
+    diagnosis,
+    aiCoachFeedbackAr: localCoachFeedbackAr,
+    usedOnlineAi: false,
+    providerId: 'local',
+    model: 'hossam-coach-v2',
+  };
+}
+
+export interface ThinkAndModifyScheduleOptions {
+  state: AppState;
+  userRequestAr?: string;
+  fetchFn?: typeof fetch;
+}
+
+const VALID_SLOTS = new Set<TimeSlot>(['morning1', 'morning2', 'evening1', 'evening2']);
+const VALID_PRIORITIES = new Set<TaskPriority>(['critical', 'high', 'normal']);
+const VALID_WORK_DOMAINS = new Set<NonNullable<AiBrainTaskSpec['workDomain']>>([
+  'general',
+  'trading',
+  'ai',
+  'programming',
+  'networking',
+]);
+
+function extractJsonObjectFromText(rawReply: string): Record<string, unknown> | null {
+  const withoutThink = rawReply.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fencedMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidateBlock = fencedMatch ? fencedMatch[1].trim() : withoutThink;
+  const firstBrace = candidateBlock.indexOf('{');
+  const lastBrace = candidateBlock.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace <= firstBrace) return null;
+
+  const jsonSlice = candidateBlock
+    .slice(firstBrace, lastBrace + 1)
+    .replace(/,\s*([}\]])/g, '$1');
+  try {
+    const parsed = JSON.parse(jsonSlice) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeBrainTasks(
+  rawTasks: unknown,
+  fallbackTasks: AiBrainTaskSpec[],
+): AiBrainTaskSpec[] {
+  if (!Array.isArray(rawTasks)) return fallbackTasks;
+  const cleaned: AiBrainTaskSpec[] = [];
+  for (const item of rawTasks.slice(0, 3)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const titleAr = typeof obj.titleAr === 'string' ? obj.titleAr.trim() : '';
+    const descriptionAr =
+      typeof obj.descriptionAr === 'string' ? obj.descriptionAr.trim() : '';
+    if (!titleAr || !descriptionAr) continue;
+
+    const rawSlot = typeof obj.slot === 'string' ? (obj.slot as TimeSlot) : 'evening1';
+    const slot: TimeSlot = VALID_SLOTS.has(rawSlot) ? rawSlot : 'evening1';
+    const rawPriority =
+      typeof obj.priority === 'string' ? (obj.priority as TaskPriority) : 'high';
+    const priority: TaskPriority = VALID_PRIORITIES.has(rawPriority)
+      ? rawPriority
+      : 'high';
+    const rawDomain =
+      typeof obj.workDomain === 'string'
+        ? (obj.workDomain as NonNullable<AiBrainTaskSpec['workDomain']>)
+        : 'general';
+    const workDomain = VALID_WORK_DOMAINS.has(rawDomain) ? rawDomain : 'general';
+    const estMinutes =
+      typeof obj.estMinutes === 'number' && Number.isFinite(obj.estMinutes)
+        ? Math.min(60, Math.max(15, Math.round(obj.estMinutes)))
+        : 25;
+
+    cleaned.push({
+      titleAr,
+      titleEn:
+        typeof obj.titleEn === 'string' && obj.titleEn.trim()
+          ? obj.titleEn.trim()
+          : undefined,
+      descriptionAr,
+      slot,
+      estMinutes,
+      priority,
+      workDomain,
+    });
+  }
+  return cleaned.length > 0 ? cleaned : fallbackTasks;
+}
+
+function buildLocalAiBrainDecision(
+  state: AppState,
+  userRequestAr?: string,
+  providerInfo?: { providerId: AiProviderId; model: string; usedFallback: boolean },
+): AiBrainPlanDecision {
+  const weakAnalysis = analyzeWeakSpots(state);
+  const progress = getLearnerProgressReport(state);
+  const metrics = getScheduleMetrics(state);
+  const req = (userRequestAr ?? '').trim();
+
+  const wantsEase = /خفف|سهل|راحة|متعب|بسيط|أقل|تخفيف|ease|light/i.test(req);
+  const wantsAccelerate = /سرع|صعب|تحدي|مكثف|أقوى|accelerate|hard/i.test(req);
+  const wantsTrading = /تداول|ذهب|xau|smc|سيولة|صفق|drawdown|trading|gold/i.test(req);
+  const wantsAi = /\bai\b|ذكاء|prompt|llm|model|موديل|توكن/i.test(req);
+  const wantsProgramming = /برمج|كود|python|fastapi|react|typescript|sql|api|git/i.test(req);
+  const wantsNetworking = /شبك|سيرفر|linux|docker|nginx|cloudflare|vps|ssh|firewall/i.test(req);
+
+  const weakPronDrills = Object.entries(state.pronunciationScores ?? {}).filter(
+    ([, score]) => score < 75,
+  );
+  const incompleteTasks = state.tasks.filter((t) => t.status !== 'completed');
+
+  let difficultyAdjustment: AiBrainPlanDecision['difficultyAdjustment'] = 'steady';
+  if (wantsEase || metrics.overdueTasks >= 3) {
+    difficultyAdjustment = 'ease';
+  } else if (
+    wantsAccelerate ||
+    (progress.overallSuccessRatePct >= 82 && metrics.overdueTasks === 0)
+  ) {
+    difficultyAdjustment = 'accelerate';
+  }
+
+  const newAdaptiveTasks: AiBrainTaskSpec[] = [];
+  let focusDomainAr = 'التأسيس التدريجي والنطق الواضح';
+
+  if (wantsTrading) {
+    focusDomainAr = 'إنجليزية التداول والذهب XAUUSD وإدارة المخاطر';
+    newAdaptiveTasks.push({
+      titleAr: 'العقل المفكر: جلسة مصطلحات التداول والذهب XAUUSD والنسب',
+      titleEn: 'XAUUSD Trading & Risk Ratios Speaking Drill',
+      descriptionAr:
+        'تدرّب على نطق عبارات السيولة (Liquidity Sweep)، التراجع (Drawdown)، وقراءة نسب 0.5% و 1:3 بصوت واضح مع المعلم.',
+      slot: 'evening1',
+      estMinutes: difficultyAdjustment === 'ease' ? 20 : 30,
+      priority: 'critical',
+      workDomain: 'trading',
+    });
+  } else if (wantsAi) {
+    focusDomainAr = 'إنجليزية الذكاء الاصطناعي والـ Prompts';
+    newAdaptiveTasks.push({
+      titleAr: 'العقل المفكر: كتابة ونطق أوامر الذكاء الاصطناعي (AI Prompts)',
+      titleEn: 'AI Engineering & Prompt Fluency Drill',
+      descriptionAr:
+        'أتقن مصطلحات Context Window و Latency و Hallucinations و Structured JSON مع أمثلة صوتية عملية.',
+      slot: 'evening1',
+      estMinutes: difficultyAdjustment === 'ease' ? 20 : 25,
+      priority: 'high',
+      workDomain: 'ai',
+    });
+  } else if (wantsProgramming) {
+    focusDomainAr = 'إنجليزية البرمجة وواجهات API';
+    newAdaptiveTasks.push({
+      titleAr: 'العقل المفكر: مصطلحات البرمجة (Python / FastAPI / React / SQL)',
+      titleEn: 'Developer English & API Debugging Terms',
+      descriptionAr:
+        'راجع نطق وكتابة مصطلحات Endpoints و Schema Migration و Edge Cases مع تطبيق جمل قصيرة.',
+      slot: 'evening1',
+      estMinutes: difficultyAdjustment === 'ease' ? 20 : 25,
+      priority: 'high',
+      workDomain: 'programming',
+    });
+  } else if (wantsNetworking) {
+    focusDomainAr = 'إنجليزية الشبكات والسيرفرات والأمان';
+    newAdaptiveTasks.push({
+      titleAr: 'العقل المفكر: تشخيص السيرفرات والشبكات (Linux / Docker / Nginx)',
+      titleEn: 'Networking, VPS & Cloudflare Uptime English',
+      descriptionAr:
+        'تدرّب على قراءة 99.9% uptime و Reverse Proxy و Firewall Rules في سيناريو عملي قصير.',
+      slot: 'evening1',
+      estMinutes: difficultyAdjustment === 'ease' ? 20 : 25,
+      priority: 'high',
+      workDomain: 'networking',
+    });
+  }
+
+  if (weakPronDrills.length > 0 && newAdaptiveTasks.length < 2) {
+    focusDomainAr =
+      newAdaptiveTasks.length > 0
+        ? `${focusDomainAr} + تصحيح النطق`
+        : 'علاج مخارج الحروف (P/B و TH و V/F)';
+    newAdaptiveTasks.push({
+      titleAr: 'العقل المفكر: ورشة تصحيح مخارج الحروف (P/B و TH)',
+      titleEn: 'Targeted Phonetic Repair Lab',
+      descriptionAr: `رصدنا ${weakPronDrills.length} تدريبات نطق أقل من 75% — ركّز اليوم على الاستماع لصوت Ava الطبيعي ومقارنة تسجيلك صوتياً.`,
+      slot: 'morning2',
+      estMinutes: 20,
+      priority: 'critical',
+      workDomain: 'general',
+    });
+  }
+
+  if (newAdaptiveTasks.length === 0) {
+    const nextCefr = progress.currentCefrLevel;
+    focusDomainAr = `تثبيت مستوى ${nextCefr} وبناء الجمل اليومية`;
+    newAdaptiveTasks.push({
+      titleAr:
+        difficultyAdjustment === 'ease'
+          ? `العقل المفكر: مراجعة خفيفة لمستوى ${nextCefr} (جملتين + استماع)`
+          : `العقل المفكر: تحدي تطبيقي لمستوى ${nextCefr} مع المعلم الصوتي`,
+      titleEn: `${nextCefr} Adaptive Conversation & Sentence Check`,
+      descriptionAr:
+        weakAnalysis.weakAreasAr[0] ??
+        'ركّز على نطق جملتين واضحتين من درسك الحالي ثم اختبر نفسك في حوار صوتي قصير.',
+      slot: 'morning2',
+      estMinutes: difficultyAdjustment === 'ease' ? 15 : 25,
+      priority: 'high',
+      workDomain: 'general',
+    });
+  }
+
+  const postponeTaskIds =
+    difficultyAdjustment === 'ease'
+      ? incompleteTasks
+          .filter((t) => !t.id.startsWith('task-ai-') && t.priority !== 'critical')
+          .slice(0, 2)
+          .map((t) => t.id)
+      : undefined;
+
+  const reasoningParts = [
+    `بناءً على مستواك الحالي (${progress.currentCefrLevel} · نسبة النجاح ${progress.overallSuccessRatePct}٪)`,
+    weakAnalysis.weakAreasAr.length > 0
+      ? `ونقاط التحسين المرصودة (${weakAnalysis.weakAreasAr.slice(0, 2).join(' ، ')})`
+      : 'وانضباطك الجيد في المهام الحالية',
+    req ? `وطلبك المباشر ("${req}")` : '',
+    difficultyAdjustment === 'ease'
+      ? 'قررت تخفيف الحمل اليوم وتأجيل المهام غير العاجلة مع إبقاء خطوة مركزة واحدة حتى لا تشعر بأي ضغط.'
+      : difficultyAdjustment === 'accelerate'
+        ? 'قررت تسريع وتيرة التدريب بإضافة تطبيق عملي أعلى يناسب مستواك المتقدم.'
+        : 'أضفت مهمة مركّزة ومصممة خصيصاً لتطوير نقطتك الأهم اليوم.',
+  ].filter(Boolean);
+
+  return {
+    headlineAr:
+      difficultyAdjustment === 'ease'
+        ? 'خطة مرنة ومخففة حسب طاقتك اليوم'
+        : difficultyAdjustment === 'accelerate'
+          ? 'خطة متقدمة لتسريع الطلاقة اليوم'
+          : `خطة ذكية مخصّصة: ${focusDomainAr}`,
+    reasoningAr: reasoningParts.join(' — '),
+    difficultyAdjustment,
+    focusDomainAr,
+    newAdaptiveTasks,
+    postponeTaskIds: postponeTaskIds && postponeTaskIds.length > 0 ? postponeTaskIds : undefined,
+    highlightTipAr:
+      weakPronDrills.length > 0
+        ? 'نصيحة العقل المفكر: استمع لصوت المعلمة الطبيعي مرتين قبل الضغط على المايك، وقارن تسجيلك مباشرة.'
+        : 'نصيحة العقل المفكر: استمر بالتركيز على الإتقان الفعلي لكل درس — النهاية بالإنجاز لا بالضغط!',
+    providerId: providerInfo?.providerId ?? 'local',
+    model: providerInfo?.model ?? 'hossam-coach-v2',
+    usedFallback: providerInfo?.usedFallback ?? true,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * AI Thinking Brain Planner: inspects Hossam's live CEFR level, weak pronunciation drills,
+ * quiz errors, incomplete tasks, work domains, and optional Arabic request, then generates
+ * structured `AiBrainPlanDecision` schedule updates (with resilient local fallback when offline).
+ */
+export async function thinkAndModifyScheduleWithAi(
+  options: ThinkAndModifyScheduleOptions,
+): Promise<AiBrainPlanDecision> {
+  const { state, userRequestAr, fetchFn } = options;
+  const fallbackDecision = buildLocalAiBrainDecision(state, userRequestAr);
+
+  const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const configuredProviderId = aiSettings.providerId ?? 'auto';
+  const fetchImpl = fetchFn ?? globalThis.fetch;
+
+  if (configuredProviderId === 'local' || typeof fetchImpl !== 'function') {
+    return fallbackDecision;
+  }
+
+  const providerInfo = getAiProviderById(configuredProviderId);
+  const apiKey = aiSettings.apiKeys?.[configuredProviderId];
+  const proxyProvider: Exclude<AiProviderId, 'local'> =
+    providerInfo.requiresKey && !apiKey?.trim() ? 'auto' : configuredProviderId;
+  const chosenModel =
+    proxyProvider === configuredProviderId && aiSettings.model?.trim()
+      ? aiSettings.model.trim()
+      : getAiProviderById(proxyProvider).defaultModel;
+
+  const progress = getLearnerProgressReport(state);
+  const weakAnalysis = analyzeWeakSpots(state);
+  const weakPron = Object.entries(state.pronunciationScores ?? {})
+    .filter(([, s]) => s < 75)
+    .slice(0, 5)
+    .map(([id, s]) => `${id}:${s}%`);
+  const wrongQuizzes = Object.values(state.quizProgress)
+    .filter((q) => q.wrongQuestionIds.length > 0 || q.bestScorePct < 75)
+    .slice(0, 4)
+    .map((q) => `${q.quizId} (${q.bestScorePct}%, missed:${q.wrongQuestionIds.length})`);
+  const pendingTasksSample = state.tasks
+    .filter((t) => t.status !== 'completed')
+    .slice(0, 6)
+    .map((t) => `${t.id} | ${t.titleAr} (${t.status}, ${t.estMinutes}m)`);
+
+  const plannerMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    {
+      role: 'system',
+      content: [
+        'You are the AI Thinking Brain Planner for Hossam’s English Learning Academy (A0->B1 mastery-based).',
+        'Analyze Hossam’s current level, weak spots, work domains (Trading XAUUSD/SMC, AI/LLMs, Programming Python/FastAPI/React/SQL, Networking/Linux/Docker/Nginx/Cloudflare), and optional request.',
+        'Respond ONLY with valid JSON matching this exact schema:',
+        '{"headlineAr": string, "reasoningAr": string, "difficultyAdjustment": "ease"|"steady"|"accelerate", "focusDomainAr": string, "newAdaptiveTasks": [{"titleAr": string, "titleEn": string, "descriptionAr": string, "slot": "morning1"|"morning2"|"evening1"|"evening2", "estMinutes": number, "priority": "critical"|"high"|"normal", "workDomain": "general"|"trading"|"ai"|"programming"|"networking"}], "postponeTaskIds": string[], "highlightTipAr": string}',
+        'Keep 1-3 practical tasks (15-45 min). Only put real IDs from pendingTasksSample into postponeTaskIds if easing load.',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `CEFR: ${progress.currentCefrLevel} (${progress.overallSuccessRatePct}% overall success, ${progress.xpPoints} XP, unlocked step ${progress.unlockedStepNumber}/${progress.totalStepsCount})`,
+        `Weak spots detected: ${weakAnalysis.weakAreasAr.join(' | ') || 'None yet'}`,
+        `Weak pronunciation drills (<75%): ${weakPron.join(', ') || 'None'}`,
+        `Weak/wrong quizzes: ${wrongQuizzes.join(', ') || 'None'}`,
+        `Pending tasks: ${pendingTasksSample.join(' ; ') || 'None'}`,
+        userRequestAr?.trim()
+          ? `Hossam's explicit request: "${userRequestAr.trim()}"`
+          : 'No custom request — choose the highest-leverage next adjustment automatically.',
+      ].join('\n'),
+    },
+  ];
+
+  const proxyRes = await tryProxyApiCall(
+    proxyProvider,
+    chosenModel,
+    proxyProvider === configuredProviderId ? apiKey : undefined,
+    plannerMessages,
+    fetchImpl,
+    { temperature: 0.35, maxTokens: 1100 },
+  );
+
+  if (proxyRes?.reply) {
+    const parsed = extractJsonObjectFromText(proxyRes.reply);
+    if (parsed) {
+      const validIds = new Set(
+        state.tasks.filter((t) => t.status !== 'completed').map((t) => t.id),
+      );
+      const rawDiff = parsed.difficultyAdjustment;
+      const difficultyAdjustment: AiBrainPlanDecision['difficultyAdjustment'] =
+        rawDiff === 'ease' || rawDiff === 'steady' || rawDiff === 'accelerate'
+          ? rawDiff
+          : fallbackDecision.difficultyAdjustment;
+
+      const rawPostpone = Array.isArray(parsed.postponeTaskIds)
+        ? parsed.postponeTaskIds.filter(
+            (id): id is string => typeof id === 'string' && validIds.has(id),
+          )
+        : fallbackDecision.postponeTaskIds;
+
+      const headlineAr =
+        typeof parsed.headlineAr === 'string' && parsed.headlineAr.trim()
+          ? parsed.headlineAr.trim()
+          : fallbackDecision.headlineAr;
+      const reasoningAr =
+        typeof parsed.reasoningAr === 'string' && parsed.reasoningAr.trim()
+          ? parsed.reasoningAr.trim()
+          : fallbackDecision.reasoningAr;
+      const focusDomainAr =
+        typeof parsed.focusDomainAr === 'string' && parsed.focusDomainAr.trim()
+          ? parsed.focusDomainAr.trim()
+          : fallbackDecision.focusDomainAr;
+      const highlightTipAr =
+        typeof parsed.highlightTipAr === 'string' && parsed.highlightTipAr.trim()
+          ? parsed.highlightTipAr.trim()
+          : fallbackDecision.highlightTipAr;
+
+      return {
+        headlineAr,
+        reasoningAr,
+        difficultyAdjustment,
+        focusDomainAr,
+        newAdaptiveTasks: sanitizeBrainTasks(
+          parsed.newAdaptiveTasks,
+          fallbackDecision.newAdaptiveTasks,
+        ),
+        postponeTaskIds: rawPostpone && rawPostpone.length > 0 ? rawPostpone : undefined,
+        highlightTipAr,
+        providerId: proxyRes.provider ?? proxyProvider,
+        model: proxyRes.model ?? chosenModel,
+        usedFallback: false,
+        createdAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  return fallbackDecision;
+}
+
+export { AI_PROVIDERS, FREE_API_KEY_GUIDE, RETIRED_PROVIDER_NOTICES };

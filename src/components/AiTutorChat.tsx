@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Bot,
+  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ExternalLink,
   Eye,
   EyeOff,
+  Headphones,
   Info,
   KeyRound,
   Layers,
+  Loader2,
   MessageSquare,
   Mic,
   MicOff,
@@ -25,11 +29,13 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AiBrainPlanDecision,
   AiChatMessage,
   AiProviderId,
   AiTutorMode,
   AiTutorSettings,
   AppState,
+  AudioSettings,
   StudyTask,
   VideoResource,
 } from '@/types/coach';
@@ -38,7 +44,9 @@ import {
   AI_TUTOR_MODES,
   AUTO_FREE_ROUTER_PIPELINE,
   DEFAULT_AI_TUTOR_SETTINGS,
+  FREE_API_KEY_GUIDE,
   GITHUB_FREE_LLM_REPOS,
+  RETIRED_PROVIDER_NOTICES,
   getAiProviderById,
 } from '@/data/aiProviders';
 import { ENGLISH_LEVEL_METADATA, LEARNING_GOAL_METADATA } from '@/data/curriculum';
@@ -48,8 +56,10 @@ import {
   type TestProviderConnectionResult,
 } from '@/utils/aiTutor';
 import {
+  NEURAL_FEMALE_VOICES,
   getSelectedVoiceLabelAr,
   playFeedbackTone,
+  resolveNeuralFemaleVoice,
   speakEnglish,
   stopSpeaking,
 } from '@/utils/audio';
@@ -63,6 +73,8 @@ export interface AiTutorChatProps {
   onAppendChatMessages: (messages: AiChatMessage[]) => void;
   onClearChatHistory?: () => void;
   onUpdateAiSettings: (patch: Partial<AiTutorSettings>) => void;
+  onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
+  onThinkAndModifyPlan?: (userRequestAr?: string) => Promise<AiBrainPlanDecision>;
   onClose?: () => void;
 }
 
@@ -218,6 +230,8 @@ export function AiTutorChat({
   onAppendChatMessages,
   onClearChatHistory,
   onUpdateAiSettings,
+  onUpdateAudioSettings,
+  onThinkAndModifyPlan,
   onClose,
 }: AiTutorChatProps) {
   const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
@@ -231,9 +245,15 @@ export function AiTutorChat({
   const audioPrefs = state.settings.audio;
   const voicePreference = audioPrefs?.voicePreference ?? 'female';
   const preferredVoiceName = audioPrefs?.preferredVoiceName;
+  const preferredNeuralVoiceId = audioPrefs?.preferredNeuralVoiceId;
+  const activeNeuralVoice = resolveNeuralFemaleVoice(
+    audioPrefs?.accent ?? 'en-US',
+    preferredNeuralVoiceId,
+  );
   const activeVoiceLabelAr = getSelectedVoiceLabelAr(
     audioPrefs?.accent ?? 'en-US',
     preferredVoiceName,
+    preferredNeuralVoiceId,
   );
 
   const [mode, setMode] = useState<AiTutorMode>(aiSettings.defaultMode ?? 'daily_chat');
@@ -251,6 +271,32 @@ export function AiTutorChat({
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [voiceNoticeAr, setVoiceNoticeAr] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
+  const [voiceDialogueMode, setVoiceDialogueMode] = useState(false);
+  const [isBrainThinking, setIsBrainThinking] = useState(false);
+  const [brainDecisionBanner, setBrainDecisionBanner] =
+    useState<AiBrainPlanDecision | null>(state.lastAiBrainDecision ?? null);
+  const [lastLiveModelInfo, setLastLiveModelInfo] = useState<{
+    providerId: AiProviderId;
+    model: string;
+  } | null>(null);
+
+  const latestAssistantMeta = useMemo(() => {
+    for (let i = chatHistory.length - 1; i >= 0; i -= 1) {
+      const m = chatHistory[i];
+      if (m.role === 'assistant' && (m.providerId || m.model)) {
+        return {
+          providerId: m.providerId ?? 'auto',
+          model: m.model ?? '',
+        };
+      }
+    }
+    return null;
+  }, [chatHistory]);
+
+  const effectiveLastProviderId =
+    lastLiveModelInfo?.providerId ?? latestAssistantMeta?.providerId ?? null;
+  const effectiveLastModel =
+    lastLiveModelInfo?.model ?? latestAssistantMeta?.model ?? null;
 
   const aiInfoCardRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -258,8 +304,7 @@ export function AiTutorChat({
 
   const speechSynthSupported =
     typeof window !== 'undefined' &&
-    'speechSynthesis' in window &&
-    typeof SpeechSynthesisUtterance !== 'undefined';
+    ('speechSynthesis' in window || typeof Audio !== 'undefined');
   const speechRecSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
 
   useEffect(() => {
@@ -320,6 +365,7 @@ export function AiTutorChat({
         rate,
         voicePreference,
         preferredVoiceName,
+        preferredNeuralVoiceId,
         onEnd: () => setSpeakingMessageId(null),
         onError: () => {
           setSpeakingMessageId(null);
@@ -370,13 +416,17 @@ export function AiTutorChat({
 
     try {
       const recognition = new Ctor();
-      recognition.lang = 'en-US';
+      recognition.lang = audioPrefs?.accent ?? 'en-US';
       recognition.interimResults = false;
       recognition.maxAlternatives = 1;
       recognition.onresult = (event) => {
         const transcript = event.results?.[0]?.[0]?.transcript?.trim();
         if (transcript) {
-          setInputText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+          if (voiceDialogueMode) {
+            void handleSendMessage(transcript);
+          } else {
+            setInputText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+          }
         }
       };
       recognition.onerror = () => {
@@ -446,13 +496,31 @@ export function AiTutorChat({
         : result.assistantMessage;
 
       onAppendChatMessages([enrichedAssistantMsg]);
+      setLastLiveModelInfo({
+        providerId: result.providerId,
+        model: result.model,
+      });
       playFeedbackTone('step', state.settings.audio?.soundEffects ?? true);
 
-      if (aiSettings.autoSpeak && speechSynthSupported) {
+      if ((aiSettings.autoSpeak || voiceDialogueMode) && speechSynthSupported) {
         speakMessage(enrichedAssistantMsg.id, enrichedAssistantMsg.content);
       }
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const handleRunAiBrainModify = async (customReq?: string) => {
+    if (!onThinkAndModifyPlan || isBrainThinking) return;
+    setIsBrainThinking(true);
+    try {
+      const decision = await onThinkAndModifyPlan(
+        customReq ?? (inputText.trim() || undefined),
+      );
+      setBrainDecisionBanner(decision);
+      playFeedbackTone('success', state.settings.audio?.soundEffects ?? true);
+    } finally {
+      setIsBrainThinking(false);
     }
   };
 
@@ -496,6 +564,12 @@ export function AiTutorChat({
         apiKeyDraft.trim() || aiSettings.apiKeys?.[aiSettings.providerId],
       );
       setConnectionResult(result);
+      if (result.ok) {
+        setLastLiveModelInfo({
+          providerId: result.providerId,
+          model: result.model,
+        });
+      }
     } finally {
       setTestingConnection(false);
     }
@@ -518,7 +592,7 @@ export function AiTutorChat({
       <div
         id="ai-tutor-info-card"
         ref={aiInfoCardRef}
-        className="studio-card border-primary-border bg-primary-tint/45 p-3.5 sm:p-4 space-y-3"
+        className="studio-card border-primary-border bg-primary-tint/45 p-4 space-y-3.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -534,9 +608,21 @@ export function AiTutorChat({
                   <bdi dir="ltr">{activeProvider.nameEn}</bdi> ·{' '}
                   <bdi dir="ltr">{activeModelName}</bdi>
                 </span>
+                {effectiveLastModel ? (
+                  <span className="studio-badge bg-success-tint text-success border-success-border text-[11px]">
+                    آخر موديل نشط:{' '}
+                    <bdi dir="ltr">
+                      {effectiveLastProviderId} · {effectiveLastModel}
+                    </bdi>
+                  </span>
+                ) : null}
               </div>
               <p className="text-xs text-ink-muted">
-                شرح شفاف لمصادر الذكاء الاصطناعي المجانية بدون بطاقة بنكية وكيفية التبديل بينها
+                الموجه المدمج الآن: <bdi dir="ltr" className="font-semibold text-ink">Auto Free Router</bdi> ←{' '}
+                <bdi dir="ltr">Kilo (kilo-auto/free)</bdi> ←{' '}
+                <bdi dir="ltr">Pollinations (openai)</bdi> ←{' '}
+                <bdi dir="ltr">OVHcloud (Qwen3.8-27B)</bdi> ←{' '}
+                <bdi dir="ltr">LLM7 (codestral-latest)</bdi> + المدرب المحلي
               </p>
             </div>
           </div>
@@ -547,13 +633,133 @@ export function AiTutorChat({
             onClick={() => setShowAiInfoCard((prev) => !prev)}
             className="studio-btn text-xs py-1.5 px-3 shrink-0"
           >
-            <span>{showAiInfoCard ? 'إخفاء التفاصيل' : 'عرض التفاصيل'}</span>
+            <span>{showAiInfoCard ? 'إخفاء سلسلة التوجيه' : 'تفاصيل السلسلة'}</span>
             {showAiInfoCard ? (
               <ChevronUp className="h-4 w-4" aria-hidden="true" />
             ) : (
               <ChevronDown className="h-4 w-4" aria-hidden="true" />
             )}
           </button>
+        </div>
+
+        {/* Always-scannable Ranked Best Free AI API Keys in 2026 */}
+        <div className="rounded-xl border border-border-hairline bg-surface p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
+              <KeyRound className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+              <span>أفضل مفاتيح API المجانية في 2026 (بدون بطاقة بنكية)</span>
+            </h3>
+            <span className="text-[11px] text-ink-muted">
+              مفاتيح شخصية اختيارية تزيد السرعة وتُحفظ محلياً في متصفحك فقط
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {FREE_API_KEY_GUIDE.map((item) => {
+              const isSelected = aiSettings.providerId === item.providerId;
+              return (
+                <div
+                  key={`${item.rank}-${item.providerId}`}
+                  className={`rounded-xl border p-3 flex flex-col justify-between gap-2 transition-colors ${
+                    isSelected
+                      ? 'border-primary bg-primary-tint/25'
+                      : 'border-border-hairline bg-surface-muted/35'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="studio-badge bg-primary text-primary-foreground text-[10px] py-0 px-2 tabular-nums">
+                        #<bdi dir="ltr">{item.rank}</bdi>
+                      </span>
+                      <span className="studio-badge bg-surface text-primary border-primary-border text-[10px]">
+                        {item.badgeAr}
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-sm font-extrabold text-ink">
+                      {item.nameAr}
+                    </p>
+                    <p className="text-[11px] text-ink-muted leading-snug">
+                      {item.whyBestForHossamAr}
+                    </p>
+                    <p className="text-[10px] text-ink-subtle">
+                      النماذج: <bdi dir="ltr" className="font-mono">{item.recommendedModels.slice(0, 2).join(' · ')}</bdi>
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border-hairline">
+                    <a
+                      href={item.signupUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="studio-btn py-1 px-2.5 text-[11px]"
+                    >
+                      <span>{item.isBuiltInKeyless ? 'الدليل المرجعي' : 'احصل على مفتاح مجاني'}</span>
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSelectProvider(item.providerId);
+                        if (!item.isBuiltInKeyless) {
+                          setShowProvidersDrawer(true);
+                        }
+                      }}
+                      className={`studio-btn py-1 px-2.5 text-[11px] ms-auto ${
+                        isSelected ? 'is-selected' : 'studio-btn-primary'
+                      }`}
+                    >
+                      {isSelected ? 'مُفعّل الآن ✓' : 'استخدم هذا المزود'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Scannable GitHub Free AI & Google AI Studio Projects Bar */}
+          <div className="rounded-lg border border-border-hairline bg-surface-muted/40 p-2.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold text-ink">
+                مشاريع GitHub مفتوحة المصدر و <bdi dir="ltr">Google AI Studio</bdi> المجانية:
+              </span>
+              <a
+                href="https://aistudio.google.com/app/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-primary hover:underline inline-flex items-center gap-1"
+              >
+                <bdi dir="ltr">aistudio.google.com/app/apikey</bdi>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {GITHUB_FREE_LLM_REPOS.map((repo) => (
+                <a
+                  key={`quick-repo-${repo.id}`}
+                  href={repo.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={repo.summaryAr}
+                  className="studio-btn py-1 px-2 text-[11px]"
+                >
+                  <bdi dir="ltr">{repo.name}</bdi>
+                  <ExternalLink className="h-3 w-3 text-primary" aria-hidden="true" />
+                </a>
+              ))}
+            </div>
+          </div>
+
+          {RETIRED_PROVIDER_NOTICES.map((notice) => (
+            <div
+              key={notice.id}
+              className="rounded-lg border border-warning-border bg-warning-tint/45 px-3 py-2 flex items-start gap-2 text-[11px] text-ink"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 text-warning-hover shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong className="text-warning-hover">تنبيه 2026:</strong> {notice.noteAr}
+              </span>
+            </div>
+          ))}
         </div>
 
         {showAiInfoCard ? (
@@ -586,6 +792,10 @@ export function AiTutorChat({
               </bdi>
               ، مع الانتقال تلقائياً إلى{' '}
               <bdi dir="ltr" className="font-semibold text-ink">
+                Pollinations AI (openai)
+              </bdi>{' '}
+              ثم{' '}
+              <bdi dir="ltr" className="font-semibold text-ink">
                 OVHcloud (Qwen3.8-27B / Llama 3.3 70B)
               </bdi>{' '}
               ثم{' '}
@@ -595,8 +805,8 @@ export function AiTutorChat({
               ، بالإضافة إلى{' '}
               <strong className="text-ink">المدرب المحلي الذكي بدون إنترنت</strong> كشبكة أمان
               تلقائية، وإمكانية إضافة مفتاح مجاني شخصي اختياري في متصفحك فقط (
-              <bdi dir="ltr">Groq</bdi>، <bdi dir="ltr">Gemini 2.5 Flash</bdi>،{' '}
-              <bdi dir="ltr">OpenRouter</bdi>).
+              <bdi dir="ltr">Groq</bdi>، <bdi dir="ltr">Gemini 2.5 Flash / Gemma 3</bdi>،{' '}
+              <bdi dir="ltr">OpenRouter</bdi>، <bdi dir="ltr">Cerebras</bdi>، <bdi dir="ltr">Mistral</bdi>).
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -663,7 +873,7 @@ export function AiTutorChat({
                 </span>
               </div>
               <p className="text-sm text-ink-muted">
-                مدربك الشخصي للمحادثة، تصحيح الأخطاء، الاختبارات السريعة، وتمثيل المواقف عبر نماذج مجانية من GitHub أو المحرك المدمج
+                مدربك الشخصي للمحادثة، تصحيح الأخطاء، الاختبارات السريعة، وتمثيل المواقف عبر المحرك المجاني المدمج أو مفاتيح API المجانية (2026)
               </p>
             </div>
           </div>
@@ -678,7 +888,7 @@ export function AiTutorChat({
               }`}
             >
               <Settings2 className="h-4 w-4" aria-hidden="true" />
-              <span>إعدادات الموديلات ومفاتيح GitHub المجانية</span>
+              <span>إعدادات الموديلات ومفاتيح API المجانية</span>
               {showProvidersDrawer ? (
                 <ChevronUp className="h-4 w-4" aria-hidden="true" />
               ) : (
@@ -756,10 +966,10 @@ export function AiTutorChat({
           </div>
         ) : null}
 
-        {/* Collapsible Free GitHub LLM Providers & API Keys Drawer */}
+        {/* Collapsible Free LLM Providers & API Keys Drawer */}
         {showProvidersDrawer ? (
           <div
-            aria-label="إعدادات الموديلات ومفاتيح GitHub المجانية"
+            aria-label="إعدادات الموديلات ومفاتيح API المجانية"
             className="rounded-2xl border border-border-strong bg-surface-muted/60 p-4 sm:p-5 space-y-5"
           >
             {/* GitHub Verified Directories Banner */}
@@ -773,7 +983,7 @@ export function AiTutorChat({
                 >
                   <path d="M12 0.5C5.37 0.5 0 5.87 0 12.5c0 5.31 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58 0-.29-.01-1.05-.02-2.06-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.49 5.92.43.37.81 1.1.81 2.22 0 1.6-.01 2.89-.01 3.28 0 .32.22.7.82.58A12.01 12.01 0 0 0 24 12.5C24 5.87 18.63 0.5 12 0.5Z" />
                 </svg>
-                <span>أدلة GitHub الموثوقة لمفاتيح API والموديلات المجانية (بدون بطاقة بنكية):</span>
+                <span>أدلة المصدر المفتوح لمتابعة حدود API المجانية (2026):</span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {GITHUB_FREE_LLM_REPOS.map((repo) => (
@@ -1024,7 +1234,7 @@ export function AiTutorChat({
         ) : null}
       </div>
 
-      {/* Practice Modes + Quick Starter Chips */}
+      {/* Practice Modes + Voice Dialogue Mode + AI Brain + Quick Starter Chips */}
       <div className="studio-card p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="أوضاع التدريب مع المعلم الذكي">
@@ -1048,20 +1258,135 @@ export function AiTutorChat({
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={() => onUpdateAiSettings({ autoSpeak: !aiSettings.autoSpeak })}
-            aria-pressed={Boolean(aiSettings.autoSpeak)}
-            className="studio-btn studio-btn-ghost text-xs py-1.5 px-3"
-          >
-            {aiSettings.autoSpeak ? (
-              <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
-            ) : (
-              <VolumeX className="h-4 w-4" aria-hidden="true" />
-            )}
-            <span>{aiSettings.autoSpeak ? 'النطق التلقائي مفعّل' : 'تفعيل النطق التلقائي'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !voiceDialogueMode;
+                setVoiceDialogueMode(next);
+                if (next && !aiSettings.autoSpeak) {
+                  onUpdateAiSettings({ autoSpeak: true });
+                }
+              }}
+              aria-pressed={voiceDialogueMode}
+              className={`studio-btn text-xs py-1.5 px-3 ${
+                voiceDialogueMode ? 'studio-btn-primary' : ''
+              }`}
+            >
+              <Headphones className="h-4 w-4" aria-hidden="true" />
+              <span>وضع الحوار الصوتي التفاعلي الذكي 🎙️</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onUpdateAiSettings({ autoSpeak: !aiSettings.autoSpeak })}
+              aria-pressed={Boolean(aiSettings.autoSpeak)}
+              className="studio-btn studio-btn-ghost text-xs py-1.5 px-3"
+            >
+              {aiSettings.autoSpeak ? (
+                <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
+              ) : (
+                <VolumeX className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>{aiSettings.autoSpeak ? 'النطق التلقائي مفعّل' : 'تفعيل النطق التلقائي'}</span>
+            </button>
+          </div>
         </div>
+
+        {/* Neural Female Voice Bar + AI Thinking Brain Quick Action */}
+        <div className="rounded-xl border border-border-hairline bg-surface-muted/35 p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-ink-muted flex items-center gap-1">
+              <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>صوت المعلمة:</span>
+            </span>
+            {NEURAL_FEMALE_VOICES.map((voice) => {
+              const selected = activeNeuralVoice.id === voice.id;
+              return (
+                <button
+                  key={`chat-voice-${voice.id}`}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() =>
+                    onUpdateAudioSettings?.({
+                      voicePreference: 'female',
+                      accent: voice.accent,
+                      preferredNeuralVoiceId: voice.id,
+                    })
+                  }
+                  className={`studio-btn py-1 px-2 text-[11px] ${
+                    selected ? 'is-selected' : ''
+                  }`}
+                >
+                  <bdi dir="ltr">{voice.shortName}</bdi>
+                </button>
+              );
+            })}
+          </div>
+
+          {onThinkAndModifyPlan ? (
+            <button
+              type="button"
+              disabled={isBrainThinking}
+              data-loading={isBrainThinking ? 'true' : undefined}
+              onClick={() => void handleRunAiBrainModify()}
+              className="studio-btn studio-btn-primary text-xs py-1.5 px-3 shrink-0"
+            >
+              {isBrainThinking ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {isBrainThinking
+                  ? 'العقل المفكر يحلّل خطتك...'
+                  : 'العقل المفكر AI 🧠 — عدّل خطتي بذكاء'}
+              </span>
+            </button>
+          ) : null}
+        </div>
+
+        {voiceDialogueMode ? (
+          <div
+            role="status"
+            className="rounded-xl border border-primary-border bg-primary-tint/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span className="font-bold text-ink">
+              🎙️ الحوار الصوتي التفاعلي نشط بصوت{' '}
+              <strong className="text-primary">
+                <bdi dir="ltr">{activeNeuralVoice.shortName}</bdi>
+              </strong>{' '}
+              — اضغط المايك، تكلّم بالإنجليزية، وسأرسل جملتك وأردّ عليك صوتياً فوراً!
+            </span>
+            <button
+              type="button"
+              onClick={handleToggleMicrophone}
+              disabled={!speechRecSupported && !isListening}
+              className={`studio-btn py-1 px-3 text-xs ${
+                isListening ? 'studio-btn-danger' : 'studio-btn-primary'
+              }`}
+            >
+              {isListening ? 'إيقاف الاستماع' : 'تحدث الآن بالمايك 🎤'}
+            </button>
+          </div>
+        ) : null}
+
+        {brainDecisionBanner ? (
+          <div
+            role="status"
+            className="rounded-xl border border-success-border bg-success-tint/30 px-3.5 py-2.5 text-xs space-y-1"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-extrabold text-success">
+                ✓ العقل المفكر عدّل خطتك: {brainDecisionBanner.headlineAr}
+              </span>
+              <span className="studio-badge bg-surface text-ink border-border-hairline text-[10px]">
+                {brainDecisionBanner.focusDomainAr}
+              </span>
+            </div>
+            <p className="text-ink leading-relaxed">{brainDecisionBanner.reasoningAr}</p>
+          </div>
+        ) : null}
 
         {/* Quick Starter Chips */}
         <div className="space-y-2">

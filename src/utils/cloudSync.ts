@@ -1,18 +1,24 @@
 import type { Session, SupabaseClient, User } from '@supabase/supabase-js';
 import { DEFAULT_USER_SETTINGS } from '@/data/curriculum';
+import { getLessonById } from '@/data/lessons';
 import { getSupabaseClient } from '@/lib/supabase';
 import {
   generateSchedule,
   normalizeUserSettings,
+  sanitizeAdaptivePlanAnalysis,
+  sanitizeAiBrainPlanDecision,
   sanitizeLessonDrafts,
 } from '@/utils/scheduler';
 import type {
+  AdaptivePlanAnalysis,
+  AiBrainPlanDecision,
   AiLessonVerification,
   AppState,
   LessonDraftProgress,
   QuizProgress,
   RescheduleLogEntry,
   StudyTask,
+  UserSettings,
   VideoResource,
 } from '@/types/coach';
 
@@ -113,14 +119,47 @@ function translateDbErrorAr(rawMessage: string, code?: string): string {
   return `حدث خطأ أثناء المزامنة مع السحابة: ${rawMessage}`;
 }
 
-function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState | null {
+export function hydrateCloudState(
+  raw: unknown,
+  fallbackUpdatedAt?: string,
+): AppState | null {
   if (!isPlainObject(raw) || !isPlainObject(raw.settings)) {
     return null;
   }
 
-  const settings = normalizeUserSettings(
-    raw.settings as Partial<AppState['settings']>,
-  );
+  const rawSettings = raw.settings;
+  const rawVersion = typeof raw.version === 'number' ? raw.version : 1;
+
+  const hadLegacy2026Dec05 =
+    rawSettings.targetDate === '2026-12-05' ||
+    rawSettings.interviewDate === '2026-12-05';
+  const shouldMigrateLegacyDec05 =
+    rawVersion < 5 &&
+    hadLegacy2026Dec05 &&
+    rawSettings.masteryMode !== false;
+
+  const legacySettingsPatch: Partial<UserSettings> = shouldMigrateLegacyDec05
+    ? {
+        masteryMode: true,
+        targetDate: '2026-12-26',
+        interviewDate: '2026-12-26',
+        dailyHours:
+          rawSettings.dailyHours === 7
+            ? 3
+            : typeof rawSettings.dailyHours === 'number'
+              ? rawSettings.dailyHours
+              : 3,
+        ...(rawSettings.dailyHours === 7 &&
+        rawSettings.pacePreset === 'intensive'
+          ? { pacePreset: 'balanced' as const }
+          : {}),
+      }
+    : {};
+
+  const settings = normalizeUserSettings({
+    ...(rawSettings as Partial<AppState['settings']>),
+    ...legacySettingsPatch,
+  });
   const customResources: VideoResource[] = Array.isArray(raw.customResources)
     ? (raw.customResources as VideoResource[])
     : [];
@@ -145,18 +184,33 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
     ? (raw.rescheduleHistory as RescheduleLogEntry[])
     : [];
 
-  const tasks: StudyTask[] = Array.isArray(raw.tasks)
+  const rawTasks = Array.isArray(raw.tasks)
     ? (raw.tasks as StudyTask[])
-    : generateSchedule(settings, {
+    : undefined;
+  const shouldRebuildSchedule =
+    !rawTasks || rawVersion < 2 || shouldMigrateLegacyDec05;
+  const tasks: StudyTask[] = shouldRebuildSchedule
+    ? generateSchedule(settings, {
         customResources,
         watchedEpisodes,
         watchedSegments,
+        existingTasks: rawTasks,
         quizProgress,
-      });
+      })
+    : rawTasks;
 
-  const completedLessonIds: string[] = Array.isArray(raw.completedLessonIds)
-    ? (raw.completedLessonIds as unknown[]).filter((x): x is string => typeof x === 'string')
+  const rawCompletedLessonIds: string[] = Array.isArray(raw.completedLessonIds)
+    ? (raw.completedLessonIds as unknown[]).filter(
+        (x): x is string => typeof x === 'string',
+      )
     : [];
+  const completedLessonIds = Array.from(
+    new Set(
+      rawVersion < 4
+        ? rawCompletedLessonIds.map((id) => getLessonById(id)?.id ?? id)
+        : rawCompletedLessonIds,
+    ),
+  );
   const masteredVocabIds: string[] = Array.isArray(raw.masteredVocabIds)
     ? (raw.masteredVocabIds as unknown[]).filter((x): x is string => typeof x === 'string')
     : [];
@@ -173,8 +227,10 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
       typeof val.passed === 'boolean' &&
       typeof val.scorePct === 'number'
     ) {
-      aiVerifiedLessons[lessonId] = {
-        lessonId: typeof val.lessonId === 'string' ? val.lessonId : lessonId,
+      const canonicalId =
+        rawVersion < 4 ? (getLessonById(lessonId)?.id ?? lessonId) : lessonId;
+      aiVerifiedLessons[canonicalId] = {
+        lessonId: canonicalId,
         passed: val.passed,
         scorePct: Math.max(0, Math.min(100, Math.round(val.scorePct))),
         feedbackAr: typeof val.feedbackAr === 'string' ? val.feedbackAr : '',
@@ -194,9 +250,16 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
   const aiChatHistory = Array.isArray(raw.aiChatHistory)
     ? (raw.aiChatHistory as AppState['aiChatHistory'])
     : [];
+  const lastAdaptiveUpdate = sanitizeAdaptivePlanAnalysis(raw.lastAdaptiveUpdate);
+  const lastAiBrainDecision = sanitizeAiBrainPlanDecision(raw.lastAiBrainDecision);
+  const adaptiveNotesAr: string[] = Array.isArray(raw.adaptiveNotesAr)
+    ? (raw.adaptiveNotesAr as unknown[]).filter(
+        (x): x is string => typeof x === 'string' && x.trim().length > 0,
+      )
+    : (settings.adaptiveNotesAr ?? []);
 
   return {
-    version: Math.max(typeof raw.version === 'number' ? raw.version : 4, 4),
+    version: Math.max(rawVersion, 5),
     settings,
     customResources,
     tasks,
@@ -214,6 +277,10 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
     aiVerifiedLessons,
     lessonDrafts,
     strictStepLock,
+    masteryMode: settings.masteryMode ?? true,
+    lastAdaptiveUpdate,
+    lastAiBrainDecision,
+    adaptiveNotesAr,
     xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'
@@ -247,6 +314,10 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if (Object.keys(state.aiVerifiedLessons ?? {}).length > 0) return true;
   if (Object.keys(state.lessonDrafts ?? {}).length > 0) return true;
   if (state.strictStepLock === false) return true;
+  if (state.settings.masteryMode === false) return true;
+  if (state.lastAdaptiveUpdate) return true;
+  if (state.lastAiBrainDecision) return true;
+  if ((state.adaptiveNotesAr?.length ?? 0) > 0) return true;
   if ((state.xpPoints ?? 0) > 0) return true;
   if (
     state.settings.dailyHours !== DEFAULT_USER_SETTINGS.dailyHours ||
@@ -1063,9 +1134,36 @@ export function reconcileStates(
     return nextTask;
   });
 
+  let mergedAdaptiveUpdate: AdaptivePlanAnalysis | undefined =
+    primary.lastAdaptiveUpdate ?? secondary.lastAdaptiveUpdate;
+  if (primary.lastAdaptiveUpdate && secondary.lastAdaptiveUpdate) {
+    const pAdaptiveTs = Date.parse(primary.lastAdaptiveUpdate.adaptedAt || '') || 0;
+    const sAdaptiveTs = Date.parse(secondary.lastAdaptiveUpdate.adaptedAt || '') || 0;
+    mergedAdaptiveUpdate =
+      pAdaptiveTs >= sAdaptiveTs
+        ? primary.lastAdaptiveUpdate
+        : secondary.lastAdaptiveUpdate;
+  }
+  let mergedAiBrainDecision: AiBrainPlanDecision | undefined =
+    primary.lastAiBrainDecision ?? secondary.lastAiBrainDecision;
+  if (primary.lastAiBrainDecision && secondary.lastAiBrainDecision) {
+    const pBrainTs = Date.parse(primary.lastAiBrainDecision.createdAt || '') || 0;
+    const sBrainTs = Date.parse(secondary.lastAiBrainDecision.createdAt || '') || 0;
+    mergedAiBrainDecision =
+      pBrainTs >= sBrainTs
+        ? primary.lastAiBrainDecision
+        : secondary.lastAiBrainDecision;
+  }
+  const mergedAdaptiveNotesAr = Array.from(
+    new Set([
+      ...(primary.adaptiveNotesAr ?? []),
+      ...(secondary.adaptiveNotesAr ?? []),
+    ]),
+  );
+
   const mergedState: AppState = {
     ...primary,
-    version: Math.max(primary.version || 4, secondary.version || 4, 4),
+    version: Math.max(primary.version || 5, secondary.version || 5, 5),
     customResources: mergedCustomResources,
     watchedEpisodes: mergedEpisodes,
     watchedSegments: mergedSegments,
@@ -1079,6 +1177,10 @@ export function reconcileStates(
     aiVerifiedLessons: mergedAiVerifiedLessons,
     lessonDrafts: mergedLessonDrafts,
     strictStepLock: primary.strictStepLock ?? secondary.strictStepLock ?? true,
+    masteryMode: primary.settings.masteryMode ?? primary.masteryMode ?? true,
+    lastAdaptiveUpdate: mergedAdaptiveUpdate,
+    lastAiBrainDecision: mergedAiBrainDecision,
+    adaptiveNotesAr: mergedAdaptiveNotesAr,
     xpPoints: mergedXpPoints,
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),
   };

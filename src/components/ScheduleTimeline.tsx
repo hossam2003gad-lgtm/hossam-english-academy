@@ -5,6 +5,7 @@ import {
   Award,
   BookOpen,
   Bot,
+  Brain,
   CalendarCheck2,
   Check,
   CheckCircle2,
@@ -16,17 +17,23 @@ import {
   GraduationCap,
   Layers,
   ListVideo,
+  Loader2,
   Lock,
   Play,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Target,
   X,
 } from 'lucide-react';
 import type {
+  AdaptivePlanAnalysis,
+  AiBrainPlanDecision,
   AiLessonVerification,
   AppState,
   DaySummary,
   InteractiveLesson,
+  LearnerProgressReport,
   RescheduleLogEntry,
   StudyTask,
   TaskPriority,
@@ -45,7 +52,9 @@ import { getLessonByOrderIndex, getLessonForDay } from '@/data/lessons';
 import { getQuizById } from '@/data/quizzes';
 import {
   SLOT_ORDER,
+  analyzeWeakSpots,
   formatArabicDate,
+  getLearnerProgressReport,
   isLessonUnlocked,
 } from '@/utils/scheduler';
 import type { SetupSection } from '@/components/SetupModal';
@@ -57,6 +66,12 @@ export interface ScheduleTimelineProps {
   lastReschedule?: RescheduleLogEntry;
   strictStepLock?: boolean;
   aiVerifiedLessons?: Record<string, AiLessonVerification>;
+  progressReport?: LearnerProgressReport;
+  adaptiveAnalysis?: AdaptivePlanAnalysis;
+  lastAdaptiveUpdate?: AdaptivePlanAnalysis;
+  lastAiBrainDecision?: AiBrainPlanDecision;
+  onAdaptScheduleToProgress?: () => AdaptivePlanAnalysis;
+  onThinkAndModifyPlan?: (userRequestAr?: string) => Promise<AiBrainPlanDecision>;
   showBanner: boolean;
   onDismissBanner: () => void;
   onOpenVideoTask: (task: StudyTask) => void;
@@ -157,6 +172,12 @@ export function ScheduleTimeline({
   lastReschedule,
   strictStepLock,
   aiVerifiedLessons,
+  progressReport,
+  adaptiveAnalysis,
+  lastAdaptiveUpdate,
+  lastAiBrainDecision,
+  onAdaptScheduleToProgress,
+  onThinkAndModifyPlan,
   showBanner,
   onDismissBanner,
   onOpenVideoTask,
@@ -172,6 +193,9 @@ export function ScheduleTimeline({
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [showRationale, setShowRationale] = useState(false);
   const [showAllRescheduleDetails, setShowAllRescheduleDetails] = useState(false);
+  const [showAllWeakAreas, setShowAllWeakAreas] = useState(false);
+  const [adaptiveFeedbackAr, setAdaptiveFeedbackAr] = useState<string | null>(null);
+  const [isBrainThinking, setIsBrainThinking] = useState(false);
   const [lockedNotice, setLockedNotice] = useState<{
     lesson: InteractiveLesson;
     requiredStep: number;
@@ -186,6 +210,18 @@ export function ScheduleTimeline({
     }),
     [state, effectiveStrictLock, effectiveVerifiedMap],
   );
+  const isMasteryMode = state.settings.masteryMode !== false;
+  const effectiveReport = useMemo(
+    () => progressReport ?? getLearnerProgressReport(lockCheckState),
+    [progressReport, lockCheckState],
+  );
+  const liveAdaptive = useMemo(
+    () => adaptiveAnalysis ?? analyzeWeakSpots(lockCheckState),
+    [adaptiveAnalysis, lockCheckState],
+  );
+  const effectiveLastAdaptive = lastAdaptiveUpdate ?? state.lastAdaptiveUpdate;
+  const effectiveAiBrainDecision =
+    lastAiBrainDecision ?? state.lastAiBrainDecision;
   const [expandedWeeks, setExpandedWeeks] = useState<number[]>(() => {
     const today = daySummaries.find((d) => d.isToday);
     const todayWeek = today ? Math.ceil(today.dayIndex / 7) : 1;
@@ -497,6 +533,148 @@ export function ScheduleTimeline({
             <span>ضبط حدود الحلقات والمصادر</span>
           </button>
         </div>
+      </section>
+
+      {/* Adaptive Dynamic Plan Strip */}
+      <section
+        aria-label="خطة متغيرة حسب أدائك وتقدمك"
+        className="studio-card p-4 sm:p-5 border-primary-border/70 bg-surface space-y-3"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary">
+              <Target className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-extrabold text-ink">
+                  خطة متغيرة حسب أدائك وتقدمك
+                </h2>
+                <span
+                  className={`studio-badge text-[11px] ${
+                    liveAdaptive.weakAreasAr.length > 0
+                      ? 'bg-warning-tint text-warning-hover border-warning-border'
+                      : 'bg-success-tint text-success border-success-border'
+                  }`}
+                >
+                  {liveAdaptive.weakAreasAr.length > 0
+                    ? `${liveAdaptive.weakAreasAr.length} نقاط تقوية`
+                    : 'أداء متوازن'}
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+                {liveAdaptive.summaryAr}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onAdaptScheduleToProgress ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const res = onAdaptScheduleToProgress();
+                  setAdaptiveFeedbackAr(
+                    res.remedialTasksAdded > 0
+                      ? `تمت إضافة ${res.remedialTasksAdded} مهام تقوية ذكية إلى أيامك النشطة.`
+                      : res.summaryAr,
+                  );
+                }}
+                className="studio-btn text-xs sm:text-sm py-2 px-3.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>حدّث خطتي حسب مستواي الآن 🔄</span>
+              </button>
+            ) : null}
+
+            {onThinkAndModifyPlan ? (
+              <button
+                type="button"
+                disabled={isBrainThinking}
+                data-loading={isBrainThinking ? 'true' : undefined}
+                onClick={async () => {
+                  if (isBrainThinking) return;
+                  setIsBrainThinking(true);
+                  try {
+                    const decision = await onThinkAndModifyPlan();
+                    setAdaptiveFeedbackAr(
+                      `العقل المفكر AI: ${decision.headlineAr} — ${decision.reasoningAr}`,
+                    );
+                  } finally {
+                    setIsBrainThinking(false);
+                  }
+                }}
+                className="studio-btn studio-btn-primary text-xs sm:text-sm py-2 px-3.5"
+              >
+                {isBrainThinking ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {isBrainThinking
+                    ? 'العقل المفكر يحلّل...'
+                    : 'العقل المفكر AI 🧠 — عدّل خطتي بذكاء'}
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {effectiveAiBrainDecision ? (
+          <div className="rounded-xl border border-primary-border bg-primary-tint/25 p-3 text-xs space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-extrabold text-primary">
+                🧠 {effectiveAiBrainDecision.headlineAr} ({effectiveAiBrainDecision.focusDomainAr})
+              </span>
+              {effectiveAiBrainDecision.model ? (
+                <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[10px]">
+                  <bdi dir="ltr">
+                    {effectiveAiBrainDecision.providerId ?? 'ai'} ·{' '}
+                    {effectiveAiBrainDecision.model}
+                  </bdi>
+                </span>
+              ) : null}
+            </div>
+            <p className="text-ink leading-relaxed">{effectiveAiBrainDecision.reasoningAr}</p>
+          </div>
+        ) : null}
+
+        {liveAdaptive.weakAreasAr.length > 0 ? (
+          <div className="space-y-1.5 pt-2 border-t border-border-hairline">
+            <ul className="space-y-1 text-xs text-ink">
+              {(showAllWeakAreas
+                ? liveAdaptive.weakAreasAr
+                : liveAdaptive.weakAreasAr.slice(0, 2)
+              ).map((area, idx) => (
+                <li
+                  key={idx}
+                  className="rounded-lg bg-warning-tint/35 border border-warning-border/60 px-3 py-1.5"
+                >
+                  • {area}
+                </li>
+              ))}
+            </ul>
+            {liveAdaptive.weakAreasAr.length > 2 ? (
+              <button
+                type="button"
+                onClick={() => setShowAllWeakAreas((prev) => !prev)}
+                className="studio-btn studio-btn-ghost py-1 px-2 text-xs text-primary"
+              >
+                {showAllWeakAreas
+                  ? 'إخفاء التفاصيل الإضافية'
+                  : `عرض جميع نقاط التقوية (${liveAdaptive.weakAreasAr.length})`}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {adaptiveFeedbackAr || effectiveLastAdaptive ? (
+          <p className="text-[11px] font-semibold text-primary">
+            {adaptiveFeedbackAr ??
+              `آخر تحديث تكيفي: ${effectiveLastAdaptive?.summaryAr ?? ''}`}
+          </p>
+        ) : null}
       </section>
 
       {/* Filter Strip & Quick Day Jump */}
@@ -881,6 +1059,15 @@ export function ScheduleTimeline({
                                         <KindIcon className="h-3 w-3" aria-hidden="true" />
                                         <span>{getKindLabelAr(task.kind)}</span>
                                       </span>
+                                      {task.id.startsWith('task-ai-') ? (
+                                        <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                                          العقل المفكر AI 🧠
+                                        </span>
+                                      ) : task.id.startsWith('task-adaptive-') ? (
+                                        <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                                          تقوية ذكية تلقائية
+                                        </span>
+                                      ) : null}
                                     </div>
 
                                     <span className="text-xs font-bold text-ink-muted tabular-nums">
@@ -1096,31 +1283,44 @@ export function ScheduleTimeline({
         </div>
       )}
 
-      {/* Study Target Milestone Card */}
+      {/* Mastery-First Path Completion Card */}
       <section className="studio-card p-5 border-primary-border bg-primary-tint/50 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <CalendarCheck2 className="h-5 w-5" aria-hidden="true" />
+              <Award className="h-5 w-5" aria-hidden="true" />
             </span>
             <div>
               <h3 className="text-base font-extrabold text-ink">
-                يوم الهدف — {formatArabicDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26')}
+                نهاية المسار بالإتقان والإنجاز · <bdi dir="ltr">A0 → B1</bdi>
               </h3>
-              <p className="text-xs text-ink-muted">
-                التاريخ المستهدف: <bdi dir="ltr">{state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26'}</bdi>
+              <p className="text-xs text-ink-muted tabular-nums">
+                {isMasteryMode ? (
+                  <>
+                    تدرّج مبني على إتقان الخطوات (<bdi dir="ltr">{effectiveReport.verifiedStepsCount}/12</bdi>) ونسبة النجاح{' '}
+                    <bdi dir="ltr">{effectiveReport.overallSuccessRatePct}%</bdi> بدون عد تنازلي
+                  </>
+                ) : (
+                  <>
+                    تقدير اختياري: {formatArabicDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26')} ·{' '}
+                    <bdi dir="ltr">{state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-26'}</bdi>
+                  </>
+                )}
               </p>
             </div>
           </div>
-          <span className="studio-badge bg-primary text-primary-foreground">مستوى B1 يقترب</span>
+          <span className="studio-badge bg-primary text-primary-foreground tabular-nums">
+            المستوى: <bdi dir="ltr">{effectiveReport.currentCefrLevel}</bdi> ·{' '}
+            <bdi dir="ltr">{effectiveReport.overallSuccessRatePct}%</bdi>
+          </span>
         </div>
         <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-          أنت تسير في الطريق الصحيح يا حسام! ركّز على الاستماع والمحادثة يومياً، ولا
-          تتردد في سؤال المعلم الذكي{' '}
+          أنت تسير في الطريق الصحيح يا حسام! التقدّم يُقاس بإتقانك الفعلي للنطق والقواعد
+          واجتياز تقييمات المعلم الذكي{' '}
           <bdi dir="ltr" className="font-semibold text-ink">
             AI
           </bdi>{' '}
-          عن أي جملة أو قاعدة. استمر، الثبات هو المفتاح!
+          خطوة بخطوة. استمر، الثبات هو المفتاح!
         </p>
       </section>
     </div>

@@ -8,9 +8,18 @@ import {
   getResourceById,
   getSelectedEpisodes,
 } from '@/data/curriculum';
-import { INTERACTIVE_LESSONS, getLessonById } from '@/data/lessons';
+import {
+  INTERACTIVE_LESSONS,
+  PHONETIC_DRILLS,
+  getLessonById,
+  getLessonForDay,
+} from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
+import { WORK_TERM_ITEMS } from '@/data/workEnglish';
 import type {
+  AdaptivePlanAnalysis,
+  AiBrainPlanDecision,
+  AiBrainTaskSpec,
   AiLessonVerification,
   AiTutorSettings,
   AppState,
@@ -292,6 +301,17 @@ export function normalizeUserSettings(
     },
   };
 
+  const masteryMode =
+    typeof partial?.masteryMode === 'boolean'
+      ? partial.masteryMode
+      : (DEFAULT_USER_SETTINGS.masteryMode ?? true);
+  const adaptiveNotesAr = Array.isArray(partial?.adaptiveNotesAr)
+    ? partial.adaptiveNotesAr.filter(
+        (note): note is string =>
+          typeof note === 'string' && note.trim().length > 0,
+      )
+    : undefined;
+
   return {
     ...DEFAULT_USER_SETTINGS,
     ...partial,
@@ -300,8 +320,10 @@ export function normalizeUserSettings(
     currentLevel: partial?.currentLevel ?? DEFAULT_USER_SETTINGS.currentLevel,
     learningGoal,
     interviewType: learningGoal,
+    masteryMode,
     targetDate,
     interviewDate: targetDate,
+    ...(adaptiveNotesAr ? { adaptiveNotesAr } : {}),
     slotWeights: {
       morning1:
         partial?.slotWeights?.morning1 ??
@@ -346,6 +368,9 @@ export function normalizeUserSettings(
       preferredVoiceName:
         partial?.audio?.preferredVoiceName ??
         DEFAULT_USER_SETTINGS.audio?.preferredVoiceName,
+      preferredNeuralVoiceId:
+        partial?.audio?.preferredNeuralVoiceId ??
+        DEFAULT_USER_SETTINGS.audio?.preferredNeuralVoiceId,
     },
     pacePreset:
       partial?.pacePreset ?? DEFAULT_USER_SETTINGS.pacePreset ?? 'balanced',
@@ -856,6 +881,35 @@ function buildCandidateTasks(
         completedMinutes: isCompleted ? quiz.estMinutes : 0,
         delayCount: prevTask?.delayCount,
         originalScheduledDate: prevTask?.originalScheduledDate,
+      },
+    });
+  }
+
+  // 4. Preserve existing dynamic adaptive & AI Brain tasks across rebalances
+  for (const existingTask of existingTasks) {
+    if (
+      !existingTask.id.startsWith('task-adaptive-') &&
+      !existingTask.id.startsWith('task-ai-')
+    ) {
+      continue;
+    }
+    const matchedDayIdx = studyDates.indexOf(existingTask.scheduledDate);
+    const nominalDay =
+      matchedDayIdx >= 0
+        ? matchedDayIdx + 1
+        : Math.min(totalDays, Math.max(1, existingTask.dayIndex || 1));
+    const nominalDate = studyDates[nominalDay - 1] ?? existingTask.scheduledDate;
+    candidates.push({
+      nominalDay,
+      preferredSlot: existingTask.slot,
+      minDate:
+        existingTask.status === 'completed'
+          ? existingTask.scheduledDate
+          : nominalDate,
+      isOptionalTrack: false,
+      task: {
+        ...existingTask,
+        dayIndex: nominalDay,
       },
     });
   }
@@ -1376,7 +1430,7 @@ export function createInitialAppState(
   const settings = normalizeUserSettings(partialSettings);
   const tasks = generateSchedule(settings);
   return {
-    version: 4,
+    version: 5,
     settings,
     customResources: [],
     tasks,
@@ -1391,6 +1445,8 @@ export function createInitialAppState(
     aiVerifiedLessons: {},
     lessonDrafts: {},
     strictStepLock: true,
+    masteryMode: settings.masteryMode ?? true,
+    adaptiveNotesAr: settings.adaptiveNotesAr ?? [],
     xpPoints: 0,
     updatedAt: new Date().toISOString(),
   };
@@ -1777,6 +1833,7 @@ export function updateSettingsAndRebalance(
     state: {
       ...state,
       settings: mergedSettings,
+      masteryMode: mergedSettings.masteryMode ?? true,
       tasks: packed.placedTasks,
       watchedEpisodes: syncedWatchedEpisodes,
       watchedSegments: syncedWatchedSegments,
@@ -2418,6 +2475,7 @@ export function updateAudioSettings(
       soundEffects: state.settings.audio?.soundEffects ?? true,
       voicePreference: state.settings.audio?.voicePreference ?? 'female',
       preferredVoiceName: state.settings.audio?.preferredVoiceName,
+      preferredNeuralVoiceId: state.settings.audio?.preferredNeuralVoiceId,
       ...patch,
     },
   });
@@ -2748,4 +2806,944 @@ export function saveLessonDraft(
     },
     updatedAt: nextDraft.updatedAt,
   };
+}
+
+// ===========================================================================
+// V5 Adaptive Dynamic Schedule Engine & Weak-Spot Diagnostics
+// ===========================================================================
+
+const PHONETIC_LESSON_MAP: Record<string, string> = {
+  'ph-p-b': 'lesson-1-alphabet-greetings',
+  'ph-th-soft': 'lesson-2-numbers-polite',
+  'ph-th-voiced': 'lesson-3-pronouns-to-be',
+  'ph-short-long-i': 'lesson-7-listening-family-city',
+  'ph-work-walk': 'lesson-6-prepositions-rescue',
+  'ph-linking': 'lesson-7-listening-family-city',
+  'ph-silent-letters': 'lesson-4-articles-objects',
+  'ph-ed-endings': 'lesson-8-past-simple',
+};
+
+interface RemedialCandidate {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  descriptionAr: string;
+  estMinutes: number;
+  priority: TaskPriority;
+  slot: TimeSlot;
+  quizId?: string;
+  resourceId?: string;
+}
+
+function slugifyAdaptiveId(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'drill';
+}
+
+function addUnique(list: string[], value: string | undefined): void {
+  if (!value) return;
+  if (!list.includes(value)) {
+    list.push(value);
+  }
+}
+
+function resolveLessonForQuiz(quiz?: Quiz): string | undefined {
+  if (!quiz) return undefined;
+  const direct = INTERACTIVE_LESSONS.find((l) => l.linkedQuizId === quiz.id);
+  if (direct) return direct.id;
+  if (quiz.relatedResourceIds && quiz.relatedResourceIds.length > 0) {
+    const byRes = INTERACTIVE_LESSONS.find(
+      (l) => l.linkedResourceId && quiz.relatedResourceIds!.includes(l.linkedResourceId),
+    );
+    if (byRes) return byRes.id;
+  }
+  if (typeof quiz.dayHint === 'number') {
+    return getLessonForDay(quiz.dayHint).id;
+  }
+  return undefined;
+}
+
+function inspectAdaptiveSignals(state: AppState): {
+  weakAreasAr: string[];
+  focusLessonIds: string[];
+  remedialCandidates: RemedialCandidate[];
+  nowIso: string;
+} {
+  const nowIso = new Date().toISOString();
+  const weakAreasAr: string[] = [];
+  const focusLessonIds: string[] = [];
+  const remedialCandidates: RemedialCandidate[] = [];
+  const candidateIds = new Set<string>();
+
+  const pushCandidate = (cand: RemedialCandidate) => {
+    if (candidateIds.has(cand.id) || remedialCandidates.length >= 3) return;
+    candidateIds.add(cand.id);
+    remedialCandidates.push(cand);
+  };
+
+  // 1. Inspect pronunciationScores (< 75%)
+  const weakPronunciations = Object.entries(state.pronunciationScores ?? {})
+    .filter(
+      ([, score]) =>
+        typeof score === 'number' && Number.isFinite(score) && score < 75,
+    )
+    .sort(([, a], [, b]) => a - b);
+
+  for (const [drillId, rawScore] of weakPronunciations) {
+    const score = Math.round(rawScore);
+    const phoneticDrill = PHONETIC_DRILLS.find((d) => d.id === drillId);
+    const workTerm = WORK_TERM_ITEMS.find(
+      (w) => drillId === w.id || drillId === `vocab-${w.id}`,
+    );
+    const phraseMatch = /^(.+?)-p-\d+$/.exec(drillId);
+    const matchedLesson = phraseMatch
+      ? getLessonById(phraseMatch[1])
+      : getLessonById(drillId);
+
+    if (phoneticDrill) {
+      addUnique(
+        weakAreasAr,
+        `النطق والصوتيات (${phoneticDrill.contrastEn}): ${phoneticDrill.titleAr} — الدقة الحالية ${score}%`,
+      );
+      addUnique(focusLessonIds, PHONETIC_LESSON_MAP[phoneticDrill.id]);
+      pushCandidate({
+        id: `task-adaptive-pronun-${slugifyAdaptiveId(phoneticDrill.id)}`,
+        titleAr: `مراجعة مركزة للنطق: ${phoneticDrill.titleAr}`,
+        titleEn: `Pronunciation Focus: ${phoneticDrill.contrastEn}`,
+        descriptionAr: `تدرب في مختبر الأصوات على (${phoneticDrill.contrastEn}) لرفع الدقة من ${score}% إلى ٨٠٪+. ${phoneticDrill.tipAr}`,
+        estMinutes: 15,
+        priority: 'high',
+        slot: 'evening1',
+        quizId: 'quiz-phonetics-mastery',
+        resourceId: 'res-zamerican-phonetics',
+      });
+    } else if (
+      workTerm ||
+      drillId.startsWith('pct-') ||
+      drillId.startsWith('wp-') ||
+      drillId.startsWith('wt-')
+    ) {
+      const label = workTerm ? workTerm.termEn : drillId;
+      addUnique(
+        weakAreasAr,
+        `نطق مصطلحات الشغل والنسب المئوية: ${label} — الدقة الحالية ${score}%`,
+      );
+      pushCandidate({
+        id: `task-adaptive-work-pronun-${slugifyAdaptiveId(workTerm?.id ?? drillId)}`,
+        titleAr: `تدريب نطق مصطلحات العمل: ${label}`,
+        titleEn: `Work Terminology Speaking Drill: ${label}`,
+        descriptionAr: workTerm
+          ? `أعد نطق "${workTerm.termEn}" (${workTerm.meaningAr}) واستخدم المثال: "${workTerm.exampleEn}".`
+          : `أعد التدرب على نطق مصطلحات العمل والنسب المئوية في مركز إنجليزية الشغل لرفع الدقة فوق ٧٥٪.`,
+        estMinutes: 15,
+        priority: 'high',
+        slot: 'evening1',
+        quizId: 'quiz-work-domains-terminology',
+        resourceId: 'res-work-percentages-english',
+      });
+    } else if (matchedLesson) {
+      addUnique(
+        weakAreasAr,
+        `نطق عبارات "${matchedLesson.titleAr}" — الدقة الحالية ${score}%`,
+      );
+      addUnique(focusLessonIds, matchedLesson.id);
+      pushCandidate({
+        id: `task-adaptive-pronun-${slugifyAdaptiveId(matchedLesson.id)}`,
+        titleAr: `تدريب نطق جمل: ${matchedLesson.titleAr}`,
+        titleEn: `Speaking Practice: ${matchedLesson.titleEn}`,
+        descriptionAr: `أعد التحدث بجمل الدرس بصوت واضح لرفع الدقة من ${score}% إلى ٨٠٪+.`,
+        estMinutes: 15,
+        priority: 'high',
+        slot: 'evening1',
+        quizId: matchedLesson.linkedQuizId,
+        resourceId: matchedLesson.linkedResourceId,
+      });
+    } else {
+      addUnique(
+        weakAreasAr,
+        `تحسين نطق التمرين (${drillId}) — الدقة الحالية ${score}%`,
+      );
+      pushCandidate({
+        id: `task-adaptive-pronun-${slugifyAdaptiveId(drillId)}`,
+        titleAr: `مراجعة نطق مركزة (${drillId})`,
+        titleEn: `Targeted Pronunciation Drill (${drillId})`,
+        descriptionAr: `تدرب في مختبر الأصوات على التمرين (${drillId}) لرفع النطق فوق ٧٥٪.`,
+        estMinutes: 15,
+        priority: 'high',
+        slot: 'evening1',
+        quizId: 'quiz-phonetics-mastery',
+        resourceId: 'res-zamerican-phonetics',
+      });
+    }
+  }
+
+  // 2. Inspect quizProgress (wrongQuestionIds or bestScorePct < 75%)
+  const weakQuizzes = Object.entries(state.quizProgress ?? {})
+    .filter(([, qp]) => {
+      const wrongCount = qp.wrongQuestionIds?.length ?? 0;
+      const hasActivity = qp.attemptsCount > 0 || wrongCount > 0;
+      if (!hasActivity) return false;
+      return qp.bestScorePct < 75 || qp.lastScorePct < 75 || wrongCount > 0;
+    })
+    .sort(([, a], [, b]) => a.bestScorePct - b.bestScorePct);
+
+  for (const [quizId, qp] of weakQuizzes) {
+    const quiz = QUIZZES.find((q) => q.id === quizId);
+    const wrongCount = qp.wrongQuestionIds?.length ?? 0;
+    const isWorkQuiz = quizId.includes('work');
+    const matchedLessonId = resolveLessonForQuiz(quiz);
+    addUnique(focusLessonIds, matchedLessonId);
+
+    const wrongPromptsAr = (quiz?.questions ?? [])
+      .filter((q) => qp.wrongQuestionIds.includes(q.id))
+      .map((q) => q.skillTag || q.promptAr)
+      .slice(0, 2);
+
+    const label = quiz?.moduleTagAr ?? quiz?.titleAr ?? quizId;
+    addUnique(
+      weakAreasAr,
+      `مراجعة ${label} (${qp.bestScorePct}%${wrongCount > 0 ? ` · ${wrongCount} أخطاء` : ''})`,
+    );
+
+    pushCandidate({
+      id: `task-adaptive-quiz-${slugifyAdaptiveId(quizId)}`,
+      titleAr: isWorkQuiz
+        ? `مراجعة مركزة: مصطلحات الشغل والنسب المئوية (${label})`
+        : `تدريب علاجي لأخطاء: ${label}`,
+      titleEn: quiz?.titleEn
+        ? `Remedial Review: ${quiz.titleEn}`
+        : `Remedial Quiz Review (${quizId})`,
+      descriptionAr:
+        wrongPromptsAr.length > 0
+          ? `تركيز سريع على النقاط المخطئ فيها (${wrongPromptsAr.join('، ')}) ثم إعادة الاختبار لتحقيق ٨٠٪+.`
+          : `أعد مراجعة الأسئلة التي لم تكتمل في "${quiz?.titleAr ?? quizId}" وحقق نتيجة أعلى من ٧٥٪.`,
+      estMinutes: 15,
+      priority: qp.bestScorePct < 60 ? 'critical' : 'high',
+      slot: 'evening2',
+      quizId,
+      resourceId: quiz?.relatedResourceIds?.[0],
+    });
+  }
+
+  // 3. Inspect aiVerifiedLessons (scorePct < 80% or !passed)
+  const weakAiLessons = Object.entries(state.aiVerifiedLessons ?? {})
+    .filter(([, ver]) => !ver.passed || ver.scorePct < 80)
+    .sort(([, a], [, b]) => {
+      if (a.passed !== b.passed) return a.passed ? 1 : -1;
+      return a.scorePct - b.scorePct;
+    });
+
+  for (const [rawLessonId, ver] of weakAiLessons) {
+    const lesson = getLessonById(rawLessonId);
+    const canonicalId = lesson?.id ?? rawLessonId;
+    addUnique(focusLessonIds, canonicalId);
+    addUnique(
+      weakAreasAr,
+      `إعادة تثبيت "${lesson?.titleAr ?? canonicalId}" (${ver.scorePct}%${!ver.passed ? ' · لم يجتز التحقق' : ''})`,
+    );
+
+    pushCandidate({
+      id: `task-adaptive-lesson-${slugifyAdaptiveId(canonicalId)}`,
+      titleAr: `تثبيت القاعدة والتقييم الذكي: ${lesson?.titleAr ?? canonicalId}`,
+      titleEn: lesson ? `Reinforce: ${lesson.titleEn}` : `Reinforce ${canonicalId}`,
+      descriptionAr: lesson
+        ? `راجع قاعدة "${lesson.ruleTitleAr}" وجرب صياغة الجملة الصحيحة (${lesson.correctFormEn}) أمام المعلم الذكي.`
+        : `راجع الدرس (${canonicalId}) وأعد التحقق مع المعلم الذكي لتحقيق ٨٠٪+.`,
+      estMinutes: 15,
+      priority: !ver.passed ? 'critical' : 'high',
+      slot: 'morning1',
+      quizId: lesson?.linkedQuizId,
+      resourceId: lesson?.linkedResourceId,
+    });
+  }
+
+  // 4. Inspect overdue incomplete tasks
+  const currentDate = state.settings.currentDate;
+  const overdueTasks = state.tasks.filter(
+    (t) => t.status !== 'completed' && t.scheduledDate < currentDate,
+  );
+  if (overdueTasks.length > 0) {
+    addUnique(
+      weakAreasAr,
+      `تراكم ${overdueTasks.length} مهام متأخرة قبل ${formatArabicDate(currentDate)} — تحتاج لجلسة استدراك مركزة`,
+    );
+    for (const overdue of overdueTasks.slice(0, 2)) {
+      const linkedLesson = INTERACTIVE_LESSONS.find(
+        (l) =>
+          (overdue.quizId && l.linkedQuizId === overdue.quizId) ||
+          (overdue.resourceId && l.linkedResourceId === overdue.resourceId),
+      );
+      addUnique(
+        focusLessonIds,
+        linkedLesson?.id ?? getLessonForDay(overdue.dayIndex).id,
+      );
+    }
+
+    pushCandidate({
+      id: 'task-adaptive-overdue-catchup',
+      titleAr: `جلسة استدراك ذكية للمهام المتأخرة (${overdueTasks.length} مهام)`,
+      titleEn: 'Smart Catch-Up Session for Overdue Tasks',
+      descriptionAr: `خصّص ١٥ دقيقة لإنجاز أهم مهمة متأخرة أو إعادة توزيع جدولك بلطف حسب طاقتك اليومية.`,
+      estMinutes: 15,
+      priority: 'high',
+      slot: 'morning2',
+      quizId: overdueTasks[0]?.quizId,
+      resourceId: overdueTasks[0]?.resourceId,
+    });
+  }
+
+  // Ensure at least one focus lesson ID if weak spots were detected
+  if (weakAreasAr.length > 0 && focusLessonIds.length === 0) {
+    const progress = getLearnerProgressReport(state);
+    const frontierLesson = INTERACTIVE_LESSONS.find(
+      (l) => l.orderIndex === progress.unlockedStepNumber,
+    );
+    addUnique(focusLessonIds, frontierLesson?.id ?? INTERACTIVE_LESSONS[0]?.id);
+  }
+
+  return { weakAreasAr, focusLessonIds, remedialCandidates, nowIso };
+}
+
+/**
+ * Sanitizes a persisted AdaptivePlanAnalysis object safely during storage/cloud hydration.
+ */
+export function sanitizeAdaptivePlanAnalysis(
+  raw: unknown,
+): AdaptivePlanAnalysis | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.summaryAr !== 'string') return undefined;
+  return {
+    adaptedAt:
+      typeof rec.adaptedAt === 'string'
+        ? rec.adaptedAt
+        : new Date().toISOString(),
+    weakAreasAr: Array.isArray(rec.weakAreasAr)
+      ? rec.weakAreasAr.filter((item): item is string => typeof item === 'string')
+      : [],
+    focusLessonIds: Array.isArray(rec.focusLessonIds)
+      ? rec.focusLessonIds.filter((item): item is string => typeof item === 'string')
+      : [],
+    remedialTasksAdded:
+      typeof rec.remedialTasksAdded === 'number' && Number.isFinite(rec.remedialTasksAdded)
+        ? Math.max(0, Math.round(rec.remedialTasksAdded))
+        : 0,
+    summaryAr: rec.summaryAr,
+  };
+}
+
+/**
+ * Inspects pronunciation scores, quiz misses, AI verification grades, and overdue
+ * tasks to produce an adaptive diagnosis without mutating state.
+ */
+export function analyzeWeakSpots(state: AppState): AdaptivePlanAnalysis {
+  const { weakAreasAr, focusLessonIds, remedialCandidates, nowIso } =
+    inspectAdaptiveSignals(state);
+
+  const summaryAr =
+    weakAreasAr.length === 0
+      ? 'أداؤك متوازن وممتاز حالياً! لا توجد نقاط ضعف عاجلة، واصل التقدم في خطوتك الحالية بثبات.'
+      : `تم رصد ${weakAreasAr.length} نقاط تحتاج إلى تعزيز (${weakAreasAr.slice(0, 2).join(' · ')})، مع ترشيح ${remedialCandidates.length} مهام علاجية مركزة.`;
+
+  return {
+    adaptedAt: nowIso,
+    weakAreasAr,
+    focusLessonIds,
+    remedialTasksAdded: remedialCandidates.length,
+    summaryAr,
+  };
+}
+
+/**
+ * Dynamically injects or refreshes targeted remedial focus tasks (`task-adaptive-*`)
+ * onto the active study day (or earliest remaining study day with spare capacity),
+ * without overflowing daily capacity or erasing completed items.
+ */
+export function adaptScheduleToProgress(state: AppState): {
+  state: AppState;
+  analysis: AdaptivePlanAnalysis;
+} {
+  const settings = normalizeUserSettings(state.settings);
+  const { weakAreasAr, focusLessonIds, remedialCandidates, nowIso } =
+    inspectAdaptiveSignals({ ...state, settings });
+
+  const studyDates = getStudyDates(settings.startDate, settings.targetDate);
+  const maxDayMinutes = getMaxDailyCapacityMinutes(settings.dailyHours);
+  const slotCaps = getSlotCapacities(settings.dailyHours, settings.slotWeights);
+
+  // Preserve ALL non-adaptive tasks + ALL completed adaptive tasks; replace stale incomplete adaptive tasks
+  const keptTasks = state.tasks.filter(
+    (t) => !t.id.startsWith('task-adaptive-') || t.status === 'completed',
+  );
+  const keptIds = new Set(keptTasks.map((t) => t.id));
+
+  const dayUsed = new Map<string, number>();
+  const daySlotUsed = new Map<string, Record<TimeSlot, number>>();
+  for (const d of studyDates) {
+    dayUsed.set(d, 0);
+    daySlotUsed.set(d, {
+      morning1: 0,
+      morning2: 0,
+      evening1: 0,
+      evening2: 0,
+    });
+  }
+  for (const task of keptTasks) {
+    const usedMinutes =
+      task.status === 'completed' ? task.estMinutes : getRemainingTaskMinutes(task);
+    dayUsed.set(
+      task.scheduledDate,
+      (dayUsed.get(task.scheduledDate) ?? 0) + usedMinutes,
+    );
+    const slotMap = daySlotUsed.get(task.scheduledDate);
+    if (slotMap) {
+      slotMap[task.slot] += usedMinutes;
+    }
+  }
+
+  const activeDate =
+    studyDates.find((d) => d >= settings.currentDate) ??
+    studyDates[studyDates.length - 1];
+  const activeStartIdx = Math.max(0, studyDates.indexOf(activeDate));
+  const candidateDates = studyDates.slice(activeStartIdx);
+
+  const injectedTasks: StudyTask[] = [];
+  for (const cand of remedialCandidates) {
+    // Do not duplicate an already-completed remedial task with the exact same ID
+    if (keptIds.has(cand.id)) {
+      continue;
+    }
+
+    let chosenDate: string | undefined;
+    let chosenMinutes = cand.estMinutes;
+
+    for (const d of candidateDates) {
+      if ((dayUsed.get(d) ?? 0) + cand.estMinutes <= maxDayMinutes) {
+        chosenDate = d;
+        break;
+      }
+    }
+
+    if (!chosenDate) {
+      for (const d of candidateDates) {
+        if ((dayUsed.get(d) ?? 0) + 10 <= maxDayMinutes) {
+          chosenDate = d;
+          chosenMinutes = 10;
+          break;
+        }
+      }
+    }
+
+    if (!chosenDate) {
+      continue;
+    }
+
+    const dayIndex = Math.max(1, studyDates.indexOf(chosenDate) + 1);
+    const slotMap = daySlotUsed.get(chosenDate) ?? {
+      morning1: 0,
+      morning2: 0,
+      evening1: 0,
+      evening2: 0,
+    };
+    const chosenSlot = chooseBestSlotForDay(
+      cand.slot,
+      chosenMinutes,
+      slotMap,
+      slotCaps,
+      'practice',
+    );
+
+    dayUsed.set(chosenDate, (dayUsed.get(chosenDate) ?? 0) + chosenMinutes);
+    slotMap[chosenSlot] += chosenMinutes;
+
+    injectedTasks.push({
+      id: cand.id,
+      dayIndex,
+      scheduledDate: chosenDate,
+      slot: chosenSlot,
+      titleAr: cand.titleAr,
+      titleEn: cand.titleEn,
+      descriptionAr: cand.descriptionAr,
+      priority: cand.priority,
+      estMinutes: chosenMinutes,
+      kind: 'practice',
+      resourceId: cand.resourceId,
+      quizId: cand.quizId,
+      status: 'pending',
+      completedEpisodes: [],
+      completedMinutes: 0,
+      notesAr: 'مهمة علاجية مضافة تلقائياً بناءً على أدائك.',
+    });
+  }
+
+  const nextTasks = sortTasksChronologically([...keptTasks, ...injectedTasks]);
+
+  const summaryAr =
+    weakAreasAr.length === 0
+      ? 'خطتك متوازنة ولا توجد فجوات حرجة حالياً — تم الإبقاء على تقدمك دون تغيير.'
+      : injectedTasks.length > 0
+        ? `تم تحديث خطتك ديناميكياً: رُصدت ${weakAreasAr.length} نقاط ضعف وأُضيفت ${injectedTasks.length} مهام علاجية مركزة ضمن طاقتك اليومية.`
+        : `تم رصد ${weakAreasAr.length} نقاط تحتاج للمراجعة؛ جميع الأيام الحالية ممتلئة بالحد الأقصى لذا ركّز على الدروس المقترحة أولاً.`;
+
+  const analysis: AdaptivePlanAnalysis = {
+    adaptedAt: nowIso,
+    weakAreasAr,
+    focusLessonIds,
+    remedialTasksAdded: injectedTasks.length,
+    summaryAr,
+  };
+
+  const adaptiveNotesAr =
+    weakAreasAr.length > 0
+      ? [
+          ...weakAreasAr.slice(0, 4),
+          ...(injectedTasks.length > 0
+            ? [
+                `تمت جدولة ${injectedTasks.length} مهام علاجية جديدة في جدولك دون تجاوز الحد اليومي.`,
+              ]
+            : []),
+        ]
+      : [];
+
+  const nextSettings: UserSettings = {
+    ...settings,
+    adaptiveNotesAr,
+  };
+
+  const nextState: AppState = {
+    ...state,
+    version: Math.max(state.version || 5, 5),
+    settings: nextSettings,
+    masteryMode: nextSettings.masteryMode ?? true,
+    tasks: nextTasks,
+    lastAdaptiveUpdate: analysis,
+    adaptiveNotesAr,
+    updatedAt: nowIso,
+  };
+
+  return { state: nextState, analysis };
+}
+
+// ===========================================================================
+// V6 AI Thinking Brain Schedule Modifier
+// ===========================================================================
+
+const WORK_DOMAIN_RESOURCE_MAP: Record<
+  NonNullable<AiBrainTaskSpec['workDomain']>,
+  { resourceId?: string; quizId?: string }
+> = {
+  general: {},
+  trading: {
+    resourceId: 'res-work-trading-english',
+    quizId: 'quiz-work-domains-terminology',
+  },
+  ai: {
+    resourceId: 'res-work-ai-tech-english',
+    quizId: 'quiz-work-domains-terminology',
+  },
+  programming: {
+    resourceId: 'res-work-dev-networking-english',
+    quizId: 'quiz-work-domains-terminology',
+  },
+  networking: {
+    resourceId: 'res-work-networking-terms',
+    quizId: 'quiz-work-domains-terminology',
+  },
+};
+
+function sanitizeAiBrainTaskSpec(raw: unknown): AiBrainTaskSpec | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.titleAr !== 'string' || !rec.titleAr.trim()) return null;
+  const rawSlot = rec.slot;
+  const slot: TimeSlot =
+    rawSlot === 'morning1' ||
+    rawSlot === 'morning2' ||
+    rawSlot === 'evening1' ||
+    rawSlot === 'evening2'
+      ? rawSlot
+      : 'evening1';
+  const rawPriority = rec.priority;
+  const priority: TaskPriority =
+    rawPriority === 'critical' || rawPriority === 'high' || rawPriority === 'normal'
+      ? rawPriority
+      : 'high';
+  const rawDomain = rec.workDomain;
+  const workDomain: AiBrainTaskSpec['workDomain'] =
+    rawDomain === 'trading' ||
+    rawDomain === 'ai' ||
+    rawDomain === 'programming' ||
+    rawDomain === 'networking' ||
+    rawDomain === 'general'
+      ? rawDomain
+      : 'general';
+  const estMinutes =
+    typeof rec.estMinutes === 'number' && Number.isFinite(rec.estMinutes)
+      ? Math.max(5, Math.min(90, Math.round(rec.estMinutes)))
+      : 15;
+
+  return {
+    titleAr: rec.titleAr.trim(),
+    titleEn: typeof rec.titleEn === 'string' ? rec.titleEn.trim() : undefined,
+    descriptionAr:
+      typeof rec.descriptionAr === 'string' && rec.descriptionAr.trim()
+        ? rec.descriptionAr.trim()
+        : rec.titleAr.trim(),
+    slot,
+    estMinutes,
+    priority,
+    workDomain,
+  };
+}
+
+/**
+ * Sanitizes a persisted AiBrainPlanDecision object safely during hydration.
+ */
+export function sanitizeAiBrainPlanDecision(
+  raw: unknown,
+): AiBrainPlanDecision | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.headlineAr !== 'string' || typeof rec.reasoningAr !== 'string') {
+    return undefined;
+  }
+  const rawDiff = rec.difficultyAdjustment;
+  const difficultyAdjustment: AiBrainPlanDecision['difficultyAdjustment'] =
+    rawDiff === 'ease' || rawDiff === 'accelerate' ? rawDiff : 'steady';
+  const newAdaptiveTasks = Array.isArray(rec.newAdaptiveTasks)
+    ? rec.newAdaptiveTasks
+        .map(sanitizeAiBrainTaskSpec)
+        .filter((t): t is AiBrainTaskSpec => t !== null)
+    : [];
+  const postponeTaskIds = Array.isArray(rec.postponeTaskIds)
+    ? rec.postponeTaskIds.filter((id): id is string => typeof id === 'string')
+    : undefined;
+
+  return {
+    reasoningAr: rec.reasoningAr,
+    headlineAr: rec.headlineAr,
+    difficultyAdjustment,
+    focusDomainAr:
+      typeof rec.focusDomainAr === 'string' ? rec.focusDomainAr : 'خطة متوازنة',
+    newAdaptiveTasks,
+    ...(postponeTaskIds && postponeTaskIds.length > 0
+      ? { postponeTaskIds }
+      : {}),
+    highlightTipAr:
+      typeof rec.highlightTipAr === 'string' ? rec.highlightTipAr : '',
+    providerId:
+      typeof rec.providerId === 'string'
+        ? (rec.providerId as AiBrainPlanDecision['providerId'])
+        : undefined,
+    model: typeof rec.model === 'string' ? rec.model : undefined,
+    usedFallback:
+      typeof rec.usedFallback === 'boolean' ? rec.usedFallback : undefined,
+    createdAt:
+      typeof rec.createdAt === 'string'
+        ? rec.createdAt
+        : new Date().toISOString(),
+  };
+}
+
+/**
+ * Applies an AI Thinking Brain decision (`AiBrainPlanDecision`) to Hossam's schedule:
+ * preserves all completed tasks, replaces uncompleted `task-ai-*` tasks with newly planned
+ * tasks within daily capacity, postpones requested incomplete tasks forward cleanly,
+ * applies gentle pacing when requested, and logs the update in `rescheduleHistory`.
+ */
+export function applyAiBrainPlanChanges(
+  state: AppState,
+  decision: AiBrainPlanDecision,
+): { state: AppState; analysis: AdaptivePlanAnalysis } {
+  const nowIso = new Date().toISOString();
+  const baseSettings = normalizeUserSettings(state.settings);
+  const nextPacePreset =
+    decision.difficultyAdjustment === 'ease'
+      ? ('light' as const)
+      : baseSettings.pacePreset;
+
+  const settings = normalizeUserSettings({
+    ...baseSettings,
+    pacePreset: nextPacePreset,
+  });
+
+  const studyDates = getStudyDates(settings.startDate, settings.targetDate);
+  const lastStudyDate = studyDates[studyDates.length - 1];
+  const maxDayMinutes = getMaxDailyCapacityMinutes(settings.dailyHours);
+  const slotCaps = getSlotCapacities(settings.dailyHours, settings.slotWeights);
+
+  const activeDate =
+    studyDates.find((d) => d >= settings.currentDate) ?? lastStudyDate;
+  const activeStartIdx = Math.max(0, studyDates.indexOf(activeDate));
+  const candidateDates = studyDates.slice(activeStartIdx);
+
+  // Keep ALL completed tasks + ALL non-(uncompleted task-ai-*) tasks
+  const preservedTasks = state.tasks.filter(
+    (t) => !t.id.startsWith('task-ai-') || t.status === 'completed',
+  );
+  const postponeSet = new Set(decision.postponeTaskIds ?? []);
+
+  const dayUsed = new Map<string, number>();
+  const daySlotUsed = new Map<string, Record<TimeSlot, number>>();
+  for (const d of studyDates) {
+    dayUsed.set(d, 0);
+    daySlotUsed.set(d, {
+      morning1: 0,
+      morning2: 0,
+      evening1: 0,
+      evening2: 0,
+    });
+  }
+
+  const fixedOrUnpostponed: StudyTask[] = [];
+  const toPostpone: StudyTask[] = [];
+
+  for (const task of preservedTasks) {
+    if (task.status !== 'completed' && postponeSet.has(task.id)) {
+      toPostpone.push(task);
+      continue;
+    }
+    fixedOrUnpostponed.push(task);
+    const usedMin =
+      task.status === 'completed'
+        ? task.estMinutes
+        : getRemainingTaskMinutes(task);
+    dayUsed.set(
+      task.scheduledDate,
+      (dayUsed.get(task.scheduledDate) ?? 0) + usedMin,
+    );
+    const slotMap = daySlotUsed.get(task.scheduledDate);
+    if (slotMap) {
+      slotMap[task.slot] += usedMin;
+    }
+  }
+
+  // Postpone requested incomplete tasks forward cleanly
+  let postponedCount = 0;
+  const postponedTasks: StudyTask[] = [];
+  for (const task of toPostpone) {
+    const taskMinutes = getRemainingTaskMinutes(task);
+    const baseDate =
+      task.scheduledDate >= activeDate ? task.scheduledDate : activeDate;
+    const futureDates = studyDates.filter((d) => d > baseDate);
+
+    let chosenDate: string | undefined;
+    for (const d of futureDates) {
+      if ((dayUsed.get(d) ?? 0) + taskMinutes <= maxDayMinutes) {
+        chosenDate = d;
+        break;
+      }
+    }
+    if (!chosenDate && futureDates.length > 0) {
+      chosenDate = futureDates.reduce((best, d) =>
+        (dayUsed.get(d) ?? 0) < (dayUsed.get(best) ?? 0) ? d : best,
+      );
+    }
+    const finalDate = chosenDate ?? lastStudyDate;
+    const finalDayIndex = Math.max(1, studyDates.indexOf(finalDate) + 1);
+    const slotMap = daySlotUsed.get(finalDate) ?? {
+      morning1: 0,
+      morning2: 0,
+      evening1: 0,
+      evening2: 0,
+    };
+    const finalSlot = chooseBestSlotForDay(
+      task.slot,
+      taskMinutes,
+      slotMap,
+      slotCaps,
+      task.kind,
+    );
+
+    dayUsed.set(finalDate, (dayUsed.get(finalDate) ?? 0) + taskMinutes);
+    slotMap[finalSlot] += taskMinutes;
+    postponedCount += 1;
+
+    postponedTasks.push({
+      ...task,
+      dayIndex: finalDayIndex,
+      scheduledDate: finalDate,
+      slot: finalSlot,
+      status: task.status === 'in_progress' ? 'in_progress' : 'delayed',
+      delayCount: (task.delayCount ?? 0) + 1,
+      originalScheduledDate: task.originalScheduledDate ?? task.scheduledDate,
+      notesAr: `تم تأجيل المهمة بلطف عبر العقل المفكر AI (${decision.headlineAr}).`,
+    });
+  }
+
+  // Place new AI-planned tasks (`task-ai-*`) within daily capacity buffer
+  const usedIds = new Set(
+    [...fixedOrUnpostponed, ...postponedTasks].map((t) => t.id),
+  );
+  const injectedAiTasks: StudyTask[] = [];
+
+  for (let i = 0; i < decision.newAdaptiveTasks.length; i += 1) {
+    const rawSpec = decision.newAdaptiveTasks[i];
+    const spec = sanitizeAiBrainTaskSpec(rawSpec);
+    if (!spec) continue;
+
+    let chosenDate: string | undefined;
+    let chosenMinutes = spec.estMinutes;
+
+    for (const d of candidateDates) {
+      if ((dayUsed.get(d) ?? 0) + spec.estMinutes <= maxDayMinutes) {
+        chosenDate = d;
+        break;
+      }
+    }
+    if (!chosenDate && spec.estMinutes > 10) {
+      for (const d of candidateDates) {
+        if ((dayUsed.get(d) ?? 0) + 10 <= maxDayMinutes) {
+          chosenDate = d;
+          chosenMinutes = 10;
+          break;
+        }
+      }
+    }
+    if (!chosenDate) {
+      continue;
+    }
+
+    const dayIndex = Math.max(1, studyDates.indexOf(chosenDate) + 1);
+    const slotMap = daySlotUsed.get(chosenDate) ?? {
+      morning1: 0,
+      morning2: 0,
+      evening1: 0,
+      evening2: 0,
+    };
+    const chosenSlot = chooseBestSlotForDay(
+      spec.slot,
+      chosenMinutes,
+      slotMap,
+      slotCaps,
+      'practice',
+    );
+
+    dayUsed.set(chosenDate, (dayUsed.get(chosenDate) ?? 0) + chosenMinutes);
+    slotMap[chosenSlot] += chosenMinutes;
+
+    const domainKey = spec.workDomain ?? 'general';
+    const domainDefaults = WORK_DOMAIN_RESOURCE_MAP[domainKey];
+    const baseId = `task-ai-${slugifyAdaptiveId(domainKey)}-${i + 1}`;
+    let taskId = baseId;
+    let suffix = 2;
+    while (usedIds.has(taskId)) {
+      taskId = `${baseId}-${suffix}`;
+      suffix += 1;
+    }
+    usedIds.add(taskId);
+
+    injectedAiTasks.push({
+      id: taskId,
+      dayIndex,
+      scheduledDate: chosenDate,
+      slot: chosenSlot,
+      titleAr: spec.titleAr,
+      titleEn: spec.titleEn,
+      descriptionAr: spec.descriptionAr,
+      priority: spec.priority,
+      estMinutes: chosenMinutes,
+      kind: 'practice',
+      resourceId: domainDefaults.resourceId,
+      quizId: domainDefaults.quizId,
+      status: 'pending',
+      completedEpisodes: [],
+      completedMinutes: 0,
+      notesAr: `خطة العقل المفكر AI · ${decision.focusDomainAr}`,
+    });
+  }
+
+  const nextTasks = sortTasksChronologically([
+    ...fixedOrUnpostponed,
+    ...postponedTasks,
+    ...injectedAiTasks,
+  ]);
+
+  const weakSpots = analyzeWeakSpots(state);
+  const weakAreasAr = Array.from(
+    new Set([
+      ...weakSpots.weakAreasAr,
+      ...(decision.focusDomainAr
+        ? [`تركيز العقل المفكر AI: ${decision.focusDomainAr}`]
+        : []),
+    ]),
+  );
+
+  const analysis: AdaptivePlanAnalysis = {
+    adaptedAt: nowIso,
+    weakAreasAr,
+    focusLessonIds: weakSpots.focusLessonIds,
+    remedialTasksAdded: injectedAiTasks.length,
+    summaryAr: `${decision.headlineAr} — ${decision.reasoningAr}`,
+  };
+
+  const adaptiveNotesAr = Array.from(
+    new Set(
+      [
+        decision.headlineAr,
+        decision.highlightTipAr,
+        ...weakSpots.weakAreasAr.slice(0, 3),
+        ...(postponedCount > 0
+          ? [`تم تأجيل ${postponedCount} مهام غير مكتملة بلطف للأيام التالية.`]
+          : []),
+        ...(injectedAiTasks.length > 0
+          ? [`أضاف العقل المفكر AI ${injectedAiTasks.length} مهام مخصصة في جدولك.`]
+          : []),
+      ].filter((item) => typeof item === 'string' && item.trim().length > 0),
+    ),
+  );
+
+  const nextDecision: AiBrainPlanDecision = {
+    ...decision,
+    createdAt: decision.createdAt || nowIso,
+  };
+
+  const logEntry: RescheduleLogEntry = {
+    id: `ai-brain-${Date.now()}-${state.rescheduleHistory.length + 1}`,
+    timestamp: nowIso,
+    trigger: 'rebalance',
+    summaryAr: `${decision.headlineAr}: ${decision.reasoningAr}`,
+    detailsAr: [
+      `مجال التركيز: ${decision.focusDomainAr}`,
+      ...(decision.highlightTipAr ? [`نصيحة AI: ${decision.highlightTipAr}`] : []),
+      ...(injectedAiTasks.length > 0
+        ? [`تمت إضافة ${injectedAiTasks.length} مهام ذكية جديدة (task-ai-*).`]
+        : []),
+      ...(postponedCount > 0
+        ? [`تم تأجيل ${postponedCount} مهام غير مكتملة بلطف.`]
+        : []),
+    ],
+    shiftedTasksCount: postponedCount,
+    trimmedTasksCount: 0,
+    compressionMode: false,
+    overCapacityWarning: false,
+  };
+
+  const nextSettings: UserSettings = {
+    ...settings,
+    adaptiveNotesAr,
+  };
+
+  const nextState: AppState = {
+    ...state,
+    version: Math.max(state.version || 5, 5),
+    settings: nextSettings,
+    masteryMode: nextSettings.masteryMode ?? true,
+    tasks: nextTasks,
+    lastAdaptiveUpdate: analysis,
+    lastAiBrainDecision: nextDecision,
+    adaptiveNotesAr,
+    lastReschedule: logEntry,
+    rescheduleHistory: [logEntry, ...state.rescheduleHistory].slice(0, 25),
+    updatedAt: nowIso,
+  };
+
+  return { state: nextState, analysis };
 }

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import type {
+  AdaptivePlanAnalysis,
+  AiBrainPlanDecision,
   AiChatMessage,
   AiLessonVerification,
   AiTutorSettings,
@@ -38,8 +40,11 @@ import {
 
 const CLOUD_OPT_OUT_KEY = 'hossam_english_cloud_opt_out_v1';
 import {
+  adaptScheduleToProgress,
   addCustomResource,
   addDays,
+  analyzeWeakSpots,
+  applyAiBrainPlanChanges,
   getDaySummaries,
   getLearnerProgressReport,
   getScheduleMetrics,
@@ -61,6 +66,7 @@ import {
   updateSettingsAndRebalance,
   updateVideoTimeLimit,
 } from '@/utils/scheduler';
+import { thinkAndModifyScheduleWithAi } from '@/utils/aiTutor';
 import {
   importBackupJson,
   loadAppState,
@@ -275,6 +281,7 @@ export function App() {
   const daySummaries = useMemo(() => getDaySummaries(state), [state]);
   const metrics = useMemo(() => getScheduleMetrics(state), [state]);
   const progressReport = useMemo(() => getLearnerProgressReport(state), [state]);
+  const adaptiveAnalysis = useMemo(() => analyzeWeakSpots(state), [state]);
 
   const activeStudioTask = useMemo(
     () => state.tasks.find((t) => t.id === studioTaskId),
@@ -285,6 +292,24 @@ export function App() {
     setState(result.state);
     setShowRescheduleBanner(true);
     return result;
+  };
+
+  const handleAdaptScheduleToProgress = (): AdaptivePlanAnalysis => {
+    const result = adaptScheduleToProgress(state);
+    setState(result.state);
+    return result.analysis;
+  };
+
+  const handleThinkAndModifyPlan = async (
+    userRequestAr?: string,
+  ): Promise<AiBrainPlanDecision> => {
+    const decision = await thinkAndModifyScheduleWithAi({
+      state: latestStateRef.current,
+      userRequestAr,
+    });
+    const applied = applyAiBrainPlanChanges(latestStateRef.current, decision);
+    setState(applied.state);
+    return decision;
   };
 
   // Date Simulation & Delay Handlers
@@ -750,6 +775,11 @@ export function App() {
             aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
             strictStepLock={state.strictStepLock ?? true}
             progressReport={progressReport}
+            adaptiveAnalysis={adaptiveAnalysis}
+            lastAdaptiveUpdate={state.lastAdaptiveUpdate}
+            lastAiBrainDecision={state.lastAiBrainDecision}
+            onAdaptScheduleToProgress={handleAdaptScheduleToProgress}
+            onThinkAndModifyPlan={handleThinkAndModifyPlan}
             onToggleStrictStepLock={handleToggleStrictStepLock}
             onOpenLessonModal={(lesson) => setActiveLessonModal(lesson)}
             onOpenTaskInStudio={(resId, task) => {
@@ -792,6 +822,7 @@ export function App() {
 
         {activeTab === 'phonetics' ? (
           <PronunciationLab
+            state={state}
             audio={
               state.settings.audio ?? {
                 accent: 'en-US',
@@ -815,6 +846,12 @@ export function App() {
             lastReschedule={state.lastReschedule}
             strictStepLock={state.strictStepLock ?? true}
             aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
+            progressReport={progressReport}
+            adaptiveAnalysis={adaptiveAnalysis}
+            lastAdaptiveUpdate={state.lastAdaptiveUpdate}
+            lastAiBrainDecision={state.lastAiBrainDecision}
+            onAdaptScheduleToProgress={handleAdaptScheduleToProgress}
+            onThinkAndModifyPlan={handleThinkAndModifyPlan}
             showBanner={showRescheduleBanner}
             onDismissBanner={() => setShowRescheduleBanner(false)}
             onOpenVideoTask={handleOpenVideoTask}
@@ -882,6 +919,8 @@ export function App() {
             onAppendChatMessages={handleAppendChatMessages}
             onClearChatHistory={handleClearChatHistory}
             onUpdateAiSettings={handleUpdateAiSettings}
+            onUpdateAudioSettings={handleUpdateAudioSettings}
+            onThinkAndModifyPlan={handleThinkAndModifyPlan}
             onClose={() => setActiveTab('today')}
           />
         ) : null}

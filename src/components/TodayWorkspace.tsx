@@ -3,29 +3,36 @@ import {
   ArrowLeft,
   Award,
   Bot,
+  Brain,
   Briefcase,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Film,
   Flame,
   GraduationCap,
   Headphones,
   ListChecks,
+  Loader2,
   Lock,
   Play,
+  RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Target,
   Unlock,
   Volume2,
   X,
   Zap,
 } from 'lucide-react';
 import type {
+  AdaptivePlanAnalysis,
+  AiBrainPlanDecision,
   AiLessonVerification,
   AppState,
-  AudioAccent,
   AudioSettings,
   AudioSpeed,
   CefrLevel,
@@ -43,16 +50,20 @@ import {
 import {
   INTERACTIVE_LESSONS,
   getAllVocabCards,
+  getLessonById,
   getLessonByOrderIndex,
   getLessonForDay,
 } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
 import {
+  NEURAL_FEMALE_VOICES,
   getSelectedVoiceLabelAr,
   playFeedbackTone,
+  resolveNeuralFemaleVoice,
   speakEnglish,
 } from '@/utils/audio';
 import {
+  analyzeWeakSpots,
   formatArabicDate,
   getArabicDayName,
   getDaySummaries,
@@ -66,6 +77,11 @@ export interface TodayWorkspaceProps {
   aiVerifiedLessons?: Record<string, AiLessonVerification>;
   strictStepLock?: boolean;
   progressReport?: LearnerProgressReport;
+  adaptiveAnalysis?: AdaptivePlanAnalysis;
+  lastAdaptiveUpdate?: AdaptivePlanAnalysis;
+  lastAiBrainDecision?: AiBrainPlanDecision;
+  onAdaptScheduleToProgress?: () => AdaptivePlanAnalysis;
+  onThinkAndModifyPlan?: (userRequestAr?: string) => Promise<AiBrainPlanDecision>;
   onToggleStrictStepLock?: (enabled?: boolean) => void;
   onOpenLessonModal: (lesson: InteractiveLesson) => void;
   onOpenTaskInStudio: (resourceId: string, task: StudyTask) => void;
@@ -99,6 +115,11 @@ export function TodayWorkspace({
   aiVerifiedLessons,
   strictStepLock,
   progressReport,
+  adaptiveAnalysis,
+  lastAdaptiveUpdate,
+  lastAiBrainDecision,
+  onAdaptScheduleToProgress,
+  onThinkAndModifyPlan,
   onToggleStrictStepLock,
   onOpenLessonModal,
   onOpenTaskInStudio,
@@ -113,6 +134,7 @@ export function TodayWorkspace({
   onUpdateAudioSettings,
 }: TodayWorkspaceProps) {
   const userName = state.settings.userName || 'حسام';
+  const isMasteryMode = state.settings.masteryMode !== false;
   const audio: AudioSettings = state.settings.audio ?? {
     accent: 'en-US',
     rate: 0.95,
@@ -123,6 +145,11 @@ export function TodayWorkspace({
   const activePace = state.settings.pacePreset ?? 'balanced';
 
   const [lockedToastAr, setLockedToastAr] = useState<string | null>(null);
+  const [adaptiveAppliedNote, setAdaptiveAppliedNote] = useState<string | null>(null);
+  const [showAllWeakAreas, setShowAllWeakAreas] = useState(false);
+  const [brainRequestInput, setBrainRequestInput] = useState('');
+  const [isBrainThinking, setIsBrainThinking] = useState(false);
+  const [brainActionErrorAr, setBrainActionErrorAr] = useState<string | null>(null);
   const [pathStageFilter, setPathStageFilter] = useState<
     'active_stage' | 'all' | CefrLevel
   >('active_stage');
@@ -143,6 +170,14 @@ export function TodayWorkspace({
     () => progressReport ?? getLearnerProgressReport(effectiveState),
     [progressReport, effectiveState],
   );
+  const liveAdaptive = useMemo(
+    () => adaptiveAnalysis ?? analyzeWeakSpots(effectiveState),
+    [adaptiveAnalysis, effectiveState],
+  );
+  const effectiveLastAdaptive =
+    lastAdaptiveUpdate ?? effectiveState.lastAdaptiveUpdate;
+  const effectiveAiBrainDecision =
+    lastAiBrainDecision ?? effectiveState.lastAiBrainDecision;
 
   const daySummaries = useMemo(() => getDaySummaries(state), [state]);
   const metrics = useMemo(() => getScheduleMetrics(state), [state]);
@@ -216,6 +251,11 @@ export function TodayWorkspace({
   const selectedVoiceLabelAr = getSelectedVoiceLabelAr(
     audio.accent,
     audio.preferredVoiceName,
+    audio.preferredNeuralVoiceId,
+  );
+  const activeNeuralVoice = resolveNeuralFemaleVoice(
+    audio.accent,
+    audio.preferredNeuralVoiceId,
   );
 
   const handleLockedStepClick = (lesson: InteractiveLesson) => {
@@ -378,8 +418,27 @@ export function TodayWorkspace({
               </span>
             </p>
             <p className="text-[11px] text-ink-muted tabular-nums">
-              المهام: <bdi dir="ltr">{metrics.completedTasks} / {metrics.totalTasks}</bdi> · متبقي{' '}
-              <bdi dir="ltr">{metrics.daysRemaining ?? metrics.daysUntilInterview}</bdi> ي
+              {isMasteryMode ? (
+                <>
+                  المهام:{' '}
+                  <bdi dir="ltr">
+                    {metrics.completedTasks} / {metrics.totalTasks}
+                  </bdi>{' '}
+                  · نهاية المسار بالإتقان
+                </>
+              ) : (
+                <>
+                  المهام:{' '}
+                  <bdi dir="ltr">
+                    {metrics.completedTasks} / {metrics.totalTasks}
+                  </bdi>{' '}
+                  · تقدير:{' '}
+                  <bdi dir="ltr">
+                    {metrics.daysRemaining ?? metrics.daysUntilInterview}
+                  </bdi>{' '}
+                  ي
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -442,6 +501,380 @@ export function TodayWorkspace({
           })}
         </div>
       </section>
+
+      {/* 2.5 ماذا عليك اليوم + خطتك المتغيرة حسب أدائك وتقدمك */}
+      <section
+        aria-label="ماذا عليك اليوم والخطة المتغيرة"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-4"
+      >
+        {/* ماذا عليك اليوم */}
+        <div className="studio-card p-5 lg:col-span-5 flex flex-col justify-between gap-4 bg-surface">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
+                <Target className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                <span>ماذا عليك اليوم</span>
+              </h3>
+              <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
+                اليوم <bdi dir="ltr">{activeDayNumber}</bdi>
+              </span>
+            </div>
+
+            <ul className="space-y-2 text-xs sm:text-sm">
+              <li className="rounded-xl border border-primary-border/60 bg-primary-tint/25 p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold text-primary block">
+                    ١. خطوتك الأساسية المفتوحة
+                  </span>
+                  <span className="font-bold text-ink truncate block">
+                    خطوة <bdi dir="ltr">{activeUnlockedLesson.orderIndex}</bdi>: {activeUnlockedLesson.titleAr}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenLessonModal(activeUnlockedLesson)}
+                  className="studio-btn studio-btn-primary py-1.5 px-3 text-xs shrink-0"
+                >
+                  {isCurrentStepDone ? 'مراجعة' : 'ابدأ'}
+                </button>
+              </li>
+
+              <li className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold text-ink-muted block">
+                    ٢. مهام اليوم المجدولة
+                  </span>
+                  <span className="font-bold text-ink tabular-nums">
+                    <bdi dir="ltr">{todayCompletedCount} / {todayTasks.length}</bdi> مهام منجزة ·{' '}
+                    <bdi dir="ltr">{activeDay?.totalMinutes ?? 0}</bdi> د
+                  </span>
+                </div>
+                <a
+                  href="#today-scheduled-tasks"
+                  className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                >
+                  عرض المهام
+                </a>
+              </li>
+
+              <li className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold text-ink-muted block">
+                    ٣. مفردات ومهارات تحتاج تثبيتاً
+                  </span>
+                  <span className="font-bold text-ink tabular-nums">
+                    <bdi dir="ltr">{unmasteredVocabCount}</bdi> عبارة جاهزة للمراجعة الصوتية
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenPronunciationLab}
+                  className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                >
+                  مختبر الأصوات
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        {/* خطة متغيرة حسب أدائك وتقدمك */}
+        <div className="studio-card p-5 lg:col-span-7 flex flex-col justify-between gap-4 border-primary-border/70 bg-surface">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>خطة متغيرة حسب أدائك وتقدمك</span>
+                </h3>
+                <p className="text-xs text-ink-muted">
+                  تراقب درجات النطق، الاختبارات، ومصطلحات العمل لتكييف مهامك تلقائياً دون ازدحام.
+                </p>
+              </div>
+              <span
+                className={`studio-badge text-[11px] ${
+                  liveAdaptive.weakAreasAr.length > 0
+                    ? 'bg-warning-tint text-warning-hover border-warning-border'
+                    : 'bg-success-tint text-success border-success-border'
+                }`}
+              >
+                {liveAdaptive.weakAreasAr.length > 0
+                  ? `${liveAdaptive.weakAreasAr.length} نقاط للتركيز`
+                  : 'مسار متوازن'}
+              </span>
+            </div>
+
+            <p className="text-xs sm:text-sm font-semibold text-ink leading-relaxed rounded-xl border border-border-hairline bg-surface-muted/45 p-3">
+              {liveAdaptive.summaryAr}
+            </p>
+
+            {liveAdaptive.weakAreasAr.length > 0 ? (
+              <div className="space-y-2">
+                <ul className="space-y-1.5 text-xs text-ink-muted">
+                  {(showAllWeakAreas
+                    ? liveAdaptive.weakAreasAr
+                    : liveAdaptive.weakAreasAr.slice(0, 2)
+                  ).map((area, idx) => (
+                    <li
+                      key={idx}
+                      className="flex items-start gap-2 rounded-lg bg-warning-tint/35 border border-warning-border/60 px-3 py-1.5 text-ink"
+                    >
+                      <span className="font-bold text-warning-hover shrink-0">•</span>
+                      <span>{area}</span>
+                    </li>
+                  ))}
+                </ul>
+                {liveAdaptive.weakAreasAr.length > 2 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllWeakAreas((prev) => !prev)}
+                    className="studio-btn studio-btn-ghost py-1 px-2 text-xs text-primary"
+                  >
+                    {showAllWeakAreas ? (
+                      <>
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>إخفاء النقاط الإضافية</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>عرض كل التفاصيل ({liveAdaptive.weakAreasAr.length})</span>
+                      </>
+                    )}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {liveAdaptive.focusLessonIds.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-ink-muted">
+                  دروس مقترحة للتقوية:
+                </span>
+                {liveAdaptive.focusLessonIds.map((lid) => {
+                  const targetLesson = getLessonById(lid);
+                  if (!targetLesson) return null;
+                  const unlocked = isLessonUnlocked(
+                    effectiveState,
+                    targetLesson.orderIndex,
+                  );
+                  return (
+                    <button
+                      key={lid}
+                      type="button"
+                      onClick={() =>
+                        unlocked
+                          ? onOpenLessonModal(targetLesson)
+                          : handleLockedStepClick(targetLesson)
+                      }
+                      className="studio-btn py-1 px-2.5 text-[11px]"
+                    >
+                      {!unlocked ? (
+                        <Lock className="h-3 w-3 text-ink-subtle" aria-hidden="true" />
+                      ) : null}
+                      <span>
+                        خطوة <bdi dir="ltr">{targetLesson.orderIndex}</bdi>: {targetLesson.titleAr}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-hairline">
+            <div className="text-[11px] text-ink-muted">
+              {adaptiveAppliedNote ? (
+                <span className="font-bold text-success">{adaptiveAppliedNote}</span>
+              ) : effectiveLastAdaptive ? (
+                <span>
+                  آخر تكييف: {effectiveLastAdaptive.summaryAr}
+                  {effectiveLastAdaptive.remedialTasksAdded > 0
+                    ? ` (+${effectiveLastAdaptive.remedialTasksAdded} مهام تقوية)`
+                    : ''}
+                </span>
+              ) : (
+                <span>تُضاف مهام التقوية في جدول اليوم دون ضغط زائد على وقتك.</span>
+              )}
+            </div>
+
+            {onAdaptScheduleToProgress ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const res = onAdaptScheduleToProgress();
+                  playFeedbackTone('step', audio.soundEffects);
+                  setAdaptiveAppliedNote(
+                    res.remedialTasksAdded > 0
+                      ? `✓ تم تحديث الخطة وإضافة ${res.remedialTasksAdded} مهام تقوية مخصصة!`
+                      : `✓ ${res.summaryAr}`,
+                  );
+                }}
+                className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm shrink-0"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>حدّث خطتي حسب مستواي الآن 🔄</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      {/* 2.6 AI Thinking Brain Plan Modifier ("العقل المفكر AI 🧠 — عدّل خطتي بذكاء") */}
+      {onThinkAndModifyPlan ? (
+        <section
+          aria-label="العقل المفكر لتعديل الخطة بالذكاء الاصطناعي"
+          className="studio-card p-5 border-primary-border bg-primary-tint/20 space-y-4"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
+                  <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>العقل المفكر <bdi dir="ltr">AI</bdi></span>
+                </span>
+                <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[11px]">
+                  يحلل درجات النطق + الاختبارات + المهام ويعدّل جدولك تلقائياً
+                </span>
+              </div>
+              <h3 className="text-base sm:text-lg font-extrabold text-ink">
+                العقل المفكر <bdi dir="ltr">AI</bdi> 🧠 — عدّل خطتي بذكاء
+              </h3>
+              <p className="text-xs sm:text-sm text-ink-muted">
+                اكتب طلباً اختيارياً (أو اضغط مباشرة) ليقرّر الذكاء الاصطناعي كيف يرتب أولوياتك اليوم وغداً.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {[
+                'ركّز غداً على مصطلحات التداول',
+                'خفف حمل اليوم',
+                'اسألني في الشبكات و AI',
+              ].map((presetReq) => (
+                <button
+                  key={presetReq}
+                  type="button"
+                  onClick={() => setBrainRequestInput(presetReq)}
+                  className="studio-btn py-1 px-2.5 text-[11px]"
+                >
+                  {presetReq}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (isBrainThinking) return;
+              setIsBrainThinking(true);
+              setBrainActionErrorAr(null);
+              try {
+                await onThinkAndModifyPlan(brainRequestInput.trim() || undefined);
+                playFeedbackTone('success', audio.soundEffects);
+              } catch {
+                setBrainActionErrorAr('تعذر تحديث الخطة الآن — حاول مرة أخرى.');
+              } finally {
+                setIsBrainThinking(false);
+              }
+            }}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+          >
+            <input
+              type="text"
+              value={brainRequestInput}
+              onChange={(e) => setBrainRequestInput(e.target.value)}
+              placeholder="مثال: ركّز غداً على مصطلحات التداول / خفف اليوم / اسألني في الشبكات..."
+              className="studio-input flex-1 text-xs sm:text-sm"
+            />
+            <button
+              type="submit"
+              disabled={isBrainThinking}
+              data-loading={isBrainThinking ? 'true' : undefined}
+              className="studio-btn studio-btn-primary py-2.5 px-5 text-xs sm:text-sm shrink-0"
+            >
+              {isBrainThinking ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>العقل المفكر يحلّل خطتك...</span>
+                </>
+              ) : (
+                <>
+                  <Brain className="h-4 w-4" aria-hidden="true" />
+                  <span>العقل المفكر AI 🧠 — عدّل خطتي بذكاء</span>
+                </>
+              )}
+            </button>
+          </form>
+
+          {brainActionErrorAr ? (
+            <p className="text-xs font-bold text-danger">{brainActionErrorAr}</p>
+          ) : null}
+
+          {effectiveAiBrainDecision ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-2xl border border-primary-border bg-surface p-4 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-extrabold text-ink">
+                    {effectiveAiBrainDecision.headlineAr}
+                  </span>
+                  <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
+                    {effectiveAiBrainDecision.focusDomainAr}
+                  </span>
+                  <span
+                    className={`studio-badge text-[11px] ${
+                      effectiveAiBrainDecision.difficultyAdjustment === 'ease'
+                        ? 'bg-success-tint text-success border-success-border'
+                        : effectiveAiBrainDecision.difficultyAdjustment === 'accelerate'
+                          ? 'bg-warning-tint text-warning-hover border-warning-border'
+                          : 'bg-surface-muted text-ink border-border-hairline'
+                    }`}
+                  >
+                    {effectiveAiBrainDecision.difficultyAdjustment === 'ease'
+                      ? 'تخفيف ذكي للحمل'
+                      : effectiveAiBrainDecision.difficultyAdjustment === 'accelerate'
+                        ? 'تسريع التحدي'
+                        : 'وتيرة متوازنة'}
+                  </span>
+                </div>
+                {effectiveAiBrainDecision.model ? (
+                  <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[10px]">
+                    <bdi dir="ltr">
+                      {effectiveAiBrainDecision.providerId ?? 'ai'} ·{' '}
+                      {effectiveAiBrainDecision.model}
+                    </bdi>
+                  </span>
+                ) : null}
+              </div>
+
+              <p className="text-xs sm:text-sm text-ink leading-relaxed">
+                {effectiveAiBrainDecision.reasoningAr}
+              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-border-hairline">
+                <span className="font-semibold text-primary">
+                  💡 {effectiveAiBrainDecision.highlightTipAr}
+                </span>
+                <span className="text-ink-muted tabular-nums">
+                  مهام ذكية مضافة:{' '}
+                  <bdi dir="ltr">{effectiveAiBrainDecision.newAdaptiveTasks.length}</bdi>
+                  {effectiveAiBrainDecision.postponeTaskIds?.length ? (
+                    <>
+                      {' '}
+                      · مؤجلة لتخفيف الضغط:{' '}
+                      <bdi dir="ltr">{effectiveAiBrainDecision.postponeTaskIds.length}</bdi>
+                    </>
+                  ) : null}
+                </span>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* 3. Interactive Duolingo-Style Sequential Skill Path (12 Steps from Zero) */}
       <section
@@ -877,30 +1310,38 @@ export function TodayWorkspace({
 
           <p className="text-xs text-ink-muted leading-relaxed">
             الصوت النشط الآن:{' '}
-            <strong className="text-ink">{selectedVoiceLabelAr}</strong>
+            <strong className="text-ink">{selectedVoiceLabelAr}</strong> —{' '}
+            {activeNeuralVoice.descriptionAr}
           </p>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {(['en-US', 'en-GB'] as AudioAccent[]).map((acc) => (
-              <button
-                key={acc}
-                type="button"
-                onClick={() =>
-                  onUpdateAudioSettings({
-                    accent: acc,
-                    voicePreference: 'female',
-                  })
-                }
-                aria-pressed={audio.accent === acc}
-                className={`studio-btn py-1.5 px-3 text-xs ${
-                  audio.accent === acc ? 'is-selected' : ''
-                }`}
-              >
-                {acc === 'en-US'
-                  ? 'أمريكي أنثى 🇺🇸'
-                  : 'بريطاني أنثى 🇬🇧'}
-              </button>
-            ))}
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-bold text-ink-muted block">
+              اختر صوت المعلمة البشري المريح (Neural Studio):
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {NEURAL_FEMALE_VOICES.map((voice) => {
+                const selected = activeNeuralVoice.id === voice.id;
+                return (
+                  <button
+                    key={voice.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      onUpdateAudioSettings({
+                        accent: voice.accent,
+                        voicePreference: 'female',
+                        preferredNeuralVoiceId: voice.id,
+                      })
+                    }
+                    className={`studio-btn py-1 px-2.5 text-[11px] ${
+                      selected ? 'is-selected' : ''
+                    }`}
+                  >
+                    <bdi dir="ltr">{voice.shortName}</bdi>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -929,6 +1370,7 @@ export function TodayWorkspace({
                     rate: audio.rate,
                     voicePreference,
                     preferredVoiceName: audio.preferredVoiceName,
+                    preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
                   })
                 }
                 className="studio-btn py-1 px-2.5 text-xs"
@@ -1058,6 +1500,7 @@ export function TodayWorkspace({
                         rate: 0.7,
                         voicePreference,
                         preferredVoiceName: audio.preferredVoiceName,
+                        preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
                       },
                     );
                   }}
@@ -1076,6 +1519,7 @@ export function TodayWorkspace({
                         rate: audio.rate,
                         voicePreference,
                         preferredVoiceName: audio.preferredVoiceName,
+                        preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
                       },
                     );
                   }}
@@ -1141,7 +1585,7 @@ export function TodayWorkspace({
       ) : null}
 
       {/* 5. Today's Scheduled Tasks Checklist */}
-      <section className="studio-card p-5 space-y-4">
+      <section id="today-scheduled-tasks" className="studio-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-lg font-extrabold text-ink flex items-center gap-2">
@@ -1172,7 +1616,7 @@ export function TodayWorkspace({
               onClick={onOpenTimeline}
               className="studio-btn text-xs py-1.5 px-3"
             >
-              <span>عرض الخطة الكاملة (٤ أسابيع)</span>
+              <span>عرض الخطة الكاملة</span>
             </button>
           </div>
         </div>
@@ -1180,6 +1624,8 @@ export function TodayWorkspace({
         <div className="space-y-3">
           {todayTasks.map((task) => {
             const isCompleted = task.status === 'completed';
+            const isAiBrainTask = task.id.startsWith('task-ai-');
+            const isAdaptiveTask = task.id.startsWith('task-adaptive-');
             const slotInfo = SLOT_METADATA[task.slot];
             const res = task.resourceId
               ? getResourceById(task.resourceId, state.customResources)
@@ -1191,7 +1637,9 @@ export function TodayWorkspace({
                 className={`rounded-2xl border p-4 transition-colors ${
                   isCompleted
                     ? 'border-success-border bg-success-tint/30'
-                    : 'border-border-hairline bg-surface-muted/40'
+                    : isAiBrainTask || isAdaptiveTask
+                      ? 'border-primary-border bg-primary-tint/15'
+                      : 'border-border-hairline bg-surface-muted/40'
                 }`}
               >
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1200,6 +1648,15 @@ export function TodayWorkspace({
                       <span className="studio-badge bg-surface text-ink border-border-hairline">
                         {slotInfo.labelAr}
                       </span>
+                      {isAiBrainTask ? (
+                        <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                          العقل المفكر AI 🧠
+                        </span>
+                      ) : isAdaptiveTask ? (
+                        <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                          تقوية ذكية تلقائية
+                        </span>
+                      ) : null}
                       <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
                         <Clock className="h-3 w-3" aria-hidden="true" />
                         <span>

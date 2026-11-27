@@ -40,12 +40,15 @@ export type TrackTier = 'recommended' | 'optional' | 'custom';
 
 export type AiProviderId =
   | 'auto'
+  | 'pollinations'
   | 'ovhcloud'
   | 'kilo'
   | 'llm7'
   | 'groq'
   | 'gemini'
   | 'openrouter'
+  | 'cerebras'
+  | 'mistral'
   | 'runcrate'
   | 'local';
 
@@ -58,6 +61,8 @@ export interface AudioSettings {
   soundEffects: boolean;
   voicePreference?: 'female' | 'auto';
   preferredVoiceName?: string;
+  /** Preferred Edge/Neural female voice ID, e.g. 'en-US-AvaNeural' */
+  preferredNeuralVoiceId?: string;
 }
 
 export type CefrLevel = 'A0' | 'A1' | 'A2' | 'B1';
@@ -437,6 +442,58 @@ export interface QuizProgress {
   savedResponses?: Record<string, string>;
 }
 
+export interface WordDiagnosisItem {
+  word: string;
+  heardWord?: string;
+  status: 'matched' | 'close' | 'missed';
+  phoneticTipAr?: string;
+}
+
+export interface DetailedPronunciationDiagnosis {
+  accuracyPct: number;
+  matchedWords: string[];
+  missedWords: string[];
+  closeWords: string[];
+  wordBreakdown: WordDiagnosisItem[];
+  audioDetected: boolean;
+  peakLevelPct?: number;
+  spokenNormalized: string;
+  feedbackAr: string;
+  issuesSummaryAr: string[];
+}
+
+export interface AdaptivePlanAnalysis {
+  adaptedAt: string;
+  weakAreasAr: string[];
+  focusLessonIds: string[];
+  remedialTasksAdded: number;
+  summaryAr: string;
+}
+
+export interface AiBrainTaskSpec {
+  titleAr: string;
+  titleEn?: string;
+  descriptionAr: string;
+  slot: TimeSlot;
+  estMinutes: number;
+  priority: TaskPriority;
+  workDomain?: 'general' | 'trading' | 'ai' | 'programming' | 'networking';
+}
+
+export interface AiBrainPlanDecision {
+  reasoningAr: string;
+  headlineAr: string;
+  difficultyAdjustment: 'ease' | 'steady' | 'accelerate';
+  focusDomainAr: string;
+  newAdaptiveTasks: AiBrainTaskSpec[];
+  postponeTaskIds?: string[];
+  highlightTipAr: string;
+  providerId?: AiProviderId;
+  model?: string;
+  usedFallback?: boolean;
+  createdAt: string;
+}
+
 export interface UserSettings {
   /** Personalized learner name, default 'حسام' */
   userName: string;
@@ -446,7 +503,9 @@ export interface UserSettings {
   currentLevel: EnglishLevel;
   /** Primary learning goal */
   learningGoal: LearningGoal;
-  /** Target completion date ISO YYYY-MM-DD, default '2026-12-05' */
+  /** Mastery-based progression mode ("النهاية بالإتقان وليس بالمقابلة"), default true */
+  masteryMode?: boolean;
+  /** Target completion date ISO YYYY-MM-DD, default '2026-12-26' */
   targetDate: string;
   /** Legacy alias synced with learningGoal */
   interviewType?: LearningGoal;
@@ -456,7 +515,7 @@ export interface UserSettings {
   startDate: string;
   /** Active or simulated current date YYYY-MM-DD, default '2026-11-27' */
   currentDate: string;
-  /** Target free study hours per day, default 7 */
+  /** Target free study hours per day, default 3 */
   dailyHours: number;
   /** Optional custom minute targets per daily slot */
   slotWeights?: Record<TimeSlot, number>;
@@ -472,6 +531,8 @@ export interface UserSettings {
   audio?: AudioSettings;
   /** Study pace preset label */
   pacePreset?: 'light' | 'balanced' | 'intensive';
+  /** Optional adaptive coaching notes */
+  adaptiveNotesAr?: string[];
 }
 
 export interface StudyTask {
@@ -584,6 +645,14 @@ export interface AppState {
   aiVerifiedLessons?: Record<string, AiLessonVerification>;
   /** Enforce sequential step-by-step unlocking across lessons (default true) */
   strictStepLock?: boolean;
+  /** Mastery-based progression toggle synced with settings.masteryMode (default true) */
+  masteryMode?: boolean;
+  /** Latest dynamic adaptive plan analysis */
+  lastAdaptiveUpdate?: AdaptivePlanAnalysis;
+  /** Latest AI Thinking Brain plan modification decision */
+  lastAiBrainDecision?: AiBrainPlanDecision;
+  /** Personalized adaptive Arabic coaching notes */
+  adaptiveNotesAr?: string[];
   /** Gamified personal XP points */
   xpPoints?: number;
   updatedAt: string;

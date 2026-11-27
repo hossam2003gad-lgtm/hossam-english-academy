@@ -35,6 +35,15 @@ export interface AutoFreePipelineStage {
 export const AUTO_FREE_ROUTER_PIPELINE: AutoFreePipelineStage[] = [
   {
     order: 1,
+    providerId: 'pollinations',
+    providerName: 'Pollinations AI',
+    models: ['openai', 'openai-fast'],
+    quotaAr: 'مجاني 100% بدون مفتاح أو تسجيل عبر /api/chat',
+    roleAr:
+      'الخط الأول: نقطة وصول سريعة ومستقرة متوافقة مع OpenAI للشرح الذكي وتعديل الخطة والحوار اليومي.',
+  },
+  {
+    order: 2,
     providerId: 'kilo',
     providerName: 'Kilo Code Gateway',
     models: [
@@ -45,27 +54,27 @@ export const AUTO_FREE_ROUTER_PIPELINE: AutoFreePipelineStage[] = [
     ],
     quotaAr: 'حتى 200 طلب/ساعة مجاناً بدون بطاقة أو مفتاح عبر /api/chat',
     roleAr:
-      'الخط الأول: يوزّع الطلب تلقائياً على نماذج مجانية مثل baidu/ernie-5.5-flash-preview:free و reflection/beam-free و openrouter/free.',
+      'الخط الثاني: يوزّع الطلب تلقائياً على نماذج مجانية مثل baidu/ernie-5.5-flash-preview:free و reflection/beam-free و openrouter/free.',
   },
   {
-    order: 2,
+    order: 3,
     providerId: 'ovhcloud',
     providerName: 'OVHcloud AI Endpoints',
     models: ['Qwen3.8-27B', 'Meta-Llama-3_3-70B-Instruct'],
     quotaAr: 'طلبان/دقيقة مجاناً بدون مفتاح (خوادم أوروبية تدعم CORS)',
     roleAr:
-      'الخط الثاني: يشغّل Qwen3.8-27B ثم Meta-Llama-3_3-70B-Instruct للشرح المزدوج الدقيق عربي/إنجليزي.',
+      'الخط الثالث: يشغّل Qwen3.8-27B ثم Meta-Llama-3_3-70B-Instruct للشرح المزدوج الدقيق عربي/إنجليزي.',
   },
   {
-    order: 3,
+    order: 4,
     providerId: 'llm7',
     providerName: 'LLM7.io',
     models: ['codestral-latest'],
     quotaAr: 'مجاني مفتوح عبر البروكسي /api/chat',
-    roleAr: 'الخط الثالث: بديل سريع لتصحيح الجمل وبناء الإجابات عند ازدحام الخطين الأول والثاني.',
+    roleAr: 'الخط الرابع: بديل سريع لتصحيح الجمل وبناء الإجابات عند ازدحام الخطوط السابقة.',
   },
   {
-    order: 4,
+    order: 5,
     providerId: 'local',
     providerName: 'Offline Smart Coach',
     models: ['hossam-coach-v2'],
@@ -81,14 +90,162 @@ export const GITHUB_FREE_LLM_REPOS: GitHubFreeApiRepo[] = [
     name: 'mnfst/awesome-free-llm-apis',
     url: 'https://github.com/mnfst/awesome-free-llm-apis',
     summaryAr:
-      'الدليل الأشهر على GitHub للموديلات المجانية مع الحدود الفعلية، يدعم مفاتيح مجانية بدون بطاقة بنكية ونقاط وصول مجهولة مجانية.',
+      'الدليل الأشهر على GitHub للموديلات المجانية مع الحدود الفعلية، يدعم مفاتيح مجانية بدون بطاقة بنكية ونقاط وصول مجانية.',
   },
   {
     id: 'open-free-llm-api',
     name: 'open-free-llm-api/awesome-freellm-apis',
     url: 'https://github.com/open-free-llm-api/awesome-freellm-apis',
     summaryAr:
-      'قائمة محدثة بروابط استخراج مفاتيح API المجانية للمطورين والمتعلمين (Groq, Gemini, OpenRouter, OVHcloud, Kilo, Runcrate).',
+      'قائمة محدثة بروابط استخراج مفاتيح API المجانية للمطورين والمتعلمين (Google AI Studio, Groq, OpenRouter, Cerebras, Mistral, Pollinations, Kilo).',
+  },
+  {
+    id: 'gemini-free-router',
+    name: 'MrOwaisAbdullah/gemini-free-router',
+    url: 'https://github.com/MrOwaisAbdullah/gemini-free-router',
+    summaryAr:
+      'موجّه مفتوح المصدر على GitHub يربط موديلات Google AI Studio المجانية (Gemini 2.5 Flash و Gemma 3) بالتبديل الذكي بدون بطاقة.',
+  },
+  {
+    id: 'gemini-openai-proxy',
+    name: 'zhu327/gemini-openai-proxy',
+    url: 'https://github.com/zhu327/gemini-openai-proxy',
+    summaryAr:
+      'مشروع مفتوح المصدر على GitHub لتحويل واجهة Google AI Studio المجانية إلى OpenAI Chat Completions مباشرة.',
+  },
+  {
+    id: 'pollinations-open',
+    name: 'pollinations/pollinations',
+    url: 'https://github.com/pollinations/pollinations',
+    summaryAr:
+      'مشروع Pollinations المفتوح المصدر الذي يوفر نقطة text.pollinations.ai/openai مجاناً بدون مفتاح API.',
+  },
+];
+
+export interface FreeApiKeyGuideItem {
+  rank: number;
+  providerId: AiProviderId;
+  nameAr: string;
+  nameEn: string;
+  tierType: 'key_free_no_card' | 'key_free_phone' | 'keyless_builtin';
+  badgeAr: string;
+  recommendedModels: string[];
+  limitsSummaryAr: string;
+  creditCardRequired: boolean;
+  signupRequirementAr: string;
+  whyBestForHossamAr: string;
+  signupUrl: string;
+  isBuiltInKeyless?: boolean;
+}
+
+export interface RetiredProviderNotice {
+  id: string;
+  nameEn: string;
+  retiredDate: string;
+  noteAr: string;
+}
+
+export const FREE_API_KEY_GUIDE: FreeApiKeyGuideItem[] = [
+  {
+    rank: 1,
+    providerId: 'groq',
+    nameAr: 'Groq (الترتيب #1 — الأسرع والأعلى حصة)',
+    nameEn: 'Groq',
+    tierType: 'key_free_no_card',
+    badgeAr: '30 طلب/دقيقة · 1,000/يوم بدون بطاقة',
+    recommendedModels: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
+    limitsSummaryAr: '30 RPM · 1,000 RPD · مجاني تماماً بدون بطاقة ائتمان',
+    creditCardRequired: false,
+    signupRequirementAr: 'تسجيل مجاني بالبريد أو Google/GitHub فقط (20 ثانية)',
+    whyBestForHossamAr:
+      'أسرع زمن استجابة للمحادثة اليومية وتصحيح الجمل والشرح الفوري أثناء التدريب.',
+    signupUrl: 'https://console.groq.com/keys',
+  },
+  {
+    rank: 2,
+    providerId: 'gemini',
+    nameAr: 'Google AI Studio — Gemini 2.5 & Gemma 3 (#2)',
+    nameEn: 'Google AI Studio (Gemini)',
+    tierType: 'key_free_no_card',
+    badgeAr: 'سياق 1M · بدون بطاقة',
+    recommendedModels: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemma-3-27b-it'],
+    limitsSummaryAr: 'نافذة سياق 1M توكن · حصة يومية مجانية في aistudio.google.com/app/apikey',
+    creditCardRequired: false,
+    signupRequirementAr: 'حساب Google / Gmail عادي بدون بطاقة بنكية',
+    whyBestForHossamAr:
+      'أقوى شرح مزدوج بالعربية والإنجليزية وفهم سياق طويل لأسئلة البرمجة والـ AI والتداول.',
+    signupUrl: 'https://aistudio.google.com/app/apikey',
+  },
+  {
+    rank: 3,
+    providerId: 'openrouter',
+    nameAr: 'OpenRouter (:free — #3)',
+    nameEn: 'OpenRouter',
+    tierType: 'key_free_no_card',
+    badgeAr: '20 RPM · 50 طلب/يوم · 17+ موديل :free',
+    recommendedModels: ['google/gemma-4-26b-a4b-it:free', 'openrouter/free'],
+    limitsSummaryAr: '20 RPM · 50 RPD مجاناً على نماذج :free بدون بطاقة',
+    creditCardRequired: false,
+    signupRequirementAr: 'حساب مجاني بالبريد الإلكتروني أو GitHub بدون بطاقة',
+    whyBestForHossamAr:
+      'مفتاح واحد يفتح لك عشرات النماذج المجانية مثل Gemma 4 مع توجيه تلقائي للمتاح.',
+    signupUrl: 'https://openrouter.ai/keys',
+  },
+  {
+    rank: 4,
+    providerId: 'cerebras',
+    nameAr: 'Cerebras Inference (#4 — نماذج مفتوحة فائقة السرعة)',
+    nameEn: 'Cerebras',
+    tierType: 'key_free_no_card',
+    badgeAr: '30 RPM · نماذج ضخمة مجانية بدون بطاقة',
+    recommendedModels: ['gpt-oss-120b', 'llama-3.3-70b'],
+    limitsSummaryAr: '30 RPM · حصة يومية سخية للنماذج المفتوحة بدون بطاقة',
+    creditCardRequired: false,
+    signupRequirementAr: 'تسجيل مجاني عبر cloud.cerebras.ai بدون بطاقة بنكية',
+    whyBestForHossamAr:
+      'يشغّل نماذج كبيرة مثل gpt-oss-120b و llama-3.3-70b بسرعة شبه فورية.',
+    signupUrl: 'https://cloud.cerebras.ai',
+  },
+  {
+    rank: 5,
+    providerId: 'mistral',
+    nameAr: 'Mistral Experiment (#5 — تفعيل برقم الهاتف)',
+    nameEn: 'Mistral AI',
+    tierType: 'key_free_phone',
+    badgeAr: 'باقة Experiment · برقم الهاتف بدون بطاقة',
+    recommendedModels: ['mistral-small-latest', 'codestral-latest'],
+    limitsSummaryAr: 'باقة تجريبية مجانية بمفتاح رسمي (تأكيد برقم الهاتف فقط)',
+    creditCardRequired: false,
+    signupRequirementAr: 'تفعيل الحساب برقم الهاتف في La Plateforme بدون بطاقة',
+    whyBestForHossamAr:
+      'دقة ممتازة في القواعد وتصحيح النصوص الإنجليزية القصيرة ومصطلحات الكود.',
+    signupUrl: 'https://console.mistral.ai/api-keys',
+  },
+  {
+    rank: 6,
+    providerId: 'auto',
+    nameAr: 'المزودات المدمجة بدون مفتاح (Kilo / Pollinations / OVHcloud / LLM7)',
+    nameEn: 'Built-in Keyless Free Trio',
+    tierType: 'keyless_builtin',
+    badgeAr: 'يعمل فوراً · 0 إعداد · بدون مفتاح',
+    recommendedModels: ['kilo-auto/free', 'openai (Pollinations)', 'Qwen3.8-27B', 'codestral-latest'],
+    limitsSummaryAr: 'حتى 200 طلب/ساعة عبر Kilo + Pollinations مفتوح + OVHcloud 2 RPM + LLM7 + Offline Coach',
+    creditCardRequired: false,
+    signupRequirementAr: 'لا يتطلب حساباً أو مفتاحاً — يعمل تلقائياً داخل الأكاديمية',
+    whyBestForHossamAr:
+      'شبكة مجانية متسلسلة تضمن عمل المعلم الذكي والعقل المفكر وتقييم الدروس فوراً دون أي تعقيد.',
+    signupUrl: 'https://github.com/mnfst/awesome-free-llm-apis',
+    isBuiltInKeyless: true,
+  },
+];
+
+export const RETIRED_PROVIDER_NOTICES: RetiredProviderNotice[] = [
+  {
+    id: 'github-models',
+    nameEn: 'GitHub Models (models.github.ai)',
+    retiredDate: '2026-07-30',
+    noteAr:
+      'توقفت خدمة GitHub Models (models.github.ai) رسمياً في 30 يوليو 2026، لذا لا نوصي بها واستبدلناها بأفضل البدائل المجانية العاملة حالياً (Groq و Google AI Studio و OpenRouter و Cerebras و Mistral و Pollinations).',
   },
 ];
 
@@ -99,7 +256,7 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     nameEn: 'Auto Free Router',
     badgeAr: 'تبديل تلقائي شفاف · مجاني 100%',
     descriptionAr:
-      'يدير سلسلة نماذج مجانية حقيقية عبر /api/chat: بوابة Kilo Code (kilo-auto/free الذي يمرر الطلب لـ baidu/ernie-5.5-flash-preview:free أو reflection/beam-free أو openrouter/free بحد 200 طلب/ساعة) ← OVHcloud (Qwen3.8-27B و Meta-Llama-3_3-70B-Instruct) ← LLM7 (codestral-latest) ← وأخيراً Offline Smart Coach.',
+      'يدير سلسلة نماذج مجانية حقيقية عبر /api/chat: بوابة Kilo Code (kilo-auto/free) ← Pollinations AI (openai مجاناً بدون مفتاح) ← OVHcloud (Qwen3.8-27B و Meta-Llama-3_3-70B-Instruct) ← LLM7 (codestral-latest) ← وأخيراً Offline Smart Coach.',
     requiresKey: false,
     supportsBrowserCors: false,
     baseUrl: '/api/chat',
@@ -109,15 +266,48 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
       {
         id: 'kilo-auto/free',
         labelAr:
-          'Auto Free Cascade: Kilo (ERNIE 5.5 / Beam / OpenRouter Free) ← OVHcloud (Qwen3.8 / Llama 3.3) ← LLM7 (Codestral)',
+          'Auto Free Cascade: Kilo (ERNIE 5.5 / Beam) ← Pollinations (openai) ← OVHcloud (Qwen3.8) ← LLM7',
         contextWindow: '128K+',
         notesAr:
           'يعرض دائماً اسم النموذج الفعلي الذي رد عليك، مع التحويل التلقائي لـ Offline Smart Coach عند انقطاع الشبكة.',
       },
     ],
-    rateLimitAr: 'حتى 200 طلب/ساعة عبر Kilo + تبديل تلقائي بين OVHcloud و LLM7 + Offline Smart Coach',
+    rateLimitAr: 'حتى 200 طلب/ساعة عبر Kilo + Pollinations + OVHcloud + LLM7 + Offline Smart Coach',
     docsUrl: 'https://github.com/mnfst/awesome-free-llm-apis',
     signupNoteAr: 'يعمل فوراً وبشكل تلقائي بدون أي إعداد أو مفتاح أو بطاقة بنكية.',
+  },
+  {
+    id: 'pollinations',
+    nameAr: 'Pollinations AI (مجاني فوري بدون مفتاح)',
+    nameEn: 'Pollinations AI',
+    badgeAr: 'مجاني 100% · بدون مفتاح',
+    descriptionAr:
+      'نقطة وصول مفتوحة المصدر متوافقة مع OpenAI تعمل فوراً بدون مفتاح أو تسجيل عبر /api/chat، ممتازة للحوار اليومي وتخطيط الدراسة الذكي.',
+    requiresKey: false,
+    supportsBrowserCors: false,
+    baseUrl: 'https://text.pollinations.ai',
+    chatEndpoint: 'https://text.pollinations.ai/openai',
+    defaultModel: 'openai',
+    availableModels: [
+      {
+        id: 'openai',
+        labelAr: 'Pollinations OpenAI (متوازن وذكي للحوار والشرح)',
+        contextWindow: '128K',
+      },
+      {
+        id: 'openai-fast',
+        labelAr: 'Pollinations OpenAI Fast (ردود فورية سريعة)',
+        contextWindow: '128K',
+      },
+      {
+        id: 'mistral',
+        labelAr: 'Pollinations Mistral',
+        contextWindow: '32K',
+      },
+    ],
+    rateLimitAr: 'مجاني مفتوح بدون بطاقة أو مفتاح API عبر /api/chat',
+    docsUrl: 'https://github.com/pollinations/pollinations',
+    signupNoteAr: 'يعمل مباشرة دون تسجيل أو مفتاح عبر الخادم الوسيط /api/chat.',
   },
   {
     id: 'kilo',
@@ -279,11 +469,74 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
         labelAr: 'Gemini 2.5 Flash-Lite (حد مجاني أكبر)',
         contextWindow: '1M',
       },
+      {
+        id: 'gemma-3-27b-it',
+        labelAr: 'Gemma 3 27B IT (مجاني مفتوح عبر AI Studio)',
+        contextWindow: '128K',
+      },
     ],
     rateLimitAr: 'حصة مجانية يومية في Google AI Studio بدون بطاقة',
     getKeyUrl: 'https://aistudio.google.com/app/apikey',
     docsUrl: 'https://aistudio.google.com/app/apikey',
     signupNoteAr: 'احصل على مفتاح AI Studio مجاناً بحساب Gmail من aistudio.google.com/app/apikey.',
+  },
+  {
+    id: 'cerebras',
+    nameAr: 'Cerebras Inference (أسرع نماذج مفتوحة — مفتاح مجاني)',
+    nameEn: 'Cerebras',
+    badgeAr: 'مفتاح مجاني · استجابة فائقة السرعة',
+    descriptionAr:
+      'منصة استدلال سريعة جداً تشغّل نماذج مفتوحة ضخمة مثل gpt-oss-120b و llama-3.3-70b بحصة مطور مجانية يومياً بدون بطاقة ائتمان.',
+    requiresKey: true,
+    supportsBrowserCors: false,
+    baseUrl: 'https://api.cerebras.ai/v1',
+    chatEndpoint: 'https://api.cerebras.ai/v1/chat/completions',
+    defaultModel: 'gpt-oss-120b',
+    availableModels: [
+      {
+        id: 'gpt-oss-120b',
+        labelAr: 'GPT-OSS 120B (دقة عالية في القواعد والشرح)',
+        contextWindow: '128K',
+      },
+      {
+        id: 'llama-3.3-70b',
+        labelAr: 'Llama 3.3 70B (متوازن وسريع جداً)',
+        contextWindow: '128K',
+      },
+    ],
+    rateLimitAr: '30 طلب/دقيقة · حصة توكنز يومية مجانية بدون بطاقة',
+    getKeyUrl: 'https://cloud.cerebras.ai',
+    docsUrl: 'https://inference-docs.cerebras.ai',
+    signupNoteAr: 'سجّل مجاناً في cloud.cerebras.ai بدون بطاقة ائتمان وأنشئ مفتاحاً فورياً.',
+  },
+  {
+    id: 'mistral',
+    nameAr: 'Mistral AI Experiment (مفتاح مجاني برقم الهاتف)',
+    nameEn: 'Mistral AI',
+    badgeAr: 'مفتاح مجاني · باقة Experiment',
+    descriptionAr:
+      'منصة Mistral الأوروبية الرسمية وتقدم باقة Experiment المجانية للمطورين بتفعيل رقم الهاتف فقط بدون بطاقة بنكية.',
+    requiresKey: true,
+    supportsBrowserCors: false,
+    baseUrl: 'https://api.mistral.ai/v1',
+    chatEndpoint: 'https://api.mistral.ai/v1/chat/completions',
+    defaultModel: 'mistral-small-latest',
+    availableModels: [
+      {
+        id: 'mistral-small-latest',
+        labelAr: 'Mistral Small Latest (سريع ودقيق للغة اليومية)',
+        contextWindow: '128K',
+      },
+      {
+        id: 'codestral-latest',
+        labelAr: 'Codestral Latest (ممتاز للمصطلحات التقنية والبرمجة)',
+        contextWindow: '256K',
+      },
+    ],
+    rateLimitAr: 'باقة Experiment مجانية (تفعيل برقم الهاتف بدون بطاقة)',
+    getKeyUrl: 'https://console.mistral.ai/api-keys',
+    docsUrl: 'https://docs.mistral.ai',
+    signupNoteAr: 'أنشئ حساباً مجانياً في console.mistral.ai/api-keys وفعّل باقة Experiment برقم الهاتف.',
   },
   {
     id: 'openrouter',

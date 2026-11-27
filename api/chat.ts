@@ -8,11 +8,14 @@ export type ChatProxyProvider =
   | 'auto'
   | 'ovhcloud'
   | 'kilo'
+  | 'pollinations'
   | 'llm7'
   | 'groq'
   | 'openrouter'
   | 'runcrate'
-  | 'gemini';
+  | 'gemini'
+  | 'cerebras'
+  | 'mistral';
 
 type UpstreamProviderId = Exclude<ChatProxyProvider, 'auto'>;
 
@@ -56,6 +59,11 @@ const PROVIDER_TARGETS: Record<UpstreamProviderId, ProviderTarget> = {
     defaultModel: 'kilo-auto/free',
     requiresKey: false,
   },
+  pollinations: {
+    url: 'https://text.pollinations.ai/openai',
+    defaultModel: 'openai',
+    requiresKey: false,
+  },
   ovhcloud: {
     url: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions',
     defaultModel: 'Qwen3.8-27B',
@@ -94,12 +102,25 @@ const PROVIDER_TARGETS: Record<UpstreamProviderId, ProviderTarget> = {
     requiresKey: true,
     envVarName: 'GEMINI_API_KEY',
   },
+  cerebras: {
+    url: 'https://api.cerebras.ai/v1/chat/completions',
+    defaultModel: 'gpt-oss-120b',
+    requiresKey: true,
+    envVarName: 'CEREBRAS_API_KEY',
+  },
+  mistral: {
+    url: 'https://api.mistral.ai/v1/chat/completions',
+    defaultModel: 'mistral-small-latest',
+    requiresKey: true,
+    envVarName: 'MISTRAL_API_KEY',
+  },
 };
 
 export const FREE_AUTO_CASCADE: Array<{ provider: UpstreamProviderId; model: string }> = [
+  { provider: 'pollinations', model: 'openai' },
   { provider: 'kilo', model: 'kilo-auto/free' },
-  { provider: 'kilo', model: 'openrouter/free' },
   { provider: 'ovhcloud', model: 'Qwen3.8-27B' },
+  { provider: 'kilo', model: 'openrouter/free' },
   { provider: 'llm7', model: 'codestral-latest' },
   { provider: 'ovhcloud', model: 'Meta-Llama-3_3-70B-Instruct' },
 ];
@@ -118,8 +139,23 @@ export const AUTO_FREE_ROUTER_METADATA = {
     rateLimit: '200 req/hr free without API key',
   },
   cascade: FREE_AUTO_CASCADE,
+  supportedProviders: Object.keys(PROVIDER_TARGETS),
+  retiredProviders: [
+    {
+      id: 'github-models',
+      endpoint: 'models.github.ai',
+      retiredDate: '2026-07-30',
+    },
+  ],
   offlineFallback: 'hossam-coach-v2',
 } as const;
+
+function readServerEnvVar(name: string): string {
+  const proc = (
+    globalThis as { process?: { env?: Record<string, string | undefined> } }
+  ).process;
+  return (proc?.env?.[name] ?? '').trim();
+}
 
 function isSupportedProvider(value: string): value is ChatProxyProvider {
   return value === 'auto' || Object.prototype.hasOwnProperty.call(PROVIDER_TARGETS, value);
@@ -168,6 +204,7 @@ async function callUpstreamCandidate(options: {
   messages: ChatMessagePayload[];
   temperature: number;
   maxTokens: number;
+  timeoutMs?: number;
 }): Promise<
   | { ok: true; provider: UpstreamProviderId; model: string; reply: string; parsed: Record<string, unknown> }
   | { ok: false; status: number; error: string }
@@ -183,7 +220,7 @@ async function callUpstreamCandidate(options: {
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 16000);
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 12000);
 
   try {
     const upstreamResponse = await fetch(target.url, {
@@ -346,7 +383,7 @@ export default async function handler(
   // Key-required explicit provider: call directly without hiding auth issues
   if (providerRaw !== 'auto' && PROVIDER_TARGETS[providerRaw].requiresKey) {
     const target = PROVIDER_TARGETS[providerRaw];
-    const envKey = target.envVarName ? (process.env[target.envVarName] ?? '').trim() : '';
+    const envKey = target.envVarName ? readServerEnvVar(target.envVarName) : '';
     const resolvedKey = passedKey || envKey;
     if (!resolvedKey) {
       res.status(400).json({
@@ -420,6 +457,7 @@ export default async function handler(
       messages,
       temperature,
       maxTokens,
+      timeoutMs: 6500,
     });
 
     if (attempt.ok) {

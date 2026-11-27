@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  NEURAL_FEMALE_VOICES,
+  clearNeuralTtsCache,
+  createMicAudioMonitor,
+  diagnosePronunciationIssues,
   evaluateSpokenTranscript,
   extractEnglishForSpeech,
   getFemaleEnglishVoices,
   getSelectedVoiceLabelAr,
   normalizeSpeechWords,
   pickBestEnglishVoice,
+  resolveNeuralFemaleVoice,
   speakEnglish,
+  stopSpeaking,
 } from '@/utils/audio';
 
 function makeMockVoice(
@@ -231,5 +237,287 @@ describe('Female English voice selection & male-voice exclusion', () => {
     });
     expect(spokenUtterances[1].voice?.name).toBe('English Studio Standard');
     expect(spokenUtterances[1].pitch).toBe(1.06);
+  });
+});
+
+describe('Phonetic error diagnosis & live mic capture monitor', () => {
+  it('diagnoses /p/ vs /b/ (park vs bark), th -> s/d (think vs sink), /v/ vs /f/, short/long vowels, and dropped -ed/-s', () => {
+    const pbRes = diagnosePronunciationIssues(
+      'Please park near the blue pen',
+      'Please bark near the blue ben',
+      45,
+    );
+    expect(pbRes.audioDetected).toBe(true);
+    expect(pbRes.peakLevelPct).toBe(45);
+    expect(pbRes.closeWords).toEqual(['park', 'pen']);
+    expect(pbRes.missedWords).toHaveLength(0);
+    expect(pbRes.wordBreakdown.find((w) => w.word === 'park')).toMatchObject({
+      word: 'park',
+      heardWord: 'bark',
+      status: 'close',
+    });
+    expect(pbRes.issuesSummaryAr.join(' ')).toContain('park');
+    expect(pbRes.issuesSummaryAr.join(' ')).toContain('(P)');
+
+    const thRes = diagnosePronunciationIssues(
+      'I think this is three dollars',
+      'I sink dis is tree dollars',
+    );
+    expect(thRes.closeWords).toEqual(['think', 'this', 'three']);
+    expect(thRes.wordBreakdown.find((w) => w.word === 'think')?.heardWord).toBe('sink');
+    expect(thRes.wordBreakdown.find((w) => w.word === 'this')?.heardWord).toBe('dis');
+    expect(thRes.wordBreakdown.find((w) => w.word === 'three')?.heardWord).toBe('tree');
+    expect(thRes.issuesSummaryAr.join(' ')).toContain('(TH)');
+
+    const edRes = diagnosePronunciationIssues(
+      'She worked and stopped yesterday',
+      'She work and stop yesterday',
+    );
+    expect(edRes.closeWords).toEqual(['worked', 'stopped']);
+    expect(edRes.issuesSummaryAr.join(' ')).toContain('-ed');
+
+    const vfAndVowelRes = diagnosePronunciationIssues(
+      'I live in a very nice ship',
+      'I leave in a fery nice sheep',
+    );
+    expect(vfAndVowelRes.closeWords).toEqual(['live', 'very', 'ship']);
+    expect(vfAndVowelRes.wordBreakdown.find((w) => w.word === 'very')?.heardWord).toBe('fery');
+
+    const missedRes = diagnosePronunciationIssues(
+      'We risk two percent per trade',
+      'We risk two percents',
+    );
+    expect(missedRes.closeWords).toContain('percent');
+    expect(missedRes.missedWords).toEqual(['per', 'trade']);
+    expect(missedRes.issuesSummaryAr.some((line) => line.includes('per'))).toBe(true);
+  });
+
+  it('flags audioDetected properly when mic volume was heard vs silent', () => {
+    const heardButUnclear = diagnosePronunciationIssues('Hello Hossam', '', 32);
+    expect(heardButUnclear.audioDetected).toBe(true);
+    expect(heardButUnclear.accuracyPct).toBe(0);
+    expect(heardButUnclear.feedbackAr).toContain('تم التقاط صوتك');
+
+    const silent = diagnosePronunciationIssues('Hello Hossam', '', 0);
+    expect(silent.audioDetected).toBe(false);
+    expect(silent.missedWords).toEqual(['hello', 'hossam']);
+  });
+
+  it('no-ops cleanly in non-browser environments and captures live volume + Blob URL in browser mocks', async () => {
+    // 1. Non-browser SSR safety
+    const ssrMonitor = createMicAudioMonitor();
+    expect(ssrMonitor.isSupported).toBe(false);
+    const ssrStart = await ssrMonitor.start();
+    expect(ssrStart.started).toBe(false);
+    expect(ssrStart.reasonAr).toBeTruthy();
+    const ssrStop = await ssrMonitor.stop();
+    expect(ssrStop.audioDetected).toBe(false);
+    expect(ssrStop.audioUrl).toBeNull();
+    ssrMonitor.cleanup();
+
+    // 2. Browser mock with getUserMedia + AudioContext AnalyserNode + MediaRecorder + URL
+    const trackStop = vi.fn();
+    const mockStream = {
+      getTracks: () => [{ stop: trackStop }],
+    } as unknown as MediaStream;
+
+    const getUserMedia = vi.fn().mockResolvedValue(mockStream);
+
+    const mockAnalyser = {
+      fftSize: 256,
+      smoothingTimeConstant: 0.65,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      getByteTimeDomainData: vi.fn((arr: Uint8Array) => {
+        for (let i = 0; i < arr.length; i++) {
+          arr[i] = i % 2 === 0 ? 180 : 76; // Clear non-silent voice waveform
+        }
+      }),
+    };
+    const mockSource = {
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    class MockAudioContext {
+      state = 'running';
+      resume = vi.fn().mockResolvedValue(undefined);
+      createMediaStreamSource = vi.fn(() => mockSource);
+      createAnalyser = vi.fn(() => mockAnalyser);
+    }
+
+    class MockMediaRecorder {
+      static isTypeSupported = vi.fn(() => true);
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start = vi.fn(() => {
+        this.state = 'recording';
+      });
+      stop = vi.fn(() => {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['voice-bytes'], { type: 'audio/webm' }) });
+        this.onstop?.();
+      });
+    }
+
+    const revokeObjectURL = vi.fn();
+    const createObjectURL = vi.fn(() => 'blob:mock-hossam-recording-1');
+
+    vi.stubGlobal('window', { AudioContext: MockAudioContext });
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+    vi.stubGlobal('MediaRecorder', MockMediaRecorder);
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL });
+
+    const monitor = createMicAudioMonitor();
+    expect(monitor.isSupported).toBe(true);
+
+    const started = await monitor.start({ sampleIntervalMs: 30 });
+    expect(started.started).toBe(true);
+    expect(started.audioContextActive).toBe(true);
+    expect(started.recorderActive).toBe(true);
+
+    const stopRes = await monitor.stop();
+    expect(stopRes.audioDetected).toBe(true);
+    expect(stopRes.peakLevelPct).toBeGreaterThan(20);
+    expect(stopRes.audioUrl).toBe('blob:mock-hossam-recording-1');
+    expect(monitor.blobUrl).toBe('blob:mock-hossam-recording-1');
+    expect(trackStop).toHaveBeenCalledTimes(1);
+
+    monitor.cleanup();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-hossam-recording-1');
+    expect(monitor.blobUrl).toBeNull();
+  });
+});
+
+describe('V6 Natural Female Neural Voice & /api/tts routing', () => {
+  afterEach(() => {
+    clearNeuralTtsCache();
+    vi.unstubAllGlobals();
+  });
+
+  it('strictly curates female Neural voices and rejects male voices in resolveNeuralFemaleVoice & /api/tts', async () => {
+    expect(NEURAL_FEMALE_VOICES.map((v) => v.id)).toEqual([
+      'en-US-AvaNeural',
+      'en-US-AriaNeural',
+      'en-US-JennyNeural',
+      'en-GB-SoniaNeural',
+      'en-GB-LibbyNeural',
+    ]);
+    expect(resolveNeuralFemaleVoice('en-US', 'en-US-GuyNeural').id).toBe('en-US-AvaNeural');
+    expect(resolveNeuralFemaleVoice('en-GB', 'en-GB-RyanNeural').id).toBe('en-GB-SoniaNeural');
+    expect(resolveNeuralFemaleVoice('en-US', 'en-US-JennyNeural').id).toBe('en-US-JennyNeural');
+
+    const badPayload: { status?: number; body?: Record<string, unknown> } = {};
+    const mockRes = {
+      status(code: number) {
+        badPayload.status = code;
+        return mockRes;
+      },
+      setHeader: vi.fn(),
+      json(payload: Record<string, unknown>) {
+        badPayload.body = payload;
+      },
+      end: vi.fn(),
+    };
+
+    const ttsHandlerPath = ['..', '..', 'api', 'tts.ts'].join('/');
+    const ttsModule = (await import(/* @vite-ignore */ ttsHandlerPath)) as {
+      default: (req: unknown, res: unknown) => Promise<void>;
+    };
+    await ttsModule.default(
+      {
+        method: 'GET',
+        url: '/api/tts?text=Hello&voice=en-US-GuyNeural',
+      },
+      mockRes,
+    );
+    expect(badPayload.status).toBe(400);
+    expect(badPayload.body?.ok).toBe(false);
+  });
+
+  it('prioritizes Online (Natural) female voices strictly ahead of local robotic SAPI voices', () => {
+    const voices = [
+      makeMockVoice('Microsoft Zira Desktop - English (United States)', 'en-US', true),
+      makeMockVoice('Microsoft Ava Online (Natural) - English (United States)', 'en-US', false),
+      makeMockVoice('Microsoft Jenny Online (Natural) - English (United States)', 'en-US', false),
+    ];
+    stubBrowserSpeech(voices);
+    const picked = pickBestEnglishVoice('en-US', 'female');
+    expect(picked?.name).toContain('Ava Online (Natural)');
+  });
+
+  it('plays cached Neural TTS MP3 via HTMLAudioElement and falls back seamlessly to Web Speech female voice on offline error', async () => {
+    const voices = [
+      makeMockVoice('Microsoft Ava Online (Natural) - English (United States)', 'en-US', false),
+    ];
+    const { spokenUtterances } = stubBrowserSpeech(voices);
+
+    const playCalls: number[] = [];
+    const pauseCalls: number[] = [];
+    class MockAudio {
+      src: string;
+      playbackRate = 1;
+      onplay: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      currentTime = 0;
+      constructor(src: string) {
+        this.src = src;
+      }
+      play = vi.fn(async () => {
+        playCalls.push(this.playbackRate);
+        this.onplay?.();
+      });
+      pause = vi.fn(() => {
+        pauseCalls.push(1);
+      });
+    }
+
+    const ttsFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'audio/mpeg' }),
+      blob: async () => new Blob([new Uint8Array(600).fill(7)], { type: 'audio/mpeg' }),
+    });
+
+    vi.stubGlobal('Audio', MockAudio);
+    vi.stubGlobal('fetch', ttsFetch);
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:neural-ava-1'),
+      revokeObjectURL: vi.fn(),
+    });
+
+    const started = speakEnglish('Hello Hossam!', {
+      accent: 'en-US',
+      rate: 0.95,
+      preferredNeuralVoiceId: 'en-US-AvaNeural',
+    });
+    expect(started).toBe(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ttsFetch).toHaveBeenCalledTimes(1);
+    expect(playCalls).toEqual([0.95]);
+    expect(getSelectedVoiceLabelAr('en-US')).toContain('Ava Natural');
+    expect(getSelectedVoiceLabelAr('en-US')).not.toContain('Zira');
+
+    // Second call uses in-memory Blob URL cache (0 extra fetch calls)
+    speakEnglish('Hello Hossam!', {
+      accent: 'en-US',
+      rate: 0.7,
+      preferredNeuralVoiceId: 'en-US-AvaNeural',
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(ttsFetch).toHaveBeenCalledTimes(1);
+    expect(playCalls).toEqual([0.95, 0.7]);
+
+    stopSpeaking();
+    expect(pauseCalls.length).toBeGreaterThanOrEqual(1);
+
+    // Offline /api/tts -> immediate fallback to Web Speech Online (Natural) female voice
+    const offlineFetch = vi.fn().mockRejectedValue(new Error('Offline'));
+    vi.stubGlobal('fetch', offlineFetch);
+    speakEnglish('Keep going Hossam', { accent: 'en-US', rate: 0.95 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(spokenUtterances.length).toBeGreaterThanOrEqual(1);
+    expect(spokenUtterances[0].voice?.name).toContain('Ava Online (Natural)');
   });
 });

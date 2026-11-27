@@ -28,7 +28,10 @@ import type {
 } from '@/types/coach';
 import { getAiProviderById } from '@/data/aiProviders';
 import { LEARNING_GOAL_METADATA } from '@/data/curriculum';
-import { getSelectedVoiceLabelAr } from '@/utils/audio';
+import {
+  getSelectedVoiceLabelAr,
+  resolveNeuralFemaleVoice,
+} from '@/utils/audio';
 import { formatArabicDate, type ScheduleMetrics } from '@/utils/scheduler';
 
 export type ActiveTab =
@@ -107,13 +110,14 @@ export function HeaderStats({
       ? 'فعّل المزامنة'
       : 'محلي';
 
+  const isMasteryMode = settings.masteryMode !== false;
   const daysRemaining = metrics.daysRemaining ?? metrics.daysUntilInterview;
-  const countdownText =
+  const optionalDateEstimateText =
     daysRemaining === 0
-      ? 'يوم الهدف النهائي'
+      ? 'تاريخ التقدير الحالي'
       : daysRemaining === 1
-        ? 'يوم واحد متبقٍ'
-        : `${daysRemaining} يوماً متبقياً`;
+        ? 'تقدير يوم واحد متبقٍ'
+        : `تقدير اختياري: ${daysRemaining} يوم`;
 
   const resolvedGoal = (settings.learningGoal ??
     settings.interviewType ??
@@ -126,9 +130,14 @@ export function HeaderStats({
   const unlockedStepNumber = progressReport?.unlockedStepNumber ?? 1;
   const totalStepsCount = progressReport?.totalStepsCount ?? 12;
   const voicePreference = settings.audio?.voicePreference ?? 'female';
+  const neuralVoice = resolveNeuralFemaleVoice(
+    settings.audio?.accent ?? 'en-US',
+    settings.audio?.preferredNeuralVoiceId,
+  );
   const voiceLabelAr = getSelectedVoiceLabelAr(
     settings.audio?.accent ?? 'en-US',
     settings.audio?.preferredVoiceName,
+    settings.audio?.preferredNeuralVoiceId,
   );
   const activeAiProvider = getAiProviderById(settings.aiTutor?.providerId ?? 'auto');
   const activeAiModel = settings.aiTutor?.model || activeAiProvider.defaultModel;
@@ -148,8 +157,14 @@ export function HeaderStats({
                 أكاديمية {displayName} لتعلم الإنجليزية
               </h1>
               <p className="hidden sm:block text-[11px] text-ink-muted truncate">
-                {goalLabel} · من <bdi dir="ltr">A0</bdi> حتى <bdi dir="ltr">B1</bdi> ·{' '}
-                {countdownText}
+                {goalLabel} · نهاية المسار بالإتقان والإنجاز ·{' '}
+                <bdi dir="ltr">A0 → B1</bdi>
+                {!isMasteryMode ? (
+                  <>
+                    {' '}
+                    · <span className="text-ink-subtle">{optionalDateEstimateText}</span>
+                  </>
+                ) : null}
               </p>
             </div>
           </div>
@@ -177,7 +192,10 @@ export function HeaderStats({
               </span>
             </button>
 
-            <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+            <span
+              title="نسبة النجاح الإجمالية ونقاط الخبرة"
+              className="studio-badge bg-success-tint text-success border-success-border tabular-nums"
+            >
               <bdi dir="ltr">{overallSuccessRatePct}%</bdi> ·{' '}
               <bdi dir="ltr">{metrics.xpPoints ?? 0} XP</bdi>
             </span>
@@ -186,10 +204,16 @@ export function HeaderStats({
               type="button"
               onClick={() => onChangeTab('phonetics')}
               title={`صوت النطق النشط: ${voiceLabelAr}`}
-              className="hidden xl:inline-flex studio-badge cursor-pointer bg-surface-muted text-ink border-border-hairline hover:border-primary hover:text-primary transition-colors"
+              className="hidden md:inline-flex studio-badge cursor-pointer bg-surface-muted text-ink border-border-hairline hover:border-primary hover:text-primary transition-colors"
             >
               <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-              <span>{voicePreference === 'female' ? 'صوت أنثى' : 'صوت تلقائي'}</span>
+              <span>
+                {voicePreference === 'female' ? (
+                  <bdi dir="ltr">{neuralVoice.shortName}</bdi>
+                ) : (
+                  'صوت تلقائي'
+                )}
+              </span>
             </button>
 
             <button
@@ -200,7 +224,10 @@ export function HeaderStats({
             >
               <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
-                <bdi dir="ltr">{activeAiProvider.nameEn}</bdi> · مجاني
+                <bdi dir="ltr">{activeAiProvider.nameEn}</bdi> ·{' '}
+                <bdi dir="ltr" className="font-mono text-[10px] opacity-90">
+                  {activeAiModel}
+                </bdi>
               </span>
             </button>
 
@@ -407,9 +434,15 @@ export function HeaderStats({
               <div className="flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1.5 font-bold text-ink">
                   <CalendarClock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  <span>
-                    الهدف: <bdi dir="ltr">{targetDate}</bdi> ({countdownText})
-                  </span>
+                  {isMasteryMode ? (
+                    <span>
+                      نهاية المسار بالإتقان والإنجاز (<bdi dir="ltr">A0 → B1</bdi>)
+                    </span>
+                  ) : (
+                    <span>
+                      تقدير هدف اختياري: <bdi dir="ltr">{targetDate}</bdi> ({optionalDateEstimateText})
+                    </span>
+                  )}
                 </span>
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
                   <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />

@@ -3,74 +3,97 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath, URL } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import chatHandler from './api/chat';
+import chatHandler from './api/chat.ts';
+import ttsHandler from './api/tts.ts';
 
-function createLocalChatApiMiddleware(): Connect.NextHandleFunction {
-  return async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
-    const reqUrl = req.url ?? '';
-    if (!reqUrl.startsWith('/api/chat')) {
-      next();
-      return;
-    }
+function createVercelResponseAdapter(res: ServerResponse) {
+  const adapter = {
+    status(code: number) {
+      res.statusCode = code;
+      return adapter;
+    },
+    setHeader(name: string, value: string) {
+      res.setHeader(name, value);
+    },
+    json(payload: unknown) {
+      if (!res.getHeader('Content-Type')) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      }
+      res.end(JSON.stringify(payload));
+    },
+    end(chunk?: string | Uint8Array) {
+      res.end(chunk ?? '');
+    },
+  };
+  return adapter;
+}
 
+function readRequestBody(req: IncomingMessage): Promise<string> {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return Promise.resolve('');
+  }
+  return new Promise((resolve) => {
     let rawBody = '';
     req.on('data', (chunk) => {
       rawBody += String(chunk);
     });
+    req.on('end', () => resolve(rawBody));
+  });
+}
 
-    req.on('end', async () => {
-      const vercelRes = {
-        status(code: number) {
-          res.statusCode = code;
-          return vercelRes;
-        },
-        setHeader(name: string, value: string) {
-          res.setHeader(name, value);
-        },
-        json(payload: unknown) {
-          if (!res.getHeader('Content-Type')) {
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          }
-          res.end(JSON.stringify(payload));
-        },
-        end(chunk?: string) {
-          res.end(chunk ?? '');
-        },
-      };
+function createLocalApiMiddleware(): Connect.NextHandleFunction {
+  return async (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
+    const reqUrl = req.url ?? '';
+    const isChat = reqUrl.startsWith('/api/chat');
+    const isTts = reqUrl.startsWith('/api/tts');
 
-      try {
+    if (!isChat && !isTts) {
+      next();
+      return;
+    }
+
+    const vercelRes = createVercelResponseAdapter(res);
+
+    try {
+      const rawBody = await readRequestBody(req);
+      if (isTts) {
+        await ttsHandler(
+          { method: req.method, url: reqUrl, body: rawBody },
+          vercelRes,
+        );
+      } else {
         await chatHandler(
           { method: req.method, body: rawBody },
           vercelRes,
         );
-      } catch (err) {
-        res.statusCode = 500;
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(
-          JSON.stringify({
-            ok: false,
-            error: err instanceof Error ? err.message : 'Local API proxy error',
-          }),
-        );
       }
-    });
+    } catch (err) {
+      res.statusCode = 500;
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Local API proxy error',
+        }),
+      );
+    }
   };
 }
 
-function localApiChatPlugin(): Plugin {
+function localApiPlugin(): Plugin {
   return {
-    name: 'local-api-chat-proxy',
+    name: 'local-api-proxy',
     configureServer(server) {
-      server.middlewares.use(createLocalChatApiMiddleware());
+      server.middlewares.use(createLocalApiMiddleware());
     },
     configurePreviewServer(server) {
-      server.middlewares.use(createLocalChatApiMiddleware());
+      server.middlewares.use(createLocalApiMiddleware());
     },
   };
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), localApiChatPlugin()],
+  plugins: [react(), tailwindcss(), localApiPlugin()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
