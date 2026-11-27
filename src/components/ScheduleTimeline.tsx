@@ -16,12 +16,14 @@ import {
   GraduationCap,
   Layers,
   ListVideo,
+  Lock,
   Play,
   SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
 import type {
+  AiLessonVerification,
   AppState,
   DaySummary,
   InteractiveLesson,
@@ -39,9 +41,13 @@ import {
   getResourceById,
   getSelectedEpisodes,
 } from '@/data/curriculum';
-import { getLessonForDay } from '@/data/lessons';
+import { getLessonByOrderIndex, getLessonForDay } from '@/data/lessons';
 import { getQuizById } from '@/data/quizzes';
-import { SLOT_ORDER, formatArabicDate } from '@/utils/scheduler';
+import {
+  SLOT_ORDER,
+  formatArabicDate,
+  isLessonUnlocked,
+} from '@/utils/scheduler';
 import type { SetupSection } from '@/components/SetupModal';
 
 export interface ScheduleTimelineProps {
@@ -49,6 +55,8 @@ export interface ScheduleTimelineProps {
   resources: VideoResource[];
   daySummaries: DaySummary[];
   lastReschedule?: RescheduleLogEntry;
+  strictStepLock?: boolean;
+  aiVerifiedLessons?: Record<string, AiLessonVerification>;
   showBanner: boolean;
   onDismissBanner: () => void;
   onOpenVideoTask: (task: StudyTask) => void;
@@ -147,6 +155,8 @@ export function ScheduleTimeline({
   resources,
   daySummaries,
   lastReschedule,
+  strictStepLock,
+  aiVerifiedLessons,
   showBanner,
   onDismissBanner,
   onOpenVideoTask,
@@ -162,6 +172,20 @@ export function ScheduleTimeline({
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [showRationale, setShowRationale] = useState(false);
   const [showAllRescheduleDetails, setShowAllRescheduleDetails] = useState(false);
+  const [lockedNotice, setLockedNotice] = useState<{
+    lesson: InteractiveLesson;
+    requiredStep: number;
+  } | null>(null);
+  const effectiveStrictLock = strictStepLock ?? state.strictStepLock ?? true;
+  const effectiveVerifiedMap = aiVerifiedLessons ?? state.aiVerifiedLessons ?? {};
+  const lockCheckState: AppState = useMemo(
+    () => ({
+      ...state,
+      strictStepLock: effectiveStrictLock,
+      aiVerifiedLessons: effectiveVerifiedMap,
+    }),
+    [state, effectiveStrictLock, effectiveVerifiedMap],
+  );
   const [expandedWeeks, setExpandedWeeks] = useState<number[]>(() => {
     const today = daySummaries.find((d) => d.isToday);
     const todayWeek = today ? Math.ceil(today.dayIndex / 7) : 1;
@@ -223,10 +247,10 @@ export function ScheduleTimeline({
   };
 
   const weekMeta: Record<number, string> = {
-    1: 'الأسبوع ١: الصوتيات، بناء الجملة، والمضارع (الأيام ١–٧)',
-    2: 'الأسبوع ٢: الماضي البسيط، ورشة BBC، والمحادثات اليومية (الأيام ٨–١٤)',
-    3: 'الأسبوع ٣: المستقبل، الاستماع الواقعي BBC، ومقطع أحمد ياغي (الأيام ١٥–٢١)',
-    4: 'الأسبوع ٤: المضارع التام، الطلاقة التلقائية، والتقييم الشامل (الأيام ٢٢–٢٨)',
+    1: 'الأسبوع ١: من الصفر (الحروف والأصوات A0) إلى التأسيس (A1) (الأيام ١–٧)',
+    2: 'الأسبوع ٢: القواعد الأساسية، المحادثات اليومية، والاستماع (الأيام ٨–١٤)',
+    3: 'الأسبوع ٣: الماضي البسيط، المستقبل، وورش نطق BBC (الأيام ١٥–٢١)',
+    4: 'الأسبوع ٤: المضارع التام، الطلاقة B1، والتقييم الشامل (الأيام ٢٢–٢٨)',
   };
 
   const weekGroups = useMemo(() => {
@@ -242,6 +266,54 @@ export function ScheduleTimeline({
 
   return (
     <div className="space-y-5">
+      {/* Locked Step Guard Notice */}
+      {lockedNotice ? (
+        <section
+          role="alert"
+          aria-live="polite"
+          className="rounded-2xl border border-warning-border bg-warning-tint p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Lock className="h-5 w-5 text-warning-hover shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5 text-xs sm:text-sm">
+              <p className="font-extrabold text-ink">
+                الخطوة <bdi dir="ltr">{lockedNotice.lesson.orderIndex}</bdi> ({lockedNotice.lesson.titleAr}) مقفلة حالياً
+              </p>
+              <p className="text-warning-hover font-semibold">
+                أكمل الخطوة <bdi dir="ltr">{lockedNotice.requiredStep}</bdi> واجتز تقييم المعلم الذكي{' '}
+                <bdi dir="ltr">AI</bdi> بنجاح أولاً لفتح هذا الدرس، أو يمكنك إيقاف القفل المتسلسل من الإعدادات.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenInteractiveLesson ? (() => {
+              const reqLesson = getLessonByOrderIndex(lockedNotice.requiredStep);
+              if (!reqLesson || !isLessonUnlocked(lockCheckState, reqLesson.orderIndex)) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLockedNotice(null);
+                    onOpenInteractiveLesson(reqLesson);
+                  }}
+                  className="studio-btn studio-btn-primary text-xs py-1.5 px-3"
+                >
+                  افتح الخطوة {reqLesson.orderIndex}
+                </button>
+              );
+            })() : null}
+            <button
+              type="button"
+              onClick={() => setLockedNotice(null)}
+              aria-label="إغلاق تنبيه القفل"
+              className="studio-btn studio-btn-ghost p-1.5"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      ) : null}
       {/* Reschedule Adjustment Notification Banner */}
       {showBanner && lastReschedule ? (
         <section
@@ -649,16 +721,52 @@ export function ScheduleTimeline({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {onOpenInteractiveLesson ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenInteractiveLesson(getLessonForDay(day.dayIndex))}
-                          className="studio-btn studio-btn-primary text-xs py-1.5 px-3"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>ابدأ الدرس التفاعلي</span>
-                        </button>
-                      ) : null}
+                      {onOpenInteractiveLesson ? (() => {
+                        const dayLesson = getLessonForDay(day.dayIndex);
+                        const unlocked = isLessonUnlocked(
+                          lockCheckState,
+                          dayLesson.orderIndex,
+                        );
+                        const aiVerified = Boolean(
+                          effectiveVerifiedMap[dayLesson.id]?.passed,
+                        );
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!unlocked) {
+                                setLockedNotice({
+                                  lesson: dayLesson,
+                                  requiredStep: Math.max(1, dayLesson.orderIndex - 1),
+                                });
+                                return;
+                              }
+                              setLockedNotice(null);
+                              onOpenInteractiveLesson(dayLesson);
+                            }}
+                            className={`studio-btn text-xs py-1.5 px-3 ${
+                              !unlocked
+                                ? 'bg-surface-muted text-ink-muted border-border-strong'
+                                : 'studio-btn-primary'
+                            }`}
+                          >
+                            {!unlocked ? (
+                              <Lock className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
+                            ) : aiVerified ? (
+                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            <span>
+                              {!unlocked
+                                ? `خطوة ${dayLesson.orderIndex} مقفلة (${dayLesson.cefrLevel})`
+                                : aiVerified
+                                  ? `مراجعة الخطوة ${dayLesson.orderIndex} (${dayLesson.cefrLevel})`
+                                  : `ابدأ الخطوة ${dayLesson.orderIndex} (${dayLesson.cefrLevel})`}
+                            </span>
+                          </button>
+                        );
+                      })() : null}
                       <button
                         type="button"
                         disabled={!hasIncomplete}

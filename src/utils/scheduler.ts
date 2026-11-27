@@ -8,14 +8,19 @@ import {
   getResourceById,
   getSelectedEpisodes,
 } from '@/data/curriculum';
+import { INTERACTIVE_LESSONS, getLessonById } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
 import type {
+  AiLessonVerification,
   AiTutorSettings,
   AppState,
   AudioSettings,
+  CefrLevel,
+  CefrLevelStat,
   DaySummary,
   DelayRescheduleOptions,
   EpisodeRange,
+  LearnerProgressReport,
   LearningGoal,
   PlaylistEpisode,
   Quiz,
@@ -333,6 +338,13 @@ export function normalizeUserSettings(
         partial?.audio?.soundEffects ??
         DEFAULT_USER_SETTINGS.audio?.soundEffects ??
         true,
+      voicePreference:
+        partial?.audio?.voicePreference ??
+        DEFAULT_USER_SETTINGS.audio?.voicePreference ??
+        'female',
+      preferredVoiceName:
+        partial?.audio?.preferredVoiceName ??
+        DEFAULT_USER_SETTINGS.audio?.preferredVoiceName,
     },
     pacePreset:
       partial?.pacePreset ?? DEFAULT_USER_SETTINGS.pacePreset ?? 'balanced',
@@ -1363,7 +1375,7 @@ export function createInitialAppState(
   const settings = normalizeUserSettings(partialSettings);
   const tasks = generateSchedule(settings);
   return {
-    version: 3,
+    version: 4,
     settings,
     customResources: [],
     tasks,
@@ -1375,6 +1387,8 @@ export function createInitialAppState(
     completedLessonIds: [],
     masteredVocabIds: [],
     pronunciationScores: {},
+    aiVerifiedLessons: {},
+    strictStepLock: true,
     xpPoints: 0,
     updatedAt: new Date().toISOString(),
   };
@@ -2400,6 +2414,8 @@ export function updateAudioSettings(
       accent: state.settings.audio?.accent ?? 'en-US',
       rate: state.settings.audio?.rate ?? 0.95,
       soundEffects: state.settings.audio?.soundEffects ?? true,
+      voicePreference: state.settings.audio?.voicePreference ?? 'female',
+      preferredVoiceName: state.settings.audio?.preferredVoiceName,
       ...patch,
     },
   });
@@ -2408,5 +2424,229 @@ export function updateAudioSettings(
     ...state,
     settings: nextSettings,
     updatedAt: new Date().toISOString(),
+  };
+}
+
+// ===========================================================================
+// V4 Sequential Step-Locking, AI Lesson Verification & CEFR Progress Report
+// ===========================================================================
+
+const CEFR_LEVEL_ORDER: CefrLevel[] = ['A0', 'A1', 'A2', 'B1'];
+
+const CEFR_LEVEL_LABELS: Record<CefrLevel, string> = {
+  A0: 'A0 · التأسيس من الصفر',
+  A1: 'A1 · المبتدئ الأساسي',
+  A2: 'A2 · التواصل اليومي',
+  B1: 'B1 · الطلاقة المتوسطة',
+};
+
+export function isLessonUnlocked(
+  state: AppState,
+  orderIndex: number,
+): boolean {
+  if (orderIndex <= 1) return true;
+  if (state.strictStepLock === false) return true;
+
+  const prevLesson = INTERACTIVE_LESSONS.find(
+    (lesson) => lesson.orderIndex === orderIndex - 1,
+  );
+  if (!prevLesson) return false;
+
+  const isCompleted = (state.completedLessonIds ?? []).includes(prevLesson.id);
+  const isAiPassed = Boolean(state.aiVerifiedLessons?.[prevLesson.id]?.passed);
+  return isCompleted && isAiPassed;
+}
+
+export function recordAiLessonVerification(
+  state: AppState,
+  verification: AiLessonVerification,
+): AppState {
+  const canonicalId = getLessonById(verification.lessonId)?.id ?? verification.lessonId;
+  const prevMap = state.aiVerifiedLessons ?? {};
+  const prevRecord = prevMap[canonicalId];
+  const wasAlreadyPassed = Boolean(prevRecord?.passed);
+  const passedNow = Boolean(verification.passed);
+  const clampedScore = Math.max(0, Math.min(100, Math.round(verification.scorePct)));
+
+  const nextVerification: AiLessonVerification = {
+    ...verification,
+    lessonId: canonicalId,
+    passed: wasAlreadyPassed || passedNow,
+    scorePct: wasAlreadyPassed
+      ? Math.max(prevRecord?.scorePct ?? 0, clampedScore)
+      : clampedScore,
+  };
+
+  const completedSet = new Set(state.completedLessonIds ?? []);
+  if (passedNow) {
+    completedSet.add(canonicalId);
+  }
+
+  const awardedXp = passedNow && !wasAlreadyPassed ? 50 : 0;
+
+  return {
+    ...state,
+    aiVerifiedLessons: {
+      ...prevMap,
+      [canonicalId]: nextVerification,
+    },
+    completedLessonIds: Array.from(completedSet),
+    xpPoints: (state.xpPoints ?? 0) + awardedXp,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function toggleStrictStepLock(
+  state: AppState,
+  enabled?: boolean,
+): AppState {
+  const current = state.strictStepLock ?? true;
+  const next = enabled !== undefined ? enabled : !current;
+  return {
+    ...state,
+    strictStepLock: next,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function getLearnerProgressReport(
+  state: AppState,
+): LearnerProgressReport {
+  const orderedLessons = [...INTERACTIVE_LESSONS].sort(
+    (a, b) => a.orderIndex - b.orderIndex,
+  );
+  const completedSet = new Set(state.completedLessonIds ?? []);
+  const verifiedMap = state.aiVerifiedLessons ?? {};
+
+  const isLessonDone = (lessonId: string) =>
+    completedSet.has(lessonId) || Boolean(verifiedMap[lessonId]?.passed);
+
+  const completedStepsCount = orderedLessons.filter((l) =>
+    isLessonDone(l.id),
+  ).length;
+  const verifiedStepsCount = orderedLessons.filter((l) =>
+    Boolean(verifiedMap[l.id]?.passed),
+  ).length;
+
+  let unlockedStepNumber = 1;
+  for (const lesson of orderedLessons) {
+    if (isLessonUnlocked(state, lesson.orderIndex)) {
+      unlockedStepNumber = lesson.orderIndex;
+    }
+  }
+
+  const cefrBreakdown: CefrLevelStat[] = CEFR_LEVEL_ORDER.map((level) => {
+    const group = orderedLessons.filter((l) => l.cefrLevel === level);
+    const completedLessons = group.filter((l) => isLessonDone(l.id)).length;
+    const verifiedLessons = group.filter((l) =>
+      Boolean(verifiedMap[l.id]?.passed),
+    ).length;
+    const scores = group
+      .map((l) => verifiedMap[l.id]?.scorePct)
+      .filter((s): s is number => typeof s === 'number' && Number.isFinite(s));
+    const averageAiScorePct =
+      scores.length > 0
+        ? Math.round(scores.reduce((sum, s) => sum + s, 0) / scores.length)
+        : 0;
+
+    return {
+      level,
+      labelAr: CEFR_LEVEL_LABELS[level],
+      totalLessons: group.length,
+      completedLessons,
+      verifiedLessons,
+      completionPct:
+        group.length > 0
+          ? Math.round((completedLessons / group.length) * 100)
+          : 0,
+      averageAiScorePct,
+    };
+  });
+
+  const byLevel = new Map(cefrBreakdown.map((stat) => [stat.level, stat]));
+  const a0Stat = byLevel.get('A0');
+  const a1Stat = byLevel.get('A1');
+  const a2Stat = byLevel.get('A2');
+
+  const currentCefrLevel: CefrLevel =
+    !a0Stat || a0Stat.completedLessons < a0Stat.totalLessons
+      ? 'A0'
+      : !a1Stat || a1Stat.completedLessons < a1Stat.totalLessons
+        ? 'A1'
+        : !a2Stat || a2Stat.completedLessons < a2Stat.totalLessons
+          ? 'A2'
+          : 'B1';
+
+  const scoredQuizzes = Object.values(state.quizProgress).filter(
+    (q) => q.attemptsCount > 0,
+  );
+  const averageQuizScorePct =
+    scoredQuizzes.length > 0
+      ? Math.round(
+          scoredQuizzes.reduce((sum, q) => sum + q.bestScorePct, 0) /
+            scoredQuizzes.length,
+        )
+      : 0;
+
+  const aiEntries = Object.values(verifiedMap);
+  const averageAiVerificationScorePct =
+    aiEntries.length > 0
+      ? Math.round(
+          aiEntries.reduce((sum, v) => sum + v.scorePct, 0) / aiEntries.length,
+        )
+      : 0;
+
+  const pronunScores = Object.values(state.pronunciationScores ?? {}).filter(
+    (s) => typeof s === 'number' && Number.isFinite(s),
+  );
+  const averagePronunciationScorePct =
+    pronunScores.length > 0
+      ? Math.round(
+          pronunScores.reduce((sum, s) => sum + s, 0) / pronunScores.length,
+        )
+      : 0;
+
+  const lessonProgressPct =
+    orderedLessons.length > 0
+      ? Math.round((completedStepsCount / orderedLessons.length) * 100)
+      : 0;
+
+  let weightedSum = 0;
+  let totalWeight = 0;
+  if (scoredQuizzes.length > 0) {
+    weightedSum += averageQuizScorePct * 0.3;
+    totalWeight += 0.3;
+  }
+  if (aiEntries.length > 0) {
+    weightedSum += averageAiVerificationScorePct * 0.35;
+    totalWeight += 0.35;
+  }
+  if (pronunScores.length > 0) {
+    weightedSum += averagePronunciationScorePct * 0.15;
+    totalWeight += 0.15;
+  }
+  if (completedStepsCount > 0 || totalWeight > 0) {
+    weightedSum += lessonProgressPct * 0.2;
+    totalWeight += 0.2;
+  }
+
+  const overallSuccessRatePct =
+    totalWeight > 0
+      ? Math.max(0, Math.min(100, Math.round(weightedSum / totalWeight)))
+      : 0;
+
+  return {
+    overallSuccessRatePct,
+    currentCefrLevel,
+    currentCefrLabelAr: CEFR_LEVEL_LABELS[currentCefrLevel],
+    cefrBreakdown,
+    unlockedStepNumber,
+    totalStepsCount: orderedLessons.length,
+    completedStepsCount,
+    verifiedStepsCount,
+    averageQuizScorePct,
+    averageAiVerificationScorePct,
+    averagePronunciationScorePct,
+    xpPoints: state.xpPoints ?? 0,
   };
 }

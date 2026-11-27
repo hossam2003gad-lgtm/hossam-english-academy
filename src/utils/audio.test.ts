@@ -1,9 +1,74 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   evaluateSpokenTranscript,
   extractEnglishForSpeech,
+  getFemaleEnglishVoices,
+  getSelectedVoiceLabelAr,
   normalizeSpeechWords,
+  pickBestEnglishVoice,
+  speakEnglish,
 } from '@/utils/audio';
+
+function makeMockVoice(
+  name: string,
+  lang: string,
+  localService = true,
+): SpeechSynthesisVoice {
+  return {
+    default: false,
+    lang,
+    localService,
+    name,
+    voiceURI: name,
+  };
+}
+
+function stubBrowserSpeech(voices: SpeechSynthesisVoice[]) {
+  const spokenUtterances: Array<{
+    text: string;
+    lang: string;
+    rate: number;
+    pitch: number;
+    voice: SpeechSynthesisVoice | null;
+  }> = [];
+
+  class MockUtterance {
+    text: string;
+    lang = '';
+    rate = 1;
+    pitch = 1;
+    voice: SpeechSynthesisVoice | null = null;
+    onstart: (() => void) | null = null;
+    onend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+
+  const speechSynthesis = {
+    getVoices: () => voices,
+    cancel: vi.fn(),
+    speak: vi.fn((utt: MockUtterance) => {
+      spokenUtterances.push({
+        text: utt.text,
+        lang: utt.lang,
+        rate: utt.rate,
+        pitch: utt.pitch,
+        voice: utt.voice,
+      });
+    }),
+  };
+
+  vi.stubGlobal('window', { speechSynthesis });
+  vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance);
+
+  return { speechSynthesis, spokenUtterances };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('Audio speech extraction & pronunciation evaluation', () => {
   it('extracts clean English phrases from mixed Arabic+English coaching text', () => {
@@ -45,5 +110,81 @@ describe('Audio speech extraction & pronunciation evaluation', () => {
 
     const empty = evaluateSpokenTranscript('Hello Hossam', '');
     expect(empty.accuracyPct).toBe(0);
+  });
+});
+
+describe('Female English voice selection & male-voice exclusion', () => {
+  it('skips male voices (David, Mark, Guy, Daniel) and picks Aria / Zira / Sonia', () => {
+    const voices = [
+      makeMockVoice('Microsoft David - English (United States)', 'en-US'),
+      makeMockVoice('Microsoft Mark - English (United States)', 'en-US'),
+      makeMockVoice('Microsoft Guy Online (Natural) - English (United States)', 'en-US', false),
+      makeMockVoice('Microsoft Zira - English (United States)', 'en-US'),
+      makeMockVoice('Microsoft Aria Online (Natural) - English (United States)', 'en-US', false),
+      makeMockVoice('Daniel', 'en-GB'),
+      makeMockVoice('Microsoft Sonia Online (Natural) - English (United Kingdom)', 'en-GB', false),
+      makeMockVoice('Google UK English Male', 'en-GB', false),
+    ];
+
+    stubBrowserSpeech(voices);
+
+    const usPicked = pickBestEnglishVoice('en-US', 'female');
+    expect(usPicked?.name).toContain('Aria');
+
+    const gbPicked = pickBestEnglishVoice('en-GB', 'female');
+    expect(gbPicked?.name).toContain('Sonia');
+
+    const usFemales = getFemaleEnglishVoices('en-US');
+    expect(usFemales.map((v) => v.name)).toEqual([
+      'Microsoft Aria Online (Natural) - English (United States)',
+      'Microsoft Zira - English (United States)',
+    ]);
+    expect(usFemales.some((v) => /david|mark|guy|daniel/i.test(v.name))).toBe(false);
+
+    const label = getSelectedVoiceLabelAr('en-US');
+    expect(label).toContain('Aria');
+    expect(label).toContain('صوت فتاة');
+  });
+
+  it('never picks Google UK English Male when Google UK English Female is present, and excludes male even across accents', () => {
+    const ukWithMaleAndFemale = [
+      makeMockVoice('Google UK English Male', 'en-GB', false),
+      makeMockVoice('Google UK English Female', 'en-GB', false),
+    ];
+    stubBrowserSpeech(ukWithMaleAndFemale);
+    expect(pickBestEnglishVoice('en-GB', 'female')?.name).toBe(
+      'Google UK English Female',
+    );
+
+    const ukMaleOnlyUsFemale = [
+      makeMockVoice('Daniel', 'en-GB'),
+      makeMockVoice('Microsoft George - English (United Kingdom)', 'en-GB'),
+      makeMockVoice('Microsoft Zira - English (United States)', 'en-US'),
+    ];
+    stubBrowserSpeech(ukMaleOnlyUsFemale);
+    const chosen = pickBestEnglishVoice('en-GB', 'female');
+    expect(chosen?.name).toContain('Zira');
+  });
+
+  it('supports preferredVoiceName override and applies gentle warm pitch 1.06 when voice lacks explicit female name', () => {
+    const voices = [
+      makeMockVoice('Microsoft David - English (United States)', 'en-US'),
+      makeMockVoice('Microsoft Zira - English (United States)', 'en-US'),
+      makeMockVoice('English Studio Standard', 'en-US'),
+    ];
+    const { spokenUtterances } = stubBrowserSpeech(voices);
+
+    // Explicit female voice -> pitch 1.0
+    speakEnglish('Hello Hossam', { accent: 'en-US', voicePreference: 'female' });
+    expect(spokenUtterances[0].voice?.name).toContain('Zira');
+    expect(spokenUtterances[0].pitch).toBe(1.0);
+
+    // Preferred voice matching generic voice lacking explicit female name -> pitch 1.06
+    speakEnglish('Good morning', {
+      accent: 'en-US',
+      preferredVoiceName: 'English Studio Standard',
+    });
+    expect(spokenUtterances[1].voice?.name).toBe('English Studio Standard');
+    expect(spokenUtterances[1].pitch).toBe(1.06);
   });
 });

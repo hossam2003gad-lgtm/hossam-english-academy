@@ -14,6 +14,7 @@ import {
   KeyRound,
   Layers,
   ListVideo,
+  Lock,
   LogIn,
   LogOut,
   PlusCircle,
@@ -21,12 +22,16 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Trash2,
+  Unlock,
   Upload,
   UserPlus,
+  Volume2,
   X,
 } from 'lucide-react';
 import type {
   AppState,
+  AudioAccent,
+  AudioSettings,
   EpisodeRange,
   EnglishLevel,
   LearningGoal,
@@ -52,6 +57,12 @@ import {
   getSupabaseConfig,
   saveCustomSupabaseConfig,
 } from '@/lib/supabase';
+import {
+  getFemaleEnglishVoices,
+  getSelectedVoiceLabelAr,
+  speakEnglish,
+  type VoicePreference,
+} from '@/utils/audio';
 import type {
   CloudAuthResult,
   CloudSignOutResult,
@@ -68,8 +79,11 @@ export interface SetupModalProps {
   isOpen: boolean;
   initialSection?: SetupSection;
   state: AppState;
+  strictStepLock?: boolean;
   onClose: () => void;
   onApplySettings: (patch: Partial<UserSettings>) => RescheduleResult;
+  onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
+  onToggleStrictStepLock?: (enabled?: boolean) => void;
   onUpdatePlaylistLimit: (
     resourceId: string,
     range: EpisodeRange,
@@ -118,8 +132,11 @@ export function SetupModal({
   isOpen,
   initialSection = 'general',
   state,
+  strictStepLock,
   onClose,
   onApplySettings,
+  onUpdateAudioSettings,
+  onToggleStrictStepLock,
   onUpdatePlaylistLimit,
   onUpdateVideoTimeLimit,
   onAddCustomResource,
@@ -165,6 +182,19 @@ export function SetupModal({
   );
   const [studentName, setStudentName] = useState(
     state.settings.userName || state.settings.studentName || 'حسام',
+  );
+  const effectiveStrictLock = strictStepLock ?? state.strictStepLock ?? true;
+  const audioSettings = state.settings.audio ?? {
+    accent: 'en-US' as AudioAccent,
+    rate: 0.95 as const,
+    soundEffects: true,
+    voicePreference: 'female' as VoicePreference,
+    preferredVoiceName: undefined,
+  };
+  const femaleVoices = getFemaleEnglishVoices(audioSettings.accent);
+  const selectedVoiceLabelAr = getSelectedVoiceLabelAr(
+    audioSettings.accent,
+    audioSettings.preferredVoiceName,
   );
 
   // Murad L2 Limits State (Full & High-yield share PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1)
@@ -1038,6 +1068,131 @@ export function SetupModal({
                   <span>حفظ إعدادات حسام وإعادة موازنة الجدول</span>
                 </button>
               </div>
+
+              {/* Sequential Step-Locking & Female TTS Voice Settings */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-border-hairline">
+                {/* Step Lock Toggle Card */}
+                <div className="studio-card p-4 space-y-2.5 bg-surface">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <span className="flex items-center gap-1.5 text-sm font-extrabold text-ink">
+                        {effectiveStrictLock ? (
+                          <Lock className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Unlock className="h-4 w-4 text-warning shrink-0" aria-hidden="true" />
+                        )}
+                        <span>نظام القفل المتسلسل خطوة بخطوة (موصى به)</span>
+                      </span>
+                      <p className="text-xs text-ink-muted leading-relaxed">
+                        يفتح الدرس التالي فقط بعد إكمال الخطوة الحالية واجتياز تقييم المعلم الذكي{' '}
+                        <bdi dir="ltr">AI</bdi> بنسبة <bdi dir="ltr">70%+</bdi> لضمان تدرّج حقيقي من{' '}
+                        <bdi dir="ltr">A0</bdi> إلى <bdi dir="ltr">B1</bdi>.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={effectiveStrictLock}
+                      aria-label="نظام القفل المتسلسل خطوة بخطوة (موصى به)"
+                      onClick={() => {
+                        const nextVal = !effectiveStrictLock;
+                        onToggleStrictStepLock?.(nextVal);
+                        setFeedbackBanner({
+                          type: 'success',
+                          textAr: nextVal
+                            ? 'تم تفعيل نظام القفل المتسلسل خطوة بخطوة (موصى به).'
+                            : 'تم فتح جميع الخطوات بحرية (وضع التصفح الحر).',
+                        });
+                      }}
+                      className={`studio-btn text-xs py-1.5 px-3 shrink-0 ${
+                        effectiveStrictLock ? 'is-selected' : ''
+                      }`}
+                    >
+                      {effectiveStrictLock ? 'مفعّل' : 'معطّل'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Female Voice TTS Sync Card */}
+                <div className="studio-card p-4 space-y-2.5 bg-surface">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-sm font-extrabold text-ink">
+                      <Volume2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                      <span>صوت النطق الإنجليزي (صوت المعلمة)</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakEnglish('Hi Hossam! Let us practice English step by step.', {
+                          accent: audioSettings.accent,
+                          rate: audioSettings.rate,
+                          voicePreference: audioSettings.voicePreference ?? 'female',
+                          preferredVoiceName: audioSettings.preferredVoiceName,
+                        })
+                      }
+                      className="studio-btn text-xs py-1 px-2.5"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <span>تجربة الصوت</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="setup-voice-pref" className="block text-[11px] font-bold text-ink-muted mb-1">
+                        تفضيل الصوت
+                      </label>
+                      <select
+                        id="setup-voice-pref"
+                        value={audioSettings.voicePreference ?? 'female'}
+                        onChange={(e) => {
+                          const nextPref = e.target.value as VoicePreference;
+                          onUpdateAudioSettings?.({ voicePreference: nextPref });
+                          setFeedbackBanner({
+                            type: 'success',
+                            textAr:
+                              nextPref === 'female'
+                                ? 'تم ضبط النطق على صوت المعلمة (أنثى).'
+                                : 'تم ضبط النطق على الوضع التلقائي.',
+                          });
+                        }}
+                        className="studio-input text-xs"
+                      >
+                        <option value="female">صوت المعلمة: أنثى (موصى به)</option>
+                        <option value="auto">تلقائي حسب الجهاز</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="setup-voice-name" className="block text-[11px] font-bold text-ink-muted mb-1">
+                        اختيار صوت أنثوي محدد
+                      </label>
+                      <select
+                        id="setup-voice-name"
+                        value={audioSettings.preferredVoiceName ?? ''}
+                        onChange={(e) => {
+                          const nextName = e.target.value || undefined;
+                          onUpdateAudioSettings?.({ preferredVoiceName: nextName });
+                          setFeedbackBanner({
+                            type: 'success',
+                            textAr: nextName
+                              ? `تم اختيار الصوت: ${nextName}`
+                              : 'تم تفعيل الاختيار التلقائي لأفضل صوت أنثوي.',
+                          });
+                        }}
+                        className="studio-input text-xs"
+                      >
+                        <option value="">تلقائي — أفضل صوت أنثوي ({selectedVoiceLabelAr})</option>
+                        {femaleVoices.map((v) => (
+                          <option key={v.name} value={v.name}>
+                            {v.name} ({v.lang})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </form>
           ) : null}
 
@@ -1765,8 +1920,7 @@ export function SetupModal({
                   إعادة ضبط المصنع إلى الخطة الافتراضية
                 </h3>
                 <p className="text-xs text-ink-muted">
-                  يعيد الخطة إلى إعدادات البداية (<bdi dir="ltr">2026-11-28</bdi> إلى{' '}
-                  <bdi dir="ltr">2026-12-05</bdi>، ٧ ساعات يومياً) ويمسح التعديلات المحفوظة محلياً.
+                  يعيد الخطة إلى إعدادات البداية (خطة ٢٨ يوماً، ٣ ساعات يومياً، المسار المتدرج من الصفر A0) ويمسح التعديلات المحفوظة محلياً.
                 </p>
                 {!confirmResetOpen ? (
                   <button

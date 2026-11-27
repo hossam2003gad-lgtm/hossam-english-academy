@@ -1,27 +1,334 @@
 import type { Quiz } from '@/types/coach';
 
 /**
- * Hossam's Comprehensive Arabic + English Interactive Quizzes.
- * Reframed completely around General English Mastery (pronunciation, tenses,
- * daily conversations, listening comprehension, prepositions, past storytelling,
- * shadowing fluency, and free AI speaking prompts).
+ * Hossam's Comprehensive Arabic + English Interactive Quizzes (A0 From Zero -> B1).
+ * Covers Alphabet A-Z, Numbers/Colors/Polite Phrases, Pronouns & Verb to Be,
+ * pronunciation, tenses, daily conversations, listening comprehension, prepositions,
+ * past storytelling, shadowing fluency, and free AI speaking prompts.
  * Every question includes a clear Arabic explanation (`explanationAr`).
  */
 export const QUIZZES: Quiz[] = [
   // =========================================================================
-  // 1. DAY 1 — Breaking Silence, Pronunciation & Self-Introduction
+  // 0A. DAY 1 (A0) — Alphabet A–Z, Vowels/Consonants & First Greetings
+  // =========================================================================
+  {
+    id: 'quiz-a0-alphabet-greetings',
+    titleAr: 'اختبار A0 (اليوم ١) — الحروف الإنجليزية A–Z، الأصوات الأساسية، وأول تحية',
+    titleEn: 'Day 1 (A0): Alphabet A–Z, Vowels & First Greetings',
+    descriptionAr:
+      'يختبر تمييزك للحروف المتحركة (Vowels) والساكنة، نطق P/B الصحيح، وكتابة جملة الترحيب وتقديم الاسم دون أخطاء.',
+    moduleTagAr: 'اليوم ١ · A0 من الصفر',
+    dayHint: 1,
+    relatedResourceIds: [
+      'res-zamerican-letters',
+      'res-zamerican-phonetics',
+      'res-rachel-alphabet',
+    ],
+    estMinutes: 10,
+    passingScorePct: 70,
+    questions: [
+      {
+        id: 'qa0-1-1',
+        type: 'mcq',
+        promptAr: 'كم عدد الحروف المتحركة الأساسية (Vowels) في اللغة الإنجليزية، وما هي؟',
+        promptEn: 'Which set contains all 5 basic English vowels?',
+        options: [
+          'A, E, I, O, U',
+          'B, C, D, F, G',
+          'A, B, C, X, Z',
+          'M, N, P, R, S',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'الأبجدية الإنجليزية ٢٦ حرفاً: ٥ حروف متحركة أساسية (A, E, I, O, U) و٢١ حرفاً ساكناً (Consonants).',
+        difficulty: 'beginner',
+        skillTag: 'a0-vowels',
+      },
+      {
+        id: 'qa0-1-2',
+        type: 'mcq',
+        promptAr: 'ما الفرق عند نطق حرف P في كلمة Pen مقارنة بحرف B في كلمة Book؟',
+        promptEn: 'How do you pronounce /p/ in "Pen" correctly?',
+        options: [
+          'With a clear puff of air from the lips (no throat vibration)',
+          'Exactly the same as Arabic ب without air',
+          'From the nose like the letter M',
+          'As a silent letter',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'حرف P يخرج بنفخة هواء واضحة من الشفتين (/p/) دون اهتزاز الحبال الصوتية، بعكس حرف B (/b/).',
+        difficulty: 'beginner',
+        skillTag: 'a0-p-b',
+      },
+      {
+        id: 'qa0-1-3',
+        type: 'fill',
+        promptAr: 'أكمل أول تحية إنجليزية وتقديم اسمك بشكل سليم:',
+        sentenceTemplate: 'Hello! My ___ is Hossam. Nice to ___ you!',
+        wordBank: ['name', 'meet', 'book', 'pen', 'are'],
+        acceptedAnswers: ['name meet'],
+        correctAnswer: 'name ... meet',
+        explanationAr:
+          'الصيغة الأساسية للتعريف: (Hello! My name is ...) ثم (Nice to meet you!) بمعنى تشرفت بلقائك.',
+        difficulty: 'beginner',
+        skillTag: 'a0-first-greeting',
+      },
+      {
+        id: 'qa0-1-4',
+        type: 'fix',
+        promptAr: 'صحح هذا الخطأ الشائع في اليوم الأول عند تقديم اسمك (تم حذف الفعل المساعد):',
+        incorrectSentence: 'Hello, my name Hossam.',
+        acceptedAnswers: [
+          'Hello, my name is Hossam.',
+          'Hello! My name is Hossam.',
+          "Hello, my name's Hossam.",
+        ],
+        modelCorrection: 'Hello, my name is Hossam.',
+        explanationAr:
+          'لا توجد جملة إنجليزية بدون فعل! نضع دائماً is بعد My name فنقول (My name is Hossam).',
+        hintAr: 'أضف is قبل Hossam.',
+        difficulty: 'beginner',
+        skillTag: 'a0-name-is',
+      },
+      {
+        id: 'qa0-1-5',
+        type: 'interview_prompt',
+        promptAr: 'أول جملة تكتبها وتنطقها في مسار A0: ألقِ التحية واذكر اسمك وتمنَّ يوماً جميلاً:',
+        promptEn: 'Good morning! What is your name?',
+        framework: 'General',
+        keyPointsAr: [
+          'ابدأ بتحية (Good morning / Hello)',
+          'اذكر اسمك بجملة كاملة تحتوي على is أو am',
+          'أضف عبارة لطيفة (Nice to meet you)',
+        ],
+        rubricItemsAr: [
+          'استخدمتُ My name is أو I am بشكل سليم',
+          'نطقتُ الجملة بصوت مسموع وواضح',
+        ],
+        modelAnswerEn: 'Good morning! My name is Hossam. Nice to meet you!',
+        modelAnswerAr: 'صباح الخير! اسمي حسام. تشرفت بلقائك!',
+        sampleKeywords: ['hello', 'good morning', 'name is', 'hossam', 'meet you'],
+        explanationAr:
+          'رائع! هذه أول خطوة حقيقية من الصفر لبناء ثقتك في التحدث والكتابة.',
+        difficulty: 'beginner',
+        skillTag: 'a0-greeting-speaking',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 0B. DAY 2 (A0) — Numbers 1–20, Colors & Polite Requests
+  // =========================================================================
+  {
+    id: 'quiz-a0-numbers-polite',
+    titleAr: 'اختبار A0 (اليوم ٢) — الأرقام ١–٢٠، الألوان، وعبارات اللطف والاعتذار',
+    titleEn: 'Day 2 (A0): Numbers 1–20, Colors & Polite Phrases',
+    descriptionAr:
+      'يتأكد من إتقان الأرقام الأساسية، الألوان الشائعة، واستخدام Please / Thank you / Excuse me / Sorry في المواقف اليومية.',
+    moduleTagAr: 'اليوم ٢ · A0 الأرقام واللطف',
+    dayHint: 2,
+    relatedResourceIds: [
+      'res-taleek-a0-foundations',
+      'res-zamerican-letters',
+      'res-rachel-greetings',
+    ],
+    estMinutes: 10,
+    passingScorePct: 70,
+    questions: [
+      {
+        id: 'qa0-2-1',
+        type: 'mcq',
+        promptAr: 'ما الكلمة الصحيحة للرقم ١٥ (15) بالإنجليزية؟',
+        promptEn: 'Choose the correct spelling for number 15:',
+        options: ['Fifteen', 'Fifty', 'Fiveteen', 'Five'],
+        correctIndex: 0,
+        explanationAr:
+          'انتبه: 15 هي Fifteen (مشددة في المقطع الثاني)، بينما 50 هي Fifty، ولا توجد كلمة Fiveteen.',
+        difficulty: 'beginner',
+        skillTag: 'a0-numbers',
+      },
+      {
+        id: 'qa0-2-2',
+        type: 'mcq',
+        promptAr: 'تريد أن تلفت انتباه شخص بأدب لتسأله سؤالاً أو تمرّ — ماذا تقول أولاً؟',
+        promptEn: 'What do you say politely to get someone’s attention?',
+        options: ['Excuse me', 'Go away', 'My bad name', 'Zero'],
+        correctIndex: 0,
+        explanationAr:
+          'نقول (Excuse me) للفت الانتباه أو الاستئذان بأدب، بينما (I am sorry) عند الاعتذار عن خطأ.',
+        difficulty: 'beginner',
+        skillTag: 'a0-polite',
+      },
+      {
+        id: 'qa0-2-3',
+        type: 'fill',
+        promptAr: 'أكمل هذه العبارة اليومية لطلب كوب ماء وشكر الشخص بلطف:',
+        sentenceTemplate: 'A glass of water, ___. ___ you very much!',
+        wordBank: ['please', 'Thank', 'blue', 'twelve', 'sorry'],
+        acceptedAnswers: ['please Thank'],
+        correctAnswer: 'please ... Thank',
+        explanationAr:
+          'نستخدم (please) في نهاية الطلب بمعنى "من فضلك"، و(Thank you very much) للشكر.',
+        difficulty: 'beginner',
+        skillTag: 'a0-please-thank',
+      },
+      {
+        id: 'qa0-2-4',
+        type: 'fix',
+        promptAr: 'صحح ترتيب الصفة والاسم في هذه الجملة (في الإنجليزية الصفة تأتي قبل الاسم):',
+        incorrectSentence: 'I have a pen blue.',
+        acceptedAnswers: ['I have a blue pen.', 'I have one blue pen.'],
+        modelCorrection: 'I have a blue pen.',
+        explanationAr:
+          'بعكس العربية ("قلم أزرق")، تأتي الصفة أو اللون قبل الاسم في الإنجليزية دائماً: (a blue pen).',
+        hintAr: 'ضع blue قبل pen.',
+        difficulty: 'beginner',
+        skillTag: 'a0-colors-order',
+      },
+      {
+        id: 'qa0-2-5',
+        type: 'interview_prompt',
+        promptAr: 'طبّق ما تعلمته: اكتب جملتين فيهما لون أو رقم وكلمة لطف (please أو thank you):',
+        promptEn: 'Can I help you today?',
+        framework: 'General',
+        keyPointsAr: [
+          'استخدم كلمة لطف (Excuse me / please / thank you)',
+          'أدخل لوناً أو رقماً (مثل two / blue / coffee)',
+        ],
+        rubricItemsAr: [
+          'وضعتُ اللون قبل الاسم إن ذكرتُ صفة',
+          'استخدمتُ please أو thank you بشكل سليم',
+        ],
+        modelAnswerEn: 'Yes, please! Two cups of tea and a blue notebook, thank you.',
+        modelAnswerAr: 'نعم من فضلك! كوبان من الشاي ودفتر أزرق، شكراً لك.',
+        sampleKeywords: ['please', 'thank you', 'two', 'blue'],
+        explanationAr:
+          'الجمع بين الكلمات البسيطة وعبارات اللطف يجعلك قادراً على التواصل منذ الأيام الأولى.',
+        difficulty: 'beginner',
+        skillTag: 'a0-polite-practice',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 0C. DAY 3 (A0) — Subject Pronouns, Verb to Be & Basic Articles
+  // =========================================================================
+  {
+    id: 'quiz-a0-pronouns-to-be',
+    titleAr: 'اختبار A0 (اليوم ٣) — ضمائر الفاعل، فعل الكينونة (am / is / are)، و a / an',
+    titleEn: 'Day 3 (A0): Subject Pronouns, Verb to Be & a / an',
+    descriptionAr:
+      'يختبر اختيار الضمير الصحيح، ربط I مع am و He/She/It مع is و You/We/They مع are، وأداتي a و an.',
+    moduleTagAr: 'اليوم ٣ · A0 الضمائر و Be',
+    dayHint: 3,
+    relatedResourceIds: [
+      'res-zamerican-reading',
+      'res-taleek-a0-foundations',
+      'res-vanessa-beginner',
+    ],
+    estMinutes: 11,
+    passingScorePct: 70,
+    questions: [
+      {
+        id: 'qa0-3-1',
+        type: 'mcq',
+        promptAr: 'أي جملة تستخدم فعل الكينونة (Verb to Be) بشكل صحيح ١٠٠٪؟',
+        promptEn: 'Choose the grammatically correct sentence:',
+        options: [
+          'She is a teacher, and they are students.',
+          'She are a teacher, and they is students.',
+          'I is happy, and you am ready.',
+          'We is friends from Egypt.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'القاعدة الذهبية: I -> am | He, She, It -> is | You, We, They -> are.',
+        difficulty: 'beginner',
+        skillTag: 'a0-verb-to-be',
+      },
+      {
+        id: 'qa0-3-2',
+        type: 'mcq',
+        promptAr: 'أي أداة نستخدمها قبل كلمة apple (التي تبدأ بصوت متحرك)؟',
+        promptEn: 'I eat ___ apple every morning.',
+        options: ['an', 'a', 'are', 'am'],
+        correctIndex: 0,
+        explanationAr:
+          'نستخدم (an) قبل المفرد المعدود الذي يبدأ بصوت متحرك (an apple, an orange, an idea)، و(a) قبل الساكن (a book, a pen).',
+        difficulty: 'beginner',
+        skillTag: 'a0-articles-a-an',
+      },
+      {
+        id: 'qa0-3-3',
+        type: 'fill',
+        promptAr: 'أكمل الجملة باختيار الضمير وفعل الكينونة الصحيحين:',
+        sentenceTemplate: '___ am Hossam, and ___ are my good friend.',
+        wordBank: ['I', 'you', 'he', 'is', 'am'],
+        acceptedAnswers: ['I you'],
+        correctAnswer: 'I ... you',
+        explanationAr:
+          'الضمير (I) يأخذ دائماً (am)، والضمير (you) يأخذ دائماً (are).',
+        difficulty: 'beginner',
+        skillTag: 'a0-pronouns',
+      },
+      {
+        id: 'qa0-3-4',
+        type: 'fix',
+        promptAr: 'صحح أخطاء فعل الكينونة في هذه الجملة المبتدئة:',
+        incorrectSentence: 'He are from Cairo and I is a student.',
+        acceptedAnswers: [
+          'He is from Cairo and I am a student.',
+          'He is from Cairo, and I am a student.',
+        ],
+        modelCorrection: 'He is from Cairo and I am a student.',
+        explanationAr:
+          'مع He نستخدم is (وليس are)، ومع I نستخدم am (وليس is).',
+        hintAr: 'He is ... and I am ...',
+        difficulty: 'beginner',
+        skillTag: 'a0-be-fix',
+      },
+      {
+        id: 'qa0-3-5',
+        type: 'interview_prompt',
+        promptAr: 'تطبيق A0 الختامي لليوم ٣: اكتب ٣ جمل قصيرة تصف فيها نفسك وصديقك باستخدام am و is و are:',
+        promptEn: 'Tell me about yourself and a friend using am, is, and are.',
+        framework: 'General',
+        keyPointsAr: [
+          'جملة تبدأ بـ I am',
+          'جملة عن صديق بـ He is أو She is',
+          'جملة جمع بـ We are',
+        ],
+        rubricItemsAr: [
+          'تطابق كل ضمير مع فعل الكينونة الصحيح',
+          'استخدمتُ a أو an قبل الاسم المفرد',
+        ],
+        modelAnswerEn: 'I am Hossam and I am from Egypt. My friend is Ali and he is a designer. We are ready to learn English!',
+        modelAnswerAr: 'أنا حسام وأنا من مصر. صديقي علي وهو مصمم. نحن مستعدون لتعلم الإنجليزية!',
+        sampleKeywords: ['i am', 'is', 'we are'],
+        explanationAr:
+          'أحسنت! بإتقانك للضمائر و Verb to Be أنت جاهز تماماً للانتقال من الصفر A0 إلى مستوى A1.',
+        difficulty: 'beginner',
+        skillTag: 'a0-be-speaking',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 1. DAY 4 (A0->A1) — Breaking Silence, Pronunciation & Self-Introduction
   // =========================================================================
   {
     id: 'quiz-day1-foundations-pronunciation',
-    titleAr: 'اختبار حسام — اليوم ١: كسر رهبة التحدث والنطق والتعارف الأول',
-    titleEn: 'Day 1: Pronunciation, Listening & Natural Introductions',
+    titleAr: 'اختبار حسام — اليوم ٤ (A1): كسر رهبة التحدث والنطق والتعارف الأول',
+    titleEn: 'Day 4 (A1): Pronunciation, Listening & Natural Introductions',
     descriptionAr:
       'يقيس فهمك لتقنية Shadowing، تصحيح الأخطاء الأساسية عند التعريف بنفسك، وأهم عبارات البداية بثقة.',
-    moduleTagAr: 'اليوم ١ · الانطلاقة والنطق',
-    dayHint: 1,
+    moduleTagAr: 'اليوم ٤ · التأسيس والنطق',
+    dayHint: 4,
     relatedResourceIds: [
+      'res-zamerican-letters',
+      'res-zamerican-phonetics',
       'res-zamerican-listening',
-      'res-cozy-shadowing',
       'res-vanessa-intro',
     ],
     estMinutes: 14,
@@ -1464,6 +1771,257 @@ export const QUIZZES: Quiz[] = [
           'الجمع السليم بين الزمنين يمنح حديثك دقة ومصداقية طبيعية.',
         difficulty: 'intermediate',
         skillTag: 'b1-storytelling',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 14. WORK & PERCENTAGES — Numbers, Ratios & Metrics in English
+  // =========================================================================
+  {
+    id: 'quiz-work-percentages-numbers',
+    titleAr: 'اختبار عملي: النسب المئوية (%)، الكسور العشرية، ونسب المخاطرة',
+    titleEn: 'Percentages, Decimals, Ratios & Change Metrics in English',
+    descriptionAr:
+      'يختبر إتقانك لقراءة وكتابة النسب المئوية الدقيقة (0.25%، 12.5%، -4.2%)، ونقاط الأساس، والتعبير عن الصعود والهبوط في تقارير الشغل.',
+    moduleTagAr: 'شغلي والنسب % · التداول والـ AI والـ SLA',
+    dayHint: 22,
+    relatedResourceIds: ['res-work-percentages-english', 'res-work-numbers-lucy'],
+    estMinutes: 10,
+    passingScorePct: 70,
+    questions: [
+      {
+        id: 'qwp-1',
+        type: 'mcq',
+        promptAr: 'كيف تقرأ النسبة 0.25% قراءة إنجليزية صحيحة وواضحة في الشغل؟',
+        promptEn: 'How do you read 0.25% correctly in professional English?',
+        options: [
+          'zero point two five percent',
+          'zero twenty-five percent',
+          'two five point zero percents',
+          'nought and twenty-five percentage',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'بعد الفاصلة العشرية (point) نقرأ كل رقم منفرداً: zero point two five، وكلمة percent لا تُجمع بـ s.',
+        difficulty: 'beginner',
+        skillTag: 'percentages-decimals',
+      },
+      {
+        id: 'qwp-2',
+        type: 'mcq',
+        promptAr: 'أي جملة تصف انخفاض التراجع (Drawdown) بمقدار ١٫٥ نقطة مئوية بدقة؟',
+        promptEn: 'Choose the accurate sentence for a drawdown decrease of 1.5 percentage points:',
+        options: [
+          'Max drawdown dropped by 1.5% compared to last week.',
+          'Max drawdown dropped at 1.5 percents to last week.',
+          'Max drawdown fell to down 1.5 percentage.',
+          'Max drawdown down 1.5% since than last week.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'عند التعبير عن مقدار الزيادة أو النقص نستخدم حرف الجر by: dropped by 1.5% (انخفض بمقدار ١٫٥٪).',
+        difficulty: 'elementary',
+        skillTag: 'percentage-change-prepositions',
+      },
+      {
+        id: 'qwp-3',
+        type: 'fix',
+        promptAr: 'صحح الخطأ الشائع في جمع كلمة percent وحرف الجر في الجملة التالية:',
+        incorrectSentence: 'Our API uptime reached 99.95 percents on this month.',
+        acceptedAnswers: [
+          'Our API uptime reached 99.95 percent this month.',
+          'Our API uptime reached 99.95% this month.',
+          'Our API uptime reached 99.95 percent in this month.',
+        ],
+        modelCorrection: 'Our API uptime reached 99.95 percent this month.',
+        explanationAr:
+          'كلمة percent لا تأخذ s الجمع أبداً، ولا نضع on قبل this month.',
+        difficulty: 'beginner',
+        skillTag: 'percent-grammar',
+      },
+      {
+        id: 'qwp-4',
+        type: 'fill',
+        promptAr: 'أكمل العبارة الصحيحة لذكر نسبة مخاطرة ١٪ ونسبة عائد إلى مخاطرة ١:٣:',
+        sentenceTemplate: 'I risk only 1% per trade ___ target a 1:3 ___ ratio.',
+        wordBank: ['and', 'risk-to-reward', 'or', 'slippage', 'to'],
+        acceptedAnswers: ['and risk-to-reward'],
+        correctAnswer: 'and ... risk-to-reward',
+        explanationAr:
+          'العبارة القياسية في التداول: I risk 1% per trade and target a 1:3 risk-to-reward ratio.',
+        difficulty: 'elementary',
+        skillTag: 'trading-ratios',
+      },
+      {
+        id: 'qwp-5',
+        type: 'mcq',
+        promptAr: 'ماذا تعني عبارة "Latency decreased by 40%, from 500ms to 300ms"؟',
+        promptEn: 'What does "Latency decreased by 40%, from 500ms to 300ms" mean?',
+        options: [
+          'زمن الاستجابة انخفض بنسبة ٤٠٪ ليصل من ٥٠٠ مللي ثانية إلى ٣٠٠ مللي ثانية',
+          'زمن الاستجابة ارتفع بنسبة ٤٠٪ فوق الحد المسموح',
+          'الخادم فقد ٤٠٪ من الحزم بسبب الجدار الناري',
+          'نسبة الخطأ في الواجهة أصبحت ٤٠٠٪',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'decreased by X% تعني انخفض بمقدار X%، و from ... to توضح القيمة قبل وبعد التحسين.',
+        difficulty: 'elementary',
+        skillTag: 'tech-metrics',
+      },
+      {
+        id: 'qwp-6',
+        type: 'interview_prompt',
+        promptAr: 'اكتب تقريراً قصيراً من جملتين بالإنجليزية تستخدم فيه نسبتين مئويتين مختلفتين (مثلاً نسبة ربح/تراجع أو نسبة نجاح اختبارات أو وقت تشغيل سيرفر):',
+        promptEn: 'Write 2 concise work sentences using at least two real percentage expressions.',
+        framework: 'General',
+        keyPointsAr: [
+          'استخدم نسبة عشرية مثل 2.5% أو 99.9% أو 0.5%',
+          'اذكر فعل تغير دقيق مثل increased by / dropped by / reached',
+          'تجنب وضع s في كلمة percent',
+        ],
+        rubricItemsAr: [
+          'استخدمت نسبتين مئويتين بشكل سليم نحوياً',
+          'جملتَي واضحتان وتصلحان لرسالة شغل أو توثيق فني',
+        ],
+        modelAnswerEn:
+          'Our backtest achieved a 64.5% win rate while keeping max drawdown below 5%. After optimizing the Python API, server latency dropped by 35% and uptime reached 99.9%.',
+        modelAnswerAr:
+          'حقق اختبارنا التاريخي نسبة ربح 64.5% مع إبقاء أقصى تراجع دون 5%. وبعد تحسين Python API انخفض تأخير السيرفر بنسبة 35% ووصل وقت التشغيل إلى 99.9%.',
+        sampleKeywords: ['percent', '%', 'rate', 'by', 'reached'],
+        explanationAr:
+          'الجمع بين النسبة الدقيقة (99.9%) وفعل التغيير (dropped by 35%) يجعلك تتحدث بلغة المهندسين والمحللين.',
+        difficulty: 'intermediate',
+        skillTag: 'work-percentage-writing',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 15. WORK DOMAINS — Trading (XAUUSD), AI/LLMs, Programming & Networking
+  // =========================================================================
+  {
+    id: 'quiz-work-domains-terminology',
+    titleAr: 'اختبار شغلي التخصصي: التداول، الذكاء الاصطناعي، البرمجة، والشبكات',
+    titleEn: 'Domain English: Trading, AI/LLMs, Coding & Networking',
+    descriptionAr:
+      'يغطي أهم المصطلحات العملية في عمل حسام اليومي: XAUUSD و SMC والـ Backtesting والـ Prompts والتوكنز و FastAPI/React و Docker/Nginx/Cloudflare.',
+    moduleTagAr: 'شغلي اليومي · 4 مجالات عملية',
+    dayHint: 25,
+    relatedResourceIds: [
+      'res-work-trading-english',
+      'res-work-ai-tech-english',
+      'res-work-dev-networking-english',
+      'res-work-networking-terms',
+    ],
+    estMinutes: 12,
+    passingScorePct: 70,
+    questions: [
+      {
+        id: 'qwd-1',
+        type: 'mcq',
+        promptAr: 'في تداول الذهب XAUUSD، ماذا يعني مصطلح "Liquidity Sweep"؟',
+        promptEn: 'In XAUUSD trading, what does "Liquidity Sweep" refer to?',
+        options: [
+          'كسر وهمي لقمة أو قاع لضرب أوامر الوقف (Stop Losses) قبل عكس الاتجاه',
+          'إغلاق السوق يوم الجمعة وتوقف السبريد تماماً',
+          'تحويل العملة من الدولار إلى اليورو عبر البنك المركزي',
+          'رفع الرافعة المالية إلى الحد الأقصى أثناء الأخبار',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'Liquidity sweep يعني سحب السيولة المتجمعة خلف القمم/القيعان (أوامر الوقف) ثم الانطلاق في الاتجاه الحقيقي.',
+        difficulty: 'elementary',
+        skillTag: 'trading-smc',
+      },
+      {
+        id: 'qwd-2',
+        type: 'mcq',
+        promptAr: 'في أنظمة الذكاء الاصطناعي، ماذا تعني كلمة "Hallucination"؟',
+        promptEn: 'What does "Hallucination" mean when working with an LLM?',
+        options: [
+          'اختلاق النموذج لمعلومة أو كود يبدو مقنعاً لكنه غير حقيقي أو غير دقيق',
+          'زيادة سرعة الخادم بنسبة ١٠٠٪ تلقائياً',
+          'ضغط الملفات قبل رفعها إلى قاعدة البيانات',
+          'نجاح جميع اختبارات الوحدة دون أخطاء',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'Model hallucination معناها أن النموذج يؤلف حقيقة أو اسم دالة غير موجود بثقة ظاهرية، لذا نقللها بـ RAG وخفض الـ Temperature.',
+        difficulty: 'elementary',
+        skillTag: 'ai-llm-terms',
+      },
+      {
+        id: 'qwd-3',
+        type: 'mcq',
+        promptAr: 'عند ظهور رمز الحالة HTTP 502 Bad Gateway خلف Nginx، ما السبب الأكثر احتمالاً؟',
+        promptEn: 'When Nginx returns 502 Bad Gateway, what usually happened?',
+        options: [
+          'البروكسي العكسي Nginx لم يتلقَّ استجابة صالحة من خدمة الباك إند أو حاوية Docker',
+          'كلمة مرور المستخدم في المتصفح قصيرة جداً',
+          'القرص الصلب في الجهاز المحلي ممتلئ بصور PNG',
+          'اللغة العربية مفعّلة في ملف HTML',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'HTTP 502 يعني أن البروكسي العكسي (مثل Nginx أو Cloudflare) وصل لكن الخادم الخلفي (FastAPI/Docker) متوقف أو رد برد غير صالح.',
+        difficulty: 'elementary',
+        skillTag: 'networking-http',
+      },
+      {
+        id: 'qwd-4',
+        type: 'fill',
+        promptAr: 'أكمل القاعدة الأمنية في برمجة Supabase و FastAPI:',
+        sentenceTemplate: 'Always enable Row-Level ___ on user tables and store API keys in ___ variables.',
+        wordBank: ['Security', 'environment', 'Latency', 'Slippage', 'packet'],
+        acceptedAnswers: ['Security environment'],
+        correctAnswer: 'Security ... environment',
+        explanationAr:
+          'المصطلحان الأساسيان: Row-Level Security (RLS) و environment variables (.env).',
+        difficulty: 'elementary',
+        skillTag: 'programming-security',
+      },
+      {
+        id: 'qwd-5',
+        type: 'fix',
+        promptAr: 'صحح الكلمة التقنية غير الدقيقة في وصف اختبار الاستراتيجية:',
+        incorrectSentence: 'Before live trading, we run a backtesting on historical XAUUSD data to prevent overfitting.',
+        acceptedAnswers: [
+          'Before live trading, we run a backtest on historical XAUUSD data to prevent overfitting.',
+          'Before live trading, we run backtesting on historical XAUUSD data to prevent overfitting.',
+        ],
+        modelCorrection:
+          'Before live trading, we run a backtest on historical XAUUSD data to prevent overfitting.',
+        explanationAr:
+          'نقول run a backtest (اسم مفرد مع أداة a) أو run backtesting (بدون a).',
+        difficulty: 'intermediate',
+        skillTag: 'trading-quant-grammar',
+      },
+      {
+        id: 'qwd-6',
+        type: 'interview_prompt',
+        promptAr: 'اشرح في ٢–٣ جمل بالإنجليزية أحد مشاريعك أو روتين شغلك (في التداول، الـ AI، البرمجة، أو السيرفرات) باستخدام مصطلحات إنجليزية حقيقية:',
+        promptEn: 'Describe one part of your real work workflow in 2-3 clear English sentences.',
+        framework: 'General',
+        keyPointsAr: [
+          'اذكر المجال بوضوح (Trading / AI / FastAPI / React / Docker / Cloudflare)',
+          'استخدم نسبة مئوية أو مقياس أداء واحد على الأقل',
+          'اكتب جملاً قصيرة وواضحة بدون حشو',
+        ],
+        rubricItemsAr: [
+          'تضمنت الإجابة مصطلحين تقنيين أو تداوليين صحيحين على الأقل',
+          'الزمن والصياغة الإنجليزية واضحة وقابلة للنطق المباشر',
+        ],
+        modelAnswerEn:
+          'I build full-stack web apps with React, TypeScript, and Python FastAPI, deployed on a Linux VPS behind Nginx and Cloudflare with 99.9% uptime. I also backtest XAUUSD strategies while keeping risk per trade at 1%.',
+        modelAnswerAr:
+          'أبني تطبيقات ويب متكاملة بـ React و TypeScript و Python FastAPI، منشورة على خادم Linux VPS خلف Nginx و Cloudflare بوقت تشغيل 99.9%. كما أختبر استراتيجيات الذهب XAUUSD مع حصر المخاطرة في 1% لكل صفقة.',
+        sampleKeywords: ['python', 'api', 'react', 'docker', 'vps', 'xauusd', 'risk', 'uptime', '%'],
+        explanationAr:
+          'هذه الفقرة تمنحك جاهزية فورية لتقديم نفسك وشغلك لأي عميل أو مقابلة تقنية أو شريك عمل.',
+        difficulty: 'intermediate',
+        skillTag: 'work-portfolio-summary',
       },
     ],
   },

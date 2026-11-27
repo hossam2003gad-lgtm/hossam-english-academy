@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Ear,
@@ -6,6 +6,7 @@ import {
   Mic,
   MicOff,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Volume2,
 } from 'lucide-react';
@@ -13,14 +14,20 @@ import type {
   AudioAccent,
   AudioSettings,
   AudioSpeed,
+  WorkDomainId,
 } from '@/types/coach';
 import {
+  ALPHABET_LETTERS,
   PHONETIC_DRILLS,
   getAllVocabCards,
 } from '@/data/lessons';
+import { WORK_DOMAINS_META } from '@/data/workEnglish';
 import {
   evaluateSpokenTranscript,
+  getFemaleEnglishVoices,
+  getSelectedVoiceLabelAr,
   getSpeechRecognitionCtor,
+  isSpeechSynthesisSupported,
   normalizeSpeechWords,
   playFeedbackTone,
   speakEnglish,
@@ -37,6 +44,7 @@ export interface PronunciationLabProps {
 }
 
 type LabSubTab = 'phonetics' | 'flashcards' | 'dictation';
+type AlphabetFilter = 'all' | 'vowels' | 'consonants';
 
 const DICTATION_ITEMS = [
   {
@@ -64,6 +72,26 @@ const DICTATION_ITEMS = [
     sentenceEn: 'What are you going to do this weekend?',
     hintAr: 'سؤال عن خطط نهاية الأسبوع باستخدام going to.',
   },
+  {
+    id: 'dict-6',
+    sentenceEn: 'Max drawdown dropped by two point five percent this week.',
+    hintAr: 'جملة تقارير عمل عن انخفاض التراجع بنسبة ٢٫٥٪ (اكتب الرقم كلمات أو 2.5%).',
+  },
+  {
+    id: 'dict-7',
+    sentenceEn: 'I risk one percent per trade with a one to three reward ratio.',
+    hintAr: 'عبارة تداول أساسية عن مخاطرة ١٪ ونسبة العائد ١ إلى ٣.',
+  },
+  {
+    id: 'dict-8',
+    sentenceEn: 'Keep prompts short to reduce latency and avoid hallucinations.',
+    hintAr: 'عبارة AI عملية عن تقصير الأوامر لتقليل زمن الاستجابة والهلوسة.',
+  },
+  {
+    id: 'dict-9',
+    sentenceEn: 'Server uptime reached ninety nine point nine percent behind Cloudflare.',
+    hintAr: 'جملة سيرفرات عن نسبة تشغيل الخادم 99.9% خلف Cloudflare.',
+  },
 ];
 
 export function PronunciationLab({
@@ -75,6 +103,12 @@ export function PronunciationLab({
   onRecordPronunciationScore,
 }: PronunciationLabProps) {
   const [subTab, setSubTab] = useState<LabSubTab>('phonetics');
+  const [alphabetFilter, setAlphabetFilter] = useState<AlphabetFilter>('all');
+  const [activeLetter, setActiveLetter] = useState<string | null>(null);
+  const [femaleVoices, setFemaleVoices] = useState<SpeechSynthesisVoice[]>(() =>
+    getFemaleEnglishVoices(audio.accent),
+  );
+
   const [customPhrase, setCustomPhrase] = useState(
     'Nice to meet you! Could you tell me how to get to the train station?',
   );
@@ -86,19 +120,70 @@ export function PronunciationLab({
   >({});
   const [micNoticeAr, setMicNoticeAr] = useState<string | null>(null);
 
-  const [vocabFilter, setVocabFilter] = useState<'all' | 'review' | 'mastered'>('all');
+  const [vocabFilter, setVocabFilter] = useState<'all' | 'review' | 'mastered'>(
+    'all',
+  );
+  const [domainFilter, setDomainFilter] = useState<'all' | 'general' | WorkDomainId>(
+    'all',
+  );
   const [dictIndex, setDictIndex] = useState(0);
   const [dictInput, setDictInput] = useState('');
   const [dictFeedback, setDictFeedback] = useState<boolean | null>(null);
 
-  const allVocab = useMemo(() => getAllVocabCards(), []);
+  const voicePreference = audio.voicePreference ?? 'female';
+
+  // Refresh installed female voices when browser loads speech voices asynchronously
+  useEffect(() => {
+    const syncVoices = () => {
+      setFemaleVoices(getFemaleEnglishVoices(audio.accent));
+    };
+    syncVoices();
+    if (!isSpeechSynthesisSupported()) return;
+    const synth = window.speechSynthesis;
+    synth.addEventListener?.('voiceschanged', syncVoices);
+    return () => {
+      synth.removeEventListener?.('voiceschanged', syncVoices);
+    };
+  }, [audio.accent]);
+
+  const allVocab = useMemo(() => getAllVocabCards({ includeWork: true }), []);
   const masteredSet = useMemo(() => new Set(masteredVocabIds), [masteredVocabIds]);
 
   const filteredVocab = useMemo(() => {
-    if (vocabFilter === 'mastered') return allVocab.filter((v) => masteredSet.has(v.id));
-    if (vocabFilter === 'review') return allVocab.filter((v) => !masteredSet.has(v.id));
-    return allVocab;
-  }, [allVocab, masteredSet, vocabFilter]);
+    const byDomain =
+      domainFilter === 'all'
+        ? allVocab
+        : domainFilter === 'general'
+          ? allVocab.filter((v) => !v.domain || v.domain === 'general')
+          : allVocab.filter((v) => v.domain === domainFilter);
+
+    if (vocabFilter === 'mastered') {
+      return byDomain.filter((v) => masteredSet.has(v.id));
+    }
+    if (vocabFilter === 'review') {
+      return byDomain.filter((v) => !masteredSet.has(v.id));
+    }
+    return byDomain;
+  }, [allVocab, masteredSet, vocabFilter, domainFilter]);
+
+  const filteredAlphabet = useMemo(() => {
+    if (alphabetFilter === 'vowels') {
+      return ALPHABET_LETTERS.filter((item) => item.isVowel);
+    }
+    if (alphabetFilter === 'consonants') {
+      return ALPHABET_LETTERS.filter((item) => !item.isVowel);
+    }
+    return ALPHABET_LETTERS;
+  }, [alphabetFilter]);
+
+  const speakWithFemaleVoice = (text: string, customRate?: number) => {
+    speakEnglish(text, {
+      accent: audio.accent,
+      rate: customRate ?? audio.rate,
+      voicePreference,
+      preferredVoiceName: audio.preferredVoiceName,
+    });
+  };
 
   const startMicEvaluation = (
     targetId: string,
@@ -136,11 +221,15 @@ export function PronunciationLab({
       rec.start();
     } catch {
       setListeningId(null);
-      setMicNoticeAr('تعذر بدء الميكروفون.');
+      setMicNoticeAr('تعذر بدء المايكروفون.');
     }
   };
 
   const currentDictation = DICTATION_ITEMS[dictIndex];
+  const selectedVoiceLabelAr = getSelectedVoiceLabelAr(
+    audio.accent,
+    audio.preferredVoiceName,
+  );
 
   const handleCheckDictation = () => {
     const target = normalizeSpeechWords(currentDictation.sentenceEn).join(' ');
@@ -152,7 +241,7 @@ export function PronunciationLab({
 
   return (
     <div className="space-y-6">
-      {/* Studio Control Header */}
+      {/* Studio Control Header + Female Voice Selector */}
       <section className="studio-card p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -161,15 +250,22 @@ export function PronunciationLab({
                 <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>مختبر الأصوات والنطق العملي</span>
               </span>
+              <span className="studio-badge bg-success-tint text-success border-success-border">
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>نطق بصوت فتاة واضح (تم استبعاد الأصوات الرجالية)</span>
+              </span>
               <span className="studio-badge bg-surface-muted text-ink border-border-hairline tabular-nums">
-                بطاقات متقنة: <bdi dir="ltr">{masteredVocabIds.length} / {allVocab.length}</bdi>
+                بطاقات متقنة:{' '}
+                <bdi dir="ltr">
+                  {masteredVocabIds.length} / {allVocab.length}
+                </bdi>
               </span>
             </div>
             <h2 className="text-xl font-extrabold text-ink">
-              تطوير الأذن والنطق بالأمريكي والبريطاني (US & UK Voice Lab)
+              الحروف من الصفر والأصوات بصوت أنثوي واضح (US & UK Voice Lab)
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted">
-              تدرّب على مخارج الحروف الصعبة للمتحدثين بالعربية، راجع البطاقات بالصوت، واختبر دقة نطقك عبر الميكروفون.
+              ابدأ بحروف <bdi dir="ltr">A–Z</bdi> المتحركة والساكنة، ثم تدرّب على مخارج الحروف الصعبة واختبر نطقك بالمايك.
             </p>
           </div>
 
@@ -178,13 +274,19 @@ export function PronunciationLab({
               <button
                 key={acc}
                 type="button"
-                onClick={() => onUpdateAudioSettings({ accent: acc })}
+                onClick={() =>
+                  onUpdateAudioSettings({
+                    accent: acc,
+                    voicePreference: 'female',
+                    preferredVoiceName: undefined,
+                  })
+                }
                 aria-pressed={audio.accent === acc}
                 className={`studio-btn py-1.5 px-3 text-xs ${
                   audio.accent === acc ? 'is-selected' : ''
                 }`}
               >
-                {acc === 'en-US' ? 'أمريكي US 🇺🇸' : 'بريطاني UK 🇬🇧'}
+                {acc === 'en-US' ? 'أمريكي أنثى 🇺🇸' : 'بريطاني أنثى 🇬🇧'}
               </button>
             ))}
             {([0.7, 0.95, 1.15] as AudioSpeed[]).map((spd) => (
@@ -200,6 +302,58 @@ export function PronunciationLab({
                 <bdi dir="ltr">{spd}x</bdi>
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Female Voice Dropdown Selector */}
+        <div className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <label
+              htmlFor="female-voice-select"
+              className="text-xs font-extrabold text-ink block"
+            >
+              🎙️ اختيار صوت المعلمة (الأصوات النسائية المتاحة على جهازك فقط):
+            </label>
+            <p className="text-xs text-ink-muted">
+              الصوت المستخدم الآن:{' '}
+              <strong className="text-primary">{selectedVoiceLabelAr}</strong>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              id="female-voice-select"
+              value={audio.preferredVoiceName ?? ''}
+              onChange={(e) =>
+                onUpdateAudioSettings({
+                  voicePreference: 'female',
+                  preferredVoiceName: e.target.value || undefined,
+                })
+              }
+              className="studio-input w-full sm:w-72 text-xs py-2"
+            >
+              <option value="">
+                تلقائي (أفضل صوت فتاة{' '}
+                {audio.accent === 'en-GB' ? 'بريطاني' : 'أمريكي'})
+              </option>
+              {femaleVoices.map((voice) => (
+                <option key={voice.name} value={voice.name}>
+                  {voice.name} ({voice.lang})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() =>
+                speakWithFemaleVoice(
+                  'Hello Hossam! Welcome to your English pronunciation studio.',
+                )
+              }
+              className="studio-btn studio-btn-primary py-2 px-3.5 text-xs shrink-0"
+            >
+              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>تجربة صوت المعلمة</span>
+            </button>
           </div>
         </div>
 
@@ -222,9 +376,7 @@ export function PronunciationLab({
             />
             <button
               type="button"
-              onClick={() =>
-                speakEnglish(customPhrase, { accent: audio.accent, rate: 0.7 })
-              }
+              onClick={() => speakWithFemaleVoice(customPhrase, 0.7)}
               className="studio-btn py-2 px-3 text-xs"
             >
               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -232,12 +384,7 @@ export function PronunciationLab({
             </button>
             <button
               type="button"
-              onClick={() =>
-                speakEnglish(customPhrase, {
-                  accent: audio.accent,
-                  rate: audio.rate,
-                })
-              }
+              onClick={() => speakWithFemaleVoice(customPhrase)}
               className="studio-btn studio-btn-primary py-2 px-3.5 text-xs"
             >
               <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -249,7 +396,9 @@ export function PronunciationLab({
                 startMicEvaluation('custom-lab', customPhrase, setCustomMicResult)
               }
               className={`studio-btn py-2 px-3.5 text-xs ${
-                listeningId === 'custom-lab' ? 'bg-danger text-white border-danger' : ''
+                listeningId === 'custom-lab'
+                  ? 'bg-danger text-white border-danger'
+                  : ''
               }`}
             >
               {listeningId === 'custom-lab' ? (
@@ -274,7 +423,7 @@ export function PronunciationLab({
             </div>
           ) : null}
           {micNoticeAr ? (
-            <p className="text-xs text-warning font-semibold">{micNoticeAr}</p>
+            <p className="text-xs text-warning-hover font-semibold">{micNoticeAr}</p>
           ) : null}
         </div>
 
@@ -282,9 +431,18 @@ export function PronunciationLab({
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              { id: 'phonetics' as LabSubTab, label: `ثنائيات الصوت الصعبة (${PHONETIC_DRILLS.length})` },
-              { id: 'flashcards' as LabSubTab, label: `بطاقات المفردات الصوتية (${allVocab.length})` },
-              { id: 'dictation' as LabSubTab, label: `الإملاء السمعي (${DICTATION_ITEMS.length})` },
+              {
+                id: 'phonetics' as LabSubTab,
+                label: `الحروف من الصفر والثنائيات (${PHONETIC_DRILLS.length})`,
+              },
+              {
+                id: 'flashcards' as LabSubTab,
+                label: `بطاقات المفردات الصوتية (${allVocab.length})`,
+              },
+              {
+                id: 'dictation' as LabSubTab,
+                label: `الإملاء السمعي (${DICTATION_ITEMS.length})`,
+              },
             ] as const
           ).map((tab) => (
             <button
@@ -302,132 +460,262 @@ export function PronunciationLab({
         </div>
       </section>
 
-      {/* Tab 1: Phonetic Contrasts */}
+      {/* Tab 1: A0 Alphabet Quick Board + Phonetic Contrasts */}
       {subTab === 'phonetics' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {PHONETIC_DRILLS.map((drill) => {
-            const bestScore = pronunciationScores[drill.id];
-            const latestEval = drillResults[drill.id];
-            const isListening = listeningId === drill.id;
-
-            return (
-              <article key={drill.id} className="studio-card p-5 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="studio-badge bg-primary-tint text-primary border-primary-border font-latin text-xs">
-                      <bdi dir="ltr">{drill.contrastEn}</bdi>
-                    </span>
-                    <h3 className="text-base font-extrabold text-ink mt-1.5">
-                      {drill.titleAr}
-                    </h3>
-                  </div>
-                  {bestScore !== undefined ? (
-                    <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
-                      أفضل نطق: <bdi dir="ltr">{bestScore}%</bdi>
-                    </span>
-                  ) : null}
-                </div>
-
-                <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-                  {drill.tipAr}
+        <div className="space-y-6">
+          {/* A0 Alphabet Sounds Quick Board */}
+          <section
+            aria-label="لوحة الحروف الإنجليزية A–Z"
+            className="studio-card p-5 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <span>
+                    لوحة الحروف الإنجليزية من الصفر (<bdi dir="ltr">A0 Alphabet</bdi>)
+                  </span>
+                </h3>
+                <p className="text-xs text-ink-muted">
+                  اضغط على أي حرف لسماع اسمه ومثال كلمة بصوت المعلمة الواضح (تم تمييز الحروف المتحركة{' '}
+                  <bdi dir="ltr">A, E, I, O, U</bdi>).
                 </p>
+              </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {[drill.pairA, drill.pairB].map((pair, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-border-hairline bg-surface-muted/50 p-3 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p dir="ltr" className="text-sm font-bold text-ink font-latin">
-                          {pair.text}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            speakEnglish(pair.text.replace(/\//g, ', '), {
-                              accent: audio.accent,
-                              rate: 0.7,
-                            })
-                          }
-                          aria-label={`اسمع ${pair.text}`}
-                          className="studio-btn py-1 px-2 text-xs shrink-0"
-                        >
-                          <Volume2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      <p className="text-[11px] text-primary font-semibold">
-                        {pair.phoneticAr}
-                      </p>
-                      <p className="text-[11px] text-ink-muted">{pair.meaningAr}</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all' as const, label: 'الكل (26)' },
+                    { id: 'vowels' as const, label: 'متحركة (5)' },
+                    { id: 'consonants' as const, label: 'ساكنة (21)' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={alphabetFilter === f.id}
+                    onClick={() => setAlphabetFilter(f.id)}
+                    className={`studio-btn py-1 px-2.5 text-xs ${
+                      alphabetFilter === f.id ? 'is-selected' : ''
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-7 gap-2.5">
+              {filteredAlphabet.map((item) => {
+                const isActive = activeLetter === item.letter;
+                return (
+                  <button
+                    key={item.letter}
+                    type="button"
+                    onClick={() => {
+                      setActiveLetter(item.letter);
+                      speakWithFemaleVoice(`${item.letter}. ${item.sampleWordEn}`);
+                    }}
+                    className={`studio-card-interactive p-3 text-start space-y-1 ${
+                      isActive
+                        ? 'is-selected'
+                        : item.isVowel
+                          ? 'border-warning-border bg-warning-tint/30'
+                          : 'bg-surface-muted/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        dir="ltr"
+                        className="text-lg font-extrabold text-ink font-latin"
+                      >
+                        {item.letter}
+                        {item.letter.toLowerCase()}
+                      </span>
+                      <span
+                        className={`studio-badge text-[10px] py-0 px-1.5 ${
+                          item.isVowel
+                            ? 'bg-warning text-white border-warning'
+                            : 'bg-surface text-ink-muted border-border-hairline'
+                        }`}
+                      >
+                        {item.isVowel ? 'متحرك' : 'ساكن'}
+                      </span>
                     </div>
-                  ))}
-                </div>
-
-                <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-2">
-                  <p dir="ltr" className="text-sm font-bold text-ink font-latin">
-                    {drill.practiceSentenceEn}
-                  </p>
-                  <p className="text-xs text-ink-muted">{drill.practiceSentenceAr}</p>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        speakEnglish(drill.practiceSentenceEn, {
-                          accent: audio.accent,
-                          rate: 0.7,
-                        })
-                      }
-                      className="studio-btn py-1 px-2.5 text-xs"
-                    >
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>بطيء 0.7x</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        speakEnglish(drill.practiceSentenceEn, {
-                          accent: audio.accent,
-                          rate: audio.rate,
-                        })
-                      }
-                      className="studio-btn py-1 px-2.5 text-xs"
-                    >
-                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>عادي</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        startMicEvaluation(drill.id, drill.practiceSentenceEn, (res) =>
-                          setDrillResults((prev) => ({ ...prev, [drill.id]: res })),
-                        )
-                      }
-                      className={`studio-btn py-1 px-3 text-xs ${
-                        isListening
-                          ? 'bg-danger text-white border-danger'
-                          : 'studio-btn-primary'
-                      }`}
-                    >
-                      <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isListening ? 'تحدث الآن...' : 'فحص بالمايك'}</span>
-                    </button>
-                  </div>
-                  {latestEval ? (
-                    <p className="text-xs font-bold text-primary pt-1">
-                      <bdi dir="ltr">{latestEval.accuracyPct}%</bdi> — {latestEval.feedbackAr}
+                    <p className="text-[11px] font-bold text-primary">
+                      {item.phoneticAr}
                     </p>
-                  ) : null}
-                </div>
-              </article>
-            );
-          })}
+                    <p className="text-[11px] text-ink-muted truncate">
+                      <bdi dir="ltr" className="font-latin font-semibold text-ink">
+                        {item.sampleWordEn}
+                      </bdi>{' '}
+                      · {item.sampleMeaningAr}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Phonetic Contrasts Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {PHONETIC_DRILLS.map((drill) => {
+              const bestScore = pronunciationScores[drill.id];
+              const latestEval = drillResults[drill.id];
+              const isListening = listeningId === drill.id;
+
+              return (
+                <article key={drill.id} className="studio-card p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border font-latin text-xs">
+                        <bdi dir="ltr">{drill.contrastEn}</bdi>
+                      </span>
+                      <h3 className="text-base font-extrabold text-ink mt-1.5">
+                        {drill.titleAr}
+                      </h3>
+                    </div>
+                    {bestScore !== undefined ? (
+                      <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+                        أفضل نطق: <bdi dir="ltr">{bestScore}%</bdi>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+                    {drill.tipAr}
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {[drill.pairA, drill.pairB].map((pair, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-border-hairline bg-surface-muted/50 p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p
+                            dir="ltr"
+                            className="text-sm font-bold text-ink font-latin"
+                          >
+                            {pair.text}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakWithFemaleVoice(
+                                pair.text.replace(/\//g, ', '),
+                                0.7,
+                              )
+                            }
+                            aria-label={`اسمع ${pair.text}`}
+                            className="studio-btn py-1 px-2 text-xs shrink-0"
+                          >
+                            <Volume2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-primary font-semibold">
+                          {pair.phoneticAr}
+                        </p>
+                        <p className="text-[11px] text-ink-muted">
+                          {pair.meaningAr}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-2">
+                    <p dir="ltr" className="text-sm font-bold text-ink font-latin">
+                      {drill.practiceSentenceEn}
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      {drill.practiceSentenceAr}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          speakWithFemaleVoice(drill.practiceSentenceEn, 0.7)
+                        }
+                        className="studio-btn py-1 px-2.5 text-xs"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>بطيء 0.7x</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          speakWithFemaleVoice(drill.practiceSentenceEn)
+                        }
+                        className="studio-btn py-1 px-2.5 text-xs"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>عادي</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          startMicEvaluation(
+                            drill.id,
+                            drill.practiceSentenceEn,
+                            (res) =>
+                              setDrillResults((prev) => ({
+                                ...prev,
+                                [drill.id]: res,
+                              })),
+                          )
+                        }
+                        className={`studio-btn py-1 px-3 text-xs ${
+                          isListening
+                            ? 'bg-danger text-white border-danger'
+                            : 'studio-btn-primary'
+                        }`}
+                      >
+                        <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{isListening ? 'تحدث الآن...' : 'فحص بالمايك'}</span>
+                      </button>
+                    </div>
+                    {latestEval ? (
+                      <p className="text-xs font-bold text-primary pt-1">
+                        <bdi dir="ltr">{latestEval.accuracyPct}%</bdi> —{' '}
+                        {latestEval.feedbackAr}
+                      </p>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         </div>
       ) : null}
 
       {/* Tab 2: Flashcards Deck */}
       {subTab === 'flashcards' ? (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'all' as const, label: `كل الكلمات (${allVocab.length})` },
+                { id: 'general' as const, label: 'التأسيس A0–B1' },
+                ...WORK_DOMAINS_META.map((d) => ({
+                  id: d.id,
+                  label: d.shortAr,
+                })),
+              ] as const
+            ).map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                aria-pressed={domainFilter === d.id}
+                onClick={() => setDomainFilter(d.id)}
+                className={`studio-btn py-1.5 px-3 text-xs ${
+                  domainFilter === d.id ? 'is-selected' : ''
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+
           <div className="flex flex-wrap items-center gap-2">
             {(
               [
@@ -468,7 +756,10 @@ export function PronunciationLab({
                       <span className="text-[11px] text-ink-subtle tabular-nums">
                         اليوم <bdi dir="ltr">{card.lessonDay}</bdi>
                       </span>
-                      <h4 dir="ltr" className="text-base font-extrabold text-ink font-latin">
+                      <h4
+                        dir="ltr"
+                        className="text-base font-extrabold text-ink font-latin"
+                      >
                         {card.wordEn}
                       </h4>
                       <p className="text-xs text-primary font-semibold">
@@ -502,10 +793,7 @@ export function PronunciationLab({
                     <button
                       type="button"
                       onClick={() =>
-                        speakEnglish(`${card.wordEn}. ${card.exampleEn}`, {
-                          accent: audio.accent,
-                          rate: 0.7,
-                        })
+                        speakWithFemaleVoice(`${card.wordEn}. ${card.exampleEn}`, 0.7)
                       }
                       className="studio-btn py-1 px-2.5 text-xs"
                     >
@@ -515,10 +803,7 @@ export function PronunciationLab({
                     <button
                       type="button"
                       onClick={() =>
-                        speakEnglish(`${card.wordEn}. ${card.exampleEn}`, {
-                          accent: audio.accent,
-                          rate: audio.rate,
-                        })
+                        speakWithFemaleVoice(`${card.wordEn}. ${card.exampleEn}`)
                       }
                       className="studio-btn studio-btn-primary py-1 px-2.5 text-xs"
                     >
@@ -540,7 +825,10 @@ export function PronunciationLab({
             <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
               <Ear className="h-3.5 w-3.5" aria-hidden="true" />
               <span>
-                تمرين إملاء <bdi dir="ltr">{dictIndex + 1} / {DICTATION_ITEMS.length}</bdi>
+                تمرين إملاء{' '}
+                <bdi dir="ltr">
+                  {dictIndex + 1} / {DICTATION_ITEMS.length}
+                </bdi>
               </span>
             </span>
             <button
@@ -567,10 +855,7 @@ export function PronunciationLab({
             <button
               type="button"
               onClick={() =>
-                speakEnglish(currentDictation.sentenceEn, {
-                  accent: audio.accent,
-                  rate: 0.7,
-                })
+                speakWithFemaleVoice(currentDictation.sentenceEn, 0.7)
               }
               className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
             >
@@ -579,12 +864,7 @@ export function PronunciationLab({
             </button>
             <button
               type="button"
-              onClick={() =>
-                speakEnglish(currentDictation.sentenceEn, {
-                  accent: audio.accent,
-                  rate: audio.rate,
-                })
-              }
+              onClick={() => speakWithFemaleVoice(currentDictation.sentenceEn)}
               className="studio-btn py-2 px-4 text-xs sm:text-sm"
             >
               <Volume2 className="h-4 w-4" aria-hidden="true" />
@@ -647,7 +927,7 @@ export function PronunciationLab({
                 setDictInput('');
                 setDictFeedback(null);
               }}
-              className="studio-btn py-1.5 px-3 text-xs disabled:opacity-45"
+              className="studio-btn py-1.5 px-3 text-xs"
             >
               الجملة السابقة
             </button>
@@ -659,7 +939,7 @@ export function PronunciationLab({
                 setDictInput('');
                 setDictFeedback(null);
               }}
-              className="studio-btn studio-btn-primary py-1.5 px-3 text-xs disabled:opacity-45"
+              className="studio-btn studio-btn-primary py-1.5 px-3 text-xs"
             >
               الجملة التالية
             </button>

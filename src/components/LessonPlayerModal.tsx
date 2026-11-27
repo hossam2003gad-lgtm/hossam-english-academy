@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,18 +8,27 @@ import {
   Film,
   GraduationCap,
   HelpCircle,
+  Loader2,
+  Lock,
   Mic,
   MicOff,
+  RotateCcw,
   Sparkles,
+  Unlock,
   Volume2,
   X,
 } from 'lucide-react';
 import type {
+  AiLessonVerification,
+  AppState,
   AudioSettings,
   InteractiveLesson,
   VideoResource,
 } from '@/types/coach';
+import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
 import { getResourceById } from '@/data/curriculum';
+import { getLessonByOrderIndex } from '@/data/lessons';
+import { verifyStudentAnswerWithAi } from '@/utils/aiTutor';
 import {
   evaluateSpokenTranscript,
   getSpeechRecognitionCtor,
@@ -32,13 +41,20 @@ import {
 export interface LessonPlayerModalProps {
   isOpen: boolean;
   lesson: InteractiveLesson | null;
+  state?: AppState;
   customResources?: VideoResource[];
   audio: AudioSettings;
   completedLessonIds: string[];
   masteredVocabIds: string[];
+  aiVerifiedLessons?: Record<string, AiLessonVerification>;
+  strictStepLock?: boolean;
   onToggleLessonCompleted: (lessonId: string) => void;
   onToggleVocabMastered: (vocabId: string) => void;
   onRecordPronunciationScore: (drillId: string, scorePct: number) => void;
+  onRecordAiVerification?: (verification: AiLessonVerification) => void;
+  onSaveAiVerification?: (verification: AiLessonVerification) => void;
+  onToggleStrictStepLock?: (enabled?: boolean) => void;
+  onOpenNextLesson?: (lesson: InteractiveLesson) => void;
   onOpenResourceVideo: (resourceId: string) => void;
   onOpenAiWithLesson: (lesson: InteractiveLesson) => void;
   onOpenQuiz: (quizId: string) => void;
@@ -50,35 +66,101 @@ type LessonStep = 1 | 2 | 3 | 4;
 export function LessonPlayerModal({
   isOpen,
   lesson,
+  state,
   customResources = [],
   audio,
   completedLessonIds,
   masteredVocabIds,
+  aiVerifiedLessons,
+  strictStepLock = true,
   onToggleLessonCompleted,
   onToggleVocabMastered,
   onRecordPronunciationScore,
+  onRecordAiVerification,
+  onSaveAiVerification,
+  onOpenNextLesson,
   onOpenResourceVideo,
   onOpenAiWithLesson,
   onOpenQuiz,
   onClose,
 }: LessonPlayerModalProps) {
   const [step, setStep] = useState<LessonStep>(1);
+  const [stepNoticeAr, setStepNoticeAr] = useState<string | null>(null);
+
+  // Step 1 inner completion tracking
+  const [heardVocabIds, setHeardVocabIds] = useState<string[]>([]);
+  const [selectedWordIndices, setSelectedWordIndices] = useState<number[]>([]);
+  const [tapChecked, setTapChecked] = useState<boolean | null>(null);
+  const [audioMatchChoice, setAudioMatchChoice] = useState<number | null>(null);
+  const [audioMatchSolved, setAudioMatchSolved] = useState(false);
+
+  // Step 2 inner completion tracking
+  const [videoTakeawaysConfirmed, setVideoTakeawaysConfirmed] = useState(false);
+
+  // Step 3 inner completion tracking
+  const [practicedPhraseIndices, setPracticedPhraseIndices] = useState<number[]>([]);
   const [dictationInput, setDictationInput] = useState('');
   const [dictationChecked, setDictationChecked] = useState<boolean | null>(null);
   const [showDictationHint, setShowDictationHint] = useState(false);
-
   const [listeningPhraseIdx, setListeningPhraseIdx] = useState<number | null>(null);
-  const [micResults, setMicResults] = useState<Record<number, PronunciationEvaluation>>({});
+  const [micResults, setMicResults] = useState<
+    Record<number, PronunciationEvaluation>
+  >({});
   const [micNoticeAr, setMicNoticeAr] = useState<string | null>(null);
+
+  // Step 4 AI Verification Gate state
+  const [aiAnswerInput, setAiAnswerInput] = useState('');
+  const [aiUsedMic, setAiUsedMic] = useState(false);
+  const [aiListeningMic, setAiListeningMic] = useState(false);
+  const [aiSubmitting, setAiSubmitting] = useState(false);
+  const [aiVerificationResult, setAiVerificationResult] =
+    useState<AiLessonVerification | null>(null);
+  const [showAiSample, setShowAiSample] = useState(false);
+  const [celebrateUnlock, setCelebrateUnlock] = useState(false);
+
+  const voicePreference = audio.voicePreference ?? 'female';
+  const prevStep2UnlockedRef = useRef(false);
+  const prevStep3UnlockedRef = useRef(false);
+  const prevStep4UnlockedRef = useRef(false);
+
+  const verifiedMap = aiVerifiedLessons ?? state?.aiVerifiedLessons ?? {};
+  const existingVerification = lesson ? verifiedMap[lesson.id] : undefined;
 
   useEffect(() => {
     if (!isOpen || !lesson) return;
+    const savedVerif = verifiedMap[lesson.id];
+    const alreadyPassed = Boolean(savedVerif?.passed);
+
     setStep(1);
-    setDictationInput('');
-    setDictationChecked(null);
+    setStepNoticeAr(null);
+    setHeardVocabIds([]);
+    setSelectedWordIndices([]);
+    setTapChecked(alreadyPassed ? true : null);
+    setAudioMatchChoice(
+      alreadyPassed && lesson.audioMatchTask
+        ? lesson.audioMatchTask.correctIndex
+        : null,
+    );
+    setAudioMatchSolved(alreadyPassed || !lesson.audioMatchTask);
+    setVideoTakeawaysConfirmed(alreadyPassed);
+    setPracticedPhraseIndices([]);
+    setDictationInput(alreadyPassed ? lesson.dictationSentenceEn : '');
+    setDictationChecked(alreadyPassed ? true : null);
     setShowDictationHint(false);
+    setListeningPhraseIdx(null);
     setMicResults({});
     setMicNoticeAr(null);
+    setAiAnswerInput(savedVerif?.studentAnswerEn ?? '');
+    setAiUsedMic(false);
+    setAiListeningMic(false);
+    setAiSubmitting(false);
+    setAiVerificationResult(savedVerif ?? null);
+    setShowAiSample(false);
+    setCelebrateUnlock(false);
+
+    prevStep2UnlockedRef.current = alreadyPassed;
+    prevStep3UnlockedRef.current = alreadyPassed;
+    prevStep4UnlockedRef.current = alreadyPassed;
   }, [isOpen, lesson?.id]);
 
   useEffect(() => {
@@ -92,18 +174,172 @@ export function LessonPlayerModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
+  const effectiveState = useMemo<AppState>(() => {
+    if (state) return state;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    return {
+      version: 4,
+      settings: {
+        userName: 'حسام',
+        currentLevel: 'A1-A2',
+        learningGoal: 'daily_fluency',
+        targetDate: todayIso,
+        startDate: todayIso,
+        currentDate: todayIso,
+        dailyHours: 2,
+        activeTrackIds: [],
+        playlistLimits: {},
+        videoTimeLimits: {},
+        aiTutor: DEFAULT_AI_TUTOR_SETTINGS,
+        audio,
+      },
+      customResources,
+      tasks: [],
+      watchedEpisodes: {},
+      watchedSegments: {},
+      quizProgress: {},
+      rescheduleHistory: [],
+      completedLessonIds,
+      masteredVocabIds,
+      aiVerifiedLessons: verifiedMap,
+      strictStepLock,
+      updatedAt: new Date().toISOString(),
+    };
+  }, [
+    state,
+    audio,
+    customResources,
+    completedLessonIds,
+    masteredVocabIds,
+    verifiedMap,
+    strictStepLock,
+  ]);
+
+  const masteredSet = new Set(masteredVocabIds);
+  const heardSet = new Set(heardVocabIds);
+  const lessonVocabCards = lesson?.vocabCards ?? [];
+  const vocabReviewedCount = lessonVocabCards.filter(
+    (card) => masteredSet.has(card.id) || heardSet.has(card.id),
+  ).length;
+  const allVocabReviewed =
+    lessonVocabCards.length === 0 || vocabReviewedCount >= lessonVocabCards.length;
+  const tapTaskSolved = !lesson?.tapBuilderTask || tapChecked === true;
+  const audioTaskSolved = !lesson?.audioMatchTask || audioMatchSolved;
+
+  const reviewModeUnlocked =
+    !strictStepLock || Boolean(existingVerification?.passed);
+
+  const step2Unlocked =
+    Boolean(isOpen && lesson) &&
+    (reviewModeUnlocked || (allVocabReviewed && tapTaskSolved && audioTaskSolved));
+  const step3Unlocked =
+    Boolean(isOpen && lesson) &&
+    (reviewModeUnlocked || (step2Unlocked && videoTakeawaysConfirmed));
+  const speakingPracticedDone =
+    practicedPhraseIndices.length > 0 || Object.keys(micResults).length > 0;
+  const step4Unlocked =
+    Boolean(isOpen && lesson) &&
+    (reviewModeUnlocked ||
+      (step3Unlocked && speakingPracticedDone && dictationChecked === true));
+
+  // Announce newly unlocked step gently in an effect (strictly before early return)
+  useEffect(() => {
+    if (!isOpen || !lesson) return;
+    if (step2Unlocked && !prevStep2UnlockedRef.current) {
+      prevStep2UnlockedRef.current = true;
+      playFeedbackTone('step', audio.soundEffects);
+    }
+    if (step3Unlocked && !prevStep3UnlockedRef.current) {
+      prevStep3UnlockedRef.current = true;
+      playFeedbackTone('step', audio.soundEffects);
+    }
+    if (step4Unlocked && !prevStep4UnlockedRef.current) {
+      prevStep4UnlockedRef.current = true;
+      playFeedbackTone('step', audio.soundEffects);
+    }
+  }, [isOpen, lesson, step2Unlocked, step3Unlocked, step4Unlocked, audio.soundEffects]);
+
   if (!isOpen || !lesson) return null;
 
-  const isCompleted = completedLessonIds.includes(lesson.id);
-  const masteredSet = new Set(masteredVocabIds);
+  const isCompleted =
+    completedLessonIds.includes(lesson.id) || Boolean(existingVerification?.passed);
   const linkedResource = lesson.linkedResourceId
     ? getResourceById(lesson.linkedResourceId, customResources)
     : undefined;
+  const nextSequentialLesson = getLessonByOrderIndex(lesson.orderIndex + 1);
+
+  const isStepUnlocked = (targetStep: LessonStep): boolean => {
+    if (targetStep === 1) return true;
+    if (targetStep === 2) return step2Unlocked;
+    if (targetStep === 3) return step3Unlocked;
+    return step4Unlocked;
+  };
+
+  const markVocabHeard = (cardId: string) => {
+    setHeardVocabIds((prev) => (prev.includes(cardId) ? prev : [...prev, cardId]));
+  };
+
+  const markPhrasePracticed = (idx: number) => {
+    setPracticedPhraseIndices((prev) =>
+      prev.includes(idx) ? prev : [...prev, idx],
+    );
+  };
+
+  const speakWithFemaleVoice = (text: string, customRate?: number) => {
+    speakEnglish(text, {
+      accent: audio.accent,
+      rate: customRate ?? audio.rate,
+      voicePreference,
+      preferredVoiceName: audio.preferredVoiceName,
+    });
+  };
+
+  const handleToggleWordTile = (bankIdx: number) => {
+    setTapChecked(null);
+    setSelectedWordIndices((prev) => {
+      if (prev.includes(bankIdx)) {
+        return prev.filter((i) => i !== bankIdx);
+      }
+      const word = lesson.tapBuilderTask?.wordBank[bankIdx];
+      if (word) {
+        speakWithFemaleVoice(word);
+      }
+      return [...prev, bankIdx];
+    });
+  };
+
+  const handleCheckTapBuilder = () => {
+    if (!lesson.tapBuilderTask) return;
+    const builtSentence = selectedWordIndices
+      .map((idx) => lesson.tapBuilderTask!.wordBank[idx])
+      .join(' ');
+    const normalizedBuilt = normalizeSpeechWords(builtSentence).join(' ');
+    const normalizedTarget = normalizeSpeechWords(
+      lesson.tapBuilderTask.targetSentenceEn,
+    ).join(' ');
+
+    const ok = Boolean(normalizedBuilt) && normalizedBuilt === normalizedTarget;
+    setTapChecked(ok);
+    playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
+    if (ok) {
+      speakWithFemaleVoice(lesson.tapBuilderTask.targetSentenceEn);
+    }
+  };
+
+  const handleSelectAudioMatch = (optionIdx: number) => {
+    if (!lesson.audioMatchTask) return;
+    setAudioMatchChoice(optionIdx);
+    const ok = optionIdx === lesson.audioMatchTask.correctIndex;
+    setAudioMatchSolved(ok);
+    playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
+  };
 
   const startMicCheck = (phraseIdx: number, targetEn: string) => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      setMicNoticeAr('تقييم الميكروفون (SpeechRecognition) مدعوم في Chrome و Edge.');
+      setMicNoticeAr(
+        'تقييم الميكروفون (SpeechRecognition) مدعوم في Chrome و Edge. يمكنك الاستماع للنطق والضغط على "تدربتُ بصوت عالٍ ✓".',
+      );
       return;
     }
     try {
@@ -117,7 +353,11 @@ export function LessonPlayerModal({
         const spoken = event.results?.[0]?.[0]?.transcript ?? '';
         const evalRes = evaluateSpokenTranscript(targetEn, spoken);
         setMicResults((prev) => ({ ...prev, [phraseIdx]: evalRes }));
-        onRecordPronunciationScore(`${lesson.id}-p-${phraseIdx}`, evalRes.accuracyPct);
+        markPhrasePracticed(phraseIdx);
+        onRecordPronunciationScore(
+          `${lesson.id}-p-${phraseIdx}`,
+          evalRes.accuracyPct,
+        );
         playFeedbackTone(
           evalRes.accuracyPct >= 75 ? 'success' : 'step',
           audio.soundEffects,
@@ -135,6 +375,43 @@ export function LessonPlayerModal({
     }
   };
 
+  const startAiGateMic = () => {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setMicNoticeAr(
+        'إملاء الميكروفون مدعوم في Chrome و Edge. يمكنك كتابة إجابتك بالإنجليزية في الخانة أدناه.',
+      );
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = audio.accent;
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      setMicNoticeAr(null);
+      setAiListeningMic(true);
+      rec.onresult = (event) => {
+        const spoken = event.results?.[0]?.[0]?.transcript ?? '';
+        if (spoken.trim()) {
+          setAiAnswerInput((prev) =>
+            prev.trim() ? `${prev.trim()} ${spoken.trim()}` : spoken.trim(),
+          );
+          setAiUsedMic(true);
+          playFeedbackTone('step', audio.soundEffects);
+        }
+      };
+      rec.onerror = () => {
+        setAiListeningMic(false);
+        setMicNoticeAr('تعذر تسجيل الصوت — تأكد من إذن المايكروفون.');
+      };
+      rec.onend = () => setAiListeningMic(false);
+      rec.start();
+    } catch {
+      setAiListeningMic(false);
+      setMicNoticeAr('تعذر تشغيل المايكروفون حالياً.');
+    }
+  };
+
   const handleCheckDictation = () => {
     if (!dictationInput.trim()) return;
     const target = normalizeSpeechWords(lesson.dictationSentenceEn).join(' ');
@@ -143,6 +420,75 @@ export function LessonPlayerModal({
     setDictationChecked(ok);
     playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
   };
+
+  const handleSubmitAiVerification = async () => {
+    if (!aiAnswerInput.trim() || aiSubmitting) return;
+    setAiSubmitting(true);
+    setCelebrateUnlock(false);
+    try {
+      const verification = await verifyStudentAnswerWithAi({
+        lesson,
+        studentAnswerEn: aiAnswerInput,
+        mode: aiUsedMic ? 'speech' : 'text',
+        state: effectiveState,
+      });
+      setAiVerificationResult(verification);
+      if (verification.passed) {
+        const handler = onRecordAiVerification ?? onSaveAiVerification;
+        if (handler) {
+          handler(verification);
+        } else if (!isCompleted) {
+          onToggleLessonCompleted(lesson.id);
+        }
+        setCelebrateUnlock(true);
+        playFeedbackTone('success', audio.soundEffects);
+      } else {
+        playFeedbackTone('error', audio.soundEffects);
+      }
+    } finally {
+      setAiSubmitting(false);
+    }
+  };
+
+  const handleNavigateStep = (targetStep: LessonStep) => {
+    if (!isStepUnlocked(targetStep)) {
+      playFeedbackTone('error', audio.soundEffects);
+      setStepNoticeAr(
+        targetStep === 2
+          ? 'أكمل مراجعة الكلمات + ترتيب الجملة + التطابق السمعي في الخطوة ١ لفتح الخطوة ٢.'
+          : targetStep === 3
+            ? 'أكمل الخطوة ٢ واضغط "فهمت خلاصات الفيديو ✓" لفتح الخطوة ٣.'
+            : 'أكمل التدريب الصوتي وتحدي الإملاء في الخطوة ٣ لفتح اختبار الذكاء الاصطناعي.',
+      );
+      return;
+    }
+    setStepNoticeAr(null);
+    setStep(targetStep);
+  };
+
+  const getNextStepRequirementHintAr = (): string | null => {
+    if (step === 1 && !step2Unlocked) {
+      const missing: string[] = [];
+      if (!allVocabReviewed) {
+        missing.push(`سماع/حفظ الكلمات (${vocabReviewedCount}/${lesson.vocabCards.length})`);
+      }
+      if (!tapTaskSolved) missing.push('ترتيب الجملة');
+      if (!audioTaskSolved) missing.push('التطابق السمعي');
+      return `لفتح الخطوة ٢، أكمل: ${missing.join(' + ')}`;
+    }
+    if (step === 2 && !step3Unlocked) {
+      return 'اضغط "فهمت خلاصات الفيديو ✓" لفتح الخطوة ٣';
+    }
+    if (step === 3 && !step4Unlocked) {
+      const missing: string[] = [];
+      if (!speakingPracticedDone) missing.push('التدرب على نطق عبارة واحدة');
+      if (dictationChecked !== true) missing.push('إتمام تحدي الإملاء');
+      return `لفتح اختبار AI، أكمل: ${missing.join(' + ')}`;
+    }
+    return null;
+  };
+
+  const nextHintAr = getNextStepRequirementHintAr();
 
   return (
     <div
@@ -157,19 +503,26 @@ export function LessonPlayerModal({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="studio-badge bg-primary text-primary-foreground border-primary tabular-nums">
-                الأسبوع <bdi dir="ltr">{lesson.weekNumber}</bdi> · اليوم{' '}
-                <bdi dir="ltr">{lesson.dayNumber}</bdi>
+                خطوة <bdi dir="ltr">{lesson.orderIndex} / 12</bdi> ·{' '}
+                <bdi dir="ltr">{lesson.cefrLevel}</bdi>
               </span>
               <span className="studio-badge bg-surface text-ink border-border-hairline font-latin">
                 <bdi dir="ltr">{lesson.titleEn}</bdi>
               </span>
-              {isCompleted ? (
+              {existingVerification?.passed ? (
+                <span className="studio-badge bg-success text-white border-success tabular-nums">
+                  موثق بالـ AI ✓ (<bdi dir="ltr">{existingVerification.scorePct}%</bdi>)
+                </span>
+              ) : isCompleted ? (
                 <span className="studio-badge bg-success text-white border-success">
-                  منجز ✓ (+35 XP)
+                  منجز ✓
                 </span>
               ) : null}
             </div>
-            <h2 id="lesson-modal-title" className="text-lg sm:text-xl font-extrabold text-ink">
+            <h2
+              id="lesson-modal-title"
+              className="text-lg sm:text-xl font-extrabold text-ink"
+            >
               {lesson.titleAr}
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted">{lesson.goalAr}</p>
@@ -184,37 +537,102 @@ export function LessonPlayerModal({
           </button>
         </header>
 
-        {/* 4-Step Tabs */}
+        {/* 4-Step Locked Tabs */}
         <nav
           aria-label="خطوات الدرس التفاعلي"
           className="flex flex-wrap items-center gap-2 px-4 sm:px-5 py-3 border-b border-border-hairline bg-surface"
         >
           {(
             [
-              { n: 1 as LessonStep, label: '١. القاعدة والكلمات 🔊' },
-              { n: 2 as LessonStep, label: '٢. الفيديو والملخص 🎬' },
-              { n: 3 as LessonStep, label: '٣. التحدث والإملاء 🎤' },
-              { n: 4 as LessonStep, label: '٤. التقييم والإتمام 🎯' },
+              { n: 1 as LessonStep, label: '١. القاعدة والكلمات والترتيب' },
+              { n: 2 as LessonStep, label: '٢. الفيديو والخلاصات' },
+              { n: 3 as LessonStep, label: '٣. التحدث والإملاء' },
+              { n: 4 as LessonStep, label: '٤. اختبار AI للفتح' },
             ] as const
-          ).map((item) => (
-            <button
-              key={item.n}
-              type="button"
-              onClick={() => setStep(item.n)}
-              aria-current={step === item.n ? 'step' : undefined}
-              className={`studio-btn py-1.5 px-3 text-xs sm:text-sm ${
-                step === item.n ? 'is-selected' : ''
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          ).map((item) => {
+            const unlocked = isStepUnlocked(item.n);
+            const active = step === item.n;
+            return (
+              <button
+                key={item.n}
+                type="button"
+                disabled={!unlocked}
+                aria-disabled={!unlocked}
+                data-step-tab={item.n}
+                data-locked={!unlocked ? 'true' : 'false'}
+                onClick={() => handleNavigateStep(item.n)}
+                aria-current={active ? 'step' : undefined}
+                className={`studio-btn py-1.5 px-3 text-xs sm:text-sm ${
+                  active ? 'is-selected' : ''
+                }`}
+              >
+                {unlocked ? (
+                  item.n > 1 ? (
+                    <Unlock className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                  ) : null
+                ) : (
+                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+          {stepNoticeAr ? (
+            <div className="rounded-xl border border-warning-border bg-warning-tint px-3.5 py-2.5 text-xs font-bold text-ink">
+              {stepNoticeAr}
+            </div>
+          ) : null}
+
+          {/* ================= STEP 1 ================= */}
           {step === 1 ? (
             <div className="space-y-5">
+              {/* Step 1 Unlock Checklist */}
+              <div className="rounded-2xl border border-border-hairline bg-surface-muted/50 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-ink">
+                  مهام إتمام الخطوة ١ لفتح الخطوة ٢:
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`studio-badge tabular-nums ${
+                      allVocabReviewed
+                        ? 'bg-success-tint text-success border-success-border'
+                        : 'bg-surface text-ink-muted border-border-hairline'
+                    }`}
+                  >
+                    {allVocabReviewed ? '✅' : '○'} الكلمات{' '}
+                    <bdi dir="ltr">
+                      {vocabReviewedCount}/{lesson.vocabCards.length}
+                    </bdi>
+                  </span>
+                  {lesson.tapBuilderTask ? (
+                    <span
+                      className={`studio-badge ${
+                        tapTaskSolved
+                          ? 'bg-success-tint text-success border-success-border'
+                          : 'bg-surface text-ink-muted border-border-hairline'
+                      }`}
+                    >
+                      {tapTaskSolved ? '✅' : '○'} ترتيب الجملة
+                    </span>
+                  ) : null}
+                  {lesson.audioMatchTask ? (
+                    <span
+                      className={`studio-badge ${
+                        audioTaskSolved
+                          ? 'bg-success-tint text-success border-success-border'
+                          : 'bg-surface text-ink-muted border-border-hairline'
+                      }`}
+                    >
+                      {audioTaskSolved ? '✅' : '○'} التطابق السمعي
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
               {/* Grammar / Skill Rule Box */}
               <div className="rounded-2xl border border-primary-border bg-primary-tint/35 p-4 sm:p-5 space-y-3">
                 <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
@@ -230,11 +648,9 @@ export function LessonPlayerModal({
                     <span className="text-[11px] font-bold text-danger">
                       ❌ خطأ شائع تجنّبه:
                     </span>
-                    <div className="flex items-center justify-between gap-2">
-                      <p dir="ltr" className="text-sm font-bold text-ink font-latin">
-                        {lesson.commonMistakeEn}
-                      </p>
-                    </div>
+                    <p dir="ltr" className="text-sm font-bold text-ink font-latin">
+                      {lesson.commonMistakeEn}
+                    </p>
                   </div>
 
                   <div className="rounded-xl border border-success-border bg-success-tint/40 p-3 space-y-1">
@@ -247,12 +663,7 @@ export function LessonPlayerModal({
                       </p>
                       <button
                         type="button"
-                        onClick={() =>
-                          speakEnglish(lesson.correctFormEn, {
-                            accent: audio.accent,
-                            rate: audio.rate,
-                          })
-                        }
+                        onClick={() => speakWithFemaleVoice(lesson.correctFormEn)}
                         aria-label="استمع للجملة الصحيحة"
                         className="studio-btn py-1 px-2 text-xs shrink-0"
                       >
@@ -265,31 +676,35 @@ export function LessonPlayerModal({
 
               {/* Vocab Flashcards */}
               <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-base font-bold text-ink flex items-center gap-2">
                     <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
                     <span>مفردات اليوم بالصوت واللفظ العربي</span>
                   </h4>
                   <span className="text-xs text-ink-muted">
-                    اسمع كل كلمة بالبطيء ثم بالطبيعي
+                    استمع أو علّم على كل بطاقة (<bdi dir="ltr">{vocabReviewedCount}/{lesson.vocabCards.length}</bdi>)
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {lesson.vocabCards.map((card) => {
                     const isMastered = masteredSet.has(card.id);
+                    const isReviewed = isMastered || heardSet.has(card.id);
                     return (
                       <div
                         key={card.id}
                         className={`rounded-2xl border p-4 space-y-2.5 ${
-                          isMastered
+                          isReviewed
                             ? 'border-success-border bg-success-tint/30'
                             : 'border-border-hairline bg-surface-muted/40'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <p dir="ltr" className="text-base font-extrabold text-ink font-latin">
+                            <p
+                              dir="ltr"
+                              className="text-base font-extrabold text-ink font-latin"
+                            >
                               {card.wordEn}
                             </p>
                             <p className="text-xs text-primary font-semibold mt-0.5">
@@ -299,6 +714,7 @@ export function LessonPlayerModal({
                           <button
                             type="button"
                             onClick={() => {
+                              markVocabHeard(card.id);
                               if (!isMastered) {
                                 playFeedbackTone('success', audio.soundEffects);
                               }
@@ -317,7 +733,10 @@ export function LessonPlayerModal({
                         <p className="text-sm font-bold text-ink">{card.meaningAr}</p>
 
                         <div className="rounded-xl bg-surface p-2.5 border border-border-hairline space-y-1">
-                          <p dir="ltr" className="text-xs sm:text-sm font-medium text-ink font-latin">
+                          <p
+                            dir="ltr"
+                            className="text-xs sm:text-sm font-medium text-ink font-latin"
+                          >
                             {card.exampleEn}
                           </p>
                           <p className="text-xs text-ink-muted">{card.exampleAr}</p>
@@ -326,12 +745,13 @@ export function LessonPlayerModal({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() =>
-                              speakEnglish(`${card.wordEn}. ${card.exampleEn}`, {
-                                accent: audio.accent,
-                                rate: 0.7,
-                              })
-                            }
+                            onClick={() => {
+                              markVocabHeard(card.id);
+                              speakWithFemaleVoice(
+                                `${card.wordEn}. ${card.exampleEn}`,
+                                0.7,
+                              );
+                            }}
                             className="studio-btn py-1 px-2.5 text-xs"
                           >
                             <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -339,12 +759,12 @@ export function LessonPlayerModal({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              speakEnglish(`${card.wordEn}. ${card.exampleEn}`, {
-                                accent: audio.accent,
-                                rate: audio.rate,
-                              })
-                            }
+                            onClick={() => {
+                              markVocabHeard(card.id);
+                              speakWithFemaleVoice(
+                                `${card.wordEn}. ${card.exampleEn}`,
+                              );
+                            }}
                             className="studio-btn studio-btn-primary py-1 px-2.5 text-xs"
                           >
                             <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -356,9 +776,217 @@ export function LessonPlayerModal({
                   })}
                 </div>
               </div>
+
+              {/* Duolingo-Style Tap-Word Sentence Builder */}
+              {lesson.tapBuilderTask ? (
+                <section
+                  aria-label="تمرين ترتيب الجملة"
+                  className="rounded-2xl border border-primary-border bg-surface p-4 sm:p-5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm sm:text-base font-extrabold text-ink">
+                      🧩 تمرين بناء الجملة (اضغط الكلمات بالترتيب الصحيح)
+                    </h4>
+                    {tapChecked ? (
+                      <span className="studio-badge bg-success text-white border-success">
+                        ممتاز ✓
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-xs sm:text-sm text-ink-muted">
+                    {lesson.tapBuilderTask.promptAr}
+                  </p>
+
+                  {/* Built Answer Tray */}
+                  <div
+                    dir="ltr"
+                    className="min-h-14 rounded-xl border-2 border-dashed border-border-strong bg-surface-muted/40 p-3 flex flex-wrap items-center gap-2"
+                  >
+                    {selectedWordIndices.length === 0 ? (
+                      <span className="text-xs text-ink-subtle font-latin">
+                        Tap the English word tiles below in order...
+                      </span>
+                    ) : (
+                      selectedWordIndices.map((bankIdx) => (
+                        <button
+                          key={`chosen-${bankIdx}`}
+                          type="button"
+                          onClick={() => handleToggleWordTile(bankIdx)}
+                          className="studio-btn py-1.5 px-3 text-sm font-latin font-bold is-selected"
+                        >
+                          {lesson.tapBuilderTask!.wordBank[bankIdx]}
+                        </button>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Word Bank Tiles */}
+                  <div dir="ltr" className="flex flex-wrap items-center gap-2 pt-1">
+                    {lesson.tapBuilderTask.wordBank.map((word, idx) => {
+                      const isUsed = selectedWordIndices.includes(idx);
+                      return (
+                        <button
+                          key={`bank-${idx}-${word}`}
+                          type="button"
+                          disabled={isUsed}
+                          onClick={() => handleToggleWordTile(idx)}
+                          className="studio-btn py-1.5 px-3 text-sm font-latin font-semibold"
+                        >
+                          {word}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={selectedWordIndices.length === 0}
+                      onClick={handleCheckTapBuilder}
+                      className="studio-btn studio-btn-primary py-1.5 px-4 text-xs"
+                    >
+                      تحقق من الترتيب ✓
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedWordIndices([]);
+                        setTapChecked(null);
+                      }}
+                      className="studio-btn studio-btn-ghost py-1.5 px-3 text-xs"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>إعادة الترتيب</span>
+                    </button>
+                  </div>
+
+                  {tapChecked !== null ? (
+                    <div
+                      className={`rounded-xl border p-3 text-xs font-bold ${
+                        tapChecked
+                          ? 'border-success-border bg-success-tint text-success'
+                          : 'border-warning-border bg-warning-tint text-ink'
+                      }`}
+                    >
+                      {tapChecked ? (
+                        <span>
+                          رائع يا حسام! كوّنت الجملة بشكل سليم:{' '}
+                          <bdi dir="ltr" className="font-latin">
+                            {lesson.tapBuilderTask.targetSentenceEn}
+                          </bdi>
+                        </span>
+                      ) : (
+                        <span>
+                          الترتيب يحتاج تعديلاً — أعد ترتيب الكلمات لتكوين الجملة السليمة.
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
+
+              {/* Audio Word Match */}
+              {lesson.audioMatchTask ? (
+                <section
+                  aria-label="تمرين التطابق السمعي"
+                  className="rounded-2xl border border-border-hairline bg-surface p-4 sm:p-5 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm sm:text-base font-extrabold text-ink">
+                      🎧 تحدي السماع والتمييز
+                    </h4>
+                    {audioMatchSolved ? (
+                      <span className="studio-badge bg-success text-white border-success">
+                        إجابة صحيحة ✓
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-xs sm:text-sm text-ink-muted">
+                    {lesson.audioMatchTask.promptAr}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakWithFemaleVoice(lesson.audioMatchTask!.spokenWordEn, 0.7)
+                      }
+                      className="studio-btn py-2 px-3.5 text-xs"
+                    >
+                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      <span>استمع ببطء 0.7x</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakWithFemaleVoice(lesson.audioMatchTask!.spokenWordEn)
+                      }
+                      className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
+                    >
+                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      <span>اسمع الكلمة بصوت المعلمة</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    {lesson.audioMatchTask.options.map((opt, idx) => {
+                      const isChosen = audioMatchChoice === idx;
+                      const isRightOption = idx === lesson.audioMatchTask!.correctIndex;
+                      return (
+                        <button
+                          key={`${opt.wordEn}-${idx}`}
+                          type="button"
+                          onClick={() => handleSelectAudioMatch(idx)}
+                          aria-pressed={isChosen}
+                          className={`studio-card-interactive p-3 text-start flex items-center justify-between gap-2 ${
+                            isChosen && isRightOption
+                              ? 'border-success bg-success-tint/40'
+                              : isChosen && !isRightOption
+                                ? 'border-danger bg-danger-tint/40'
+                                : ''
+                          }`}
+                        >
+                          <div>
+                            <p
+                              dir="ltr"
+                              className="text-sm font-extrabold text-ink font-latin"
+                            >
+                              {opt.wordEn}
+                            </p>
+                            <p className="text-xs text-ink-muted">{opt.meaningAr}</p>
+                          </div>
+                          {isChosen && isRightOption ? (
+                            <CheckCircle2
+                              className="h-4 w-4 text-success shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ) : null}
+
+              {step2Unlocked ? (
+                <div className="rounded-xl border border-success-border bg-success-tint/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs sm:text-sm font-bold text-success">
+                    🎉 أحسنت! تم فتح الخطوة ٢ (الفيديو المرجعي والخلاصات).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigateStep(2)}
+                    className="studio-btn studio-btn-primary py-1.5 px-4 text-xs"
+                  >
+                    <span>الانتقال إلى الخطوة ٢</span>
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
+          {/* ================= STEP 2 ================= */}
           {step === 2 ? (
             <div className="space-y-4">
               <div className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-5 space-y-3">
@@ -388,15 +1016,15 @@ export function LessonPlayerModal({
                         onClose();
                         onOpenResourceVideo(linkedResource.id);
                       }}
-                      className="studio-btn studio-btn-primary py-2.5 px-4 text-sm"
+                      className="studio-btn py-2 px-4 text-xs sm:text-sm"
                     >
-                      <Film className="h-4 w-4" aria-hidden="true" />
+                      <Film className="h-4 w-4 text-primary" aria-hidden="true" />
                       <span>تشغيل الفيديو في استوديو المشاهدة</span>
                     </button>
                   </div>
                 ) : (
                   <p className="text-sm text-ink-muted">
-                    أكمل قراءة القاعدة والنطق ثم انتقل مباشرة للتطبيق العملي بالصوت في الخطوة التالية.
+                    راجع الخلاصات العملية أدناه ثم أكّد فهمك لفتح خطوة التحدث والإملاء.
                   </p>
                 )}
               </div>
@@ -422,33 +1050,101 @@ export function LessonPlayerModal({
                   </ul>
                 </div>
               ) : null}
+
+              <div className="rounded-2xl border border-primary-border bg-primary-tint/30 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-bold text-ink">
+                    تأكيد فهم خلاصات الدرس
+                  </p>
+                  <p className="text-xs text-ink-muted">
+                    اضغط الزر التالي لفتح الخطوة ٣ (التحدث بالمايك والإملاء).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVideoTakeawaysConfirmed(true);
+                    playFeedbackTone('step', audio.soundEffects);
+                  }}
+                  aria-pressed={videoTakeawaysConfirmed}
+                  className={`studio-btn py-2 px-4 text-xs sm:text-sm ${
+                    videoTakeawaysConfirmed ? 'is-selected' : 'studio-btn-primary'
+                  }`}
+                >
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {videoTakeawaysConfirmed
+                      ? 'تم تأكيد فهم الخلاصات ✓'
+                      : 'فهمت خلاصات الفيديو ✓'}
+                  </span>
+                </button>
+              </div>
+
+              {step3Unlocked ? (
+                <div className="rounded-xl border border-success-border bg-success-tint/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs sm:text-sm font-bold text-success">
+                    🎉 رائع! تم فتح الخطوة ٣ (التحدث بالمايك والإملاء العملي).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigateStep(3)}
+                    className="studio-btn studio-btn-primary py-1.5 px-4 text-xs"
+                  >
+                    <span>الانتقال إلى الخطوة ٣</span>
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
+          {/* ================= STEP 3 ================= */}
           {step === 3 ? (
             <div className="space-y-5">
               {micNoticeAr ? (
-                <div className="rounded-xl border border-warning-border bg-warning-tint px-3.5 py-2.5 text-xs text-warning font-semibold">
+                <div className="rounded-xl border border-warning-border bg-warning-tint px-3.5 py-2.5 text-xs text-ink font-semibold">
                   {micNoticeAr}
                 </div>
               ) : null}
 
               {/* Speaking Aloud Drills */}
               <div className="space-y-3">
-                <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
-                  <Mic className="h-5 w-5 text-primary" aria-hidden="true" />
-                  <span>اسمع وكرّر بصوت عالٍ + فحص الميكروفون</span>
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
+                    <Mic className="h-5 w-5 text-primary" aria-hidden="true" />
+                    <span>اسمع وكرّر بصوت عالٍ + فحص الميكروفون</span>
+                  </h3>
+                  <span
+                    className={`studio-badge text-xs ${
+                      speakingPracticedDone
+                        ? 'bg-success-tint text-success border-success-border'
+                        : 'bg-surface-muted text-ink-muted border-border-hairline'
+                    }`}
+                  >
+                    {speakingPracticedDone
+                      ? '✅ تم التدرب الصوتي'
+                      : 'تدرّب على عبارة واحدة على الأقل'}
+                  </span>
+                </div>
+
                 <div className="space-y-3">
                   {lesson.speakingPhrases.map((phrase, idx) => {
                     const isListening = listeningPhraseIdx === idx;
                     const micRes = micResults[idx];
+                    const isPracticed = practicedPhraseIndices.includes(idx);
                     return (
                       <div
                         key={idx}
-                        className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-4 space-y-2.5"
+                        className={`rounded-2xl border p-4 space-y-2.5 ${
+                          isPracticed
+                            ? 'border-success-border bg-success-tint/25'
+                            : 'border-border-hairline bg-surface-muted/40'
+                        }`}
                       >
-                        <p dir="ltr" className="text-sm sm:text-base font-bold text-ink font-latin">
+                        <p
+                          dir="ltr"
+                          className="text-sm sm:text-base font-bold text-ink font-latin"
+                        >
                           {phrase.en}
                         </p>
                         <p className="text-xs text-primary font-semibold">
@@ -459,9 +1155,10 @@ export function LessonPlayerModal({
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
                             type="button"
-                            onClick={() =>
-                              speakEnglish(phrase.en, { accent: audio.accent, rate: 0.7 })
-                            }
+                            onClick={() => {
+                              markPhrasePracticed(idx);
+                              speakWithFemaleVoice(phrase.en, 0.7);
+                            }}
                             className="studio-btn py-1.5 px-3 text-xs"
                           >
                             <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -469,12 +1166,10 @@ export function LessonPlayerModal({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              speakEnglish(phrase.en, {
-                                accent: audio.accent,
-                                rate: audio.rate,
-                              })
-                            }
+                            onClick={() => {
+                              markPhrasePracticed(idx);
+                              speakWithFemaleVoice(phrase.en);
+                            }}
                             className="studio-btn py-1.5 px-3 text-xs"
                           >
                             <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -485,7 +1180,9 @@ export function LessonPlayerModal({
                             onClick={() => startMicCheck(idx, phrase.en)}
                             aria-pressed={isListening}
                             className={`studio-btn py-1.5 px-3 text-xs ${
-                              isListening ? 'bg-danger text-white border-danger' : 'studio-btn-primary'
+                              isListening
+                                ? 'bg-danger text-white border-danger'
+                                : 'studio-btn-primary'
                             }`}
                           >
                             {isListening ? (
@@ -499,6 +1196,20 @@ export function LessonPlayerModal({
                                 <span>جرّب نطقك بالمايك</span>
                               </>
                             )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              markPhrasePracticed(idx);
+                              playFeedbackTone('step', audio.soundEffects);
+                            }}
+                            aria-pressed={isPracticed}
+                            className={`studio-btn py-1.5 px-3 text-xs ${
+                              isPracticed ? 'is-selected' : ''
+                            }`}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{isPracticed ? 'تم التكرار ✓' : 'نطقتُها بصوت عالٍ'}</span>
                           </button>
                         </div>
 
@@ -553,10 +1264,7 @@ export function LessonPlayerModal({
                   <button
                     type="button"
                     onClick={() =>
-                      speakEnglish(lesson.dictationSentenceEn, {
-                        accent: audio.accent,
-                        rate: 0.7,
-                      })
+                      speakWithFemaleVoice(lesson.dictationSentenceEn, 0.7)
                     }
                     className="studio-btn studio-btn-primary py-2 px-3.5 text-xs"
                   >
@@ -565,12 +1273,7 @@ export function LessonPlayerModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      speakEnglish(lesson.dictationSentenceEn, {
-                        accent: audio.accent,
-                        rate: audio.rate,
-                      })
-                    }
+                    onClick={() => speakWithFemaleVoice(lesson.dictationSentenceEn)}
                     className="studio-btn py-2 px-3.5 text-xs"
                   >
                     <Volume2 className="h-4 w-4" aria-hidden="true" />
@@ -609,7 +1312,9 @@ export function LessonPlayerModal({
                     }`}
                   >
                     {dictationChecked ? (
-                      <p className="font-bold">ممتاز! كتبت الجملة الإنجليزية بدقة ١٠٠٪ ✅</p>
+                      <p className="font-bold">
+                        ممتاز! كتبت الجملة الإنجليزية بدقة ١٠٠٪ ✅
+                      </p>
                     ) : (
                       <div className="space-y-1">
                         <p className="font-bold">قريبة جداً! الجملة الكاملة هي:</p>
@@ -626,10 +1331,10 @@ export function LessonPlayerModal({
               <div className="rounded-2xl border border-border-hairline bg-surface p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-bold text-ink">
-                    هل تريد التدرب على هذه القاعدة داخل حوار حقيقي؟
+                    هل تريد التدرب أكثر في محادثة مفتوحة قبل الاختبار؟
                   </p>
                   <p className="text-xs text-ink-muted">
-                    سيفتح المعلم الذكي AI بسياق هذا الدرس ليصحح لك جملاً مشابهة.
+                    يمكنك فتح المعلم الذكي AI بسياق هذا الدرس أو الانتقال مباشرة لاجتياز بوابة الخطوة ٤.
                   </p>
                 </div>
                 <button
@@ -638,87 +1343,312 @@ export function LessonPlayerModal({
                     onClose();
                     onOpenAiWithLesson(lesson);
                   }}
-                  className="studio-btn studio-btn-primary py-2 px-4 text-xs shrink-0"
+                  className="studio-btn py-2 px-4 text-xs shrink-0"
                 >
-                  <Bot className="h-4 w-4" aria-hidden="true" />
-                  <span>تدرب مع المعلم الذكي AI</span>
+                  <Bot className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <span>محادثة AI جانبية</span>
                 </button>
               </div>
+
+              {step4Unlocked ? (
+                <div className="rounded-xl border border-success-border bg-success-tint/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs sm:text-sm font-bold text-success">
+                    🤖 ممتاز! أصبحت بوابة اختبار الـ AI (الخطوة ٤) جاهزة الآن.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigateStep(4)}
+                    className="studio-btn studio-btn-primary py-1.5 px-4 text-xs"
+                  >
+                    <span>الانتقال إلى اختبار AI</span>
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
+          {/* ================= STEP 4: AI VERIFICATION GATE ================= */}
           {step === 4 ? (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-success-border bg-success-tint/35 p-5 space-y-3 text-center">
-                <CheckCircle2 className="h-10 w-10 text-success mx-auto" aria-hidden="true" />
-                <h3 className="text-lg font-extrabold text-ink">
-                  أحسنت يا حسام! أنهيت شرح وتمارين: {lesson.titleAr}
-                </h3>
-                <p className="text-sm text-ink-muted max-w-xl mx-auto">
-                  تعلّمك الفعلي يتحقق عند تطبيق الكلمات في الاختبار السريع وتثبيت إتمام الدرس للحصول على +35 XP.
-                </p>
+              <div className="rounded-2xl border border-primary-border bg-primary-tint/30 p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                    <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>بوابة اختبار والتحقق بالـ AI قبل فتح الدرس التالي</span>
+                  </span>
+                  <span className="text-xs font-bold text-ink-muted tabular-nums">
+                    درجة النجاح المطلوبة: <bdi dir="ltr">70%+</bdi>
+                  </span>
+                </div>
 
-                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <h3 className="text-base sm:text-lg font-extrabold text-ink">
+                  {lesson.aiVerificationPromptAr}
+                </h3>
+
+                <div className="rounded-xl border border-border-hairline bg-surface p-3 flex flex-wrap items-center justify-between gap-2">
+                  <p dir="ltr" className="text-xs sm:text-sm font-semibold text-ink font-latin">
+                    {lesson.aiVerificationPromptEn}
+                  </p>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!isCompleted) {
-                        playFeedbackTone('success', audio.soundEffects);
-                      }
-                      onToggleLessonCompleted(lesson.id);
-                    }}
-                    aria-pressed={isCompleted}
-                    className={`studio-btn px-5 py-2.5 text-sm ${
-                      isCompleted ? 'is-selected' : 'studio-btn-primary'
-                    }`}
+                    onClick={() => speakWithFemaleVoice(lesson.aiVerificationPromptEn)}
+                    className="studio-btn py-1 px-2.5 text-xs shrink-0"
                   >
-                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span>استمع للسؤال</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAiSample((prev) => !prev)}
+                    className="studio-btn studio-btn-ghost py-1 px-2 text-xs text-primary"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>
-                      {isCompleted ? 'تم احتساب الدرس ✓' : 'أتممت الدرس ✓ (+35 XP)'}
+                      {showAiSample ? 'إخفاء المثال المساعد' : 'عرض مثال استرشادي'}
                     </span>
                   </button>
+                </div>
 
-                  {lesson.linkedQuizId ? (
+                {showAiSample ? (
+                  <div className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3 text-xs space-y-1">
+                    <p className="font-bold text-ink-muted">نموذج إجابة مشابه:</p>
+                    <p dir="ltr" className="font-latin font-semibold text-ink">
+                      {lesson.aiVerificationSampleEn}
+                    </p>
+                  </div>
+                ) : null}
+
+                <div className="space-y-2.5 pt-1">
+                  <label
+                    htmlFor="ai-gate-answer"
+                    className="block text-xs font-bold text-ink"
+                  >
+                    اكتب أو أمْلِ إجابتك بالإنجليزية هنا:
+                  </label>
+                  <textarea
+                    id="ai-gate-answer"
+                    dir="ltr"
+                    rows={3}
+                    value={aiAnswerInput}
+                    onChange={(e) => {
+                      setAiAnswerInput(e.target.value);
+                      setAiUsedMic(false);
+                    }}
+                    placeholder="Write your English answer here..."
+                    className="studio-input text-start font-latin"
+                  />
+
+                  {micNoticeAr ? (
+                    <p className="text-xs text-warning-hover font-semibold">
+                      {micNoticeAr}
+                    </p>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenQuiz(lesson.linkedQuizId!);
-                      }}
-                      className="studio-btn px-5 py-2.5 text-sm"
+                      onClick={startAiGateMic}
+                      aria-pressed={aiListeningMic}
+                      className={`studio-btn py-2 px-3.5 text-xs ${
+                        aiListeningMic ? 'bg-danger text-white border-danger' : ''
+                      }`}
                     >
-                      <GraduationCap className="h-4 w-4 text-primary" aria-hidden="true" />
-                      <span>فتح اختبار الدرس الآن</span>
+                      {aiListeningMic ? (
+                        <>
+                          <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>يستمع الآن... تحدث</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                          <span>إملاء بالمايك</span>
+                        </>
+                      )}
                     </button>
-                  ) : null}
+
+                    <button
+                      type="button"
+                      disabled={!aiAnswerInput.trim() || aiSubmitting}
+                      data-loading={aiSubmitting ? 'true' : undefined}
+                      onClick={() => void handleSubmitAiVerification()}
+                      className="studio-btn studio-btn-primary py-2 px-5 text-xs sm:text-sm"
+                    >
+                      {aiSubmitting ? (
+                        <>
+                          <Loader2
+                            className="h-4 w-4 animate-spin"
+                            aria-hidden="true"
+                          />
+                          <span>جاري تقييم إجابتك...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Bot className="h-4 w-4" aria-hidden="true" />
+                          <span>أرسل للـ AI للتصحيح والتقييم 🤖</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
+
+              {/* AI Grading Result Card */}
+              {aiVerificationResult ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`rounded-2xl border p-5 space-y-3 ${
+                    aiVerificationResult.passed
+                      ? 'border-success-border bg-success-tint/45'
+                      : 'border-warning-border bg-warning-tint/45'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {aiVerificationResult.passed ? (
+                        <CheckCircle2
+                          className="h-5 w-5 text-success shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Lock
+                          className="h-5 w-5 text-warning shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <h4 className="text-base font-extrabold text-ink">
+                        {aiVerificationResult.passed
+                          ? 'مبروك يا حسام! اجتزت بوابة الـ AI بنجاح 🎉'
+                          : 'الدرس التالي ما زال مقفلاً — حاول التحسين وإعادة الإرسال'}
+                      </h4>
+                    </div>
+                    <span
+                      className={`studio-badge text-sm tabular-nums ${
+                        aiVerificationResult.passed
+                          ? 'bg-success text-white border-success'
+                          : 'bg-warning text-white border-warning'
+                      }`}
+                    >
+                      النتيجة: <bdi dir="ltr">{aiVerificationResult.scorePct}%</bdi>
+                    </span>
+                  </div>
+
+                  {celebrateUnlock ? (
+                    <div className="rounded-xl border border-success-border bg-surface px-3.5 py-2 text-xs font-extrabold text-success flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>
+                        +50 XP! تم توثيق الخطوة {lesson.orderIndex} وفتح الخطوة التالية لك تلقائياً!
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <p className="text-sm text-ink leading-relaxed">
+                    {aiVerificationResult.feedbackAr}
+                  </p>
+
+                  {aiVerificationResult.correctedEn ? (
+                    <div className="rounded-xl border border-border-hairline bg-surface p-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <span className="text-[11px] font-bold text-primary">
+                          الصياغة الإنجليزية الطبيعية:
+                        </span>
+                        <p
+                          dir="ltr"
+                          className="text-sm font-bold text-ink font-latin"
+                        >
+                          {aiVerificationResult.correctedEn}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          speakWithFemaleVoice(aiVerificationResult.correctedEn!)
+                        }
+                        className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>اسمع النطق</span>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {aiVerificationResult.passed ? (
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      {nextSequentialLesson && onOpenNextLesson ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenNextLesson(nextSequentialLesson)}
+                          className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
+                        >
+                          <span>
+                            انتقل للخطوة <bdi dir="ltr">{nextSequentialLesson.orderIndex}</bdi> المفتوحة الآن
+                          </span>
+                          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      {lesson.linkedQuizId ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenQuiz(lesson.linkedQuizId!);
+                          }}
+                          className="studio-btn py-2 px-4 text-xs sm:text-sm"
+                        >
+                          <GraduationCap
+                            className="h-4 w-4 text-primary"
+                            aria-hidden="true"
+                          />
+                          <span>فتح اختبار الدرس التفاعلي</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
 
         {/* Footer Navigation */}
-        <footer className="flex items-center justify-between gap-3 p-4 border-t border-border-hairline bg-surface-muted/40">
+        <footer className="flex flex-wrap items-center justify-between gap-3 p-4 border-t border-border-hairline bg-surface-muted/40">
           <button
             type="button"
             disabled={step === 1}
-            onClick={() => setStep((prev) => (prev > 1 ? ((prev - 1) as LessonStep) : prev))}
-            className="studio-btn py-2 px-4 text-xs sm:text-sm disabled:opacity-45"
+            onClick={() =>
+              setStep((prev) => (prev > 1 ? ((prev - 1) as LessonStep) : prev))
+            }
+            className="studio-btn py-2 px-4 text-xs sm:text-sm"
           >
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
             <span>الخطوة السابقة</span>
           </button>
 
-          <span className="text-xs font-bold text-ink-muted tabular-nums">
-            خطوة <bdi dir="ltr">{step} / 4</bdi>
-          </span>
+          <div className="flex flex-col items-center text-center gap-0.5">
+            <span className="text-xs font-bold text-ink-muted tabular-nums">
+              خطوة <bdi dir="ltr">{step} / 4</bdi>
+            </span>
+            {nextHintAr ? (
+              <span className="text-[11px] font-semibold text-warning-hover">
+                {nextHintAr}
+              </span>
+            ) : null}
+          </div>
 
           {step < 4 ? (
             <button
               type="button"
-              onClick={() => setStep((prev) => (prev < 4 ? ((prev + 1) as LessonStep) : prev))}
+              disabled={!isStepUnlocked((step + 1) as LessonStep)}
+              onClick={() => handleNavigateStep((step + 1) as LessonStep)}
               className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
             >
+              {!isStepUnlocked((step + 1) as LessonStep) ? (
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : null}
               <span>الخطوة التالية</span>
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>

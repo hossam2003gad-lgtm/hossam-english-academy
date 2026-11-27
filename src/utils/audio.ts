@@ -1,8 +1,12 @@
 import type { AudioAccent, AudioSpeed } from '@/types/coach';
 
+export type VoicePreference = 'female' | 'auto';
+
 export interface SpeakOptions {
   accent?: AudioAccent;
   rate?: AudioSpeed | number;
+  voicePreference?: VoicePreference;
+  preferredVoiceName?: string;
   onStart?: () => void;
   onEnd?: () => void;
   onError?: () => void;
@@ -16,6 +20,119 @@ export interface PronunciationEvaluation {
   feedbackAr: string;
 }
 
+export const MALE_VOICE_HINTS = [
+  'david',
+  'mark',
+  'guy',
+  'george',
+  'daniel',
+  'ryan',
+  'alex',
+  'fred',
+  'arthur',
+  'oliver',
+  'thomas',
+  'male',
+  'andrew',
+  'brian',
+  'christopher',
+  'eric',
+  'roger',
+  'steffan',
+  'rishi',
+  'james',
+  'richard',
+] as const;
+
+export const FEMALE_VOICE_HINTS = [
+  'aria',
+  'jenny',
+  'zira',
+  'sonia',
+  'libby',
+  'samantha',
+  'ava',
+  'emma',
+  'michelle',
+  'ana',
+  'hazel',
+  'serena',
+  'kate',
+  'susan',
+  'victoria',
+  'karen',
+  'moira',
+  'fiona',
+  'female',
+  'natural',
+  'google us english',
+  'google uk english female',
+] as const;
+
+const EXPLICIT_FEMALE_HINTS = FEMALE_VOICE_HINTS.filter((h) => h !== 'natural');
+
+function matchesVoiceHint(voiceName: string, hint: string): boolean {
+  const lower = voiceName.toLowerCase();
+  if (hint.includes(' ')) {
+    return lower.includes(hint);
+  }
+
+  let pos = lower.indexOf(hint);
+  while (pos !== -1) {
+    const prevChar = pos > 0 ? voiceName[pos - 1] : '';
+    const afterPos = pos + hint.length;
+    const nextChar = afterPos < voiceName.length ? voiceName[afterPos] : '';
+    const prevOk = !prevChar || !/[a-zA-Z]/.test(prevChar);
+    const nextOk =
+      !nextChar ||
+      !/[a-z]/.test(nextChar) ||
+      lower.startsWith('neural', afterPos) ||
+      lower.startsWith('desktop', afterPos);
+    if (prevOk && nextOk) {
+      return true;
+    }
+    pos = lower.indexOf(hint, pos + 1);
+  }
+  return false;
+}
+
+export function isMaleVoice(voice: Pick<SpeechSynthesisVoice, 'name'>): boolean {
+  return MALE_VOICE_HINTS.some((hint) => matchesVoiceHint(voice.name, hint));
+}
+
+export function hasExplicitFemaleName(
+  voice: Pick<SpeechSynthesisVoice, 'name'>,
+): boolean {
+  if (isMaleVoice(voice)) return false;
+  return EXPLICIT_FEMALE_HINTS.some((hint) => matchesVoiceHint(voice.name, hint));
+}
+
+function getFemaleHintRank(voice: Pick<SpeechSynthesisVoice, 'name'>): number {
+  if (isMaleVoice(voice)) return Number.POSITIVE_INFINITY;
+  const idx = FEMALE_VOICE_HINTS.findIndex((hint) =>
+    matchesVoiceHint(voice.name, hint),
+  );
+  return idx === -1 ? Number.POSITIVE_INFINITY : idx;
+}
+
+function sortFemaleVoices(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
+  return [...voices].sort((a, b) => {
+    const rankA = getFemaleHintRank(a);
+    const rankB = getFemaleHintRank(b);
+    if (rankA !== rankB) return rankA - rankB;
+    if (a.localService !== b.localService) return a.localService ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+function cleanVoiceDisplayName(name: string): string {
+  return name
+    .replace(/\s+Online\s*\(Natural\)/gi, '')
+    .replace(/\s*-\s*English\s*\([^)]+\)/gi, '')
+    .replace(/\s+Desktop$/i, '')
+    .trim();
+}
+
 export function isSpeechSynthesisSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
@@ -27,27 +144,126 @@ export function getEnglishVoices(): SpeechSynthesisVoice[] {
     .filter((v) => v.lang.toLowerCase().startsWith('en'));
 }
 
+export function getFemaleEnglishVoices(
+  accent?: AudioAccent,
+): SpeechSynthesisVoice[] {
+  const voices = getEnglishVoices();
+  if (voices.length === 0) return [];
+
+  const nonMale = voices.filter((v) => !isMaleVoice(v));
+  if (nonMale.length === 0) return [];
+
+  if (accent) {
+    const targetLang = accent.toLowerCase();
+    const langNonMale = nonMale.filter((v) =>
+      v.lang.toLowerCase().startsWith(targetLang),
+    );
+    const langFemale = langNonMale.filter(
+      (v) => getFemaleHintRank(v) < Number.POSITIVE_INFINITY,
+    );
+    if (langFemale.length > 0) {
+      return sortFemaleVoices(langFemale);
+    }
+    if (langNonMale.length > 0) {
+      const anyFemale = nonMale.filter(
+        (v) => getFemaleHintRank(v) < Number.POSITIVE_INFINITY,
+      );
+      if (anyFemale.length > 0) {
+        return sortFemaleVoices(anyFemale);
+      }
+      return sortFemaleVoices(langNonMale);
+    }
+  }
+
+  const allFemale = nonMale.filter(
+    (v) => getFemaleHintRank(v) < Number.POSITIVE_INFINITY,
+  );
+  return sortFemaleVoices(allFemale.length > 0 ? allFemale : nonMale);
+}
+
 export function pickBestEnglishVoice(
   accent: AudioAccent = 'en-US',
+  voicePreference: VoicePreference = 'female',
+  preferredVoiceName?: string,
 ): SpeechSynthesisVoice | null {
   const voices = getEnglishVoices();
   if (voices.length === 0) return null;
 
-  const targetLang = accent.toLowerCase();
-  const preferredNames =
-    accent === 'en-GB'
-      ? ['google uk english', 'daniel', 'sonia', 'libby', 'ryan', 'serena', 'kate']
-      : ['google us english', 'aria', 'jenny', 'guy', 'samantha', 'alex', 'zira', 'david'];
-
-  const langMatched = voices.filter((v) => v.lang.toLowerCase().startsWith(targetLang));
-  const pool = langMatched.length > 0 ? langMatched : voices;
-
-  for (const nameHint of preferredNames) {
-    const found = pool.find((v) => v.name.toLowerCase().includes(nameHint));
-    if (found) return found;
+  const trimmedPreference = preferredVoiceName?.trim();
+  if (trimmedPreference) {
+    const needle = trimmedPreference.toLowerCase();
+    const exact =
+      voices.find((v) => v.name.toLowerCase() === needle) ??
+      voices.find((v) => v.name.toLowerCase().includes(needle));
+    if (exact) return exact;
   }
 
+  const targetLang = accent.toLowerCase();
+  const langMatched = voices.filter((v) =>
+    v.lang.toLowerCase().startsWith(targetLang),
+  );
+  const nonMaleLang = langMatched.filter((v) => !isMaleVoice(v));
+  const nonMaleAll = voices.filter((v) => !isMaleVoice(v));
+
+  if (voicePreference === 'female') {
+    const femaleLang = sortFemaleVoices(
+      nonMaleLang.filter((v) => getFemaleHintRank(v) < Number.POSITIVE_INFINITY),
+    );
+    if (femaleLang.length > 0) return femaleLang[0];
+
+    const femaleAll = sortFemaleVoices(
+      nonMaleAll.filter((v) => getFemaleHintRank(v) < Number.POSITIVE_INFINITY),
+    );
+    if (femaleAll.length > 0) return femaleAll[0];
+
+    if (nonMaleLang.length > 0) {
+      return sortFemaleVoices(nonMaleLang)[0];
+    }
+    if (nonMaleAll.length > 0) {
+      return sortFemaleVoices(nonMaleAll)[0];
+    }
+
+    // Only if literally zero non-male voices exist anywhere on the device
+    return (
+      langMatched.find((v) => v.localService) ??
+      langMatched[0] ??
+      voices[0] ??
+      null
+    );
+  }
+
+  const pool = langMatched.length > 0 ? langMatched : voices;
+  const preferredInPool = sortFemaleVoices(
+    pool.filter((v) => getFemaleHintRank(v) < Number.POSITIVE_INFINITY),
+  );
+  if (preferredInPool.length > 0) return preferredInPool[0];
+
   return pool.find((v) => v.localService) ?? pool[0] ?? null;
+}
+
+export function getSelectedVoiceLabelAr(
+  accent: AudioAccent = 'en-US',
+  preferredVoiceName?: string,
+): string {
+  const voice = pickBestEnglishVoice(accent, 'female', preferredVoiceName);
+  const fallbackAccentTag = accent === 'en-GB' ? 'بريطاني' : 'أمريكي';
+
+  if (!voice) {
+    return `صوت فتاة افتراضي (${fallbackAccentTag})`;
+  }
+
+  const displayName = cleanVoiceDisplayName(voice.name) || voice.name;
+  const voiceAccentTag = voice.lang.toLowerCase().includes('gb')
+    ? 'بريطاني'
+    : 'أمريكي';
+
+  if (isMaleVoice(voice)) {
+    return `${displayName} · نبرة لطيفة (${voiceAccentTag})`;
+  }
+  if (hasExplicitFemaleName(voice)) {
+    return `${displayName} · صوت فتاة (${voiceAccentTag})`;
+  }
+  return `${displayName} · نطق أنثوي لطيف (${voiceAccentTag})`;
 }
 
 export function stopSpeaking(): void {
@@ -68,18 +284,26 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
 
   const accent: AudioAccent = options.accent ?? 'en-US';
   const rate = options.rate ?? 0.95;
+  const voicePreference: VoicePreference = options.voicePreference ?? 'female';
 
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(clean);
     utterance.lang = accent;
     utterance.rate = rate;
-    utterance.pitch = 1.0;
 
-    const voice = pickBestEnglishVoice(accent);
+    const voice = pickBestEnglishVoice(
+      accent,
+      voicePreference,
+      options.preferredVoiceName,
+    );
     if (voice) {
       utterance.voice = voice;
+      utterance.lang = voice.lang || accent;
     }
+
+    // Apply gentle warm pitch (1.06) when voice lacks an explicit female name so it never sounds deep male
+    utterance.pitch = voice && hasExplicitFemaleName(voice) ? 1.0 : 1.06;
 
     utterance.onstart = () => options.onStart?.();
     utterance.onend = () => options.onEnd?.();

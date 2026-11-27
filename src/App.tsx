@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import type {
   AiChatMessage,
+  AiLessonVerification,
   AiTutorSettings,
   AppState,
   AudioSettings,
@@ -39,14 +40,17 @@ import {
   addCustomResource,
   addDays,
   getDaySummaries,
+  getLearnerProgressReport,
   getScheduleMetrics,
   markSegmentWatched,
+  recordAiLessonVerification,
   recordPronunciationScore,
   recordQuizResult,
   removeCustomResource,
   rescheduleOnDelay,
   toggleEpisodeWatched,
   toggleLessonCompleted,
+  toggleStrictStepLock,
   toggleTaskStatus,
   toggleVocabMastered,
   updateAiTutorSettings,
@@ -75,6 +79,7 @@ import { SetupModal, type SetupSection } from '@/components/SetupModal';
 import { YouTubeStudio } from '@/components/YouTubeStudio';
 import { QuizEngine } from '@/components/QuizEngine';
 import { AiTutorChat } from '@/components/AiTutorChat';
+import { WorkEnglishHub } from '@/components/WorkEnglishHub';
 
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
@@ -91,6 +96,7 @@ export function App() {
   const [aiLessonContext, setAiLessonContext] = useState<
     StudyTask | VideoResource | null
   >(null);
+  const [focusAiInfoToken, setFocusAiInfoToken] = useState(0);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupSection, setSetupSection] = useState<SetupSection>('general');
   const [showRescheduleBanner, setShowRescheduleBanner] = useState(false);
@@ -266,6 +272,7 @@ export function App() {
 
   const daySummaries = useMemo(() => getDaySummaries(state), [state]);
   const metrics = useMemo(() => getScheduleMetrics(state), [state]);
+  const progressReport = useMemo(() => getLearnerProgressReport(state), [state]);
 
   const activeStudioTask = useMemo(
     () => state.tasks.find((t) => t.id === studioTaskId),
@@ -431,6 +438,20 @@ export function App() {
   // Interactive Lesson, Vocab, Pronunciation & Audio Handlers
   const handleToggleLessonCompleted = (lessonId: string) => {
     setState((prev) => toggleLessonCompleted(prev, lessonId));
+  };
+
+  const handleRecordAiVerification = (verification: AiLessonVerification) => {
+    setState((prev) => recordAiLessonVerification(prev, verification));
+  };
+
+  const handleToggleStrictStepLock = (enabled?: boolean) => {
+    setState((prev) => toggleStrictStepLock(prev, enabled));
+  };
+
+  const handleOpenAiInfo = () => {
+    setActiveTab('ai');
+    setFocusAiInfoToken((prev) => prev + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleToggleVocabMastered = (vocabId: string) => {
@@ -697,8 +718,11 @@ export function App() {
       <HeaderStats
         settings={state.settings}
         metrics={metrics}
+        progressReport={progressReport}
+        strictStepLock={state.strictStepLock ?? true}
         activeTab={activeTab}
         onChangeTab={setActiveTab}
+        onOpenAiInfo={handleOpenAiInfo}
         onOpenSetup={() => handleOpenSetup('general')}
         onOpenCloudSetup={() => handleOpenSetup('cloud')}
         cloudConnected={Boolean(cloudUser)}
@@ -714,6 +738,10 @@ export function App() {
         {activeTab === 'today' ? (
           <TodayWorkspace
             state={state}
+            aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
+            strictStepLock={state.strictStepLock ?? true}
+            progressReport={progressReport}
+            onToggleStrictStepLock={handleToggleStrictStepLock}
             onOpenLessonModal={(lesson) => setActiveLessonModal(lesson)}
             onOpenTaskInStudio={(resId, task) => {
               setStudioResourceId(resId);
@@ -727,6 +755,10 @@ export function App() {
               setActiveTab('phonetics');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            onOpenWorkHub={() => {
+              setActiveTab('work');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             onOpenTimeline={() => {
               setActiveTab('timeline');
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -735,6 +767,17 @@ export function App() {
             onDelayTask={(taskId, reason) => handleDelayTask(taskId, reason)}
             onApplyPacePreset={handleApplyPacePreset}
             onUpdateAudioSettings={handleUpdateAudioSettings}
+          />
+        ) : null}
+
+        {activeTab === 'work' ? (
+          <WorkEnglishHub
+            state={state}
+            onToggleVocabMastered={handleToggleVocabMastered}
+            onRecordPronunciationScore={handleRecordPronunciationScore}
+            onOpenQuiz={handleOpenQuizTask}
+            onOpenResourceInStudio={handleQuickOpenResource}
+            onOpenAiWithContext={(ctx) => handleOpenAiTutor(ctx)}
           />
         ) : null}
 
@@ -761,6 +804,8 @@ export function App() {
             resources={allResources}
             daySummaries={daySummaries}
             lastReschedule={state.lastReschedule}
+            strictStepLock={state.strictStepLock ?? true}
+            aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
             showBanner={showRescheduleBanner}
             onDismissBanner={() => setShowRescheduleBanner(false)}
             onOpenVideoTask={handleOpenVideoTask}
@@ -823,6 +868,7 @@ export function App() {
           <AiTutorChat
             state={state}
             activeLessonContext={aiLessonContext}
+            focusAiInfoToken={focusAiInfoToken}
             onClearLessonContext={() => setAiLessonContext(null)}
             onAppendChatMessages={handleAppendChatMessages}
             onClearChatHistory={handleClearChatHistory}
@@ -835,19 +881,26 @@ export function App() {
       <LessonPlayerModal
         isOpen={Boolean(activeLessonModal)}
         lesson={activeLessonModal}
+        state={state}
         customResources={state.customResources}
         audio={
           state.settings.audio ?? {
             accent: 'en-US',
             rate: 0.95,
             soundEffects: true,
+            voicePreference: 'female',
           }
         }
         completedLessonIds={state.completedLessonIds ?? []}
         masteredVocabIds={state.masteredVocabIds ?? []}
+        aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
+        strictStepLock={state.strictStepLock ?? true}
         onToggleLessonCompleted={handleToggleLessonCompleted}
         onToggleVocabMastered={handleToggleVocabMastered}
         onRecordPronunciationScore={handleRecordPronunciationScore}
+        onRecordAiVerification={handleRecordAiVerification}
+        onToggleStrictStepLock={handleToggleStrictStepLock}
+        onOpenNextLesson={(nextLesson) => setActiveLessonModal(nextLesson)}
         onOpenResourceVideo={handleQuickOpenResource}
         onOpenAiWithLesson={handleOpenAiWithLesson}
         onOpenQuiz={handleOpenQuizTask}
@@ -858,8 +911,11 @@ export function App() {
         isOpen={setupOpen}
         initialSection={setupSection}
         state={state}
+        strictStepLock={state.strictStepLock ?? true}
         onClose={() => setSetupOpen(false)}
         onApplySettings={handleApplySettings}
+        onUpdateAudioSettings={handleUpdateAudioSettings}
+        onToggleStrictStepLock={handleToggleStrictStepLock}
         onUpdatePlaylistLimit={handleUpdatePlaylistLimit}
         onUpdateVideoTimeLimit={handleUpdateVideoTimeLimit}
         onAddCustomResource={handleAddCustomResource}

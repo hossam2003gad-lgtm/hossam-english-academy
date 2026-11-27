@@ -68,7 +68,7 @@ const PROVIDER_TARGETS: Record<UpstreamProviderId, ProviderTarget> = {
   },
   groq: {
     url: 'https://api.groq.com/openai/v1/chat/completions',
-    defaultModel: 'openai/gpt-oss-120b',
+    defaultModel: 'llama-3.3-70b-versatile',
     requiresKey: true,
     envVarName: 'GROQ_API_KEY',
   },
@@ -96,13 +96,30 @@ const PROVIDER_TARGETS: Record<UpstreamProviderId, ProviderTarget> = {
   },
 };
 
-const FREE_AUTO_CASCADE: Array<{ provider: UpstreamProviderId; model: string }> = [
+export const FREE_AUTO_CASCADE: Array<{ provider: UpstreamProviderId; model: string }> = [
   { provider: 'kilo', model: 'kilo-auto/free' },
   { provider: 'kilo', model: 'openrouter/free' },
   { provider: 'ovhcloud', model: 'Qwen3.8-27B' },
   { provider: 'llm7', model: 'codestral-latest' },
   { provider: 'ovhcloud', model: 'Meta-Llama-3_3-70B-Instruct' },
 ];
+
+export const AUTO_FREE_ROUTER_METADATA = {
+  routerId: 'auto',
+  nameEn: 'Auto Free Router',
+  kiloGateway: {
+    endpoint: PROVIDER_TARGETS.kilo.url,
+    routerModel: 'kilo-auto/free',
+    routedFreeModels: [
+      'baidu/ernie-5.5-flash-preview:free',
+      'reflection/beam-free',
+      'openrouter/free',
+    ],
+    rateLimit: '200 req/hr free without API key',
+  },
+  cascade: FREE_AUTO_CASCADE,
+  offlineFallback: 'hossam-coach-v2',
+} as const;
 
 function isSupportedProvider(value: string): value is ChatProxyProvider {
   return value === 'auto' || Object.prototype.hasOwnProperty.call(PROVIDER_TARGETS, value);
@@ -121,6 +138,27 @@ function parseBody(rawBody: unknown): ChatRequestBody {
     return rawBody as ChatRequestBody;
   }
   return {};
+}
+
+function extractMessageContent(messageObj: Record<string, unknown> | null): string {
+  if (!messageObj) return '';
+  if (typeof messageObj.content === 'string') {
+    return messageObj.content.trim();
+  }
+  if (Array.isArray(messageObj.content)) {
+    const joined = messageObj.content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && typeof (part as Record<string, unknown>).text === 'string') {
+          return String((part as Record<string, unknown>).text);
+        }
+        return '';
+      })
+      .join('')
+      .trim();
+    return joined;
+  }
+  return '';
 }
 
 async function callUpstreamCandidate(options: {
@@ -193,10 +231,7 @@ async function callUpstreamCandidate(options: {
         ? (firstChoice.message as Record<string, unknown>)
         : null;
 
-    const reply =
-      messageObj && typeof messageObj.content === 'string'
-        ? messageObj.content.trim()
-        : '';
+    const reply = extractMessageContent(messageObj);
 
     if (!reply) {
       return {
@@ -237,11 +272,19 @@ export default async function handler(
   res: VercelResponseLike,
 ): Promise<void> {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') {
     res.status(204).end();
+    return;
+  }
+
+  if (req.method === 'GET') {
+    res.status(200).json({
+      ok: true,
+      ...AUTO_FREE_ROUTER_METADATA,
+    });
     return;
   }
 

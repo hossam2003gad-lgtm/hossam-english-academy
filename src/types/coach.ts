@@ -56,6 +56,114 @@ export interface AudioSettings {
   accent: AudioAccent;
   rate: AudioSpeed;
   soundEffects: boolean;
+  voicePreference?: 'female' | 'auto';
+  preferredVoiceName?: string;
+}
+
+export type CefrLevel = 'A0' | 'A1' | 'A2' | 'B1';
+
+export interface TapBuilderTask {
+  promptAr: string;
+  targetSentenceEn: string;
+  wordBank: string[];
+}
+
+export interface AudioMatchOption {
+  wordEn: string;
+  meaningAr: string;
+}
+
+export interface AudioMatchTask {
+  promptAr: string;
+  spokenWordEn: string;
+  options: AudioMatchOption[];
+  correctIndex: number;
+}
+
+export interface AiLessonVerification {
+  lessonId: string;
+  passed: boolean;
+  scorePct: number;
+  feedbackAr: string;
+  correctedEn?: string;
+  studentAnswerEn: string;
+  verifiedAt: string;
+}
+
+export interface CefrLevelStat {
+  level: CefrLevel;
+  labelAr: string;
+  totalLessons: number;
+  completedLessons: number;
+  verifiedLessons: number;
+  completionPct: number;
+  averageAiScorePct: number;
+}
+
+export interface LearnerProgressReport {
+  overallSuccessRatePct: number;
+  currentCefrLevel: CefrLevel;
+  currentCefrLabelAr: string;
+  cefrBreakdown: CefrLevelStat[];
+  unlockedStepNumber: number;
+  totalStepsCount: number;
+  completedStepsCount: number;
+  verifiedStepsCount: number;
+  averageQuizScorePct: number;
+  averageAiVerificationScorePct: number;
+  averagePronunciationScorePct: number;
+  xpPoints: number;
+}
+
+export type WorkDomainId =
+  | 'percentages'
+  | 'trading'
+  | 'ai'
+  | 'programming'
+  | 'networking';
+
+export interface WorkDomainMeta {
+  id: WorkDomainId;
+  titleAr: string;
+  shortAr: string;
+  subtitleAr: string;
+  titleEn: string;
+  linkedResourceId?: string;
+}
+
+export interface WorkTermItem {
+  id: string;
+  domain: WorkDomainId;
+  termEn: string;
+  phoneticAr: string;
+  ipa?: string;
+  meaningAr: string;
+  usageNoteAr: string;
+  exampleEn: string;
+  exampleAr: string;
+  commonMistakeEn?: string;
+  correctFormEn?: string;
+  cefrHint: CefrLevel;
+}
+
+export interface PercentagePatternItem {
+  id: string;
+  expressionEn: string;
+  spokenEn: string;
+  phoneticAr: string;
+  meaningAr: string;
+  domainTagAr: string;
+  exampleEn: string;
+  exampleAr: string;
+}
+
+export interface WorkPhraseTemplate {
+  id: string;
+  domain: WorkDomainId;
+  scenarioAr: string;
+  templateEn: string;
+  meaningAr: string;
+  phoneticAr: string;
 }
 
 export interface VocabCard {
@@ -67,6 +175,7 @@ export interface VocabCard {
   exampleEn: string;
   exampleAr: string;
   lessonDay: number;
+  domain?: WorkDomainId | 'general';
 }
 
 export interface PhoneticDrill {
@@ -82,6 +191,8 @@ export interface PhoneticDrill {
 
 export interface InteractiveLesson {
   id: string;
+  orderIndex: number;
+  cefrLevel: CefrLevel;
   dayNumber: number;
   weekNumber: 1 | 2 | 3 | 4;
   titleAr: string;
@@ -93,8 +204,13 @@ export interface InteractiveLesson {
   correctFormEn: string;
   vocabCards: VocabCard[];
   speakingPhrases: Array<{ en: string; ar: string; phoneticAr: string }>;
+  tapBuilderTask?: TapBuilderTask;
+  audioMatchTask?: AudioMatchTask;
   dictationSentenceEn: string;
   dictationHintAr: string;
+  aiVerificationPromptAr: string;
+  aiVerificationPromptEn: string;
+  aiVerificationSampleEn: string;
   linkedResourceId?: string;
   videoTakeawaysAr?: string[];
   linkedQuizId?: string;
@@ -449,6 +565,10 @@ export interface AppState {
   masteredVocabIds?: string[];
   /** Best speech recognition pronunciation scores (0-100) keyed by phrase/drill id */
   pronunciationScores?: Record<string, number>;
+  /** AI-verified lesson grading results keyed by InteractiveLesson.id */
+  aiVerifiedLessons?: Record<string, AiLessonVerification>;
+  /** Enforce sequential step-by-step unlocking across lessons (default true) */
+  strictStepLock?: boolean;
   /** Gamified personal XP points */
   xpPoints?: number;
   updatedAt: string;

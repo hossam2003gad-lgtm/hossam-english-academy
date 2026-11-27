@@ -6,6 +6,7 @@ import {
   normalizeUserSettings,
 } from '@/utils/scheduler';
 import type {
+  AiLessonVerification,
   AppState,
   QuizProgress,
   RescheduleLogEntry,
@@ -160,6 +161,29 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
   const pronunciationScores: Record<string, number> = isPlainObject(raw.pronunciationScores)
     ? (raw.pronunciationScores as Record<string, number>)
     : {};
+  const rawAiVerified = isPlainObject(raw.aiVerifiedLessons)
+    ? (raw.aiVerifiedLessons as Record<string, unknown>)
+    : {};
+  const aiVerifiedLessons: Record<string, AiLessonVerification> = {};
+  for (const [lessonId, val] of Object.entries(rawAiVerified)) {
+    if (
+      isPlainObject(val) &&
+      typeof val.passed === 'boolean' &&
+      typeof val.scorePct === 'number'
+    ) {
+      aiVerifiedLessons[lessonId] = {
+        lessonId: typeof val.lessonId === 'string' ? val.lessonId : lessonId,
+        passed: val.passed,
+        scorePct: Math.max(0, Math.min(100, Math.round(val.scorePct))),
+        feedbackAr: typeof val.feedbackAr === 'string' ? val.feedbackAr : '',
+        correctedEn: typeof val.correctedEn === 'string' ? val.correctedEn : undefined,
+        studentAnswerEn: typeof val.studentAnswerEn === 'string' ? val.studentAnswerEn : '',
+        verifiedAt: typeof val.verifiedAt === 'string' ? val.verifiedAt : new Date().toISOString(),
+      };
+    }
+  }
+  const strictStepLock =
+    typeof raw.strictStepLock === 'boolean' ? raw.strictStepLock : true;
   const xpPoints =
     typeof raw.xpPoints === 'number' && Number.isFinite(raw.xpPoints)
       ? Math.max(0, Math.round(raw.xpPoints))
@@ -169,7 +193,7 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
     : [];
 
   return {
-    version: typeof raw.version === 'number' ? raw.version : 3,
+    version: Math.max(typeof raw.version === 'number' ? raw.version : 4, 4),
     settings,
     customResources,
     tasks,
@@ -184,6 +208,8 @@ function hydrateCloudState(raw: unknown, fallbackUpdatedAt?: string): AppState |
     completedLessonIds,
     masteredVocabIds,
     pronunciationScores,
+    aiVerifiedLessons,
+    strictStepLock,
     xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'
@@ -214,6 +240,8 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if ((state.completedLessonIds?.length ?? 0) > 0) return true;
   if ((state.masteredVocabIds?.length ?? 0) > 0) return true;
   if (Object.keys(state.pronunciationScores ?? {}).length > 0) return true;
+  if (Object.keys(state.aiVerifiedLessons ?? {}).length > 0) return true;
+  if (state.strictStepLock === false) return true;
   if ((state.xpPoints ?? 0) > 0) return true;
   if (
     state.settings.dailyHours !== DEFAULT_USER_SETTINGS.dailyHours ||
@@ -863,6 +891,39 @@ export function reconcileStates(
     primary.xpPoints ?? 0,
     secondary.xpPoints ?? 0,
   );
+  const mergedAiVerifiedLessons: Record<string, AiLessonVerification> = {};
+  for (const key of new Set([
+    ...Object.keys(primary.aiVerifiedLessons ?? {}),
+    ...Object.keys(secondary.aiVerifiedLessons ?? {}),
+  ])) {
+    const p = primary.aiVerifiedLessons?.[key];
+    const s = secondary.aiVerifiedLessons?.[key];
+    if (p && !s) {
+      mergedAiVerifiedLessons[key] = p;
+    } else if (!p && s) {
+      mergedAiVerifiedLessons[key] = s;
+    } else if (p && s) {
+      const pTime = Date.parse(p.verifiedAt || '') || 0;
+      const sTime = Date.parse(s.verifiedAt || '') || 0;
+      const preferred =
+        p.passed !== s.passed
+          ? p.passed
+            ? p
+            : s
+          : p.scorePct !== s.scorePct
+            ? p.scorePct > s.scorePct
+              ? p
+              : s
+            : pTime >= sTime
+              ? p
+              : s;
+      mergedAiVerifiedLessons[key] = {
+        ...preferred,
+        passed: p.passed || s.passed,
+        scorePct: Math.max(p.scorePct, s.scorePct),
+      };
+    }
+  }
 
   const secondaryTasksById = new Map(
     secondary.tasks.map((task) => [task.id, task]),
@@ -963,7 +1024,7 @@ export function reconcileStates(
 
   const mergedState: AppState = {
     ...primary,
-    version: Math.max(primary.version || 3, secondary.version || 3, 3),
+    version: Math.max(primary.version || 4, secondary.version || 4, 4),
     customResources: mergedCustomResources,
     watchedEpisodes: mergedEpisodes,
     watchedSegments: mergedSegments,
@@ -974,6 +1035,8 @@ export function reconcileStates(
     completedLessonIds: mergedCompletedLessons,
     masteredVocabIds: mergedMasteredVocab,
     pronunciationScores: mergedPronunciationScores,
+    aiVerifiedLessons: mergedAiVerifiedLessons,
+    strictStepLock: primary.strictStepLock ?? secondary.strictStepLock ?? true,
     xpPoints: mergedXpPoints,
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),
   };
@@ -988,6 +1051,8 @@ export function reconcileStates(
         JSON.stringify(primary.quizProgress) ||
       JSON.stringify(mergedState.watchedEpisodes) !==
         JSON.stringify(primary.watchedEpisodes) ||
+      JSON.stringify(mergedState.aiVerifiedLessons) !==
+        JSON.stringify(primary.aiVerifiedLessons ?? {}) ||
       (mergedState.completedLessonIds?.length ?? 0) !==
         (primary.completedLessonIds?.length ?? 0) ||
       (mergedState.masteredVocabIds?.length ?? 0) !==

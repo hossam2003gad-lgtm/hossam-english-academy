@@ -1,10 +1,49 @@
 import type { InteractiveLesson, PhoneticDrill, VocabCard } from '@/types/coach';
+import { getWorkTermsAsVocabCards } from '@/data/workEnglish';
 
 /**
- * Built-in Interactive English Curriculum for Hossam (Weeks 1–4, A2 -> B1/B2).
- * Each lesson teaches grammar, phonetic pronunciation, interactive audio flashcards,
- * speaking-aloud practice phrases, audio dictation, and video takeaways.
+ * Built-in Sequential Interactive English Curriculum for Hossam (Steps 1–12, A0 -> B1).
+ * Starts strictly from ZERO (A0 Alphabet & First Greetings) and progresses step-by-step
+ * through A1, A2, and B1 fluency with Duolingo-style tap-word builders, audio matching,
+ * mic speaking, dictation, and mandatory AI verification gates.
  */
+
+export interface AlphabetLetterItem {
+  letter: string;
+  isVowel: boolean;
+  phoneticAr: string;
+  sampleWordEn: string;
+  sampleMeaningAr: string;
+}
+
+export const ALPHABET_LETTERS: AlphabetLetterItem[] = [
+  { letter: 'A', isVowel: true, phoneticAr: 'إي / آ', sampleWordEn: 'Apple', sampleMeaningAr: 'تفاحة' },
+  { letter: 'B', isVowel: false, phoneticAr: 'بي', sampleWordEn: 'Book', sampleMeaningAr: 'كتاب' },
+  { letter: 'C', isVowel: false, phoneticAr: 'سي (ك/س)', sampleWordEn: 'Café', sampleMeaningAr: 'مقهى' },
+  { letter: 'D', isVowel: false, phoneticAr: 'دي', sampleWordEn: 'Day', sampleMeaningAr: 'يوم' },
+  { letter: 'E', isVowel: true, phoneticAr: 'إي', sampleWordEn: 'English', sampleMeaningAr: 'إنجليزية' },
+  { letter: 'F', isVowel: false, phoneticAr: 'إف', sampleWordEn: 'Friend', sampleMeaningAr: 'صديق' },
+  { letter: 'G', isVowel: false, phoneticAr: 'جي', sampleWordEn: 'Good', sampleMeaningAr: 'جيد' },
+  { letter: 'H', isVowel: false, phoneticAr: 'إيتش (هـ)', sampleWordEn: 'Hello', sampleMeaningAr: 'مرحباً' },
+  { letter: 'I', isVowel: true, phoneticAr: 'آي / إ', sampleWordEn: 'Idea', sampleMeaningAr: 'فكرة' },
+  { letter: 'J', isVowel: false, phoneticAr: 'جيه', sampleWordEn: 'Job', sampleMeaningAr: 'وظيفة' },
+  { letter: 'K', isVowel: false, phoneticAr: 'كيه', sampleWordEn: 'Key', sampleMeaningAr: 'مفتاح' },
+  { letter: 'L', isVowel: false, phoneticAr: 'إل', sampleWordEn: 'Learn', sampleMeaningAr: 'يتعلم' },
+  { letter: 'M', isVowel: false, phoneticAr: 'إم', sampleWordEn: 'Morning', sampleMeaningAr: 'صباح' },
+  { letter: 'N', isVowel: false, phoneticAr: 'إن', sampleWordEn: 'Name', sampleMeaningAr: 'اسم' },
+  { letter: 'O', isVowel: true, phoneticAr: 'أو', sampleWordEn: 'Orange', sampleMeaningAr: 'برتقالة' },
+  { letter: 'P', isVowel: false, phoneticAr: 'پي (بهواء)', sampleWordEn: 'Pen', sampleMeaningAr: 'قلم' },
+  { letter: 'Q', isVowel: false, phoneticAr: 'كيو', sampleWordEn: 'Question', sampleMeaningAr: 'سؤال' },
+  { letter: 'R', isVowel: false, phoneticAr: 'آر', sampleWordEn: 'Read', sampleMeaningAr: 'يقرأ' },
+  { letter: 'S', isVowel: false, phoneticAr: 'إس', sampleWordEn: 'Speak', sampleMeaningAr: 'يتحدث' },
+  { letter: 'T', isVowel: false, phoneticAr: 'تي', sampleWordEn: 'Time', sampleMeaningAr: 'وقت' },
+  { letter: 'U', isVowel: true, phoneticAr: 'يو / أ', sampleWordEn: 'Umbrella', sampleMeaningAr: 'مظلة' },
+  { letter: 'V', isVowel: false, phoneticAr: 'ڤي', sampleWordEn: 'Voice', sampleMeaningAr: 'صوت' },
+  { letter: 'W', isVowel: false, phoneticAr: 'دبليو (و)', sampleWordEn: 'Water', sampleMeaningAr: 'ماء' },
+  { letter: 'X', isVowel: false, phoneticAr: 'إكس', sampleWordEn: 'Example', sampleMeaningAr: 'مثال' },
+  { letter: 'Y', isVowel: false, phoneticAr: 'واي (ي)', sampleWordEn: 'Yes', sampleMeaningAr: 'نعم' },
+  { letter: 'Z', isVowel: false, phoneticAr: 'زي / زِد', sampleWordEn: 'Zero', sampleMeaningAr: 'صفر' },
+];
 
 export const PHONETIC_DRILLS: PhoneticDrill[] = [
   {
@@ -90,128 +129,484 @@ export const PHONETIC_DRILLS: PhoneticDrill[] = [
 ];
 
 export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
+  // =========================================================================
+  // LEVEL A0 (Steps 1-4): Starting Strictly From Zero
+  // =========================================================================
   {
-    id: 'lesson-1-sounds-intro',
+    id: 'lesson-1-alphabet-greetings',
+    orderIndex: 1,
+    cefrLevel: 'A0',
     dayNumber: 1,
     weekNumber: 1,
-    titleAr: 'الأصوات الأساسية وكسر رهبة الكلام',
-    titleEn: 'Core English Sounds & Confident Introductions',
-    goalAr: 'ضبط مخارج الحروف الصعبة وتقديم نفسك بـ 4 جمل إنجليزية طبيعية.',
-    ruleTitleAr: 'قاعدة التعريف بالنفس بدون أخطاء',
+    titleAr: 'الخطوة ١: الحروف الإنجليزية A–Z، المتحرك والساكن، وأول تحية',
+    titleEn: 'Alphabet A-Z, Vowels & First Greetings',
+    goalAr: 'تمييز الحروف المتحركة والساكنة، نطق الحروف الصحيح، وإلقاء التحية والتعريف باسمك بثقة.',
+    ruleTitleAr: 'الحروف المتحركة (Vowels) مقابل الساكنة + صيغة التحية',
     ruleExplanationAr:
-      'نستخدم المضارع البسيط (I am / I live / I work / I enjoy) لوصف وضعك الحالي. لا تضع am قبل الفعل الأساسي أبداً!',
-    commonMistakeEn: 'I am live in Cairo and I am work.',
-    correctFormEn: 'I live in Cairo and I work every day.',
+      'في الإنجليزية ٢٦ حرفاً: ٥ حروف متحركة أساسية (A, E, I, O, U) تتحكم في نطق الكلمة ومدّها، و٢١ حرفاً ساكناً. عند التحية والتعريف بالنفس نستخدم: Hi / Hello / Good morning ثم My name is ... أو I am ... — ولا نحذف is أبداً!',
+    commonMistakeEn: 'My name Hossam. Good morning.',
+    correctFormEn: 'Good morning! My name is Hossam.',
     vocabCards: [
       {
         id: 'v-d1-1',
-        wordEn: 'Currently',
-        phoneticAr: 'كَرَنتلي',
-        ipa: '/ˈkɜːr.ənt.li/',
-        meaningAr: 'حالياً / في الوقت الراهن',
-        exampleEn: 'Currently, I am improving my English skills.',
-        exampleAr: 'حالياً، أقوم بتطوير مهاراتي في الإنجليزية.',
+        wordEn: 'Hello / Hi',
+        phoneticAr: 'هيلّو / هاي',
+        ipa: '/həˈloʊ/',
+        meaningAr: 'مرحباً (للبداية الودية)',
+        exampleEn: 'Hello! I am glad to start learning English today.',
+        exampleAr: 'مرحباً! أنا سعيد ببدء تعلم الإنجليزية اليوم.',
         lessonDay: 1,
       },
       {
         id: 'v-d1-2',
-        wordEn: 'Improve',
-        phoneticAr: 'إمپرُوڤ',
-        ipa: '/ɪmˈpruːv/',
-        meaningAr: 'يحسّن / يطوّر',
-        exampleEn: 'I want to improve my speaking confidence.',
-        exampleAr: 'أريد أن أحسّن ثقتي في التحدث.',
+        wordEn: 'Good morning',
+        phoneticAr: 'گود مورنينغ',
+        ipa: '/ɡʊd ˈmɔːrnɪŋ/',
+        meaningAr: 'صباح الخير',
+        exampleEn: 'Good morning! How are you today?',
+        exampleAr: 'صباح الخير! كيف حالك اليوم؟',
         lessonDay: 1,
       },
       {
         id: 'v-d1-3',
-        wordEn: 'In my free time',
-        phoneticAr: 'إن ماي فري تايم',
-        meaningAr: 'في وقت فراغي',
-        exampleEn: 'In my free time, I enjoy reading and walking.',
-        exampleAr: 'في وقت فراغي، أستمتع بالقراءة والمشي.',
+        wordEn: 'My name is',
+        phoneticAr: 'ماي نيم إز',
+        ipa: '/maɪ neɪm ɪz/',
+        meaningAr: 'اسمي هو',
+        exampleEn: 'Good morning, my name is Hossam.',
+        exampleAr: 'صباح الخير، اسمي حسام.',
         lessonDay: 1,
       },
       {
         id: 'v-d1-4',
-        wordEn: 'Step by step',
-        phoneticAr: 'ستيپ باي ستيپ',
-        meaningAr: 'خطوة بخطوة',
-        exampleEn: 'I am learning English step by step every morning.',
-        exampleAr: 'أتعلم الإنجليزية خطوة بخطوة كل صباح.',
+        wordEn: 'Nice to meet you',
+        phoneticAr: 'نايس تو ميت يو',
+        ipa: '/naɪs tuː miːt juː/',
+        meaningAr: 'تشرفت بلقائك',
+        exampleEn: 'Hi Sara, nice to meet you!',
+        exampleAr: 'أهلاً سارة، تشرفت بلقائك!',
         lessonDay: 1,
       },
     ],
     speakingPhrases: [
       {
-        en: "Hi, I'm Hossam and I'm learning English every day.",
-        ar: 'مرحباً، أنا حسام وأتعلم الإنجليزية كل يوم.',
-        phoneticAr: 'هاي، آيم حسام آند آيم ليرننغ إنگلش إڤري داي',
+        en: 'Hello, my name is Hossam.',
+        ar: 'مرحباً، اسمي حسام.',
+        phoneticAr: 'هيلو، ماي نيم إز حسام',
       },
       {
-        en: 'I want to speak English clearly and fluently.',
-        ar: 'أريد أن أتحدث الإنجليزية بوضوح وطلاقة.',
-        phoneticAr: 'آي وانت تو سبيك إنگلش كليرلي آند فلوَنتلي',
+        en: 'Good morning! Nice to meet you.',
+        ar: 'صباح الخير! تشرفت بلقائك.',
+        phoneticAr: 'گود مورنينغ! نايس تو ميت يو',
+      },
+      {
+        en: 'A, E, I, O, U are the five English vowels.',
+        ar: 'الحروف الخمسة المتحركة في الإنجليزية هي A, E, I, O, U.',
+        phoneticAr: 'إي، إي، آي، أو، يو آر ذا فايف إنگلش فاولز',
       },
     ],
-    dictationSentenceEn: 'I want to improve my English step by step.',
-    dictationHintAr: 'جملة عن رغبتك في تطوير إنجليزيتك خطوة بخطوة.',
-    linkedResourceId: 'res-zamerican-phonetics',
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين جملة تحية وتعريف بالنفس سليمة:',
+      targetSentenceEn: 'Good morning my name is Hossam',
+      wordBank: ['name', 'Good', 'is', 'Hossam', 'morning', 'my', 'are', 'night'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للنطق واختر المعنى المطابق:',
+      spokenWordEn: 'Good morning',
+      options: [
+        { wordEn: 'Good night', meaningAr: 'تصبح على خير' },
+        { wordEn: 'Good morning', meaningAr: 'صباح الخير' },
+        { wordEn: 'Goodbye', meaningAr: 'مع السلامة' },
+        { wordEn: 'Excuse me', meaningAr: 'عفواً / لو سمحت' },
+      ],
+      correctIndex: 1,
+    },
+    dictationSentenceEn: 'Hello, my name is Hossam and nice to meet you.',
+    dictationHintAr: 'تحية تبدأ بـ Hello ثم My name is ... و nice to meet you.',
+    aiVerificationPromptAr:
+      'ألقِ التحية على معلمك وعرّف نفسك باسمك في جملة أو جملتين إنجليزيتين بسيطتين (مثلاً: Good morning! My name is Hossam. Nice to meet you).',
+    aiVerificationPromptEn:
+      'Greet your teacher politely and introduce your name in 1-2 simple English sentences.',
+    aiVerificationSampleEn: 'Good morning! My name is Hossam. Nice to meet you.',
+    linkedResourceId: 'res-zamerican-letters',
     videoTakeawaysAr: [
-      'أخرج هواءً واضحاً عند نطق P مثل pen ولا تقلبها B.',
-      'ثبّت طرف اللسان بين الأسنان في TH (think / this).',
-      'تحدث بهدوء وبجمل قصيرة — الوضوح أهم بكثير من السرعة.',
+      'لكل حرف إنجليزي اسم (Name) وصوت (Sound) داخل الكلمة — تعلّم الصوت أولاً لتقرأ بسهولة.',
+      'الحروف الخمسة المتحركة (A, E, I, O, U) تشبه التشكيل في العربية وتغيّر صوت الكلمة.',
+      'ابدأ محادثتك دائماً بـ Hi / Hello / Good morning ثم My name is ...',
     ],
-    linkedQuizId: 'quiz-day1-foundations-pronunciation',
+    linkedQuizId: 'quiz-a0-alphabet-greetings',
   },
   {
-    id: 'lesson-2-present-questions',
+    id: 'lesson-2-numbers-polite',
+    orderIndex: 2,
+    cefrLevel: 'A0',
     dayNumber: 2,
     weekNumber: 1,
-    titleAr: 'المضارع البسيط وتكوين الأسئلة الصحيحة',
-    titleEn: 'Present Simple & Everyday Questions',
-    goalAr: 'التفريق التام بين Do you / Does he و Are you في الأسئلة اليومية.',
-    ruleTitleAr: 'متى نستخدم Do/Does ومتى نستخدم Am/Is/Are؟',
+    titleAr: 'الخطوة ٢: الأرقام ١–٢٠، الألوان، وعبارات اللطف والاعتذار',
+    titleEn: 'Numbers 1-20, Colors & Polite Requests',
+    goalAr: 'نطق الأرقام ١–٢٠ والألوان الأساسية واستخدام Please / Thank you / Excuse me / Sorry بدقة.',
+    ruleTitleAr: 'الفرق بين Excuse me و Sorry + الأرقام ١٣–١٩ مقابل العشرات',
     ruleExplanationAr:
-      'إذا كان في سؤالك فعل حركة (work, live, like, speak) نستخدم Do أو Does. أما إذا كان سؤالك عن اسم أو صفة أو مكان (ready, happy, at home) فنستخدم Am / Is / Are.',
-    commonMistakeEn: 'Are you speak English? / Do you ready?',
-    correctFormEn: 'Do you speak English? / Are you ready?',
+      'نستخدم Excuse me قبل السؤال أو للفت الانتباه بأدب، بينما نستخدم Sorry للاعتذار بعد خطأ. في الأرقام ١٣–١٩ نمد المقطع الأخير (four-TEEN)، أما العشرات مثل 30/40 فنشدد أولها (FOR-ty). وبعد إتقان ١–٢٠ يمكنك قراءة أي نسبة مئوية بإضافة percent، مثل 5% = five percent.',
+    commonMistakeEn: 'Sorry sir, give me water.',
+    correctFormEn: 'Excuse me, could I have some water, please? Thank you!',
     vocabCards: [
       {
         id: 'v-d2-1',
-        wordEn: 'Usually',
-        phoneticAr: 'يُوجوالي',
-        meaningAr: 'عادةً',
-        exampleEn: 'I usually wake up at seven in the morning.',
-        exampleAr: 'عادةً أستيقظ الساعة السابعة صباحاً.',
+        wordEn: 'Please',
+        phoneticAr: 'پليز',
+        ipa: '/pliːz/',
+        meaningAr: 'من فضلك',
+        exampleEn: 'One green notebook, please.',
+        exampleAr: 'دفتر أخضر واحد، من فضلك.',
         lessonDay: 2,
       },
       {
         id: 'v-d2-2',
-        wordEn: 'Practice',
-        phoneticAr: 'پراكتِس',
-        meaningAr: 'يتدرب / ممارسة',
-        exampleEn: 'How often do you practice speaking?',
-        exampleAr: 'كم مرة تتدرب على التحدث؟',
+        wordEn: 'Thank you',
+        phoneticAr: 'ثانك يو',
+        ipa: '/ˈθæŋk juː/',
+        meaningAr: 'شكراً لك (انطق th مثل الثاء)',
+        exampleEn: 'Thank you for your help today!',
+        exampleAr: 'شكراً لك على مساعدتك اليوم!',
         lessonDay: 2,
       },
       {
         id: 'v-d2-3',
-        wordEn: 'Understand',
-        phoneticAr: 'أندَرستاند',
-        meaningAr: 'يفهم',
-        exampleEn: 'I understand most English videos now.',
-        exampleAr: 'أفهم معظم الفيديوهات الإنجليزية الآن.',
+        wordEn: 'Excuse me',
+        phoneticAr: 'إكسكيوز مي',
+        ipa: '/ɪkˈskjuːz miː/',
+        meaningAr: 'عفواً / لو سمحت',
+        exampleEn: 'Excuse me, what number is this room?',
+        exampleAr: 'لو سمحت، ما رقم هذه الغرفة؟',
         lessonDay: 2,
       },
       {
         id: 'v-d2-4',
+        wordEn: 'Sorry',
+        phoneticAr: 'سوري',
+        ipa: '/ˈsɑːri/',
+        meaningAr: 'آسف / أعتذر',
+        exampleEn: 'I am sorry I am five minutes late.',
+        exampleAr: 'أنا آسف لأنني تأخرت خمس دقائق.',
+        lessonDay: 2,
+      },
+    ],
+    speakingPhrases: [
+      {
+        en: 'Excuse me, can you help me, please?',
+        ar: 'لو سمحت، هل يمكنك مساعدتي من فضلك؟',
+        phoneticAr: 'إكسكيوز مي، كان يو هيلپ مي، پليز؟',
+      },
+      {
+        en: 'Thank you very much! I have three blue pens.',
+        ar: 'شكراً جزيلاً! لدي ثلاثة أقلام زرقاء.',
+        phoneticAr: 'ثانك يو فيري ماتش! آي هاڤ ثري بلو پينز',
+      },
+      {
+        en: 'I am sorry, I meant number fifteen, not five.',
+        ar: 'أنا آسف، قصدت الرقم ١٥ وليس ٥.',
+        phoneticAr: 'آي آم سوري، آي مينت نامبر فيفتين، نوت فايف',
+      },
+    ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين طلب مهذب باستخدام Excuse me و please:',
+      targetSentenceEn: 'Excuse me can you help please',
+      wordBank: ['can', 'Excuse', 'please', 'you', 'me', 'help', 'sorry', 'red'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للعبارة واختر معناها الصحيح:',
+      spokenWordEn: 'Thank you',
+      options: [
+        { wordEn: 'Excuse me', meaningAr: 'عفواً للفت الانتباه' },
+        { wordEn: 'Please', meaningAr: 'من فضلك' },
+        { wordEn: 'Thank you', meaningAr: 'شكراً لك' },
+        { wordEn: 'Sorry', meaningAr: 'آسف' },
+      ],
+      correctIndex: 2,
+    },
+    dictationSentenceEn: 'Excuse me, please give me two red books.',
+    dictationHintAr: 'جملة مهذبة فيها رقم (two) ولون (red) وكلمة please.',
+    aiVerificationPromptAr:
+      'اكتب جملة مهذبة تستخدم فيها Please أو Thank you أو Excuse me مع رقم (من ١ إلى ٢٠) أو لون (مثل red, blue, green).',
+    aiVerificationPromptEn:
+      'Write a polite sentence using Please, Thank you, or Excuse me along with a number (1-20) or a color.',
+    aiVerificationSampleEn: 'Excuse me, I would like two blue pens, please. Thank you!',
+    linkedResourceId: 'res-zamerican-phonetics',
+    videoTakeawaysAr: [
+      'في الأرقام 13–19 نضع شَدّة النطق في المقطع الثاني (thir-TEEN) لتجنب الخلط مع 30 (THIR-ty).',
+      'كلمات اللطف الأربع (Please, Thank you, Excuse me, Sorry) تفتح لك أي حوار بأسلوب راقٍ.',
+      'أخرج طرف لسانك قليلاً في Thank و Three لتنطق الثاء الصحيحة لا الساء.',
+    ],
+    linkedQuizId: 'quiz-a0-numbers-polite',
+  },
+  {
+    id: 'lesson-3-pronouns-to-be',
+    orderIndex: 3,
+    cefrLevel: 'A0',
+    dayNumber: 3,
+    weekNumber: 1,
+    titleAr: 'الخطوة ٣: ضمائر الفاعل وفعل الكينونة (I am / You are / He is)',
+    titleEn: 'Subject Pronouns & Verb to Be',
+    goalAr: 'بناء جمل اسمية صحيحة باستخدام الضمائر السبعة و am / is / are في الإثبات والنفي.',
+    ruleTitleAr: 'كل جملة إنجليزية تحتاج فعلاً — لا تحذف am / is / are!',
+    ruleExplanationAr:
+      'نستخدم I am (أنا)، و You / We / They are (أنت/نحن/هم)، و He / She / It is (هو/هي/لغير العاقل). في الاختصار: I’m, You’re, He’s, She’s. وفي النفي نضيف not بعد الفعل مباشرة: I am not, He is not (isn’t).',
+    commonMistakeEn: 'He happy and we students in Egypt.',
+    correctFormEn: 'He is happy and we are students in Egypt.',
+    vocabCards: [
+      {
+        id: 'v-d3-1',
+        wordEn: 'I am (I’m)',
+        phoneticAr: 'آي آم (آيم)',
+        ipa: '/aɪ æm/',
+        meaningAr: 'أنا (أكون)',
+        exampleEn: 'I am ready to learn step by step.',
+        exampleAr: 'أنا مستعد للتعلم خطوة بخطوة.',
+        lessonDay: 3,
+      },
+      {
+        id: 'v-d3-2',
+        wordEn: 'You are (You’re)',
+        phoneticAr: 'يو آر (يور)',
+        ipa: '/juː ɑːr/',
+        meaningAr: 'أنت / أنتم',
+        exampleEn: 'You are very helpful, thank you!',
+        exampleAr: 'أنت متعاون جداً، شكراً لك!',
+        lessonDay: 3,
+      },
+      {
+        id: 'v-d3-3',
+        wordEn: 'He is / She is',
+        phoneticAr: 'هي إز / شي إز',
+        ipa: '/hiː ɪz/',
+        meaningAr: 'هو / هي',
+        exampleEn: 'He is my brother and she is my sister.',
+        exampleAr: 'هو أخي وهي أختي.',
+        lessonDay: 3,
+      },
+      {
+        id: 'v-d3-4',
+        wordEn: 'We are / They are',
+        phoneticAr: 'وي آر / ذي آر',
+        ipa: '/wiː ɑːr/',
+        meaningAr: 'نحن / هم',
+        exampleEn: 'We are happy because they are here.',
+        exampleAr: 'نحن سعداء لأنهم هنا.',
+        lessonDay: 3,
+      },
+    ],
+    speakingPhrases: [
+      {
+        en: 'I am Hossam and I am from Egypt.',
+        ar: 'أنا حسام وأنا من مصر.',
+        phoneticAr: 'آي آم حسام آند آي آم فروم إيجپت',
+      },
+      {
+        en: 'She is a good teacher and he is a hard-working student.',
+        ar: 'هي معلمة جيدة وهو طالب مجتهد.',
+        phoneticAr: 'شي إز أ گود تيتشر آند هي إز أ هارد ووركنغ ستيودنت',
+      },
+      {
+        en: 'We are ready to practice English together.',
+        ar: 'نحن مستعدون للتدرب على الإنجليزية معاً.',
+        phoneticAr: 'وي آر ريدي تو پراكتس إنگلش توگيذر',
+      },
+    ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين جملة سليمة مع فعل الكينونة:',
+      targetSentenceEn: 'She is happy and we are ready',
+      wordBank: ['ready', 'She', 'we', 'is', 'and', 'happy', 'are', 'am'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للضمير والفعل واختر الترجمة الصحيحة:',
+      spokenWordEn: 'They are',
+      options: [
+        { wordEn: 'I am', meaningAr: 'أنا أكون' },
+        { wordEn: 'He is', meaningAr: 'هو يكون' },
+        { wordEn: 'They are', meaningAr: 'هم يكونون' },
+        { wordEn: 'She is', meaningAr: 'هي تكون' },
+      ],
+      correctIndex: 2,
+    },
+    dictationSentenceEn: 'I am ready and she is a good teacher.',
+    dictationHintAr: 'جملة تجمع I am ready مع she is.',
+    aiVerificationPromptAr:
+      'اكتب ٢ إلى ٣ جمل عن نفسك وعن شخص تعرفه مستخدماً ضمائر الفاعل وفعل الكينونة (I am / He is / She is / We are).',
+    aiVerificationPromptEn:
+      'Write 2-3 simple sentences about yourself and someone you know using subject pronouns and verb to be (am, is, are).',
+    aiVerificationSampleEn:
+      'I am Hossam and I am from Egypt. My friend is an engineer and we are excited to learn.',
+    linkedResourceId: 'res-taleek-a0-foundations',
+    videoTakeawaysAr: [
+      'I تأخذ am، والمفرد (He/She/It) يأخذ is، والجمع و You تأخذ are.',
+      'تجنب ترجمة "أنا طالب" إلى I student — الصحيح دائماً I am a student.',
+      'في السؤال نعكس الترتيب ببساطة: Are you ready? / Is he at home?',
+    ],
+    linkedQuizId: 'quiz-a0-pronouns-to-be',
+  },
+  {
+    id: 'lesson-4-articles-objects',
+    orderIndex: 4,
+    cefrLevel: 'A0',
+    dayNumber: 4,
+    weekNumber: 1,
+    titleAr: 'الخطوة ٤: أدوات التعريف والتنكير (a / an / the) والأشياء اليومية',
+    titleEn: 'Articles (a/an/the), Singular/Plural & Everyday Objects',
+    goalAr: 'اختيار a أو an أو the بدقة والتمييز بين الاسم المفرد والجمع في حديثك اليومي.',
+    ruleTitleAr: 'قاعدة الصوت (وليس الحرف فقط) مع a و an',
+    ruleExplanationAr:
+      'نضع a قبل الاسم المفرد المبدوء بصوت ساكن (a pen, a university)، و an قبل الاسم المفرد المبدوء بصوت متحرك (an apple, an hour لأن H صامت)، و the عند تحديد شيء معين يعرفه السامع (the book on the desk). ولا نستخدم a/an مع الجمع (books).',
+    commonMistakeEn: 'I have a orange and two pen on table.',
+    correctFormEn: 'I have an orange and two pens on the table.',
+    vocabCards: [
+      {
+        id: 'v-d4-1',
+        wordEn: 'a / an',
+        phoneticAr: 'أ / آن',
+        ipa: '/ə/ /æn/',
+        meaningAr: 'أداتا نكرة للمفرد غير المحدد',
+        exampleEn: 'I need a pen and an umbrella.',
+        exampleAr: 'أحتاج قلماً ومظلة.',
+        lessonDay: 4,
+      },
+      {
+        id: 'v-d4-2',
+        wordEn: 'the',
+        phoneticAr: 'ذا / ذي',
+        ipa: '/ðə/',
+        meaningAr: 'الـ (للتعريف المحدد)',
+        exampleEn: 'Please open the window near the door.',
+        exampleAr: 'من فضلك افتح النافذة القريبة من الباب.',
+        lessonDay: 4,
+      },
+      {
+        id: 'v-d4-3',
+        wordEn: 'Notebook / Key',
+        phoneticAr: 'نوت بوك / كي',
+        ipa: '/ˈnoʊtbʊk/',
+        meaningAr: 'دفتر ملاحظات / مفتاح',
+        exampleEn: 'The keys are next to my notebook.',
+        exampleAr: 'المفاتيح بجانب دفتري.',
+        lessonDay: 4,
+      },
+      {
+        id: 'v-d4-4',
+        wordEn: 'Umbrella / Hour',
+        phoneticAr: 'أمبريلا / آور',
+        ipa: '/ʌmˈbrelə/',
+        meaningAr: 'مظلة / ساعة زمنية',
+        exampleEn: 'I studied for an hour today.',
+        exampleAr: 'درست لمدة ساعة اليوم.',
+        lessonDay: 4,
+      },
+    ],
+    speakingPhrases: [
+      {
+        en: 'I have a notebook, an apple, and two pens.',
+        ar: 'لدي دفتر، وتفاحة، وقلمان.',
+        phoneticAr: 'آي هاڤ أ نوت بوك، آن آپل، آند تو پينز',
+      },
+      {
+        en: 'The phone is on the table.',
+        ar: 'الهاتف على الطاولة.',
+        phoneticAr: 'ذا فون إز أون ذا تيبول',
+      },
+      {
+        en: 'An hour of daily practice makes a big difference.',
+        ar: 'ساعة من التدريب اليومي تصنع فرقاً كبيراً.',
+        phoneticAr: 'آن آور أوف دايلي پراكتس ميكس أ بيگ ديفرنس',
+      },
+    ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين جملة سليمة بأدوات التنكير والتعريف:',
+      targetSentenceEn: 'I have an apple on the desk',
+      wordBank: ['desk', 'an', 'have', 'the', 'apple', 'I', 'on', 'a'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للكلمة واختر معناها الصحيح:',
+      spokenWordEn: 'Umbrella',
+      options: [
+        { wordEn: 'Notebook', meaningAr: 'دفتر ملاحظات' },
+        { wordEn: 'Umbrella', meaningAr: 'مظلة (شمسية)' },
+        { wordEn: 'Key', meaningAr: 'مفتاح' },
+        { wordEn: 'Table', meaningAr: 'طاولة' },
+      ],
+      correctIndex: 1,
+    },
+    dictationSentenceEn: 'She has an umbrella and three new books.',
+    dictationHintAr: 'تذكر وضع an قبل umbrella وإضافة s للجمع في books.',
+    aiVerificationPromptAr:
+      'صف ٢ أو ٣ أشياء موجودة حولك الآن مستخدماً a و an و the واسماً جمعاً واحداً على الأقل.',
+    aiVerificationPromptEn:
+      'Describe 2-3 everyday objects around you using a, an, the, and at least one plural noun.',
+    aiVerificationSampleEn:
+      'I have a pen, an English book, and two notebooks on the desk.',
+    linkedResourceId: 'res-zamerican-grammar',
+    videoTakeawaysAr: [
+      'العبرة بالصوت الأول للكلمة وليس الحرف المكتوب (an hour لأن h صامت، و a university لأنها تبدأ بصوت y).',
+      'الجمع المنتظم يأخذ s/es، وهناك جمع شاذ مهم مثل: man -> men، person -> people، child -> children.',
+      'لا تترك الاسم المفرد المعدود عارياً بدون أداة أو ضمير ملكية (I have book ❌ -> I have a book ✅).',
+    ],
+    linkedQuizId: 'quiz-day2-tenses-sentence-building',
+  },
+
+  // =========================================================================
+  // LEVEL A1 (Steps 5-7): Core Daily Grammar, Prepositions & Listening
+  // =========================================================================
+  {
+    id: 'lesson-5-present-questions',
+    orderIndex: 5,
+    cefrLevel: 'A1',
+    dayNumber: 5,
+    weekNumber: 1,
+    titleAr: 'الخطوة ٥: المضارع البسيط للروتين والأسئلة بـ Do/Does مقابل Are',
+    titleEn: 'Present Simple Daily Habits & Asking with Do/Does vs Are',
+    goalAr: 'وصف عاداتك اليومية والتفريق التام بين Do you / Does he و Are you في الأسئلة.',
+    ruleTitleAr: 'متى نستخدم Do/Does ومتى نستخدم Am/Is/Are؟',
+    ruleExplanationAr:
+      'إذا كان في سؤالك فعل حركة (work, live, like, speak) نستخدم Do أو Does (ويعود الفعل للمصدر مع does/doesn’t). أما إذا كان سؤالك عن اسم أو صفة أو مكان (ready, happy, at home) فنستخدم Am / Is / Are.',
+    commonMistakeEn: 'Are you speak English? / Do you ready?',
+    correctFormEn: 'Do you speak English? / Are you ready?',
+    vocabCards: [
+      {
+        id: 'v-d5-1',
+        wordEn: 'Usually',
+        phoneticAr: 'يُوجوالي',
+        ipa: '/ˈjuːʒuəli/',
+        meaningAr: 'عادةً',
+        exampleEn: 'I usually wake up at seven in the morning.',
+        exampleAr: 'عادةً أستيقظ الساعة السابعة صباحاً.',
+        lessonDay: 5,
+      },
+      {
+        id: 'v-d5-2',
+        wordEn: 'Practice',
+        phoneticAr: 'پراكتِس',
+        ipa: '/ˈpræktɪs/',
+        meaningAr: 'يتدرب / ممارسة',
+        exampleEn: 'How often do you practice speaking?',
+        exampleAr: 'كم مرة تتدرب على التحدث؟',
+        lessonDay: 5,
+      },
+      {
+        id: 'v-d5-3',
+        wordEn: 'Understand',
+        phoneticAr: 'أندَرستاند',
+        ipa: '/ˌʌndərˈstænd/',
+        meaningAr: 'يفهم',
+        exampleEn: 'I understand most English videos now.',
+        exampleAr: 'أفهم معظم الفيديوهات الإنجليزية الآن.',
+        lessonDay: 5,
+      },
+      {
+        id: 'v-d5-4',
         wordEn: 'Look for',
         phoneticAr: 'لُك فور',
         meaningAr: 'يبحث عن',
         exampleEn: 'What are you looking for today?',
         exampleAr: 'عمّ تبحث اليوم؟',
-        lessonDay: 2,
+        lessonDay: 5,
       },
     ],
     speakingPhrases: [
@@ -225,65 +620,94 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         ar: 'عادةً أستمع لدرس قصير قبل الفطور.',
         phoneticAr: 'آي يوجوالي ليسن تو أ شورت ليسن بيفور بريكفاست',
       },
+      {
+        en: 'Does she study English every evening?',
+        ar: 'هل تدرس الإنجليزية كل مساء؟',
+        phoneticAr: 'داز شي ستادي إنگلش إڤري إيڤننغ؟',
+      },
     ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين سؤال صحيح في المضارع البسيط:',
+      targetSentenceEn: 'Do you practice English every morning',
+      wordBank: ['every', 'Do', 'English', 'morning', 'you', 'practice', 'Are', 'speaking'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للكلمة واختر معناها الصحيح:',
+      spokenWordEn: 'Usually',
+      options: [
+        { wordEn: 'Never', meaningAr: 'أبداً' },
+        { wordEn: 'Usually', meaningAr: 'عادةً' },
+        { wordEn: 'Yesterday', meaningAr: 'أمس' },
+        { wordEn: 'Quickly', meaningAr: 'بسرعة' },
+      ],
+      correctIndex: 1,
+    },
     dictationSentenceEn: 'Do you usually study English in the morning?',
     dictationHintAr: 'سؤال يبدأ بـ Do عن عادة المذاكرة صباحاً.',
-    linkedResourceId: 'res-zamerican-grammar',
+    aiVerificationPromptAr:
+      'اكتب جملة عن روتينك اليومي (باستخدام usually أو every day)، ثم اكتب سؤالاً لصديق باستخدام Do you أو Does he/she.',
+    aiVerificationPromptEn:
+      'Write one sentence about your daily routine and one question using Do you or Does he/she.',
+    aiVerificationSampleEn:
+      'I usually read for twenty minutes every morning. Do you study English at night?',
+    linkedResourceId: 'res-murad-highyield',
     videoTakeawaysAr: [
       'أضف s للفعل مع he / she / it في المضارع البسيط (He works).',
       'مع النفي والسؤال نستخدم do/does ويعود الفعل للمصدر بدون s.',
-      'تذكر: a قبل الساكن، an قبل الصوت المتحرك، the للمحدد.',
+      'تذكر: فعل حركة -> Do/Does | صفة أو اسم أو مكان -> Am/Is/Are.',
     ],
     linkedQuizId: 'quiz-day2-tenses-sentence-building',
   },
   {
-    id: 'lesson-3-prepositions-rescue',
-    dayNumber: 3,
+    id: 'lesson-6-prepositions-rescue',
+    orderIndex: 6,
+    cefrLevel: 'A1',
+    dayNumber: 6,
     weekNumber: 1,
-    titleAr: 'حروف الجر الذهبية والأخطاء العربية الشائعة',
-    titleEn: 'Essential Prepositions (in, on, at, for)',
-    goalAr: 'إتقان in / on / at مع الوقت والمكان، و good at / interested in.',
-    ruleTitleAr: 'قاعدة الهرم لـ at / on / in',
+    titleAr: 'الخطوة ٦: إنقاذ حروف الجر (in, on, at, for, since) والتعريف بالنفس',
+    titleEn: 'Prepositions Rescue (in, on, at, for, since) & Introductions',
+    goalAr: 'إتقان in / on / at مع الوقت والمكان، و for/since، والتعبير عن مهاراتك واهتماماتك.',
+    ruleTitleAr: 'قاعدة الهرم لـ at / on / in + حروف الجر الثابتة',
     ruleExplanationAr:
-      'نستخدم AT للساعات الدقيقة (at 9 AM)، و ON للأيام والتواريخ (on Monday)، و IN للشهور والسنوات وفترات اليوم (in November, in the morning). وللمهارات: good at و interested in.',
-    commonMistakeEn: 'I am good in English on the morning.',
-    correctFormEn: 'I am good at English in the morning.',
+      'نستخدم AT للساعات الدقيقة (at 9 AM) والأماكن المحددة (at home)، و ON للأيام والتواريخ (on Monday)، و IN للشهور والسنوات والمدن وفترات اليوم (in Cairo, in the morning). للمدة الزمنية نستخدم for، وللبداية since. وللمهارات: good at و interested in.',
+    commonMistakeEn: 'I am good in English on the morning since two years.',
+    correctFormEn: 'I am good at English in the morning, and I have studied for two years.',
     vocabCards: [
       {
-        id: 'v-d3-1',
+        id: 'v-d6-1',
         wordEn: 'Good at',
         phoneticAr: 'گود آت',
         meaningAr: 'ماهر في / جيد في',
         exampleEn: 'She is really good at explaining grammar.',
         exampleAr: 'هي بارعة حقاً في شرح القواعد.',
-        lessonDay: 3,
+        lessonDay: 6,
       },
       {
-        id: 'v-d3-2',
+        id: 'v-d6-2',
         wordEn: 'Interested in',
         phoneticAr: 'إنترستِد إن',
         meaningAr: 'مهتم بـ',
         exampleEn: 'I am interested in learning natural English.',
         exampleAr: 'أنا مهتم بتعلم الإنجليزية الطبيعية.',
-        lessonDay: 3,
+        lessonDay: 6,
       },
       {
-        id: 'v-d3-3',
+        id: 'v-d6-3',
         wordEn: 'On time',
         phoneticAr: 'أون تايم',
         meaningAr: 'في الموعد المحدد بالضبط',
         exampleEn: 'Hossam always finishes his daily lesson on time.',
         exampleAr: 'حسام ينهي درسه اليومي دائماً في الموعد.',
-        lessonDay: 3,
+        lessonDay: 6,
       },
       {
-        id: 'v-d3-4',
-        wordEn: 'Depend on',
-        phoneticAr: 'ديپيند أون',
-        meaningAr: 'يعتمد على',
-        exampleEn: 'Fluency depends on daily practice.',
-        exampleAr: 'الطلاقة تعتمد على الممارسة اليومية.',
-        lessonDay: 3,
+        id: 'v-d6-4',
+        wordEn: 'For / Since',
+        phoneticAr: 'فور / سينس',
+        meaningAr: 'لمدة / منذ (نقطة البداية)',
+        exampleEn: 'I have lived in Cairo for five years, since 2021.',
+        exampleAr: 'أعيش في القاهرة منذ خمس سنوات، منذ ٢٠٢١.',
+        lessonDay: 6,
       },
     ],
     speakingPhrases: [
@@ -298,26 +722,151 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         phoneticAr: 'ماي ستادي سيشن ستارتس آت ناين أوكلوك أون ساترداي',
       },
     ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين جملة سليمة بحروف الجر at و on:',
+      targetSentenceEn: 'I study English at nine on Monday',
+      wordBank: ['Monday', 'at', 'study', 'on', 'I', 'English', 'nine', 'in'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للعبارة واختر معناها الصحيح:',
+      spokenWordEn: 'Interested in',
+      options: [
+        { wordEn: 'Afraid of', meaningAr: 'خائف من' },
+        { wordEn: 'Interested in', meaningAr: 'مهتم بـ' },
+        { wordEn: 'Late for', meaningAr: 'متأخر عن' },
+        { wordEn: 'Responsible for', meaningAr: 'مسؤول عن' },
+      ],
+      correctIndex: 1,
+    },
     dictationSentenceEn: 'He is good at listening and interested in daily speaking.',
     dictationHintAr: 'جملة تجمع good at و interested in.',
-    linkedResourceId: 'res-murad-highyield',
+    aiVerificationPromptAr:
+      'عرّف عن نفسك ووقتك المفضل للدراسة في ٢–٣ جمل مستخدماً حروف الجر الصحيحة (in للمدينة، at للساعة، و interested in أو good at).',
+    aiVerificationPromptEn:
+      'Introduce yourself and your study schedule using correct prepositions (in, at, on, or interested in / good at).',
+    aiVerificationSampleEn:
+      'I live in Cairo and I am interested in speaking fluently. I study at eight o’clock in the evening.',
+    linkedResourceId: 'res-murad-prepositions',
     videoTakeawaysAr: [
-      'احفظ الكلمة مع حرف الجر الخاص بها ككتلة واحدة (interested in, good at).',
+      'احفظ الكلمة مع حرف الجر الخاص بها ككتلة واحدة (interested in, good at, depend on).',
       'at للساعة، on لليوم، in للشهر وفترة اليوم (ما عدا at night).',
       'for للمدة الزمنية (for two years) و since للبداية (since 2024).',
     ],
     linkedQuizId: 'quiz-day5-grammar-prepositions-past',
   },
   {
-    id: 'lesson-8-past-simple',
+    id: 'lesson-7-listening-family-city',
+    orderIndex: 7,
+    cefrLevel: 'A1',
     dayNumber: 8,
     weekNumber: 2,
-    titleAr: 'سرد ما فعلته أمس بالماضي البسيط',
-    titleEn: 'Past Simple & Everyday Storytelling',
-    goalAr: 'التحدث بثقة عن أمس والأسبوع الماضي باستخدام الأفعال المنتظمة والشاذة.',
+    titleAr: 'الخطوة ٧: أساسيات الاستماع والحديث عن العائلة والمدينة',
+    titleEn: 'Listening Basics & Talking About Family and City',
+    goalAr: 'فهم الربط الصوتي في الاستماع والحديث بوضوح عن عائلتك ومدينتك وما يوجد حولك.',
+    ruleTitleAr: `'التقاط الكلمات المفتاحية + استخدام There is / There are'`.replace(/^'|'$/g, ''),
+    ruleExplanationAr:
+      'في الاستماع الطبيعي لا تتوقف عند كل كلمة غير مفهومة؛ التقط الأسماء والأفعال الرئيسية ولاحظ اختصارات الكلام (want to -> wanna). وعند وصف مدينتك أو بيتك استخدم There is للمفرد و There are للجمع (ولا تستخدم have بدلاً منها!).',
+    commonMistakeEn: 'In my city have many cafés and my family have five people.',
+    correctFormEn: 'There are many cafés in my city, and there are five people in my family.',
+    vocabCards: [
+      {
+        id: 'v-d7-1',
+        wordEn: 'Neighborhood',
+        phoneticAr: 'نييبرهود',
+        ipa: '/ˈneɪbərhʊd/',
+        meaningAr: 'الحي السكني / الجوار',
+        exampleEn: 'I live in a calm neighborhood near the park.',
+        exampleAr: 'أعيش في حي هادئ قرب الحديقة.',
+        lessonDay: 8,
+      },
+      {
+        id: 'v-d7-2',
+        wordEn: 'Parents / Siblings',
+        phoneticAr: 'پيرَنتس / سِبلنغز',
+        meaningAr: 'الوالدان / الإخوة والأخوات',
+        exampleEn: 'My parents and siblings live in the same city.',
+        exampleAr: 'والداي وإخوتي يعيشون في نفس المدينة.',
+        lessonDay: 8,
+      },
+      {
+        id: 'v-d7-3',
+        wordEn: 'Quiet / Crowded',
+        phoneticAr: 'كوايَت / كراودِد',
+        meaningAr: 'هادئ / مزدحم',
+        exampleEn: 'The street is quiet in the morning and crowded at night.',
+        exampleAr: 'الشارع هادئ صباحاً ومزدحم ليلاً.',
+        lessonDay: 8,
+      },
+      {
+        id: 'v-d7-4',
+        wordEn: 'Nearby',
+        phoneticAr: 'نيرباي',
+        meaningAr: 'قريب / بالجوار',
+        exampleEn: 'There is a great library nearby.',
+        exampleAr: 'توجد مكتبة رائعة بالجوار.',
+        lessonDay: 8,
+      },
+    ],
+    speakingPhrases: [
+      {
+        en: 'I live with my family in a friendly neighborhood.',
+        ar: 'أعيش مع عائلتي في حي ودود.',
+        phoneticAr: 'آي لِڤ وِذ ماي فاميلي إن أ فريندلي نييبرهود',
+      },
+      {
+        en: 'There are nice parks and cafés near my home.',
+        ar: 'توجد حدائق ومقاهٍ لطيفة قرب منزلي.',
+        phoneticAr: 'ذير آر نايس پاركس آند كافيز نير ماي هوم',
+      },
+    ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لوصف مدينتك باستخدام There are:',
+      targetSentenceEn: 'There are nice parks near my home',
+      wordBank: ['home', 'are', 'parks', 'There', 'my', 'nice', 'near', 'is'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للكلمة واختر معناها الصحيح:',
+      spokenWordEn: 'Neighborhood',
+      options: [
+        { wordEn: 'Airport', meaningAr: 'مطار' },
+        { wordEn: 'Neighborhood', meaningAr: 'الحي السكني' },
+        { wordEn: 'Hospital', meaningAr: 'مستشفى' },
+        { wordEn: 'Library', meaningAr: 'مكتبة' },
+      ],
+      correctIndex: 1,
+    },
+    dictationSentenceEn: 'My family lives in a friendly neighborhood near a park.',
+    dictationHintAr: 'جملة عن العائلة والحي السكني.',
+    aiVerificationPromptAr:
+      'تحدث في ٢–٣ جمل عن عائلتك ومدينتك أو حيّك مستخدماً There is أو There are.',
+    aiVerificationPromptEn:
+      'Talk about your family and your city/neighborhood in 2-3 sentences using There is / There are.',
+    aiVerificationSampleEn:
+      'I live with my family in Cairo. There are five people in my family, and there is a nice park near my home.',
+    linkedResourceId: 'res-zamerican-listening',
+    videoTakeawaysAr: [
+      'استمع للنص كاملاً أولاً لفهم الفكرة العامة قبل البحث عن التفاصيل.',
+      'لوصف ما يوجد في مكان: There is (مفرد) و There are (جمع) — لا تقل In my city have.',
+      'ربط الصوتيات السريع يجعل الكلمات القصيرة مثل of و to و and تندمج مع جاراتها.',
+    ],
+    linkedQuizId: 'quiz-day4-listening-comprehension',
+  },
+
+  // =========================================================================
+  // LEVEL A2 (Steps 8-10): Storytelling, Everyday Errands & Future Plans
+  // =========================================================================
+  {
+    id: 'lesson-8-past-simple',
+    orderIndex: 8,
+    cefrLevel: 'A2',
+    dayNumber: 10,
+    weekNumber: 2,
+    titleAr: 'الخطوة ٨: سرد القصص بالماضي البسيط والأفعال الشاذة',
+    titleEn: 'Past Simple Storytelling & Irregular Verbs',
+    goalAr: 'التحدث بثقة عن أمس والأسبوع الماضي باستخدام الأفعال المنتظمة والشاذة وصيغة did / didn’t.',
     ruleTitleAr: 'المصدر بعد did / didn’t دائماً!',
     ruleExplanationAr:
-      'نستخدم التصريف الثاني فقط في الجملة المثبتة (I went, I watched). أما في النفي والسؤال فتتحول did/didn’t لحمل زمن الماضي ويعود الفعل للأصل (Did you go? / I didn’t go).',
+      'نستخدم التصريف الثاني فقط في الجملة المثبتة (I went, I watched). أما في النفي والسؤال فتتحول did/didn’t لحمل زمن الماضي ويعود الفعل للأصل: Did you go? / I didn’t go.',
     commonMistakeEn: "Yesterday I didn't went outside because it was rained.",
     correctFormEn: "Yesterday I didn't go outside because it rained.",
     vocabCards: [
@@ -328,7 +877,7 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         meaningAr: 'أمس',
         exampleEn: 'Yesterday I watched two lessons and took notes.',
         exampleAr: 'أمس شاهدت درسين ودوّنت ملاحظات.',
-        lessonDay: 8,
+        lessonDay: 10,
       },
       {
         id: 'v-d8-2',
@@ -336,8 +885,8 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         phoneticAr: 'ديسايدِد تو',
         meaningAr: 'قرر أن',
         exampleEn: 'I decided to practice speaking for 20 minutes.',
-        exampleAr: 'قررت أن أتدرب على التحدث لمدة 20 دقيقة.',
-        lessonDay: 8,
+        exampleAr: 'قررت أن أتدرب على التحدث لمدة ٢٠ دقيقة.',
+        lessonDay: 10,
       },
       {
         id: 'v-d8-3',
@@ -346,7 +895,7 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         meaningAr: 'ذهب / رأى / امتلك أو تناول',
         exampleEn: 'I went to the café and had a great conversation.',
         exampleAr: 'ذهبت إلى المقهى وأجريت محادثة رائعة.',
-        lessonDay: 8,
+        lessonDay: 10,
       },
       {
         id: 'v-d8-4',
@@ -355,7 +904,7 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         meaningAr: 'ونتيجةً لذلك',
         exampleEn: 'I repeated every sentence; as a result, I spoke faster.',
         exampleAr: 'كررت كل جملة؛ ونتيجةً لذلك تحدثت أسرع.',
-        lessonDay: 8,
+        lessonDay: 10,
       },
     ],
     speakingPhrases: [
@@ -370,64 +919,88 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         phoneticAr: 'آي ديدنت فورگيت ذا نيو ووردز بيكوز آي يوزد ذيم إن سينتنسز',
       },
     ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين جملة نفي صحيحة في الماضي البسيط:',
+      targetSentenceEn: 'Yesterday I did not go out',
+      wordBank: ['go', 'Yesterday', 'not', 'out', 'did', 'I', 'went', 'was'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للكلمة واختر معناها الصحيح:',
+      spokenWordEn: 'Yesterday',
+      options: [
+        { wordEn: 'Tomorrow', meaningAr: 'غداً' },
+        { wordEn: 'Yesterday', meaningAr: 'أمس' },
+        { wordEn: 'Always', meaningAr: 'دائماً' },
+        { wordEn: 'Later', meaningAr: 'لاحقاً' },
+      ],
+      correctIndex: 1,
+    },
     dictationSentenceEn: 'Yesterday I went to the library and learned ten new words.',
     dictationHintAr: 'جملة ماضي بسيط تبدأ بـ Yesterday.',
+    aiVerificationPromptAr:
+      'احكِ قصة قصيرة عمّا فعلته أمس أو في عطلة نهاية الأسبوع في ٢–٣ جمل بالماضي البسيط (استخدم فعلاً شاذاً أو صيغة didn’t).',
+    aiVerificationPromptEn:
+      'Write 2-3 sentences telling what you did yesterday using Past Simple (including an irregular verb or didn’t).',
+    aiVerificationSampleEn:
+      "Yesterday I woke up early and went to a café. I didn't waste time because I studied English.",
     linkedResourceId: 'res-murad-past',
     videoTakeawaysAr: [
-      'احفظ أهم 15 فعلاً شاذاً: go-went, see-saw, do-did, have-had, take-took, make-made.',
+      'احفظ أهم ١٥ فعلاً شاذاً: go-went, see-saw, do-did, have-had, take-took, make-made.',
       'بعد did و didn’t الفعل يعود للمصدر بدون d أو ed.',
       'اربط أحداث قصتك بكلمات: First, Then, Finally.',
     ],
     linkedQuizId: 'quiz-day5-grammar-prepositions-past',
   },
   {
-    id: 'lesson-10-daily-errands',
-    dayNumber: 10,
+    id: 'lesson-9-daily-errands',
+    orderIndex: 9,
+    cefrLevel: 'A2',
+    dayNumber: 13,
     weekNumber: 2,
-    titleAr: 'المحادثات اليومية: المقهى، التسوق، والطلب بأدب',
-    titleEn: 'Polite Requests: Café, Shopping & Daily Life',
-    goalAr: 'إتقان صيغ الطلب المهذبة بدلاً من الأوامر المباشرة.',
+    titleAr: 'الخطوة ٩: المشاوير اليومية (المقهى، التسوق، والأسئلة المهذبة)',
+    titleEn: 'Daily Errands: Café, Shopping & Polite Questions',
+    goalAr: 'إتقان صيغ الطلب المهذبة في المقهى والتسوق بدلاً من الأوامر المباشرة.',
     ruleTitleAr: 'سحر Could I / Would you mind / I’d like',
     ruleExplanationAr:
-      'في الإنجليزية يبدو قول "Give me coffee" حاداً. البديل اللطيف والطبيعي هو: "Could I have..." أو "I would like..." أو "Excuse me, how much is this?".',
-    commonMistakeEn: 'Give me one coffee and tell me the price.',
-    correctFormEn: 'Could I have a coffee, please? And how much is it?',
+      'في الإنجليزية يبدو قول "Give me coffee" حاداً. البديل اللطيف والطبيعي هو: "Could I have..." أو "I would like..." أو "Excuse me, how much is this?". وعند السؤال داخل جملة مهذبة نضع is في النهاية: Could you tell me where the exit is?',
+    commonMistakeEn: 'Give me one coffee and tell me where is the exit.',
+    correctFormEn: 'Could I have a coffee, please? Could you tell me where the exit is?',
     vocabCards: [
       {
-        id: 'v-d10-1',
+        id: 'v-d9-1',
         wordEn: 'Could I have...?',
         phoneticAr: 'كود آي هاڤ',
         meaningAr: 'هل يمكنني الحصول على...؟',
         exampleEn: 'Could I have a bottle of water, please?',
         exampleAr: 'هل يمكنني الحصول على زجاجة ماء من فضلك؟',
-        lessonDay: 10,
+        lessonDay: 13,
       },
       {
-        id: 'v-d10-2',
+        id: 'v-d9-2',
         wordEn: 'How much is it?',
         phoneticAr: 'هاو ماتش إز إت',
         meaningAr: 'كم سعره؟',
         exampleEn: 'Excuse me, how much is this jacket?',
         exampleAr: 'عفواً، كم سعر هذه السترة؟',
-        lessonDay: 10,
+        lessonDay: 13,
       },
       {
-        id: 'v-d10-3',
+        id: 'v-d9-3',
         wordEn: 'Do you accept cards?',
         phoneticAr: 'دو يو أكسيپت كاردز',
         meaningAr: 'هل تقبلون الدفع بالبطاقة؟',
         exampleEn: 'Do you accept credit cards or cash only?',
         exampleAr: 'هل تقبلون البطاقات أم الدفع نقداً فقط؟',
-        lessonDay: 10,
+        lessonDay: 13,
       },
       {
-        id: 'v-d10-4',
+        id: 'v-d9-4',
         wordEn: 'I am just looking',
         phoneticAr: 'آي آم جَست لُكنغ',
         meaningAr: 'أنا أتفرج فقط (شكراً)',
         exampleEn: 'Thank you, I am just looking around right now.',
         exampleAr: 'شكراً لك، أنا أتفرج فقط الآن.',
-        lessonDay: 10,
+        lessonDay: 13,
       },
     ],
     speakingPhrases: [
@@ -442,8 +1015,30 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         phoneticAr: 'دو يو هاڤ ذِس شيرت إن أ ميديوم سايز؟',
       },
     ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لطلب مشروب بأسلوب مهذب:',
+      targetSentenceEn: 'Could I have a coffee please',
+      wordBank: ['coffee', 'have', 'Could', 'please', 'a', 'I', 'give', 'me'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للسؤال واختر معناه الصحيح:',
+      spokenWordEn: 'How much is it?',
+      options: [
+        { wordEn: 'What time is it?', meaningAr: 'كم الساعة؟' },
+        { wordEn: 'How much is it?', meaningAr: 'كم سعره؟' },
+        { wordEn: 'Where is it?', meaningAr: 'أين هو؟' },
+        { wordEn: 'Who is it?', meaningAr: 'من هذا؟' },
+      ],
+      correctIndex: 1,
+    },
     dictationSentenceEn: 'Could you tell me how much this costs, please?',
     dictationHintAr: 'سؤال مهذب عن السعر يبدأ بـ Could you tell me.',
+    aiVerificationPromptAr:
+      'تخيّل أنك في مقهى أو متجر: اكتب طلباً مهذباً وسؤالاً عن السعر أو المقاس بالإنجليزية.',
+    aiVerificationPromptEn:
+      'Roleplay a café or shopping errand: write a polite request and ask about the price or size.',
+    aiVerificationSampleEn:
+      'Excuse me, could I have a large coffee to go, please? Also, how much is this jacket?',
     linkedResourceId: 'res-zamerican-conversation',
     videoTakeawaysAr: [
       'Could I have / I’d like هي مفتاحك للحديث المهذب في أي مكان.',
@@ -453,53 +1048,55 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
     linkedQuizId: 'quiz-day3-daily-conversations',
   },
   {
-    id: 'lesson-15-future-continuous',
-    dayNumber: 15,
+    id: 'lesson-10-future-plans',
+    orderIndex: 10,
+    cefrLevel: 'A2',
+    dayNumber: 16,
     weekNumber: 3,
-    titleAr: 'المستقبل (will / going to) والمضارع المستمر',
-    titleEn: 'Future Plans & Actions Happening Now',
-    goalAr: 'وصف ما تفعله الآن وما تخطط له في الأسبوع القادم بدقة.',
+    titleAr: 'الخطوة ١٠: الخطط المستقبلية (Will مقابل Going to)',
+    titleEn: 'Future Plans: Will vs Going to',
+    goalAr: 'التعبير الدقيق عن خططك المستقبلية المسبقة (going to) وقراراتك اللحظية أو وعودك (will).',
     ruleTitleAr: 'الفرق العملي بين will و going to',
     ruleExplanationAr:
-      'نستخدم going to لخطة قررتها مسبقاً (I am going to travel next week)، بينما نستخدم will للقرار اللحظي أثناء الكلام أو الوعد (I will help you right now!).',
+      'نستخدم am/is/are going to لخطة قررتها مسبقاً (I am going to travel next week)، بينما نستخدم will للقرار اللحظي أثناء الكلام أو الوعد (I will help you right now!). لا تجمع will و going to معاً أبداً!',
     commonMistakeEn: 'I will going to visit my friend tomorrow.',
     correctFormEn: 'I am going to visit my friend tomorrow.',
     vocabCards: [
       {
-        id: 'v-d15-1',
+        id: 'v-d10-1',
         wordEn: 'I am going to',
         phoneticAr: 'آي آم گوِنغ تو (أو گانا)',
         meaningAr: 'سوف (لخطة مسبقة)',
         exampleEn: 'I am going to practice speaking with AI tonight.',
         exampleAr: 'سأتدرب على التحدث مع المعلم الذكي الليلة.',
-        lessonDay: 15,
+        lessonDay: 16,
       },
       {
-        id: 'v-d15-2',
+        id: 'v-d10-2',
         wordEn: 'Right now',
         phoneticAr: 'رايت ناو',
         meaningAr: 'الآن في هذه اللحظة',
         exampleEn: 'Right now, I am listening to a BBC episode.',
         exampleAr: 'الآن، أنا أستمع لحلقة من BBC.',
-        lessonDay: 15,
+        lessonDay: 16,
       },
       {
-        id: 'v-d15-3',
+        id: 'v-d10-3',
         wordEn: 'Next week',
         phoneticAr: 'نيكست ويك',
         meaningAr: 'الأسبوع القادم',
         exampleEn: 'Next week I will start B1 listening challenges.',
         exampleAr: 'الأسبوع القادم سأبدأ تحديات استماع مستوى B1.',
-        lessonDay: 15,
+        lessonDay: 16,
       },
       {
-        id: 'v-d15-4',
+        id: 'v-d10-4',
         wordEn: 'Looking forward to',
         phoneticAr: 'لُكنغ فوروارد تو',
         meaningAr: 'أتطلع بشوق إلى',
         exampleEn: 'I am looking forward to speaking fluently!',
         exampleAr: 'أتطلع بشوق للتحدث بطلاقة!',
-        lessonDay: 15,
+        lessonDay: 16,
       },
     ],
     speakingPhrases: [
@@ -514,64 +1111,92 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         phoneticAr: 'ذات ساوندز گريت — آي وِل سيند يو ذا لينك رايت ناو',
       },
     ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات للتعبير عن خطة مستقبلية مسبقة:',
+      targetSentenceEn: 'I am going to travel next month',
+      wordBank: ['month', 'going', 'I', 'travel', 'to', 'am', 'next', 'will'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للعبارة واختر معناها الصحيح:',
+      spokenWordEn: 'Looking forward to',
+      options: [
+        { wordEn: 'Looking back at', meaningAr: 'يتذكر الماضي' },
+        { wordEn: 'Looking forward to', meaningAr: 'يتطلع بشوق إلى' },
+        { wordEn: 'Running out of', meaningAr: 'ينفد منه' },
+        { wordEn: 'Giving up on', meaningAr: 'يستسلم' },
+      ],
+      correctIndex: 1,
+    },
     dictationSentenceEn: 'I am going to practice English for thirty minutes tonight.',
     dictationHintAr: 'خطة مستقبلية تبدأ بـ I am going to.',
-    linkedResourceId: 'res-zamerican-grammar',
+    aiVerificationPromptAr:
+      'اكتب خطة واحدة تنوي تنفيذها الأسبوع القادم باستخدام going to، ووعداً أو قراراً لحظياً باستخدام will.',
+    aiVerificationPromptEn:
+      'Write one planned goal using going to and one quick promise or decision using will.',
+    aiVerificationSampleEn:
+      'Next week I am going to finish two English lessons, and tonight I will review my new words.',
+    linkedResourceId: 'res-bbc-tim-pronunciation',
     videoTakeawaysAr: [
       'لا تجمع will و going to معاً أبداً!',
       'بعد look forward to يأتي اسم أو فعل + ing (to meeting / to speaking).',
-      'المضارع المستمر: am/is/are + V-ing لوصف ما يحدث الآن.',
+      'المضارع المستمر: am/is/are + V-ing لوصف ما يحدث الآن أو ترتيب قريب.',
     ],
     linkedQuizId: 'quiz-day2-tenses-sentence-building',
   },
+
+  // =========================================================================
+  // LEVEL B1 (Steps 11-12): Opinions, Connectors, Listening & Graduation
+  // =========================================================================
   {
-    id: 'lesson-18-opinions-connectors',
-    dayNumber: 18,
+    id: 'lesson-11-opinions-connectors',
+    orderIndex: 11,
+    cefrLevel: 'B1',
+    dayNumber: 19,
     weekNumber: 3,
-    titleAr: 'إبداء الرأي وربط الجمل بمستوى B1',
-    titleEn: 'Expressing Opinions & Natural Connectors',
-    goalAr: 'تحويل جملك القصيرة إلى أفكار متماسكة باستخدام because / although / so / in my opinion.',
-    ruleTitleAr: 'قاعدة الربط الذكي (بدون تكرار and كثيراً)',
+    titleAr: 'الخطوة ١١: إبداء الرأي، الروابط (However / In my opinion)، والاستماع',
+    titleEn: 'Expressing Opinions, Connectors & Listening (B1)',
+    goalAr: 'تحويل جملك القصيرة إلى أفكار متماسكة باستخدام because / although / however / in my opinion.',
+    ruleTitleAr: 'قاعدة الربط الذكي (بدون تكرار and وبدون جمع although مع but)',
     ruleExplanationAr:
-      'بدل ربط كل كلامك بـ and، استخدم because للسبب، so للنتيجة، although للتناقض (رغم أن)، و In my opinion لإبداء رأيك بثقة.',
+      'بدل ربط كل كلامك بـ and، استخدم because للسبب، so للنتيجة، however / although للتناقض (رغم أن)، و In my opinion لإبداء رأيك بثقة. وتذكّر: لا نجمع although و but في جملة واحدة!',
     commonMistakeEn: 'Although it was raining, but I went out.',
     correctFormEn: 'Although it was raining, I went out.',
     vocabCards: [
       {
-        id: 'v-d18-1',
+        id: 'v-d11-1',
         wordEn: 'In my opinion',
         phoneticAr: 'إن ماي أوبينيون',
         meaningAr: 'في رأيي',
         exampleEn: 'In my opinion, listening every day makes a huge difference.',
         exampleAr: 'في رأيي، الاستماع يومياً يصنع فرقاً كبيراً.',
-        lessonDay: 18,
+        lessonDay: 19,
       },
       {
-        id: 'v-d18-2',
+        id: 'v-d11-2',
         wordEn: 'However',
         phoneticAr: 'هاوإيڤَر',
         meaningAr: 'ومع ذلك / لكن',
         exampleEn: 'English grammar looks tricky at first; however, practice makes it easy.',
         exampleAr: 'قواعد الإنجليزية تبدو صعبة بالبداية؛ ومع ذلك تصبح سهلة بالتدريب.',
-        lessonDay: 18,
+        lessonDay: 19,
       },
       {
-        id: 'v-d18-3',
+        id: 'v-d11-3',
         wordEn: 'Therefore / So',
         phoneticAr: 'ذيرفور / سو',
         meaningAr: 'لذلك / وبالتالي',
         exampleEn: 'I want to understand native speakers, so I watch BBC clips.',
         exampleAr: 'أريد فهم المتحدثين الأصليين، لذلك أشاهد مقاطع BBC.',
-        lessonDay: 18,
+        lessonDay: 19,
       },
       {
-        id: 'v-d18-4',
+        id: 'v-d11-4',
         wordEn: 'Actually',
         phoneticAr: 'أكتشوالي',
         meaningAr: 'في الحقيقة / واقعياً',
         exampleEn: 'Actually, I find speaking easier when I slow down.',
         exampleAr: 'في الحقيقة، أجد التحدث أسهل عندما أبطئ سرعتي قليلاً.',
-        lessonDay: 18,
+        lessonDay: 19,
       },
     ],
     speakingPhrases: [
@@ -586,64 +1211,88 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         phoneticAr: 'أولذو صَم ووردز آر ديفيكالت، آي كيپ پراكتسنغ إڤري داي',
       },
     ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين جملة تناقض سليمة باستخدام Although (بدون but!):',
+      targetSentenceEn: 'Although it was hard I succeeded',
+      wordBank: ['hard', 'Although', 'succeeded', 'was', 'it', 'I', 'but', 'and'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للرابط واختر معناه الصحيح:',
+      spokenWordEn: 'However',
+      options: [
+        { wordEn: 'Because', meaningAr: 'لأن' },
+        { wordEn: 'However', meaningAr: 'ومع ذلك / لكن' },
+        { wordEn: 'Finally', meaningAr: 'أخيراً' },
+        { wordEn: 'For example', meaningAr: 'على سبيل المثال' },
+      ],
+      correctIndex: 1,
+    },
     dictationSentenceEn: 'In my opinion, daily listening helps you speak much more naturally.',
     dictationHintAr: 'جملة تعبير عن الرأي تبدأ بـ In my opinion.',
+    aiVerificationPromptAr:
+      'عبّر عن رأيك في أفضل طريقة لتعلّم الإنجليزية في ٢–٣ جمل مستخدماً In my opinion مع رابط مثل However أو Although أو because.',
+    aiVerificationPromptEn:
+      'Share your opinion on the best way to learn English in 2-3 sentences using In my opinion and a connector (However, Although, or because).',
+    aiVerificationSampleEn:
+      'In my opinion, daily listening is essential because it trains your ear. Although fast speakers seem hard at first, consistent practice makes everything clearer.',
     linkedResourceId: 'res-bbc-6min-english',
     videoTakeawaysAr: [
       'لا تضع although و but في نفس الجملة الإنجليزية أبداً.',
       'ابدأ رأيك بـ I think / In my opinion / From my point of view.',
-      'حلقات 6 Minute English ممتازة لالتقاط أدوات الربط في حوار حقيقي.',
+      'حلقات BBC 6 Minute English ممتازة لالتقاط أدوات الربط في حوار حقيقي.',
     ],
-    linkedQuizId: 'quiz-day4-listening-comprehension',
+    linkedQuizId: 'quiz-bbc-listening-connectors',
   },
   {
-    id: 'lesson-23-present-perfect-fluency',
-    dayNumber: 23,
+    id: 'lesson-12-present-perfect-fluency',
+    orderIndex: 12,
+    cefrLevel: 'B1',
+    dayNumber: 24,
     weekNumber: 4,
-    titleAr: 'المضارع التام (have + V3) والخبرات الحياتية (B1→B2)',
-    titleEn: 'Present Perfect & Life Experiences (B1–B2)',
-    goalAr: 'الربط بين الماضي والحاضر عند الحديث عن إنجازاتك وتجاربك دون تحديد زمن ماضٍ.',
+    titleAr: 'الخطوة ١٢: المضارع التام للخبرات والتخرج بمحادثة B1 الطلقة',
+    titleEn: 'Present Perfect Life Experiences & Fluent Conversation Graduation',
+    goalAr: 'الربط بين الماضي والحاضر للحديث عن إنجازاتك وتجاربك وإجراء محادثة التخرج بثقة.',
     ruleTitleAr: 'متى نستخدم Have/Has + التصريف الثالث؟',
     ruleExplanationAr:
       'نستخدم المضارع التام (I have learned / Have you ever...?) لتجربة في حياتك دون تحديد وقت انتهائها (أو مع already, yet, just, for, since). أما إذا حددت وقتاً ماضياً (yesterday, in 2024) فنستخدم الماضي البسيط!',
-    commonMistakeEn: 'I have watched that video yesterday.',
-    correctFormEn: 'I watched that video yesterday. / I have already watched it.',
+    commonMistakeEn: 'I have watched that video yesterday and took great progress.',
+    correctFormEn: 'I watched that video yesterday, and I have made great progress!',
     vocabCards: [
       {
-        id: 'v-d23-1',
+        id: 'v-d12-1',
         wordEn: 'Have you ever...?',
         phoneticAr: 'هاڤ يو إيڤَر',
         meaningAr: 'هل سبق لك أن...؟',
         exampleEn: 'Have you ever talked with a native speaker online?',
         exampleAr: 'هل سبق أن تحدثت مع متحدث أصلي عبر الإنترنت؟',
-        lessonDay: 23,
+        lessonDay: 24,
       },
       {
-        id: 'v-d23-2',
+        id: 'v-d12-2',
         wordEn: 'Already / Yet',
         phoneticAr: 'أولريدي / يِت',
         meaningAr: 'بالفعل / حتى الآن (في النفي والسؤال)',
-        exampleEn: 'I have already finished three weeks of my plan!',
-        exampleAr: 'لقد أنهيت بالفعل ثلاثة أسابيع من خطتي!',
-        lessonDay: 23,
+        exampleEn: 'I have already finished all twelve academy steps!',
+        exampleAr: 'لقد أنهيت بالفعل جميع خطوات الأكاديمية الاثنتي عشرة!',
+        lessonDay: 24,
       },
       {
-        id: 'v-d23-3',
+        id: 'v-d12-3',
         wordEn: 'Recently',
         phoneticAr: 'ريسِنتلي',
         meaningAr: 'مؤخراً / حديثاً',
         exampleEn: 'Recently, I have noticed a big improvement in my listening.',
         exampleAr: 'مؤخراً، لاحظت تحسناً كبيراً في استماعي.',
-        lessonDay: 23,
+        lessonDay: 24,
       },
       {
-        id: 'v-d23-4',
+        id: 'v-d12-4',
         wordEn: 'Make progress',
         phoneticAr: 'ميك پروگرِس',
         meaningAr: 'يحرز تقدماً',
         exampleEn: 'Hossam has made great progress this month.',
         exampleAr: 'حسام أحرز تقدماً رائعاً هذا الشهر.',
-        lessonDay: 23,
+        lessonDay: 24,
       },
     ],
     speakingPhrases: [
@@ -658,26 +1307,66 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
         phoneticAr: 'هاڤ يو إيڤر ترايد شادوينغ أ سلو إنگلش پودكاست؟',
       },
     ],
+    tapBuilderTask: {
+      promptAr: 'رتّب الكلمات لتكوين جملة تخرج بالمضارع التام (make progress):',
+      targetSentenceEn: 'I have made great progress recently',
+      wordBank: ['progress', 'have', 'great', 'recently', 'made', 'I', 'take', 'did'],
+    },
+    audioMatchTask: {
+      promptAr: 'استمع للتعبير واختر معناه الصحيح:',
+      spokenWordEn: 'Make progress',
+      options: [
+        { wordEn: 'Make a mistake', meaningAr: 'يرتكب خطأً' },
+        { wordEn: 'Make progress', meaningAr: 'يحرز تقدماً' },
+        { wordEn: 'Take a break', meaningAr: 'يأخذ استراحة' },
+        { wordEn: 'Fall behind', meaningAr: 'يتأخر عن الركب' },
+      ],
+      correctIndex: 1,
+    },
     dictationSentenceEn: 'I have learned many useful expressions over the past three weeks.',
     dictationHintAr: 'جملة في المضارع التام (I have learned...).',
+    aiVerificationPromptAr:
+      'تحدي التخرج النهائي: اكتب فقرة من ٣ جمل تلخص ما تعلمته وتجربتك في الإنجليزية مؤخراً مستخدماً المضارع التام (have/has + V3) مع خطتك القادمة.',
+    aiVerificationPromptEn:
+      'Graduation challenge: Write 3 sentences about what you have learned and achieved recently using Present Perfect, plus your next English goal.',
+    aiVerificationSampleEn:
+      'I have practiced English every day and I have made great progress in speaking. Yesterday I finished a listening lesson, and I am going to keep improving toward B2!',
     linkedResourceId: 'res-vanessa-speakwithme',
     videoTakeawaysAr: [
       'Have/Has + V3 = تجربة بدون ذكر وقت محدد أو أثر مستمر للآن.',
       'last week / yesterday / 2024 تجبرك على الماضي البسيط (watched، لا have watched).',
       'الأفعال المهمة: take progress خطأ ❌ — الصحيح make progress ✅.',
     ],
-    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
+    linkedQuizId: 'quiz-present-perfect-fluency',
   },
 ];
 
+const LEGACY_LESSON_ID_MAP: Record<string, string> = {
+  'lesson-1-sounds-intro': 'lesson-1-alphabet-greetings',
+  'lesson-2-present-questions': 'lesson-5-present-questions',
+  'lesson-3-prepositions-rescue': 'lesson-6-prepositions-rescue',
+  'lesson-10-daily-errands': 'lesson-9-daily-errands',
+  'lesson-15-future-continuous': 'lesson-10-future-plans',
+  'lesson-18-opinions-connectors': 'lesson-11-opinions-connectors',
+  'lesson-23-present-perfect-fluency': 'lesson-12-present-perfect-fluency',
+};
+
 export function getLessonById(lessonId: string): InteractiveLesson | undefined {
-  return INTERACTIVE_LESSONS.find((l) => l.id === lessonId);
+  const exact = INTERACTIVE_LESSONS.find((l) => l.id === lessonId);
+  if (exact) return exact;
+  const mappedId = LEGACY_LESSON_ID_MAP[lessonId];
+  return mappedId
+    ? INTERACTIVE_LESSONS.find((l) => l.id === mappedId)
+    : undefined;
+}
+
+export function getLessonByOrderIndex(orderIndex: number): InteractiveLesson | undefined {
+  return INTERACTIVE_LESSONS.find((l) => l.orderIndex === orderIndex);
 }
 
 export function getLessonForDay(dayNumber: number): InteractiveLesson {
   const exact = INTERACTIVE_LESSONS.find((l) => l.dayNumber === dayNumber);
   if (exact) return exact;
-  // Return closest prior lesson so every day in Weeks 1-4 has rich built-in teaching material
   const sorted = [...INTERACTIVE_LESSONS].sort((a, b) => a.dayNumber - b.dayNumber);
   let chosen = sorted[0];
   for (const lesson of sorted) {
@@ -688,6 +1377,10 @@ export function getLessonForDay(dayNumber: number): InteractiveLesson {
   return chosen;
 }
 
-export function getAllVocabCards(): VocabCard[] {
-  return INTERACTIVE_LESSONS.flatMap((l) => l.vocabCards);
+export function getAllVocabCards(options?: { includeWork?: boolean }): VocabCard[] {
+  const core = INTERACTIVE_LESSONS.flatMap((l) => l.vocabCards);
+  if (options?.includeWork) {
+    return [...core, ...getWorkTermsAsVocabCards()];
+  }
+  return core;
 }

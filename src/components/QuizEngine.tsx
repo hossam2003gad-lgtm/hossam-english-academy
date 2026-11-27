@@ -26,7 +26,11 @@ import type {
   QuizQuestion,
 } from '@/types/coach';
 import { QUIZZES } from '@/data/quizzes';
-import { playFeedbackTone, speakEnglish } from '@/utils/audio';
+import {
+  getSelectedVoiceLabelAr,
+  playFeedbackTone,
+  speakEnglish,
+} from '@/utils/audio';
 
 export interface QuizEngineProps {
   quizzes?: Quiz[];
@@ -149,11 +153,18 @@ export function QuizEngine({
   onCompleteLinkedTask,
   onClose,
 }: QuizEngineProps) {
-  const effectiveAudio = audio ?? {
-    accent: 'en-US' as const,
-    rate: 0.95 as const,
-    soundEffects: true,
+  const effectiveAudio: AudioSettings = {
+    accent: audio?.accent ?? 'en-US',
+    rate: audio?.rate ?? 0.95,
+    soundEffects: audio?.soundEffects ?? true,
+    voicePreference: audio?.voicePreference ?? 'female',
+    preferredVoiceName: audio?.preferredVoiceName,
   };
+  const voicePreference = effectiveAudio.voicePreference ?? 'female';
+  const voiceLabelAr = getSelectedVoiceLabelAr(
+    effectiveAudio.accent,
+    effectiveAudio.preferredVoiceName,
+  );
   const resolvedQuizId = activeQuizId ?? quizzes[0]?.id ?? '';
   const [internalQuizId, setInternalQuizId] = useState<string>(resolvedQuizId);
 
@@ -524,7 +535,14 @@ export function QuizEngine({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="studio-badge bg-primary-tint/70 text-primary border-primary-border text-xs">
+              <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                صوت المعلمة: {voicePreference === 'female' ? 'أنثى' : 'تلقائي'} ·{' '}
+                {voiceLabelAr}
+              </span>
+            </span>
             {onClose ? (
               <button
                 type="button"
@@ -844,6 +862,8 @@ export function QuizEngine({
                     speakEnglish(currentQuestion.promptEn!, {
                       accent: effectiveAudio.accent,
                       rate: effectiveAudio.rate,
+                      voicePreference,
+                      preferredVoiceName: effectiveAudio.preferredVoiceName,
                     })
                   }
                   className="studio-btn py-1 px-2.5 text-xs shrink-0"
@@ -971,6 +991,8 @@ export function QuizEngine({
                         speakEnglish(currentQuestion.modelCorrection, {
                           accent: effectiveAudio.accent,
                           rate: effectiveAudio.rate,
+                          voicePreference,
+                          preferredVoiceName: effectiveAudio.preferredVoiceName,
                         })
                       }
                       className="studio-btn py-1 px-2.5 text-xs shrink-0"
@@ -1213,9 +1235,26 @@ export function QuizEngine({
               {showModelAnswer ? (
                 <div className="rounded-xl border border-border-strong bg-surface-muted/60 p-4 space-y-4">
                   <div className="space-y-1.5">
-                    <span className="text-xs font-bold text-primary block">
-                      الإجابة النموذجية (<bdi dir="ltr">Model Answer</bdi>):
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-primary block">
+                        الإجابة النموذجية (<bdi dir="ltr">Model Answer</bdi>):
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          speakEnglish(currentQuestion.modelAnswerEn, {
+                            accent: effectiveAudio.accent,
+                            rate: effectiveAudio.rate,
+                            voicePreference,
+                            preferredVoiceName: effectiveAudio.preferredVoiceName,
+                          })
+                        }
+                        className="studio-btn py-1 px-2.5 text-xs shrink-0"
+                      >
+                        <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        <span>اسمع الإجابة بصوت المعلمة</span>
+                      </button>
+                    </div>
                     <p
                       dir="ltr"
                       className="rounded-lg bg-surface p-3 border border-border-hairline text-sm sm:text-base font-medium text-ink font-latin text-start leading-relaxed"

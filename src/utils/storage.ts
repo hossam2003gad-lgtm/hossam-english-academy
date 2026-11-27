@@ -1,4 +1,5 @@
 import { DEFAULT_ACTIVE_TRACK_IDS, CURRICULUM_RESOURCES } from '@/data/curriculum';
+import { getLessonById } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
 import {
   createInitialAppState,
@@ -7,6 +8,7 @@ import {
 } from '@/utils/scheduler';
 import type {
   AiChatMessage,
+  AiLessonVerification,
   AppState,
   StudyTask,
   VideoResource,
@@ -116,9 +118,16 @@ function hydrateAppState(raw: unknown): AppState | null {
     ? (raw.aiChatHistory as AiChatMessage[])
     : [];
 
-  const completedLessonIds: string[] = Array.isArray(raw.completedLessonIds)
+  const rawCompletedLessonIds: string[] = Array.isArray(raw.completedLessonIds)
     ? (raw.completedLessonIds as unknown[]).filter((x): x is string => typeof x === 'string')
     : [];
+  const completedLessonIds = Array.from(
+    new Set(
+      rawVersion < 4
+        ? rawCompletedLessonIds.map((id) => getLessonById(id)?.id ?? id)
+        : rawCompletedLessonIds,
+    ),
+  );
 
   const masteredVocabIds: string[] = Array.isArray(raw.masteredVocabIds)
     ? (raw.masteredVocabIds as unknown[]).filter((x): x is string => typeof x === 'string')
@@ -127,6 +136,32 @@ function hydrateAppState(raw: unknown): AppState | null {
   const pronunciationScores: Record<string, number> = isPlainObject(raw.pronunciationScores)
     ? (raw.pronunciationScores as Record<string, number>)
     : {};
+
+  const rawAiVerified = isPlainObject(raw.aiVerifiedLessons)
+    ? (raw.aiVerifiedLessons as Record<string, unknown>)
+    : {};
+  const aiVerifiedLessons: Record<string, AiLessonVerification> = {};
+  for (const [lessonId, val] of Object.entries(rawAiVerified)) {
+    if (
+      isPlainObject(val) &&
+      typeof val.passed === 'boolean' &&
+      typeof val.scorePct === 'number'
+    ) {
+      const canonicalId = rawVersion < 4 ? (getLessonById(lessonId)?.id ?? lessonId) : lessonId;
+      aiVerifiedLessons[canonicalId] = {
+        lessonId: canonicalId,
+        passed: val.passed,
+        scorePct: Math.max(0, Math.min(100, Math.round(val.scorePct))),
+        feedbackAr: typeof val.feedbackAr === 'string' ? val.feedbackAr : '',
+        correctedEn: typeof val.correctedEn === 'string' ? val.correctedEn : undefined,
+        studentAnswerEn: typeof val.studentAnswerEn === 'string' ? val.studentAnswerEn : '',
+        verifiedAt: typeof val.verifiedAt === 'string' ? val.verifiedAt : new Date().toISOString(),
+      };
+    }
+  }
+
+  const strictStepLock =
+    typeof raw.strictStepLock === 'boolean' ? raw.strictStepLock : true;
 
   const xpPoints =
     typeof raw.xpPoints === 'number' && Number.isFinite(raw.xpPoints)
@@ -137,7 +172,7 @@ function hydrateAppState(raw: unknown): AppState | null {
     ? (raw.tasks as StudyTask[])
     : undefined;
 
-  // On v1/v2 -> v3 upgrade, rebuild schedule cleanly if upgrading from v1 while preserving completed items
+  // On v1 -> v4 upgrade, rebuild schedule cleanly while preserving completed items
   const tasks: StudyTask[] =
     rawTasks && rawVersion >= 2
       ? rawTasks
@@ -150,7 +185,7 @@ function hydrateAppState(raw: unknown): AppState | null {
         });
 
   return {
-    version: 3,
+    version: 4,
     settings,
     customResources,
     tasks,
@@ -165,6 +200,8 @@ function hydrateAppState(raw: unknown): AppState | null {
     completedLessonIds,
     masteredVocabIds,
     pronunciationScores,
+    aiVerifiedLessons,
+    strictStepLock,
     xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'

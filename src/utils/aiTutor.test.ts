@@ -1,15 +1,69 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { InteractiveLesson } from '@/types/coach';
 import {
   buildHossamSystemPrompt,
   generateLocalCoachReply,
   sendAiTutorMessage,
   testAiProviderConnection,
+  verifyStudentAnswerWithAi,
 } from '@/utils/aiTutor';
 import {
   createInitialAppState,
   recordQuizResult,
   toggleTaskStatus,
 } from '@/utils/scheduler';
+
+const SAMPLE_A0_LESSON: InteractiveLesson = {
+  id: 'lesson-1-a0-greetings',
+  orderIndex: 1,
+  cefrLevel: 'A0',
+  dayNumber: 1,
+  weekNumber: 1,
+  titleAr: 'الحروف الإنجليزية والتحيات الأولى',
+  titleEn: 'Alphabet Basics & First Greetings',
+  goalAr: 'معرفة الحروف وتقديم اسمك بأدب في جملتين.',
+  ruleTitleAr: 'قاعدة تقديم الاسم بدون حذف is',
+  ruleExplanationAr: 'نستخدم دائماً My name is ثم الاسم ولا نحذف is أبداً.',
+  commonMistakeEn: 'My name Hossam and I am work.',
+  correctFormEn: 'Hello! My name is Hossam. Nice to meet you.',
+  vocabCards: [
+    {
+      id: 'v-test-1',
+      wordEn: 'Hello',
+      phoneticAr: 'هيلو',
+      meaningAr: 'مرحباً',
+      exampleEn: 'Hello! My name is Hossam.',
+      exampleAr: 'مرحباً! اسمي حسام.',
+      lessonDay: 1,
+    },
+    {
+      id: 'v-test-2',
+      wordEn: 'Meet',
+      phoneticAr: 'ميت',
+      meaningAr: 'يقابل',
+      exampleEn: 'Nice to meet you!',
+      exampleAr: 'سعيد بلقائك!',
+      lessonDay: 1,
+    },
+  ],
+  speakingPhrases: [
+    {
+      en: 'Hello! My name is Hossam.',
+      ar: 'مرحباً! اسمي حسام.',
+      phoneticAr: 'هيلو! ماي نيم إز حسام.',
+    },
+    {
+      en: 'Nice to meet you.',
+      ar: 'تشرفت بلقائك.',
+      phoneticAr: 'نايس تو ميت يو.',
+    },
+  ],
+  dictationSentenceEn: 'Hello! My name is Hossam. Nice to meet you.',
+  dictationHintAr: 'جملة ترحيب وتقديم اسمك.',
+  aiVerificationPromptAr: 'اكتب تحية قصيرة وقدّم اسمك بالإنجليزية في جملتين.',
+  aiVerificationPromptEn: 'Write a short greeting and introduce your name in 2 sentences.',
+  aiVerificationSampleEn: 'Hello! My name is Hossam. Nice to meet you.',
+};
 
 describe('AI Tutor personalization & offline coach', () => {
   it('builds personalized system prompt for Hossam including progress, quizzes, and lesson context', () => {
@@ -227,5 +281,117 @@ describe('sendAiTutorMessage provider routing & fallback chain', () => {
     );
     expect(groqOk.ok).toBe(true);
     expect(groqOk.replyPreview).toContain('Hello Hossam');
+  });
+});
+
+describe('verifyStudentAnswerWithAi lesson gate grader', () => {
+  it('parses fenced markdown JSON pass & fail responses from /api/chat (max_tokens 900)', async () => {
+    const state = createInitialAppState();
+
+    const passFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        ok: true,
+        provider: 'kilo',
+        model: 'baidu/ernie-5.5-flash-preview:free',
+        reply: [
+          '```json',
+          JSON.stringify({
+            passed: true,
+            scorePct: 92,
+            feedbackAr: 'ممتاز يا حسام! استخدمت التحية وتقديم الاسم بشكل سليم تماماً.',
+            correctedEn: 'Hello! My name is Hossam. Nice to meet you.',
+          }),
+          '```',
+        ].join('\n'),
+      }),
+    }) as unknown as typeof fetch;
+
+    const passRes = await verifyStudentAnswerWithAi({
+      lesson: SAMPLE_A0_LESSON,
+      studentAnswerEn: 'Hello! My name is Hossam. Nice to meet you.',
+      mode: 'text',
+      state,
+      fetchFn: passFetch,
+    });
+
+    expect(passRes.lessonId).toBe(SAMPLE_A0_LESSON.id);
+    expect(passRes.passed).toBe(true);
+    expect(passRes.scorePct).toBe(92);
+    expect(passRes.feedbackAr).toContain('حسام');
+    expect(passRes.correctedEn).toContain('My name is Hossam');
+
+    const callInit = (passFetch as unknown as ReturnType<typeof vi.fn>).mock
+      .calls[0][1] as RequestInit;
+    const sentBody = JSON.parse(String(callInit.body)) as Record<string, unknown>;
+    expect(sentBody.max_tokens).toBe(900);
+    expect(sentBody.provider).toBe('auto');
+
+    // Online AI fail response (< 70%)
+    const failFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        ok: true,
+        reply: JSON.stringify({
+          passed: false,
+          scorePct: 52,
+          feedbackAr: 'نسيت الفعل المساعد is بعد My name.',
+          correctedEn: 'Hello! My name is Hossam.',
+        }),
+      }),
+    }) as unknown as typeof fetch;
+
+    const failRes = await verifyStudentAnswerWithAi({
+      lesson: SAMPLE_A0_LESSON,
+      studentAnswerEn: 'My name Hossam',
+      state,
+      fetchFn: failFetch,
+    });
+    expect(failRes.passed).toBe(false);
+    expect(failRes.scorePct).toBe(52);
+    expect(failRes.feedbackAr).toContain('is');
+  });
+
+  it('grades intelligently offline when API is unreachable (passing strong answers, catching mistakes)', async () => {
+    const state = createInitialAppState();
+    const offlineFetch = vi
+      .fn()
+      .mockRejectedValue(new Error('Offline')) as unknown as typeof fetch;
+
+    const goodOffline = await verifyStudentAnswerWithAi({
+      lesson: SAMPLE_A0_LESSON,
+      studentAnswerEn: 'Hi! My name is Hossam and nice to meet you.',
+      mode: 'speech',
+      state,
+      fetchFn: offlineFetch,
+    });
+
+    expect(goodOffline.passed).toBe(true);
+    expect(goodOffline.scorePct).toBeGreaterThanOrEqual(70);
+    expect(goodOffline.feedbackAr).toContain('حسام');
+    expect(goodOffline.correctedEn).toBeTruthy();
+
+    const mistakeOffline = await verifyStudentAnswerWithAi({
+      lesson: SAMPLE_A0_LESSON,
+      studentAnswerEn: 'My name Hossam and I am work here',
+      state,
+      fetchFn: offlineFetch,
+    });
+
+    expect(mistakeOffline.passed).toBe(false);
+    expect(mistakeOffline.scorePct).toBeLessThan(70);
+    expect(mistakeOffline.feedbackAr).toBeTruthy();
+    expect(mistakeOffline.correctedEn).toContain('My name is Hossam');
+
+    const emptyOffline = await verifyStudentAnswerWithAi({
+      lesson: SAMPLE_A0_LESSON,
+      studentAnswerEn: '   ',
+      state,
+      fetchFn: offlineFetch,
+    });
+    expect(emptyOffline.passed).toBe(false);
+    expect(emptyOffline.scorePct).toBe(0);
   });
 });

@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Award,
   Bot,
+  Briefcase,
   CalendarClock,
   CalendarDays,
   CheckCircle2,
@@ -12,25 +13,42 @@ import {
   GraduationCap,
   Headphones,
   ListChecks,
+  Lock,
   PlaySquare,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Volume2,
 } from 'lucide-react';
-import type { LearningGoal, UserSettings } from '@/types/coach';
+import type {
+  LearnerProgressReport,
+  LearningGoal,
+  UserSettings,
+} from '@/types/coach';
 import { getAiProviderById } from '@/data/aiProviders';
 import { LEARNING_GOAL_METADATA } from '@/data/curriculum';
+import { getSelectedVoiceLabelAr } from '@/utils/audio';
 import { formatArabicDate, type ScheduleMetrics } from '@/utils/scheduler';
 
-export type ActiveTab = 'today' | 'timeline' | 'phonetics' | 'studio' | 'quiz' | 'ai';
+export type ActiveTab =
+  | 'today'
+  | 'work'
+  | 'timeline'
+  | 'phonetics'
+  | 'studio'
+  | 'quiz'
+  | 'ai';
 
 export type CloudSyncStatus = 'local' | 'ready' | 'syncing' | 'synced' | 'error';
 
 export interface HeaderStatsProps {
   settings: UserSettings;
   metrics: ScheduleMetrics;
+  progressReport?: LearnerProgressReport;
+  strictStepLock?: boolean;
   activeTab: ActiveTab;
   onChangeTab: (tab: ActiveTab) => void;
+  onOpenAiInfo?: () => void;
   onOpenSetup: () => void;
   onOpenCloudSetup?: () => void;
   cloudConnected?: boolean;
@@ -57,8 +75,11 @@ const QUICK_SIMULATION_DATES: Array<{
 export function HeaderStats({
   settings,
   metrics,
+  progressReport,
+  strictStepLock = true,
   activeTab,
   onChangeTab,
+  onOpenAiInfo,
   onOpenSetup,
   onOpenCloudSetup,
   cloudConnected,
@@ -97,8 +118,18 @@ export function HeaderStats({
     'daily_fluency') as LearningGoal;
   const goalLabel = `هدف: ${LEARNING_GOAL_METADATA[resolvedGoal]?.shortAr ?? 'تعلم الإنجليزية'}`;
   const displayName = settings.userName || settings.studentName || 'حسام';
-  const currentLevel = settings.currentLevel || 'A2-B1';
+  const cefrLevel = progressReport?.currentCefrLevel ?? 'A0';
+  const cefrLabelAr = progressReport?.currentCefrLabelAr ?? 'A0 · التأسيس من الصفر';
+  const overallSuccessRatePct = progressReport?.overallSuccessRatePct ?? 0;
+  const unlockedStepNumber = progressReport?.unlockedStepNumber ?? 1;
+  const totalStepsCount = progressReport?.totalStepsCount ?? 12;
+  const voicePreference = settings.audio?.voicePreference ?? 'female';
+  const voiceLabelAr = getSelectedVoiceLabelAr(
+    settings.audio?.accent ?? 'en-US',
+    settings.audio?.preferredVoiceName,
+  );
   const activeAiProvider = getAiProviderById(settings.aiTutor?.providerId ?? 'auto');
+  const activeAiModel = settings.aiTutor?.model || activeAiProvider.defaultModel;
   /** Resolved target date — use targetDate if available, fall back to interviewDate */
   const targetDate = settings.targetDate ?? settings.interviewDate ?? '2026-12-26';
 
@@ -120,21 +151,59 @@ export function HeaderStats({
               <span className="studio-badge bg-primary-tint text-primary border-primary-border">
                 {goalLabel}
               </span>
-              <span className="studio-badge bg-surface-muted text-ink border-border-hairline">
-                <bdi dir="ltr">{currentLevel}</bdi>
+              <span
+                title={cefrLabelAr}
+                className="studio-badge bg-slate-tint text-slate-accent border-border-strong font-extrabold"
+              >
+                المستوى: <bdi dir="ltr">{cefrLevel}</bdi>
               </span>
+              <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+                نسبة نجاحي: <bdi dir="ltr">{overallSuccessRatePct}%</bdi>
+              </span>
+              <button
+                type="button"
+                onClick={() => onChangeTab('today')}
+                title={
+                  strictStepLock
+                    ? 'نظام القفل المتسلسل مفعّل — افتح مسار الخطوات'
+                    : 'مسار التعلم من ١٢ خطوة'
+                }
+                className="studio-badge cursor-pointer bg-primary-tint text-primary border-primary-border tabular-nums hover:bg-primary-tint/80 transition-colors"
+              >
+                {strictStepLock ? (
+                  <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                ) : null}
+                <span>
+                  الخطوة <bdi dir="ltr">{unlockedStepNumber}/{totalStepsCount}</bdi>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTab('phonetics')}
+                title={`صوت النطق النشط: ${voiceLabelAr}`}
+                className="studio-badge cursor-pointer bg-surface-muted text-ink border-border-hairline hover:border-primary hover:text-primary transition-colors"
+              >
+                <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                <span>
+                  صوت المعلمة: {voicePreference === 'female' ? 'أنثى' : 'تلقائي'}
+                </span>
+              </button>
               <span className="studio-badge bg-warning-tint text-warning border-warning-border tabular-nums">
                 <bdi dir="ltr">{metrics.xpPoints ?? 0} XP</bdi>
               </span>
               <button
                 type="button"
-                onClick={() => onChangeTab('ai')}
-                title={`محرك المعلم الذكي النشط: ${activeAiProvider.nameEn}`}
+                onClick={() => (onOpenAiInfo ? onOpenAiInfo() : onChangeTab('ai'))}
+                title={`محرك المعلم الذكي النشط: ${activeAiProvider.nameEn} (${activeAiModel}) — اضغط لمعرفة كيف يعمل مجاناً`}
                 className="studio-badge cursor-pointer bg-primary-tint/70 text-primary border-primary-border hover:bg-primary-tint transition-colors"
               >
                 <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  <bdi dir="ltr">{activeAiProvider.nameEn}</bdi> · مجاني
+                  <bdi dir="ltr">{activeAiProvider.nameEn}</bdi> ·{' '}
+                  <bdi dir="ltr" className="font-mono text-[11px]">
+                    {activeAiModel}
+                  </bdi>{' '}
+                  · مجاني
                 </span>
               </button>
               <button
@@ -166,9 +235,9 @@ export function HeaderStats({
               </button>
             </div>
             <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-              أكاديمية حسام الشخصية لمدة <bdi dir="ltr">4</bdi> أسابيع للوصول إلى{' '}
-              <bdi dir="ltr">B1–B2</bdi> عبر دروس تفاعلية، مختبر أصوات أمريكي/بريطاني،
-              مراجع يوتيوب صافية، ومعلم <bdi dir="ltr">AI</bdi> مجاني.
+              أكاديمية حسام الشخصية لمدة <bdi dir="ltr">4</bdi> أسابيع من الصفر (<bdi dir="ltr">A0</bdi>)
+              حتى <bdi dir="ltr">B1</bdi> عبر مسار خطوة بخطوة، بوابة تصحيح <bdi dir="ltr">AI</bdi>،
+              صوت معلمة أنثى واضح، ومراجع يوتيوب صافية.
             </p>
           </div>
 
@@ -216,6 +285,19 @@ export function HeaderStats({
               >
                 <Headphones className="h-4 w-4" aria-hidden="true" />
                 <span>مختبر الأصوات</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'work'}
+                onClick={() => onChangeTab('work')}
+                className={`studio-btn text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                  activeTab === 'work' ? 'is-selected' : 'studio-btn-ghost'
+                }`}
+              >
+                <Briefcase className="h-4 w-4" aria-hidden="true" />
+                <span>شغلي والنسب %</span>
               </button>
 
               <button
@@ -352,27 +434,26 @@ export function HeaderStats({
             </div>
           </div>
 
-          {/* 4. Quiz Average Score */}
+          {/* 4. Learner Success Rate, CEFR & Quiz Average */}
           <div className="studio-card p-3.5 sm:p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink-muted">متوسط درجات الاختبارات</span>
+              <span className="text-xs font-bold text-ink-muted">نسبة نجاحي والمستوى</span>
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-warning-tint text-warning">
                 <Award className="h-4 w-4" aria-hidden="true" />
               </span>
             </div>
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-xl sm:text-2xl font-extrabold text-ink tabular-nums">
-                {metrics.averageQuizScorePct}%
+                {overallSuccessRatePct}%
               </span>
-              <span className="text-xs font-semibold text-ink-muted tabular-nums">
-                {metrics.completedQuizzesCount} / {metrics.totalQuizzesCount} اختبار مكتمل
+              <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
+                <bdi dir="ltr">{cefrLevel}</bdi> · خطوة {unlockedStepNumber}/{totalStepsCount}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] text-ink-subtle">
-                {metrics.completedQuizzesCount === 0
-                  ? 'ابدأ أول اختبار بعد درس اليوم الأول يا حسام'
-                  : 'أعد الأسئلة الخاطئة لرفع مستواك'}
+              <span className="text-[11px] text-ink-subtle tabular-nums">
+                متوسط الاختبارات: <strong className="text-ink">{metrics.averageQuizScorePct}%</strong> (
+                {metrics.completedQuizzesCount}/{metrics.totalQuizzesCount})
               </span>
               <button
                 type="button"

@@ -8,12 +8,15 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Info,
   KeyRound,
+  Layers,
   MessageSquare,
   Mic,
   MicOff,
   Send,
   Settings2,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Volume2,
@@ -33,6 +36,7 @@ import type {
 import {
   AI_PROVIDERS,
   AI_TUTOR_MODES,
+  AUTO_FREE_ROUTER_PIPELINE,
   DEFAULT_AI_TUTOR_SETTINGS,
   GITHUB_FREE_LLM_REPOS,
   getAiProviderById,
@@ -43,12 +47,18 @@ import {
   testAiProviderConnection,
   type TestProviderConnectionResult,
 } from '@/utils/aiTutor';
-import { playFeedbackTone, speakEnglish, stopSpeaking } from '@/utils/audio';
+import {
+  getSelectedVoiceLabelAr,
+  playFeedbackTone,
+  speakEnglish,
+  stopSpeaking,
+} from '@/utils/audio';
 import { getScheduleMetrics } from '@/utils/scheduler';
 
 export interface AiTutorChatProps {
   state: AppState;
   activeLessonContext?: StudyTask | VideoResource | null;
+  focusAiInfoToken?: number;
   onClearLessonContext?: () => void;
   onAppendChatMessages: (messages: AiChatMessage[]) => void;
   onClearChatHistory?: () => void;
@@ -112,6 +122,24 @@ const STARTER_CHIPS: StarterChip[] = [
     mode: 'roleplay',
     enPrompt: "Let's practice ordering coffee",
     arLabel: 'تمثيل موقف: طلب قهوة',
+  },
+  {
+    id: 'chip-percent',
+    mode: 'grammar_fix',
+    enPrompt: 'How do I read 0.25%, 12.5%, and 99.9% uptime naturally in English?',
+    arLabel: 'قراءة النسب % والأرقام العشرية في شغلي',
+  },
+  {
+    id: 'chip-trading',
+    mode: 'daily_chat',
+    enPrompt: 'Teach me English phrases for XAUUSD trading, liquidity sweep, 1:3 ratio, and drawdown.',
+    arLabel: 'مصطلحات التداول والذهب XAUUSD',
+  },
+  {
+    id: 'chip-ai-dev',
+    mode: 'daily_chat',
+    enPrompt: 'Teach me practical English for AI prompts, tokens, Python FastAPI, React, Docker, Nginx, and Cloudflare.',
+    arLabel: 'مصطلحات الـ AI والبرمجة والشبكات',
   },
 ];
 
@@ -185,6 +213,7 @@ function formatMessageTime(iso: string): string {
 export function AiTutorChat({
   state,
   activeLessonContext,
+  focusAiInfoToken,
   onClearLessonContext,
   onAppendChatMessages,
   onClearChatHistory,
@@ -199,10 +228,18 @@ export function AiTutorChat({
   );
   const metrics = useMemo(() => getScheduleMetrics(state), [state]);
   const chatHistory = state.aiChatHistory ?? [];
+  const audioPrefs = state.settings.audio;
+  const voicePreference = audioPrefs?.voicePreference ?? 'female';
+  const preferredVoiceName = audioPrefs?.preferredVoiceName;
+  const activeVoiceLabelAr = getSelectedVoiceLabelAr(
+    audioPrefs?.accent ?? 'en-US',
+    preferredVoiceName,
+  );
 
   const [mode, setMode] = useState<AiTutorMode>(aiSettings.defaultMode ?? 'daily_chat');
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [showAiInfoCard, setShowAiInfoCard] = useState(true);
   const [showProvidersDrawer, setShowProvidersDrawer] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState<string>(
@@ -215,6 +252,7 @@ export function AiTutorChat({
   const [voiceNoticeAr, setVoiceNoticeAr] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
 
+  const aiInfoCardRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
 
@@ -223,6 +261,12 @@ export function AiTutorChat({
     'speechSynthesis' in window &&
     typeof SpeechSynthesisUtterance !== 'undefined';
   const speechRecSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
+
+  useEffect(() => {
+    if (!focusAiInfoToken) return;
+    setShowAiInfoCard(true);
+    aiInfoCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [focusAiInfoToken]);
 
   // Sync key draft when active provider changes
   useEffect(() => {
@@ -265,29 +309,43 @@ export function AiTutorChat({
     const { text, lang } = extractEnglishForSpeech(content);
     if (!text) return;
 
-    const audioPrefs = state.settings.audio;
     const rate = rateOverride ?? audioPrefs?.rate ?? 0.95;
     const accent = lang === 'en-US' ? (audioPrefs?.accent ?? 'en-US') : 'en-US';
 
     setSpeakingMessageId(msgId);
     setVoiceNoticeAr(null);
     if (lang.startsWith('en')) {
-      speakEnglish(text, {
+      const started = speakEnglish(text, {
         accent,
         rate,
+        voicePreference,
+        preferredVoiceName,
         onEnd: () => setSpeakingMessageId(null),
         onError: () => {
           setSpeakingMessageId(null);
           setVoiceNoticeAr('تعذر تشغيل الصوت في المتصفح الحالي.');
         },
       });
+      if (!started) {
+        setSpeakingMessageId(null);
+      }
       return;
     }
 
     try {
+      if (
+        typeof window === 'undefined' ||
+        !('speechSynthesis' in window) ||
+        typeof SpeechSynthesisUtterance === 'undefined'
+      ) {
+        setSpeakingMessageId(null);
+        setVoiceNoticeAr('النطق الصوتي التلقائي غير متاح في هذا المتصفح.');
+        return;
+      }
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = lang;
       utterance.rate = rate;
+      utterance.pitch = 1.04;
       utterance.onend = () => setSpeakingMessageId(null);
       utterance.onerror = () => setSpeakingMessageId(null);
       window.speechSynthesis.speak(utterance);
@@ -449,12 +507,145 @@ export function AiTutorChat({
   const currentGoalLabel =
     LEARNING_GOAL_METADATA[state.settings.learningGoal]?.labelAr ??
     state.settings.learningGoal;
+  const activeModelName = aiSettings.model || activeProvider.defaultModel;
 
   return (
     <section
       aria-label="المعلم الذكي بالذكاء الاصطناعي لتدريب حسام"
       className="space-y-5"
     >
+      {/* Transparent AI Transparency Card ("ما هو الـ AI المستخدم؟ و كيف يعمل مجاناً؟") */}
+      <div
+        id="ai-tutor-info-card"
+        ref={aiInfoCardRef}
+        className="studio-card border-primary-border bg-primary-tint/45 p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+              <Info className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-extrabold text-ink">
+                  ما هو الـ <bdi dir="ltr">AI</bdi> المستخدم؟ و كيف يعمل مجاناً؟
+                </h2>
+                <span className="studio-badge bg-surface text-primary border-primary-border text-[11px]">
+                  <bdi dir="ltr">{activeProvider.nameEn}</bdi> ·{' '}
+                  <bdi dir="ltr">{activeModelName}</bdi>
+                </span>
+              </div>
+              <p className="text-xs text-ink-muted">
+                شرح شفاف لمصادر الذكاء الاصطناعي المجانية بدون بطاقة بنكية وكيفية التبديل بينها
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            aria-expanded={showAiInfoCard}
+            onClick={() => setShowAiInfoCard((prev) => !prev)}
+            className="studio-btn text-xs py-1.5 px-3 shrink-0"
+          >
+            <span>{showAiInfoCard ? 'إخفاء التفاصيل' : 'عرض التفاصيل'}</span>
+            {showAiInfoCard ? (
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+
+        {showAiInfoCard ? (
+          <div className="space-y-3 pt-2 border-t border-primary-border/60">
+            <p className="text-xs sm:text-sm text-ink leading-relaxed">
+              يعمل <bdi dir="ltr" className="font-bold text-primary">Auto Free Router</bdi> عبر
+              نقاط وصول سحابية مجانية من خلال الخادم الوسيط{' '}
+              <bdi dir="ltr" className="font-mono font-semibold text-ink">
+                /api/chat
+              </bdi>{' '}
+              تضم بوابة{' '}
+              <bdi dir="ltr" className="font-semibold text-ink">
+                Kilo Code Gateway (kilo-auto/free)
+              </bdi>{' '}
+              التي تدوّر نماذج مجانية مثل{' '}
+              <bdi dir="ltr" className="font-mono text-xs text-ink">
+                baidu/ernie-5.5-flash-preview:free
+              </bdi>{' '}
+              و{' '}
+              <bdi dir="ltr" className="font-mono text-xs text-ink">
+                reflection/beam-free
+              </bdi>{' '}
+              و{' '}
+              <bdi dir="ltr" className="font-mono text-xs text-ink">
+                openrouter/free
+              </bdi>{' '}
+              بحد مجاني يصل إلى{' '}
+              <bdi dir="ltr" className="font-bold text-primary tabular-nums">
+                200 req/hr
+              </bdi>
+              ، مع الانتقال تلقائياً إلى{' '}
+              <bdi dir="ltr" className="font-semibold text-ink">
+                OVHcloud (Qwen3.8-27B / Llama 3.3 70B)
+              </bdi>{' '}
+              ثم{' '}
+              <bdi dir="ltr" className="font-semibold text-ink">
+                LLM7 (codestral-latest)
+              </bdi>
+              ، بالإضافة إلى{' '}
+              <strong className="text-ink">المدرب المحلي الذكي بدون إنترنت</strong> كشبكة أمان
+              تلقائية، وإمكانية إضافة مفتاح مجاني شخصي اختياري في متصفحك فقط (
+              <bdi dir="ltr">Groq</bdi>، <bdi dir="ltr">Gemini 2.5 Flash</bdi>،{' '}
+              <bdi dir="ltr">OpenRouter</bdi>).
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {AUTO_FREE_ROUTER_PIPELINE.map((stage) => (
+                <div
+                  key={stage.order}
+                  className="rounded-xl border border-border-hairline bg-surface p-3 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
+                      المرحلة {stage.order}
+                    </span>
+                    <span className="text-[11px] font-bold text-ink">
+                      <bdi dir="ltr">{stage.providerName}</bdi>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {stage.models.slice(0, 2).map((modelId) => (
+                      <span
+                        key={modelId}
+                        className="rounded-md bg-surface-muted px-1.5 py-0.5 text-[10px] font-mono text-ink-muted"
+                      >
+                        <bdi dir="ltr">{modelId}</bdi>
+                      </span>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-ink-muted leading-snug">{stage.quotaAr}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-ink-muted">
+                <ShieldCheck className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
+                <span>أي مفتاح شخصي تُدخله يُحفظ في متصفحك محلياً فقط ولا يُرفع لأي طرف ثالث.</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowProvidersDrawer(true)}
+                className="studio-btn text-xs py-1 px-3"
+              >
+                <Layers className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>تبديل الموديل أو إضافة مفتاح مجاني</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
       {/* Top Header & Context Summary */}
       <div className="studio-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -525,8 +716,15 @@ export function AiTutorChat({
           <span className="studio-badge bg-surface-muted text-ink-subtle border-border-hairline">
             الموديل النشط:{' '}
             <bdi dir="ltr" className="font-bold text-ink">
-              {aiSettings.model || activeProvider.defaultModel}
+              {activeModelName}
             </bdi>
+          </span>
+          <span className="studio-badge bg-primary-tint/70 text-primary border-primary-border">
+            <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              صوت المعلمة: {voicePreference === 'female' ? 'أنثى' : 'تلقائي'} (
+              {activeVoiceLabelAr})
+            </span>
           </span>
         </div>
 

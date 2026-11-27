@@ -9,8 +9,11 @@ import type {
  * Verified free LLM API directories & providers curated from GitHub's
  * `mnfst/awesome-free-llm-apis` and `open-free-llm-api/awesome-freellm-apis`.
  * Default `'auto'` mode uses a resilient server-side free cascade across
- * Kilo Code (200 req/hr), OVHcloud (Qwen3.8-27B / Llama-3.3-70B), and LLM7 (Codestral)
- * before gracefully falling back to the built-in offline coach.
+ * Kilo Code Gateway (`kilo-auto/free` -> `baidu/ernie-5.5-flash-preview:free`,
+ * `reflection/beam-free`, `openrouter/free`, up to 200 req/hr),
+ * OVHcloud (`Qwen3.8-27B`, `Meta-Llama-3_3-70B-Instruct`), and
+ * LLM7 (`codestral-latest`) before gracefully falling back to the built-in
+ * Offline Smart Coach (`hossam-coach-v2`).
  */
 
 export interface GitHubFreeApiRepo {
@@ -19,6 +22,58 @@ export interface GitHubFreeApiRepo {
   url: string;
   summaryAr: string;
 }
+
+export interface AutoFreePipelineStage {
+  order: number;
+  providerId: AiProviderId;
+  providerName: string;
+  models: string[];
+  quotaAr: string;
+  roleAr: string;
+}
+
+export const AUTO_FREE_ROUTER_PIPELINE: AutoFreePipelineStage[] = [
+  {
+    order: 1,
+    providerId: 'kilo',
+    providerName: 'Kilo Code Gateway',
+    models: [
+      'kilo-auto/free',
+      'baidu/ernie-5.5-flash-preview:free',
+      'reflection/beam-free',
+      'openrouter/free',
+    ],
+    quotaAr: 'حتى 200 طلب/ساعة مجاناً بدون بطاقة أو مفتاح عبر /api/chat',
+    roleAr:
+      'الخط الأول: يوزّع الطلب تلقائياً على نماذج مجانية مثل baidu/ernie-5.5-flash-preview:free و reflection/beam-free و openrouter/free.',
+  },
+  {
+    order: 2,
+    providerId: 'ovhcloud',
+    providerName: 'OVHcloud AI Endpoints',
+    models: ['Qwen3.8-27B', 'Meta-Llama-3_3-70B-Instruct'],
+    quotaAr: 'طلبان/دقيقة مجاناً بدون مفتاح (خوادم أوروبية تدعم CORS)',
+    roleAr:
+      'الخط الثاني: يشغّل Qwen3.8-27B ثم Meta-Llama-3_3-70B-Instruct للشرح المزدوج الدقيق عربي/إنجليزي.',
+  },
+  {
+    order: 3,
+    providerId: 'llm7',
+    providerName: 'LLM7.io',
+    models: ['codestral-latest'],
+    quotaAr: 'مجاني مفتوح عبر البروكسي /api/chat',
+    roleAr: 'الخط الثالث: بديل سريع لتصحيح الجمل وبناء الإجابات عند ازدحام الخطين الأول والثاني.',
+  },
+  {
+    order: 4,
+    providerId: 'local',
+    providerName: 'Offline Smart Coach',
+    models: ['hossam-coach-v2'],
+    quotaAr: 'بلا حدود · يعمل 100% حتى بدون إنترنت',
+    roleAr:
+      'شبكة الأمان الذكية: مدرب محلي يفحص القواعد الشائعة والنطق والتشابه الدلالي لضمان عدم توقف التعلم أبداً.',
+  },
+];
 
 export const GITHUB_FREE_LLM_REPOS: GitHubFreeApiRepo[] = [
   {
@@ -42,9 +97,9 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     id: 'auto',
     nameAr: 'الموجه الذكي المجاني (Auto Free Router — موصى به)',
     nameEn: 'Auto Free Router',
-    badgeAr: 'تبديل تلقائي ذكي · مجاني 100%',
+    badgeAr: 'تبديل تلقائي شفاف · مجاني 100%',
     descriptionAr:
-      'يجرّب تلقائياً أسرع موديل مجاني متاح (Kilo Code 200 req/hr ← OVHcloud Qwen3.8 ← LLM7 Codestral) لتجنب توقف 429 أو الردود الفارغة، بدون الحاجة لأي مفتاح.',
+      'يدير سلسلة نماذج مجانية حقيقية عبر /api/chat: بوابة Kilo Code (kilo-auto/free الذي يمرر الطلب لـ baidu/ernie-5.5-flash-preview:free أو reflection/beam-free أو openrouter/free بحد 200 طلب/ساعة) ← OVHcloud (Qwen3.8-27B و Meta-Llama-3_3-70B-Instruct) ← LLM7 (codestral-latest) ← وأخيراً Offline Smart Coach.',
     requiresKey: false,
     supportsBrowserCors: false,
     baseUrl: '/api/chat',
@@ -53,14 +108,16 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     availableModels: [
       {
         id: 'kilo-auto/free',
-        labelAr: 'توجيه تلقائي ذكي عبر أسرع نموذج مجاني متاح',
+        labelAr:
+          'Auto Free Cascade: Kilo (ERNIE 5.5 / Beam / OpenRouter Free) ← OVHcloud (Qwen3.8 / Llama 3.3) ← LLM7 (Codestral)',
         contextWindow: '128K+',
-        notesAr: 'الأكثر استقراراً — ينتقل تلقائياً بين Kilo وOVHcloud وLLM7 عند الضغط.',
+        notesAr:
+          'يعرض دائماً اسم النموذج الفعلي الذي رد عليك، مع التحويل التلقائي لـ Offline Smart Coach عند انقطاع الشبكة.',
       },
     ],
-    rateLimitAr: 'حتى 200 طلب/ساعة مجاناً بدون مفتاح عبر التوجيه المتعدد',
+    rateLimitAr: 'حتى 200 طلب/ساعة عبر Kilo + تبديل تلقائي بين OVHcloud و LLM7 + Offline Smart Coach',
     docsUrl: 'https://github.com/mnfst/awesome-free-llm-apis',
-    signupNoteAr: 'يعمل فوراً وبشكل تلقائي بدون أي إعداد أو مفتاح.',
+    signupNoteAr: 'يعمل فوراً وبشكل تلقائي بدون أي إعداد أو مفتاح أو بطاقة بنكية.',
   },
   {
     id: 'kilo',
@@ -68,7 +125,7 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     nameEn: 'Kilo Code Gateway',
     badgeAr: 'مجاني عبر البروكسي · بدون مفتاح',
     descriptionAr:
-      'بوابة ذكاء اصطناعي مجانية تتيح التوجيه التلقائي للموديلات المجانية (kilo-auto/free و openrouter/free) حتى ٢٠٠ طلب في الساعة بدون بطاقة بنكية.',
+      'بوابة ذكاء اصطناعي مجانية تتيح التوجيه التلقائي للموديلات المجانية (kilo-auto/free، و baidu/ernie-5.5-flash-preview:free، و reflection/beam-free، و openrouter/free) حتى ٢٠٠ طلب في الساعة بدون بطاقة بنكية.',
     requiresKey: false,
     supportsBrowserCors: false,
     baseUrl: 'https://api.kilo.ai/api/gateway',
@@ -81,8 +138,18 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
         contextWindow: '128K+',
       },
       {
+        id: 'baidu/ernie-5.5-flash-preview:free',
+        labelAr: 'Baidu ERNIE 5.5 Flash Preview (:free via Kilo)',
+        contextWindow: '128K',
+      },
+      {
+        id: 'reflection/beam-free',
+        labelAr: 'Reflection Beam Free (via Kilo)',
+        contextWindow: '128K',
+      },
+      {
         id: 'openrouter/free',
-        labelAr: 'OpenRouter Free Pool (عبر Kilo)',
+        labelAr: 'OpenRouter Free Pool (via Kilo)',
         contextWindow: 'Varies',
       },
     ],
@@ -97,7 +164,7 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     nameEn: 'OVHcloud AI Endpoints',
     badgeAr: 'يعمل مباشرة · بدون API Key',
     descriptionAr:
-      'نقطة وصول أوروبية مجانية مفتوحة بدون تسجيل، وتدعم الاتصال المباشر من المتصفح (CORS *). ممتازة لـ Qwen 3.8 و Llama 3.3 عند عدم وجود ضغط.',
+      'نقطة وصول أوروبية مجانية مفتوحة بدون تسجيل، وتدعم الاتصال المباشر من المتصفح (CORS *). تشغّل Qwen3.8-27B و Meta-Llama-3_3-70B-Instruct بدقة عالية.',
     requiresKey: false,
     supportsBrowserCors: true,
     baseUrl: 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1',
@@ -131,7 +198,7 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     nameEn: 'LLM7.io',
     badgeAr: 'مجاني · بدون مفتاح',
     descriptionAr:
-      'بوابة مجانية سريعة توفر موديل codestral-latest للردود المباشرة عبر بروكسي الموقع.',
+      'بوابة مجانية سريعة توفر موديل codestral-latest للردود المباشرة وتصحيح الجمل عبر بروكسي الموقع.',
     requiresKey: false,
     supportsBrowserCors: false,
     baseUrl: 'https://api.llm7.io/v1',
@@ -283,11 +350,11 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
   },
   {
     id: 'local',
-    nameAr: 'المدرب الذكي المدمج (يعمل بلا إنترنت أو مفتاح)',
-    nameEn: 'Built-in Offline English Coach',
-    badgeAr: 'يعمل دائماً 100%',
+    nameAr: 'Offline Smart Coach — المدرب الذكي المدمج',
+    nameEn: 'Offline Smart Coach',
+    badgeAr: 'يعمل دائماً 100% · بدون إنترنت',
     descriptionAr:
-      'محرك تعليمي محلي ذكي مدمج في المتصفح يصحح أخطاء الإنجليزية الشائعة لحسام، يشرح القواعد بالعربية، ويتابع خطة الدروس حتى لو انقطع الإنترنت.',
+      'محرك تعليمي محلي ذكي (Offline Smart Coach — hossam-coach-v2) مدمج في المتصفح يصحح أخطاء الإنجليزية الشائعة لحسام، يشرح القواعد بالعربية، ويقيّم الإجابات حتى لو انقطع الإنترنت.',
     requiresKey: false,
     supportsBrowserCors: true,
     baseUrl: 'local://coach',
@@ -296,7 +363,7 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     availableModels: [
       {
         id: 'hossam-coach-v2',
-        labelAr: 'المدرب المحلي الذكي لحسام (Offline Smart Fallback)',
+        labelAr: 'Offline Smart Coach (hossam-coach-v2)',
       },
     ],
     rateLimitAr: 'بلا حدود · استجابة فورية 0ms',

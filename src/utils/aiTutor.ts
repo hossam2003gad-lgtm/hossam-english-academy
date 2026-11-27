@@ -8,12 +8,18 @@ import {
   LEARNING_GOAL_METADATA,
 } from '@/data/curriculum';
 import { QUIZZES } from '@/data/quizzes';
+import {
+  evaluateSpokenTranscript,
+  normalizeSpeechWords,
+} from '@/utils/audio';
 import { getScheduleMetrics } from '@/utils/scheduler';
 import type {
   AiChatMessage,
+  AiLessonVerification,
   AiProviderId,
   AiTutorMode,
   AppState,
+  InteractiveLesson,
   StudyTask,
   VideoResource,
 } from '@/types/coach';
@@ -48,6 +54,14 @@ export interface TestProviderConnectionResult {
   errorAr?: string;
 }
 
+export interface VerifyStudentAnswerOptions {
+  lesson: InteractiveLesson;
+  studentAnswerEn: string;
+  mode?: 'text' | 'speech' | AiTutorMode;
+  state: AppState;
+  fetchFn?: typeof fetch;
+}
+
 interface GrammarPatternRule {
   pattern: RegExp;
   wrongExample: string;
@@ -64,11 +78,32 @@ const COMMON_ARABIC_LEARNER_FIXES: GrammarPatternRule[] = [
       'لا نضع am/are قبل الفعل في المضارع البسيط. نقول I work في الروتين أو I am working للحدث الجاري الآن.',
   },
   {
-    pattern: /\b(i|we|you|they|he|she)\s+(?:am|is|are)\s+(?:go|goes|play|plays|like|likes|want|wants|love|loves|need|needs)\b/i,
-    wrongExample: 'I am go / I am like',
-    fixedExample: 'I go / I like (بدون am/is/are)',
+    pattern: /\b(i|we|you|they|he|she)\s+(?:am|is|are)\s+(?:go|goes|play|plays|like|likes|want|wants|love|loves|need|needs|live|lives|have|has)\b/i,
+    wrongExample: 'I am go / I am live / I am like',
+    fixedExample: 'I go / I live / I like (بدون am/is/are)',
     explanationAr:
       'مع الأفعال الأساسية في الحاضر لا نستخدم verb to be (am/is/are) إلا إذا أضفنا ing للاستمرار.',
+  },
+  {
+    pattern: /\bmy\s+name\s+(?!is\b|'s\b)[a-z]+\b/i,
+    wrongExample: 'My name Hossam',
+    fixedExample: 'My name is Hossam',
+    explanationAr:
+      'في الإنجليزية لا نخفي الفعل المساعد "is" في الجملة الاسمية؛ نقول My name is ...',
+  },
+  {
+    pattern: /\bi\s+very\s+(?:like|love|want|enjoy)\b/i,
+    wrongExample: 'I very like...',
+    fixedExample: 'I really like... / I like ... very much',
+    explanationAr:
+      'لا نضع very مباشرة قبل الأفعال like/love؛ نستخدم really قبل الفعل أو very much في نهاية الجملة.',
+  },
+  {
+    pattern: /\b(he|she)\s+(?:go|work|like|live|play|want|need|have)\b/i,
+    wrongExample: 'He work / She like',
+    fixedExample: 'He works / She likes / He has',
+    explanationAr:
+      'في المضارع البسيط مع he و she نضيف s أو es للفعل (مثل works / goes / likes) ومع have نستخدم has.',
   },
   {
     pattern: /\bwant\s+(?:learn|improve|speak|go|work|practice|travel|study)\b/i,
@@ -76,6 +111,20 @@ const COMMON_ARABIC_LEARNER_FIXES: GrammarPatternRule[] = [
     fixedExample: 'want to learn / want to speak',
     explanationAr:
       'بعد الفعل want نضع دائماً to قبل الفعل الثاني: I want to learn English.',
+  },
+  {
+    pattern: /\b(?:can|will|should|must)\s+to\s+[a-z]+\b/i,
+    wrongExample: 'can to speak / will to go',
+    fixedExample: 'can speak / will go (بدون to)',
+    explanationAr:
+      'الأفعال الناقصة مثل can و will يأتي بعدها الفعل في المصدر مباشرة بدون to.',
+  },
+  {
+    pattern: /\b(?:i|we|you|they)\s+going\s+to\b/i,
+    wrongExample: 'I going to...',
+    fixedExample: 'I am going to...',
+    explanationAr:
+      'في صيغة المستقبل going to نحتاج إلى am / is / are قبل going: مثل I am going to practice.',
   },
   {
     pattern: /\blearn\s+english\s+good\b/i,
@@ -209,6 +258,8 @@ export function buildHossamSystemPrompt(
   const contextLines = [
     `You are "${userName}"'s (حسام) personal, warm, patient bilingual (English + Arabic) English Teacher.`,
     `Profile: Level=${level} (${levelLabel}), Goal=${goalLabel}, XP=${state.xpPoints ?? 0}, Mastered Vocab=${masteredCount}.`,
+    `Hossam's real work domains: Trading & Gold (XAUUSD, SMC, liquidity sweeps, backtesting, drawdown %, risk-to-reward 1:3), AI & LLMs (prompts, context window, tokens, temperature, latency, RAG/embeddings), Programming (Python, FastAPI, React, TypeScript, SQL/Supabase, RLS, Git, API endpoints), and Networking/Security (Linux VPS, SSH, Docker, Nginx, Cloudflare WAF/SSL, UFW firewalls, uptime %).`,
+    `When Hossam asks about percentages, decimals, metrics, or any of his work domains, teach him practical short English phrases, correct percentage reading (e.g., 2.5% = "two point five percent", never "percents"), and Arabic explanations he can use directly in charts, prompts, logs, and meetings.`,
     `Progress: ${metrics.completedTasks}/${metrics.totalTasks} tasks done (${metrics.completionPct}%), Avg Quiz=${metrics.averageQuizScorePct}%.`,
     completedTitles.length > 0
       ? `Recently finished: ${completedTitles.join(' | ')}.`
@@ -242,9 +293,19 @@ function detectGrammarCorrections(text: string): GrammarPatternRule[] {
 function buildAutoCorrectedText(text: string): string {
   let fixed = text.trim();
   fixed = fixed.replace(/\bi\b/g, 'I');
-  fixed = fixed.replace(/\bI\s+am\s+work\b/gi, 'I have been working');
-  fixed = fixed.replace(/\b(I|we|you|they)\s+(?:am|are)\s+(go|play|like|want|love|need)\b/gi, '$1 $2');
+  fixed = fixed.replace(/\bI\s+am\s+work\b/gi, 'I work');
+  fixed = fixed.replace(
+    /\b(I|we|you|they)\s+(?:am|are)\s+(go|play|like|want|love|need|live|have)\b/gi,
+    '$1 $2',
+  );
+  fixed = fixed.replace(/\bmy\s+name\s+(?!is\b|'s\b)([a-z]+)/gi, 'My name is $1');
+  fixed = fixed.replace(/\bi\s+very\s+(like|love|want|enjoy)\b/gi, 'I really $1');
+  fixed = fixed.replace(/\b(he|she)\s+have\b/gi, '$1 has');
+  fixed = fixed.replace(/\b(he|she)\s+(work|like|live|play|want|need)\b/gi, '$1 $2s');
+  fixed = fixed.replace(/\b(he|she)\s+go\b/gi, '$1 goes');
   fixed = fixed.replace(/\bwant\s+(learn|improve|speak|go|work|practice|travel|study)\b/gi, 'want to $1');
+  fixed = fixed.replace(/\b(can|will|should|must)\s+to\s+([a-z]+)\b/gi, '$1 $2');
+  fixed = fixed.replace(/\bI\s+going\s+to\b/gi, 'I am going to');
   fixed = fixed.replace(/\blearn\s+english\s+good\b/gi, 'learn English well');
   fixed = fixed.replace(/\bsince\s+(two|three|four|five|\d+)\s+(year|years|month|months|week|weeks|day|days)\b/gi, 'for $1 $2');
   fixed = fixed.replace(/\bdid\s*n['’]?t\s+went\b/gi, "didn't go");
@@ -261,6 +322,31 @@ function buildAutoCorrectedText(text: string): string {
 }
 
 const ARABIC_TO_ENGLISH_PHRASEBOOK: Array<{ pattern: RegExp; en: string; arTip: string }> = [
+  {
+    pattern: /نسبة|مئوية|%|percent|decimal|عشري|كسر|ratio|1:3/i,
+    en: 'Our win rate rose by 12.5% to 68%, while max drawdown stayed at 0.5% per trade.',
+    arTip: 'قاعدة النسبة: 0.5% تُقرأ "zero point five percent"، والـ 12.5% "twelve point five percent" (بدون s في percent). للتغيير نستخدم increased by / dropped by.',
+  },
+  {
+    pattern: /تداول|ذهب|xau|gold|smc|سيولة|drawdown|backtest|صفقة|وقف|مخاطرة|سبريد/i,
+    en: 'I entered XAUUSD long after a liquidity sweep with 1% risk and a 1:3 risk-to-reward ratio.',
+    arTip: 'مصطلحات التداول الأساسية: Liquidity Sweep (سحب السيولة)، Drawdown (التراجع)، Risk-to-Reward 1:3 (العائد للمخاطرة)، Slippage (الانزلاق السعري).',
+  },
+  {
+    pattern: /\bai\b|ذكاء اصطناعي|prompt|أمر|token|llm|rag|hallucin|model|موديل/i,
+    en: 'Keep prompts concise, set temperature to 0.2, and return valid JSON within the context window.',
+    arTip: 'لغة الـ AI اليومية: Prompt (أمر التوجيه)، Context Window (نافذة السياق)، Hallucination (هلوسة النموذج)، Inference Latency (زمن الاستجابة).',
+  },
+  {
+    pattern: /برمجة|كود|python|fastapi|react|typescript|sql|supabase|api|endpoint|git|rls|باك/i,
+    en: 'The FastAPI endpoint handles async JSON payloads, enforces Row-Level Security, and passed 100% of unit tests.',
+    arTip: 'مصطلحات البرمجة: Endpoint (نقطة النهاية)، Payload (حزمة البيانات)، Edge Cases (الحالات الحدية)، Schema Migration (ترحيل الجداول).',
+  },
+  {
+    pattern: /شبكات|سيرفر|docker|nginx|cloudflare|vps|ssh|firewall|ufw|ssl|uptime|port|502/i,
+    en: 'Nginx returned a 502 error on port 8000, so we checked Docker logs and verified 99.9% uptime behind Cloudflare.',
+    arTip: 'مصطلحات السيرفرات والشبكات: Reverse Proxy (بروكسي عكسي)، Uptime 99.9% (نسبة التشغيل)، Firewall Rule (قاعدة جدار ناري)، Packet Loss (فقد الحزم).',
+  },
   {
     pattern: /كيف اقول|شلون اقول|معنى|ترجم|how (?:do i|to) say/i,
     en: 'How do you say "..." in English? / Could you repeat that slowly?',
@@ -368,6 +454,18 @@ export function generateLocalCoachReply(options: {
       '',
       `💡 تلميح: ابدأ بـ "Today I..." ثم "In my free time, I enjoy...". (${progressNote})`,
     ].join('\n');
+  }
+
+  // Handle work-domain queries in English or Arabic directly
+  for (const item of ARABIC_TO_ENGLISH_PHRASEBOOK.slice(0, 5)) {
+    if (item.pattern.test(trimmed)) {
+      return [
+        `💼 ممتاز يا ${userName}! إليك جملة عملية لمجال عملك:`,
+        `"${item.en}"`,
+        `💡 ${item.arTip}`,
+        'حاول نطق الجملة أو تعديل الأرقام لتعبر عن مشروعك اليوم!',
+      ].join('\n');
+    }
   }
 
   // Handle Arabic queries cleanly
@@ -506,6 +604,7 @@ async function tryProxyApiCall(
   apiKey: string | undefined,
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
   fetchImpl: typeof fetch,
+  callConfig?: { temperature?: number; maxTokens?: number },
 ): Promise<ParsedProxyPayload | null> {
   try {
     const res = await fetchWithTimeout(fetchImpl, '/api/chat', {
@@ -516,12 +615,12 @@ async function tryProxyApiCall(
         model,
         apiKey: apiKey?.trim() || undefined,
         messages,
-        temperature: 0.65,
-        max_tokens: 1200,
+        temperature: callConfig?.temperature ?? 0.65,
+        max_tokens: callConfig?.maxTokens ?? 1200,
       }),
     });
     if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') ?? '';
+    const contentType = res.headers?.get?.('content-type') ?? 'application/json';
     if (!contentType.includes('application/json')) return null;
     const data = (await res.json()) as Record<string, unknown>;
     if (data.ok === false) return null;
@@ -761,6 +860,358 @@ export async function sendAiTutorMessage(
       true,
     ),
   };
+}
+
+function parseAiVerificationPayload(
+  rawReply: string,
+  lesson: InteractiveLesson,
+  studentAnswerEn: string,
+): AiLessonVerification | null {
+  const withoutThink = rawReply.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fencedMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidateBlock = fencedMatch ? fencedMatch[1].trim() : withoutThink;
+
+  const firstBrace = candidateBlock.indexOf('{');
+  const lastBrace = candidateBlock.lastIndexOf('}');
+
+  let parsedObj: Record<string, unknown> | null = null;
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const jsonSlice = candidateBlock
+      .slice(firstBrace, lastBrace + 1)
+      .replace(/,\s*([}\]])/g, '$1');
+    try {
+      const candidate = JSON.parse(jsonSlice) as unknown;
+      if (candidate && typeof candidate === 'object') {
+        parsedObj = candidate as Record<string, unknown>;
+      }
+    } catch {
+      parsedObj = null;
+    }
+  }
+
+  let scorePct: number | null = null;
+  let passedHint: boolean | null = null;
+  let feedbackAr = '';
+  let correctedEn = '';
+
+  if (parsedObj) {
+    const rawScore = parsedObj.scorePct ?? parsedObj.score;
+    if (typeof rawScore === 'number' && Number.isFinite(rawScore)) {
+      scorePct = rawScore;
+    } else if (typeof rawScore === 'string') {
+      const num = Number.parseFloat(rawScore.replace(/%/g, '').trim());
+      if (Number.isFinite(num)) scorePct = num;
+    }
+    if (typeof parsedObj.passed === 'boolean') {
+      passedHint = parsedObj.passed;
+    }
+    if (typeof parsedObj.feedbackAr === 'string') {
+      feedbackAr = parsedObj.feedbackAr.trim();
+    }
+    if (typeof parsedObj.correctedEn === 'string') {
+      correctedEn = parsedObj.correctedEn.trim();
+    }
+  } else {
+    // Fallback regex extraction if an upstream model slightly broke JSON quotes
+    const scoreMatch = withoutThink.match(/"?(?:scorePct|score)"?\s*:\s*"?(\d{1,3})/i);
+    const passedMatch = withoutThink.match(/"?passed"?\s*:\s*(true|false)/i);
+    const feedbackMatch = withoutThink.match(/"?feedbackAr"?\s*:\s*"([^"]+)"/i);
+    const correctedMatch = withoutThink.match(/"?correctedEn"?\s*:\s*"([^"]+)"/i);
+    if (scoreMatch) {
+      scorePct = Number.parseInt(scoreMatch[1], 10);
+    }
+    if (passedMatch) {
+      passedHint = passedMatch[1].toLowerCase() === 'true';
+    }
+    if (feedbackMatch) {
+      feedbackAr = feedbackMatch[1].trim();
+    }
+    if (correctedMatch) {
+      correctedEn = correctedMatch[1].trim();
+    }
+  }
+
+  if (scorePct === null && passedHint === null) {
+    return null;
+  }
+
+  const normalizedScore = Math.round(
+    Math.min(100, Math.max(0, scorePct ?? (passedHint ? 84 : 48))),
+  );
+  const passed = normalizedScore >= 70;
+  const fallbackCorrected =
+    lesson.aiVerificationSampleEn || lesson.correctFormEn || studentAnswerEn;
+
+  return {
+    lessonId: lesson.id,
+    passed,
+    scorePct: normalizedScore,
+    feedbackAr:
+      feedbackAr ||
+      (passed
+        ? `ممتاز يا حسام! أجبت بنجاح (${normalizedScore}٪) على اختبار درس "${lesson.titleAr}".`
+        : `محاولة جيدة (${normalizedScore}٪)، راجع التصحيح الإنجليزي وأعد الإرسال لتجاوز 70٪.`),
+    correctedEn: correctedEn || fallbackCorrected,
+    studentAnswerEn,
+    verifiedAt: new Date().toISOString(),
+  };
+}
+
+const ENGLISH_STRUCTURE_MARKERS = new Set([
+  'i', 'you', 'he', 'she', 'it', 'we', 'they', 'my', 'your', 'his', 'her', 'our',
+  'am', 'is', 'are', 'was', 'were', 'be', 'do', 'does', 'did', 'have', 'has', 'had',
+  'can', 'could', 'will', 'would', 'should', 'want', 'like', 'love', 'live', 'work',
+  'go', 'went', 'study', 'studied', 'learn', 'learned', 'practice', 'practiced',
+  'hello', 'hi', 'hey', 'good', 'morning', 'evening', 'please', 'thank', 'thanks',
+  'sorry', 'excuse', 'name', 'yes', 'no', 'not', 'a', 'an', 'the', 'in', 'on', 'at',
+  'for', 'since', 'from', 'to', 'with', 'and', 'but', 'because', 'however', 'opinion',
+  'this', 'that', 'these', 'those', 'there', 'here', 'going', 'meet', 'nice',
+]);
+
+function looksLikeNonEnglishGibberish(words: string[]): boolean {
+  if (words.length === 0) return true;
+  const longWords = words.filter((w) => w.length >= 3 && !/^\d+$/.test(w));
+  if (longWords.length === 0) return false;
+  const badWords = longWords.filter(
+    (w) => !/[aeiouy]/i.test(w) || /(.)\1{3,}/i.test(w),
+  );
+  return badWords.length / longWords.length > 0.5;
+}
+
+function gradeStudentAnswerLocally(
+  lesson: InteractiveLesson,
+  studentAnswerEn: string,
+): AiLessonVerification {
+  const trimmed = studentAnswerEn.trim();
+  const sampleFallback =
+    lesson.aiVerificationSampleEn || lesson.correctFormEn || trimmed;
+  const verifiedAt = new Date().toISOString();
+
+  if (!trimmed) {
+    return {
+      lessonId: lesson.id,
+      passed: false,
+      scorePct: 0,
+      feedbackAr: 'اكتب أو انطق إجابتك بالإنجليزية أولاً ليقوم المعلم الذكي بتقييمها.',
+      correctedEn: sampleFallback,
+      studentAnswerEn: trimmed,
+      verifiedAt,
+    };
+  }
+
+  if (!/[a-zA-Z]/.test(trimmed)) {
+    return {
+      lessonId: lesson.id,
+      passed: false,
+      scorePct: 15,
+      feedbackAr:
+        'أحسنت المحاولة، لكن اختبار التخرج من الدرس يتطلب كتابة الإجابة باللغة الإنجليزية.',
+      correctedEn: sampleFallback,
+      studentAnswerEn: trimmed,
+      verifiedAt,
+    };
+  }
+
+  const studentWords = normalizeSpeechWords(trimmed);
+  if (looksLikeNonEnglishGibberish(studentWords)) {
+    return {
+      lessonId: lesson.id,
+      passed: false,
+      scorePct: 18,
+      feedbackAr:
+        'النص المدخل لا يبدو كجملة إنجليزية مفهومة. استمع للنموذج المساعد واكتب جملة إنجليزية واضحة.',
+      correctedEn: sampleFallback,
+      studentAnswerEn: trimmed,
+      verifiedAt,
+    };
+  }
+
+  const grammarHits = detectGrammarCorrections(trimmed);
+  const normalizedMistake = normalizeSpeechWords(lesson.commonMistakeEn).join(' ');
+  const normalizedStudent = studentWords.join(' ');
+  const matchesCommonMistake =
+    Boolean(normalizedMistake) &&
+    normalizedMistake.split(' ').length >= 2 &&
+    (normalizedStudent.includes(normalizedMistake) ||
+      evaluateSpokenTranscript(lesson.commonMistakeEn, trimmed).accuracyPct >= 85) &&
+    evaluateSpokenTranscript(lesson.correctFormEn, trimmed).accuracyPct < 90;
+
+  const candidateTargets = [
+    lesson.aiVerificationSampleEn,
+    lesson.correctFormEn,
+    lesson.dictationSentenceEn,
+    ...lesson.speakingPhrases.map((p) => p.en),
+  ].filter(Boolean);
+
+  const bestSimilarity = Math.max(
+    ...candidateTargets.map(
+      (target) => evaluateSpokenTranscript(target, trimmed).accuracyPct,
+    ),
+    0,
+  );
+
+  const lessonKeywordPool = new Set(
+    [
+      lesson.aiVerificationSampleEn,
+      lesson.correctFormEn,
+      lesson.aiVerificationPromptEn,
+      lesson.dictationSentenceEn,
+      ...lesson.vocabCards.map((v) => `${v.wordEn} ${v.exampleEn}`),
+      ...lesson.speakingPhrases.map((p) => p.en),
+    ]
+      .flatMap((chunk) => normalizeSpeechWords(chunk))
+      .filter((w) => w.length >= 2 || w === 'a' || w === 'i'),
+  );
+
+  const matchedConceptCount = new Set(
+    studentWords.filter((w) => lessonKeywordPool.has(w)),
+  ).size;
+  const hasEnglishStructure = studentWords.some((w) =>
+    ENGLISH_STRUCTURE_MARKERS.has(w),
+  );
+
+  const wordCount = studentWords.length;
+  const lengthScore =
+    wordCount >= 6
+      ? 32
+      : wordCount >= 4
+        ? 28
+        : wordCount === 3
+          ? 22
+          : wordCount === 2
+            ? 14
+            : 6;
+  const similarityScore = Math.round(bestSimilarity * 0.38);
+  const conceptDenominator = Math.max(2, Math.min(4, wordCount));
+  const conceptScore = Math.round(
+    Math.min(1, matchedConceptCount / conceptDenominator) * 20,
+  );
+  const structureBonus =
+    hasEnglishStructure && wordCount >= 3 ? 16 : hasEnglishStructure ? 8 : 0;
+  const penalty = grammarHits.length * 22 + (matchesCommonMistake ? 26 : 0);
+
+  let rawScore =
+    lengthScore + similarityScore + conceptScore + structureBonus - penalty;
+
+  if (grammarHits.length > 0 || matchesCommonMistake) {
+    rawScore = Math.min(rawScore, 64);
+  }
+  if (wordCount < 3 && bestSimilarity < 80) {
+    rawScore = Math.min(rawScore, 55);
+  }
+
+  const scorePct = Math.round(Math.min(98, Math.max(12, rawScore)));
+  const passed = scorePct >= 70;
+
+  let correctedEn = sampleFallback;
+  if (grammarHits.length > 0) {
+    const fixed = buildAutoCorrectedText(trimmed);
+    correctedEn = fixed !== trimmed ? fixed : sampleFallback;
+  } else if (passed) {
+    const capitalized = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+    correctedEn = /[.!?]$/.test(capitalized) ? capitalized : `${capitalized}.`;
+  }
+
+  let feedbackAr = '';
+  if (grammarHits.length > 0) {
+    feedbackAr = `انتبه لقاعدة القواعد: ${grammarHits[0].explanationAr} جرّب الجملة المصححة ثم أعد الإرسال.`;
+  } else if (matchesCommonMistake) {
+    feedbackAr = `وقعت في الخطأ الشائع لهذا الدرس (${lesson.commonMistakeEn}). الصيغة الصحيحة هي: ${lesson.correctFormEn}.`;
+  } else if (wordCount < 3 && !passed) {
+    feedbackAr =
+      'إجابتك قصيرة جداً. اكتب جملة إنجليزية كاملة من ٣ كلمات على الأقل تناسب السؤال.';
+  } else if (passed) {
+    feedbackAr = `ممتاز يا حسام! إجابتك سليمة ومرتبطة بدرس "${lesson.titleAr}" وحققت ${scorePct}٪ (تم اجتياز بوابة الدرس بنجاح).`;
+  } else {
+    feedbackAr = `محاولة جيدة (${scorePct}٪)، لكن نحتاج لتوظيف قاعدة "${lesson.ruleTitleAr}" بشكل أوضح. راجع المثال المقترح وحاول مجدداً.`;
+  }
+
+  return {
+    lessonId: lesson.id,
+    passed,
+    scorePct,
+    feedbackAr,
+    correctedEn,
+    studentAnswerEn: trimmed,
+    verifiedAt,
+  };
+}
+
+export async function verifyStudentAnswerWithAi(
+  options: VerifyStudentAnswerOptions,
+): Promise<AiLessonVerification> {
+  const { lesson, studentAnswerEn, state, mode = 'text', fetchFn } = options;
+  const trimmedAnswer = studentAnswerEn.trim();
+
+  if (!trimmedAnswer || !/[a-zA-Z]/.test(trimmedAnswer)) {
+    return gradeStudentAnswerLocally(lesson, trimmedAnswer);
+  }
+
+  const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const configuredProviderId = aiSettings.providerId ?? 'auto';
+  const fetchImpl = fetchFn ?? globalThis.fetch;
+
+  if (configuredProviderId === 'local' || typeof fetchImpl !== 'function') {
+    return gradeStudentAnswerLocally(lesson, trimmedAnswer);
+  }
+
+  const providerInfo = getAiProviderById(configuredProviderId);
+  const apiKey = aiSettings.apiKeys?.[configuredProviderId];
+  const proxyProvider: Exclude<AiProviderId, 'local'> =
+    providerInfo.requiresKey && !apiKey?.trim()
+      ? 'auto'
+      : configuredProviderId;
+  const chosenModel =
+    proxyProvider === configuredProviderId && aiSettings.model?.trim()
+      ? aiSettings.model.trim()
+      : getAiProviderById(proxyProvider).defaultModel;
+
+  const gradingMessages: Array<{
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+  }> = [
+    {
+      role: 'system',
+      content: [
+        'You are Hossam’s encouraging yet accurate English lesson examiner.',
+        `Lesson (${lesson.cefrLevel ?? 'A0'}): ${lesson.titleEn} — ${lesson.titleAr}`,
+        `Grammar rule: ${lesson.ruleTitleAr} | Correct pattern: "${lesson.correctFormEn}"`,
+        `Common mistake to catch: "${lesson.commonMistakeEn}"`,
+        `Task prompt: "${lesson.aiVerificationPromptEn}"`,
+        `Reference sample: "${lesson.aiVerificationSampleEn || lesson.correctFormEn}"`,
+        `Answer input mode: ${mode}`,
+        'Grade Hossam’s answer and reply ONLY with valid JSON matching:',
+        '{"passed": boolean, "scorePct": number, "feedbackAr": string, "correctedEn": string}',
+        'Set passed = true if scorePct >= 70, else false. Give warm, concise Arabic feedback in feedbackAr and natural English in correctedEn.',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: `Student answer: ${trimmedAnswer}`,
+    },
+  ];
+
+  const proxyRes = await tryProxyApiCall(
+    proxyProvider,
+    chosenModel,
+    proxyProvider === configuredProviderId ? apiKey : undefined,
+    gradingMessages,
+    fetchImpl,
+    { temperature: 0.2, maxTokens: 900 },
+  );
+
+  if (proxyRes?.reply) {
+    const parsed = parseAiVerificationPayload(
+      proxyRes.reply,
+      lesson,
+      trimmedAnswer,
+    );
+    if (parsed) {
+      return parsed;
+    }
+  }
+
+  return gradeStudentAnswerLocally(lesson, trimmedAnswer);
 }
 
 export async function testAiProviderConnection(

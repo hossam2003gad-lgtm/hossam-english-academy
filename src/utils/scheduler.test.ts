@@ -3,21 +3,27 @@ import {
   CURRICULUM_RESOURCES,
   DEFAULT_USER_SETTINGS,
 } from '@/data/curriculum';
+import { INTERACTIVE_LESSONS } from '@/data/lessons';
+import { reconcileStates } from '@/utils/cloudSync';
 import {
   addCustomResource,
   createInitialAppState,
   generateSchedule,
   getDaySummaries,
+  getLearnerProgressReport,
   getMaxDailyCapacityMinutes,
   getScheduleMetrics,
   getSlotCapacities,
   getStudyDates,
+  isLessonUnlocked,
   markSegmentWatched,
+  recordAiLessonVerification,
   recordPronunciationScore,
   recordQuizResult,
   rescheduleOnDelay,
   toggleEpisodeWatched,
   toggleLessonCompleted,
+  toggleStrictStepLock,
   toggleTaskStatus,
   toggleVocabMastered,
   updateAudioSettings,
@@ -508,8 +514,12 @@ describe('Partial progress, quizzes, custom resources, and metrics', () => {
 
   it('tracks interactive lessons, vocab flashcards, pronunciation scores, audio preferences, and XP cleanly', () => {
     let state = createInitialAppState();
-    state = toggleLessonCompleted(state, 'lesson-1-sounds-intro', true);
-    expect(state.completedLessonIds).toEqual(['lesson-1-sounds-intro']);
+    expect(state.settings.audio?.voicePreference).toBe('female');
+    expect(state.strictStepLock).toBe(true);
+    expect(state.aiVerifiedLessons).toEqual({});
+
+    state = toggleLessonCompleted(state, 'lesson-1-alphabet-greetings', true);
+    expect(state.completedLessonIds).toEqual(['lesson-1-alphabet-greetings']);
     expect(state.xpPoints).toBe(35);
 
     state = toggleVocabMastered(state, 'v-d1-1', true);
@@ -520,9 +530,18 @@ describe('Partial progress, quizzes, custom resources, and metrics', () => {
     expect(state.pronunciationScores?.['ph-p-b']).toBe(88);
     expect(state.xpPoints).toBe(60);
 
-    state = updateAudioSettings(state, { accent: 'en-GB', rate: 0.7 });
+    state = updateAudioSettings(state, {
+      accent: 'en-GB',
+      rate: 0.7,
+      voicePreference: 'female',
+      preferredVoiceName: 'Microsoft Sonia Online (Natural)',
+    });
     expect(state.settings.audio?.accent).toBe('en-GB');
     expect(state.settings.audio?.rate).toBe(0.7);
+    expect(state.settings.audio?.voicePreference).toBe('female');
+    expect(state.settings.audio?.preferredVoiceName).toBe(
+      'Microsoft Sonia Online (Natural)',
+    );
   });
 
   it('adds a custom YouTube video and schedules it cleanly', () => {
@@ -620,7 +639,9 @@ describe('Storage & Backup JSON persistence', () => {
     storage.setItem(STORAGE_KEY, JSON.stringify(legacyPayload));
 
     const migrated = loadAppState(storage);
-    expect(migrated.version).toBe(3);
+    expect(migrated.version).toBe(4);
+    expect(migrated.strictStepLock).toBe(true);
+    expect(migrated.aiVerifiedLessons).toEqual({});
     expect(migrated.settings.userName).toBe('حسام');
     expect(migrated.settings.learningGoal).toBe('daily_fluency');
     expect(migrated.settings.targetDate).toBe('2026-12-06');
@@ -665,5 +686,201 @@ describe('Storage & Backup JSON persistence', () => {
 
     const emptyJson = importBackupJson('   ', storage);
     expect(emptyJson.ok).toBe(false);
+  });
+});
+
+describe('V4 sequential step-locking, AI lesson verification, and CEFR progress', () => {
+  it('provides 12 complete sequential lessons starting at A0 with tapBuilder, audioMatch, and AI gate fields', () => {
+    expect(INTERACTIVE_LESSONS).toHaveLength(12);
+    expect(INTERACTIVE_LESSONS.map((l) => l.orderIndex)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+    ]);
+    expect(INTERACTIVE_LESSONS.map((l) => l.cefrLevel)).toEqual([
+      'A0', 'A0', 'A0', 'A0',
+      'A1', 'A1', 'A1',
+      'A2', 'A2', 'A2',
+      'B1', 'B1',
+    ]);
+
+    for (const lesson of INTERACTIVE_LESSONS) {
+      expect(lesson.vocabCards.length).toBeGreaterThanOrEqual(4);
+      expect(lesson.speakingPhrases.length).toBeGreaterThanOrEqual(2);
+      expect(lesson.tapBuilderTask).toBeDefined();
+      const targetWords = lesson.tapBuilderTask!.targetSentenceEn.split(/\s+/);
+      for (const word of targetWords) {
+        expect(lesson.tapBuilderTask!.wordBank).toContain(word);
+      }
+      expect(lesson.audioMatchTask).toBeDefined();
+      expect(lesson.audioMatchTask!.options.length).toBeGreaterThanOrEqual(4);
+      expect(
+        lesson.audioMatchTask!.options[lesson.audioMatchTask!.correctIndex]?.wordEn,
+      ).toBe(lesson.audioMatchTask!.spokenWordEn);
+      expect(lesson.aiVerificationPromptAr.length).toBeGreaterThan(10);
+      expect(lesson.aiVerificationPromptEn.length).toBeGreaterThan(10);
+      expect(lesson.aiVerificationSampleEn.length).toBeGreaterThan(10);
+    }
+  });
+
+  it('locks Step 2+ until previous step is completed AND passes AI verification, awarding +50 XP', () => {
+    let state = createInitialAppState();
+    const step1 = INTERACTIVE_LESSONS[0];
+    const step2 = INTERACTIVE_LESSONS[1];
+
+    // Step 1 unlocked by default; Step 2..12 locked under strictStepLock
+    expect(isLessonUnlocked(state, 1)).toBe(true);
+    expect(isLessonUnlocked(state, 2)).toBe(false);
+    expect(isLessonUnlocked(state, 12)).toBe(false);
+
+    // Manually completing Step 1 without AI pass does NOT unlock Step 2
+    state = toggleLessonCompleted(state, step1.id, true);
+    expect(isLessonUnlocked(state, 2)).toBe(false);
+
+    // Reset back and test failing AI verification first (passed: false)
+    state = toggleLessonCompleted(state, step1.id, false);
+    state = recordAiLessonVerification(state, {
+      lessonId: step1.id,
+      passed: false,
+      scorePct: 55,
+      feedbackAr: 'حاول إضافة الفعل is في الجملة.',
+      correctedEn: 'Good morning! My name is Hossam.',
+      studentAnswerEn: 'Good morning my name Hossam',
+      verifiedAt: '2026-11-28T10:00:00Z',
+    });
+    expect(state.aiVerifiedLessons?.[step1.id]?.passed).toBe(false);
+    expect(state.completedLessonIds).not.toContain(step1.id);
+    expect(state.xpPoints).toBe(35); // unchanged from prior toggle (+35)
+    expect(isLessonUnlocked(state, 2)).toBe(false);
+
+    // Now pass AI verification on Step 1 -> marks completed, awards +50 XP, unlocks Step 2 only
+    state = recordAiLessonVerification(state, {
+      lessonId: step1.id,
+      passed: true,
+      scorePct: 92,
+      feedbackAr: 'ممتاز يا حسام! تحية واضحة وجملة سليمة.',
+      correctedEn: 'Good morning! My name is Hossam. Nice to meet you.',
+      studentAnswerEn: 'Good morning! My name is Hossam. Nice to meet you.',
+      verifiedAt: '2026-11-28T10:05:00Z',
+    });
+    expect(state.aiVerifiedLessons?.[step1.id]?.passed).toBe(true);
+    expect(state.aiVerifiedLessons?.[step1.id]?.scorePct).toBe(92);
+    expect(state.completedLessonIds).toContain(step1.id);
+    expect(state.xpPoints).toBe(85); // 35 + 50
+    expect(isLessonUnlocked(state, 2)).toBe(true);
+    expect(isLessonUnlocked(state, 3)).toBe(false);
+
+    // Re-verifying Step 1 does not double-award +50 XP
+    state = recordAiLessonVerification(state, {
+      lessonId: step1.id,
+      passed: true,
+      scorePct: 96,
+      feedbackAr: 'أداء أروع!',
+      studentAnswerEn: 'Hello, my name is Hossam!',
+      verifiedAt: '2026-11-28T10:10:00Z',
+    });
+    expect(state.xpPoints).toBe(85);
+    expect(state.aiVerifiedLessons?.[step1.id]?.scorePct).toBe(96);
+
+    // Turning off strictStepLock unlocks all steps; turning back on enforces sequential lock
+    state = toggleStrictStepLock(state, false);
+    expect(isLessonUnlocked(state, 5)).toBe(true);
+    expect(isLessonUnlocked(state, 12)).toBe(true);
+
+    state = toggleStrictStepLock(state, true);
+    expect(isLessonUnlocked(state, 2)).toBe(true);
+    expect(isLessonUnlocked(state, 3)).toBe(false);
+    expect(step2.orderIndex).toBe(2);
+  });
+
+  it('computes CEFR breakdown (A0/A1/A2/B1), current level progression, unlockedStepNumber, and overallSuccessRatePct', () => {
+    let state = createInitialAppState();
+    const initialReport = getLearnerProgressReport(state);
+    expect(initialReport.currentCefrLevel).toBe('A0');
+    expect(initialReport.unlockedStepNumber).toBe(1);
+    expect(initialReport.completedStepsCount).toBe(0);
+    expect(initialReport.overallSuccessRatePct).toBe(0);
+    expect(initialReport.cefrBreakdown.map((b) => [b.level, b.totalLessons])).toEqual([
+      ['A0', 4],
+      ['A1', 3],
+      ['A2', 3],
+      ['B1', 2],
+    ]);
+
+    // Pass all 4 A0 lessons via AI verification
+    for (let i = 0; i < 4; i += 1) {
+      state = recordAiLessonVerification(state, {
+        lessonId: INTERACTIVE_LESSONS[i].id,
+        passed: true,
+        scorePct: 90,
+        feedbackAr: 'ممتاز',
+        studentAnswerEn: INTERACTIVE_LESSONS[i].aiVerificationSampleEn,
+        verifiedAt: `2026-11-28T11:0${i}:00Z`,
+      });
+    }
+    state = recordQuizResult(state, {
+      quizId: 'quiz-day1-foundations-pronunciation',
+      completed: true,
+      bestScorePct: 86,
+      lastScorePct: 86,
+      attemptsCount: 1,
+      lastAttemptAt: '2026-11-28T12:00:00Z',
+      wrongQuestionIds: [],
+    });
+    state = recordPronunciationScore(state, 'ph-p-b', 84);
+
+    const afterA0 = getLearnerProgressReport(state);
+    expect(afterA0.currentCefrLevel).toBe('A1');
+    expect(afterA0.unlockedStepNumber).toBe(5);
+    expect(afterA0.completedStepsCount).toBe(4);
+    expect(afterA0.verifiedStepsCount).toBe(4);
+    expect(afterA0.cefrBreakdown[0].completionPct).toBe(100);
+    expect(afterA0.cefrBreakdown[0].averageAiScorePct).toBe(90);
+    expect(afterA0.cefrBreakdown[1].completionPct).toBe(0);
+    expect(afterA0.averageQuizScorePct).toBe(86);
+    expect(afterA0.averageAiVerificationScorePct).toBe(90);
+    expect(afterA0.averagePronunciationScorePct).toBe(84);
+    expect(afterA0.overallSuccessRatePct).toBeGreaterThan(70);
+    expect(afterA0.overallSuccessRatePct).toBeLessThanOrEqual(100);
+  });
+
+  it('persists aiVerifiedLessons, strictStepLock, and female audio preference in storage and cloudSync', () => {
+    const storage = createMemoryStorage();
+    let local = createInitialAppState();
+    local = recordAiLessonVerification(local, {
+      lessonId: INTERACTIVE_LESSONS[0].id,
+      passed: true,
+      scorePct: 91,
+      feedbackAr: 'ممتاز',
+      studentAnswerEn: 'Good morning! My name is Hossam.',
+      verifiedAt: '2026-11-28T10:00:00Z',
+    });
+    local = updateAudioSettings(local, {
+      voicePreference: 'female',
+      preferredVoiceName: 'Microsoft Aria Online (Natural)',
+    });
+    saveAppState(local, storage);
+
+    const loaded = loadAppState(storage);
+    expect(loaded.version).toBe(4);
+    expect(loaded.aiVerifiedLessons?.[INTERACTIVE_LESSONS[0].id]?.scorePct).toBe(91);
+    expect(loaded.strictStepLock).toBe(true);
+    expect(loaded.settings.audio?.voicePreference).toBe('female');
+    expect(loaded.settings.audio?.preferredVoiceName).toBe(
+      'Microsoft Aria Online (Natural)',
+    );
+
+    // Cloud sync merges passed AI verifications cleanly
+    let cloud = createInitialAppState();
+    cloud = recordAiLessonVerification(cloud, {
+      lessonId: INTERACTIVE_LESSONS[1].id,
+      passed: true,
+      scorePct: 87,
+      feedbackAr: 'رائع',
+      studentAnswerEn: 'Excuse me, please help me.',
+      verifiedAt: '2026-11-28T09:00:00Z',
+    });
+    const reconciled = reconcileStates(local, cloud, cloud.updatedAt);
+    expect(reconciled.state.aiVerifiedLessons?.[INTERACTIVE_LESSONS[0].id]?.passed).toBe(true);
+    expect(reconciled.state.aiVerifiedLessons?.[INTERACTIVE_LESSONS[1].id]?.passed).toBe(true);
+    expect(isLessonUnlocked(reconciled.state, 3)).toBe(true);
   });
 });
