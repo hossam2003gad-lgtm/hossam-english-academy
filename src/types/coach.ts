@@ -13,7 +13,7 @@ export type LearningGoal =
 /** Legacy alias preserved for smooth migration across components and utils */
 export type InterviewType = LearningGoal;
 
-export type EnglishLevel = 'A1-A2' | 'A2-B1' | 'B1-B2';
+export type EnglishLevel = 'A1-A2' | 'A2-B1' | 'B1-B2' | 'B2-C1';
 
 export type TimeSlot = 'morning1' | 'morning2' | 'evening1' | 'evening2';
 
@@ -71,7 +71,7 @@ export interface AudioSettings {
   preferredNeuralVoiceId?: string;
 }
 
-export type CefrLevel = 'A0' | 'A1' | 'A2' | 'B1';
+export type CefrLevel = 'A0' | 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
 
 export interface TapBuilderTask {
   promptAr: string;
@@ -128,6 +128,26 @@ export interface LearnerProgressReport {
   averageAiVerificationScorePct: number;
   averagePronunciationScorePct: number;
   xpPoints: number;
+}
+
+export interface FluencyRoadmapTierStat {
+  level: CefrLevel;
+  titleAr: string;
+  goalAr: string;
+  unlocked: boolean;
+  completed: boolean;
+  completionPct: number;
+  videosCount: number;
+  watchedCount: number;
+  recommendedResourceId?: string;
+}
+
+export interface FluencyRoadmapProgress {
+  currentFluencyLevel: CefrLevel;
+  currentFluencyLabelAr: string;
+  overallFluencyPct: number;
+  tiers: FluencyRoadmapTierStat[];
+  nextRecommendedResourceId?: string;
 }
 
 export type WorkDomainId =
@@ -375,6 +395,12 @@ export interface VideoResource {
   dayHint?: number;
   slotHint?: TimeSlot;
   priority: TaskPriority;
+  /** CEFR fluency target for progressive video unlock & recommendation (`A0`..`C1`) */
+  cefrLevel?: CefrLevel;
+  /** Marks authentic foreign-speaker conversation / native-speed videos */
+  nativeConversationTier?: boolean;
+  /** Short Arabic label describing conversation style (podcast, street chat, real dialogue, etc.) */
+  conversationStyleAr?: string;
   learningGoals?: LearningGoal[];
   /** Legacy alias kept optional for smooth compatibility */
   interviewTypes?: LearningGoal[];

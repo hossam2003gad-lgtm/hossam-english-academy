@@ -1,4 +1,5 @@
 import type {
+  CefrLevel,
   FreeBookResource,
   InteractiveLesson,
   PostVideoQuizQuestion,
@@ -546,8 +547,8 @@ export const CURATED_EXTERNAL_CHANNELS: Array<{
     id: 'chan-engvid',
     name: 'engVid (Free English Lessons)',
     accentLabelAr: 'أمريكي / بريطاني / كندي',
-    levelRangeAr: 'A1 → B2',
-    focusAr: 'قواعد واضحة، النسب المئوية، التداول، ومهارات العمل.',
+    levelRangeAr: 'A1 → C1',
+    focusAr: 'قواعد واضحة، النسب المئوية، التداول، والتراكيب المتقدمة C1.',
     url: 'https://www.youtube.com/@engvid',
   },
   {
@@ -557,6 +558,62 @@ export const CURATED_EXTERNAL_CHANNELS: Array<{
     levelRangeAr: 'A0 → B1',
     focusAr: 'التأسيس من الصفر خطوة بخطوة للحروف والقراءة والقواعد.',
     url: 'https://www.youtube.com/@ZAmericanEnglish',
+  },
+  {
+    id: 'chan-easy-english',
+    name: 'Easy English (Street & Podcast)',
+    accentLabelAr: 'بريطاني/أوروبي واقعي من الشارع',
+    levelRangeAr: 'A1 → B2+',
+    focusAr: 'مقابلات حقيقية غير مكتوبة مع الناس في الشارع + بودكاست تعبيرات يومية.',
+    url: 'https://www.youtube.com/@EasyEnglishVideos',
+  },
+  {
+    id: 'chan-all-ears',
+    name: 'All Ears English Podcast',
+    accentLabelAr: 'أمريكي — بودكاست ثنائي طبيعي',
+    levelRangeAr: 'B1 → C1',
+    focusAr: 'حوارات أمريكية حية وسريعة بين مضيفتين للتواصل العملي والاجتماعي بثقة.',
+    url: 'https://www.youtube.com/@AllEarsEnglishPodcast',
+  },
+  {
+    id: 'chan-luke-podcast',
+    name: "Luke's ENGLISH Podcast",
+    accentLabelAr: 'بريطاني طبيعي طويل النفس',
+    levelRangeAr: 'B2 → C1+',
+    focusAr: 'حوارات بريطانية مفتوحة وغير مقيدة بنص مع متحدثين أصليين وضيوف.',
+    url: 'https://www.youtube.com/@LukesEnglishPodcast',
+  },
+  {
+    id: 'chan-tv-series',
+    name: 'Learn English With TV Series',
+    accentLabelAr: 'أفلام وبودكاست — كلام سريع متصل',
+    levelRangeAr: 'B1 → C1',
+    focusAr: 'فك شيفرة الكلام السريع والاختصارات النطقية من المقابلات والأفلام.',
+    url: 'https://www.youtube.com/@LearnEnglishWithTVSeries',
+  },
+  {
+    id: 'chan-teacher-mike',
+    name: 'Teacher Mike English',
+    accentLabelAr: 'أمريكي واضح + Ask an American',
+    levelRangeAr: 'A1 → B2',
+    focusAr: 'ممارسة التحدث المباشر وبودكاست محادثة واقعي مع أمريكيين.',
+    url: 'https://www.youtube.com/@TeacherMikeEnglish',
+  },
+  {
+    id: 'chan-reallife',
+    name: 'RealLife English',
+    accentLabelAr: 'لهجات عالمية متعددة (US/UK/AU)',
+    levelRangeAr: 'B1 → C1',
+    focusAr: 'التفكير بالإنجليزية مباشرة وفهم اللهجات المختلفة وطلاقة العمل.',
+    url: 'https://www.youtube.com/@RealLifeEnglish1',
+  },
+  {
+    id: 'chan-ted',
+    name: 'TED & TED-Ed',
+    accentLabelAr: 'خطابات عالمية واضحة (C1)',
+    levelRangeAr: 'B2 → C1+',
+    focusAr: 'نقاشات تقنية وعلمية ومهارات إلقاء الأفكار بوضوح أمام جمهور دولي.',
+    url: 'https://www.youtube.com/@TEDEd',
   },
 ];
 
@@ -727,17 +784,21 @@ export function getLessonTeacherPrescription(
   }
 
   // Rich dynamic prescription tailored for Steps 4..12 across diverse external channels & free books
-  const bookByCefr: Record<InteractiveLesson['cefrLevel'], string> = {
+  const bookByCefr: Record<CefrLevel, string> = {
     A0: 'book-voa-level1-pdf',
     A1: 'book-british-council-a1-reading',
     A2: 'book-read-stories-pdf',
     B1: 'book-libretexts-people-places',
+    B2: 'book-bbc-6-minute-english',
+    C1: 'book-ted-ed-lessons',
   };
-  const altVideoByCefr: Record<InteractiveLesson['cefrLevel'], string> = {
+  const altVideoByCefr: Record<CefrLevel, string> = {
     A0: 'res-voa-lets-learn-1',
-    A1: 'res-vanessa-beginner',
-    A2: 'res-bbc-confidence',
-    B1: 'res-bbc-6min-english',
+    A1: 'res-easy-english-slow',
+    A2: 'res-vanessa-speaking-dialogues',
+    B1: 'res-easy-english-street',
+    B2: 'res-all-ears-english-b2',
+    C1: 'res-luke-podcast-c1',
   };
 
   return {
@@ -799,6 +860,42 @@ export function buildComprehensionQuestionsForResource(
 ): PostVideoQuizQuestion[] {
   if (linkedLesson) {
     return getLessonTeacherPrescription(linkedLesson).videoQuizQuestions;
+  }
+
+  if (resource.cefrLevel === 'B2' || resource.cefrLevel === 'C1' || resource.nativeConversationTier) {
+    const isUpper = resource.cefrLevel === 'B2' || resource.cefrLevel === 'C1';
+    return [
+      {
+        id: `res-q-${resource.id}-1`,
+        questionAr: `ما المهارة الأهم التي ركّزت عليها محادثة «${resource.channel}» في هذا المستوى (${resource.cefrLevel ?? 'B1+'})؟`,
+        questionEn: `In ${resource.channel}'s natural conversation (${resource.cefrLevel ?? 'B1+'}), what builds real spoken fluency?`,
+        hintEn: isUpper
+          ? 'Notice connected speech, natural phrasal verbs, and how speakers disagree or react politely without scripted lines.'
+          : 'Focus on catching main meaning first, then repeating full conversational chunks rather than isolated words.',
+        options: [
+          isUpper
+            ? 'Recognizing connected speech, natural idioms, and spontaneous turn-taking'
+            : 'Understanding real everyday replies as full phrases and repeating them aloud',
+          'Translating every single word silently in your head before replying',
+          'Using formal textbook sentences exclusively with zero contractions',
+        ],
+        correctIndex: 0,
+        explanationAr: resource.whyRecommendedAr ?? resource.descriptionAr,
+      },
+      {
+        id: `res-q-${resource.id}-2`,
+        questionAr: 'ما أفضل خطوة مباشرة بعد مشاهدة حوار بين متحدثين أصليين لتحويل الاستماع إلى طلاقة لسان؟',
+        questionEn: 'What follow-up technique turns listening to native speakers into active speaking fluency?',
+        hintEn: 'Listen once without subtitles, check key phrases, shadow 2 minutes aloud, and summarize in your own words.',
+        options: [
+          'Shadow key turns aloud matching speed & intonation, then summarize the topic in 3 spoken sentences',
+          'Replay silently on mute while checking unrelated social apps',
+          'Memorize random standalone dictionary words without using them in a reply',
+        ],
+        correctIndex: 0,
+        explanationAr: 'أسلوب الاستماع ← التظليل الصوتي (Shadowing) ← تلخيص الفكرة بصوتك يرسخ سرعة الرد كالمتحدث الأصلي.',
+      },
+    ];
   }
 
   return [

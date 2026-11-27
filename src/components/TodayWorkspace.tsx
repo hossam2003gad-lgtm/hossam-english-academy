@@ -44,6 +44,7 @@ import {
   formatArabicDate,
   getArabicDayName,
   getDaySummaries,
+  getFluencyRoadmapProgress,
   getLearnerProgressReport,
   getScheduleMetrics,
 } from '@/utils/scheduler';
@@ -89,6 +90,7 @@ export interface TodayWorkspaceProps {
   onOpenRoleplay?: () => void;
   onOpenFsrsReview?: () => void;
   onOpenFreeBooks?: () => void;
+  onOpenStudioResource?: (resourceId: string) => void;
 }
 
 const CEFR_BADGE_STYLES: Record<CefrLevel, string> = {
@@ -96,6 +98,8 @@ const CEFR_BADGE_STYLES: Record<CefrLevel, string> = {
   A1: 'bg-primary-tint text-primary border-primary-border',
   A2: 'bg-slate-tint text-slate-accent border-border-strong',
   B1: 'bg-success-tint text-success border-success-border',
+  B2: 'bg-primary-tint text-primary border-primary-border',
+  C1: 'bg-success text-white border-success',
 };
 
 const CEFR_SHORT_LABELS: Record<CefrLevel, string> = {
@@ -103,6 +107,8 @@ const CEFR_SHORT_LABELS: Record<CefrLevel, string> = {
   A1: 'مبتدئ أساسي',
   A2: 'تواصل يومي',
   B1: 'طلاقة متوسطة',
+  B2: 'محادثات أجانب متقدمة',
+  C1: 'طلاقة كاملة كالأجانب',
 };
 
 export function TodayWorkspace({
@@ -125,6 +131,7 @@ export function TodayWorkspace({
   dailyMood,
   lessonGates,
   onOpenLiveVoice,
+  onOpenStudioResource,
 }: TodayWorkspaceProps) {
   const effectiveMemory = learnerMemory ?? state.learnerMemory;
   const userName = effectiveMemory?.learnerName || state.settings.userName || 'حسام';
@@ -155,6 +162,10 @@ export function TodayWorkspace({
   const report = useMemo(
     () => progressReport ?? getLearnerProgressReport(effectiveState),
     [progressReport, effectiveState],
+  );
+  const fluencyRoadmap = useMemo(
+    () => getFluencyRoadmapProgress(effectiveState),
+    [effectiveState],
   );
   const metrics = useMemo(() => getScheduleMetrics(state), [state]);
   const daySummaries = useMemo(() => getDaySummaries(state), [state]);
@@ -510,6 +521,56 @@ export function TodayWorkspace({
               <span>تصفح الدروس (12)</span>
             </button>
           ) : null}
+        </div>
+
+        {/* Progressive Foreign Native-Conversation Bridge (A0 -> B2 -> C1 Fluent English) */}
+        <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <p className="text-xs sm:text-sm font-extrabold text-ink">
+                سُلّم الطلاقة الكاملة عبر محادثات الأجانب (<bdi dir="ltr">A0 → B1 → B2 → C1</bdi>)
+              </p>
+              <p className="text-[11px] text-ink-muted">
+                كل مستوى يتدرّج بك من الشرح البسيط إلى بودكاست ومقابلات الأجانب الحقيقية (<bdi dir="ltr">{fluencyRoadmap.overallFluencyPct}%</bdi> نحو <bdi dir="ltr">C1</bdi>).
+              </p>
+            </div>
+            {fluencyRoadmap.nextRecommendedResourceId && onOpenStudioResource ? (
+              <button
+                type="button"
+                onClick={() => onOpenStudioResource(fluencyRoadmap.nextRecommendedResourceId!)}
+                className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-primary-tint border-primary-border text-primary"
+              >
+                <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>فيديوهات محادثة الأجانب ({fluencyRoadmap.currentFluencyLevel})</span>
+              </button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {fluencyRoadmap.tiers.map((tier) => {
+              const isCurrent = tier.level === fluencyRoadmap.currentFluencyLevel;
+              return (
+                <button
+                  key={tier.level}
+                  type="button"
+                  title={tier.goalAr}
+                  onClick={() =>
+                    tier.recommendedResourceId && onOpenStudioResource?.(tier.recommendedResourceId)
+                  }
+                  className={`studio-badge text-[11px] transition-colors cursor-pointer ${
+                    tier.completed
+                      ? 'bg-success-tint text-success border-success-border'
+                      : isCurrent
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-surface-muted text-ink-muted border-border-hairline hover:border-primary-border'
+                  }`}
+                >
+                  <bdi dir="ltr">{tier.level}</bdi>
+                  <span className="tabular-nums">({tier.completionPct}%)</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

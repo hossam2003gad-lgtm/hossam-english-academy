@@ -46,6 +46,8 @@ const CEFR_BADGES: Record<CefrLevel, { labelAr: string; cls: string }> = {
   A1: { labelAr: 'A1 · أساسيات المحادثة', cls: 'bg-primary-tint text-primary border-primary-border' },
   A2: { labelAr: 'A2 · التواصل اليومي', cls: 'bg-surface-muted text-ink border-border-strong' },
   B1: { labelAr: 'B1 · الطلاقة المتوسطة', cls: 'bg-success-tint text-success border-success-border' },
+  B2: { labelAr: 'B2 · محادثات الأجانب والعمل', cls: 'bg-primary-tint text-primary border-primary-border' },
+  C1: { labelAr: 'C1 · الإتقان والطلاقة الكاملة', cls: 'bg-success text-white border-success' },
 };
 
 export function LessonsDirectoryPage({

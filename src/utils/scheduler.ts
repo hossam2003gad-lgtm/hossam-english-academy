@@ -12,9 +12,11 @@ import {
   DEFAULT_PLAYLIST_LIMITS,
   DEFAULT_USER_SETTINGS,
   DEFAULT_VIDEO_TIME_LIMITS,
+  FLUENCY_PROGRESSION_TIERS,
   PRACTICE_BLUEPRINT,
   getResourceById,
   getSelectedEpisodes,
+  resolveVideoCefrLevel,
 } from '@/data/curriculum';
 import {
   INTERACTIVE_LESSONS,
@@ -41,6 +43,8 @@ import type {
   DaySummary,
   DelayRescheduleOptions,
   EpisodeRange,
+  FluencyRoadmapProgress,
+  FluencyRoadmapTierStat,
   FsrsCardKind,
   FsrsCardRecord,
   FsrsCardState,
@@ -2557,6 +2561,8 @@ const CEFR_LEVEL_LABELS: Record<CefrLevel, string> = {
   A1: 'A1 · المبتدئ الأساسي',
   A2: 'A2 · التواصل اليومي',
   B1: 'B1 · الطلاقة المتوسطة',
+  B2: 'B2 · محادثات الأجانب والعمل المتقدم',
+  C1: 'C1 · الإتقان والطلاقة الكاملة',
 };
 
 export function isLessonUnlocked(
@@ -5408,5 +5414,110 @@ export function recordLearnerMemoryError(
       recurringErrors: updatedErrors,
     },
     updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Computes Hossam's complete A0 -> A1 -> A2 -> B1 -> B2 -> C1 Native Fluency progression,
+ * seamlessly bridging the 12 core structured lessons into authentic B2 & C1 foreign
+ * conversation videos/podcasts so progression never hits a dead end after B1.
+ */
+export function getFluencyRoadmapProgress(
+  state: AppState,
+): FluencyRoadmapProgress {
+  const report = getLearnerProgressReport(state);
+  const byCoreLevel = new Map(report.cefrBreakdown.map((s) => [s.level, s]));
+  const watchedMap = state.watchedEpisodes ?? {};
+  const completedVids = new Set(state.studyTelemetry?.completedVideoIds ?? []);
+  const passedChecks = state.studyTelemetry?.postVideoChecks ?? {};
+
+  const countTierVideosWatched = (resList: typeof CURRICULUM_RESOURCES): number => {
+    let watched = 0;
+    for (const res of resList) {
+      const epsWatched = (watchedMap[res.id] ?? []).length;
+      if (epsWatched > 0) {
+        watched += epsWatched;
+      } else if (completedVids.has(res.id) || passedChecks[res.id]?.passed) {
+        watched += 1;
+      }
+    }
+    return watched;
+  };
+
+  const tierStats: FluencyRoadmapTierStat[] = [];
+  let prevCompleted = true;
+
+  for (const desc of FLUENCY_PROGRESSION_TIERS) {
+    const tierVideos = CURRICULUM_RESOURCES.filter(
+      (r) => resolveVideoCefrLevel(r) === desc.level,
+    );
+    const totalVideosOrUnits = Math.max(1, tierVideos.length);
+    const watchedVideoResources = tierVideos.filter(
+      (r) =>
+        (watchedMap[r.id] ?? []).length > 0 ||
+        completedVids.has(r.id) ||
+        Boolean(passedChecks[r.id]?.passed),
+    ).length;
+
+    const coreStat = byCoreLevel.get(desc.level);
+    let completionPct = 0;
+    let completed = false;
+    let unlocked = prevCompleted;
+
+    if (coreStat && coreStat.totalLessons > 0) {
+      completionPct = coreStat.completionPct;
+      completed = coreStat.completedLessons >= coreStat.totalLessons;
+    } else {
+      // B2 & C1 advance smoothly through native conversation engagement + post-video mastery
+      const epScore = countTierVideosWatched(tierVideos);
+      const resourcePct = Math.round((watchedVideoResources / totalVideosOrUnits) * 100);
+      const episodeBoostPct = Math.min(100, epScore * 20);
+      completionPct = Math.max(resourcePct, episodeBoostPct);
+      completed = watchedVideoResources >= Math.min(3, totalVideosOrUnits) || epScore >= 5;
+      // Always allow eager B1+ learners (or explicit B1-B2 / B2-C1 goal) to explore B2 early
+      const b1Stat = byCoreLevel.get('B1');
+      if (desc.level === 'B2' && b1Stat && b1Stat.completedLessons >= 1) {
+        unlocked = true;
+      }
+    }
+
+    // Recommend un-watched native conversation tier video first
+    const unwatchedNative =
+      tierVideos.find(
+        (r) =>
+          r.nativeConversationTier &&
+          (watchedMap[r.id] ?? []).length === 0 &&
+          !completedVids.has(r.id),
+      ) ??
+      tierVideos.find((r) => (watchedMap[r.id] ?? []).length === 0 && !completedVids.has(r.id)) ??
+      CURRICULUM_RESOURCES.find((r) => desc.recommendedResourceIds.includes(r.id));
+
+    tierStats.push({
+      level: desc.level,
+      titleAr: desc.titleAr,
+      goalAr: desc.goalAr,
+      unlocked: unlocked || desc.level === 'A0',
+      completed,
+      completionPct: Math.max(0, Math.min(100, completionPct)),
+      videosCount: tierVideos.length,
+      watchedCount: watchedVideoResources,
+      recommendedResourceId: unwatchedNative?.id ?? desc.recommendedResourceIds[0],
+    });
+
+    prevCompleted = completed;
+  }
+
+  const activeTier =
+    tierStats.find((t) => !t.completed) ?? tierStats[tierStats.length - 1];
+  const overallFluencyPct = Math.round(
+    tierStats.reduce((sum, t) => sum + t.completionPct, 0) / tierStats.length,
+  );
+
+  return {
+    currentFluencyLevel: activeTier.level,
+    currentFluencyLabelAr: CEFR_LEVEL_LABELS[activeTier.level],
+    overallFluencyPct,
+    tiers: tierStats,
+    nextRecommendedResourceId: activeTier.recommendedResourceId,
   };
 }

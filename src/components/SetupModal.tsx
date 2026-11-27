@@ -147,7 +147,7 @@ const LEARNING_GOAL_ORDER: LearningGoal[] = [
   'work_career',
 ];
 
-const ENGLISH_LEVEL_ORDER: EnglishLevel[] = ['A1-A2', 'A2-B1', 'B1-B2'];
+const ENGLISH_LEVEL_ORDER: EnglishLevel[] = ['A1-A2', 'A2-B1', 'B1-B2', 'B2-C1'];
 
 const MURAD_HIGH_YIELD_EPISODES = [3, 4, 5, 6, 9, 10, 12, 14, 19, 20, 33];
 

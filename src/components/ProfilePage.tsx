@@ -71,6 +71,7 @@ import {
   generateWeeklyGrowthReport,
   getCurrentStreakDays,
   getDueFsrsCards,
+  getFluencyRoadmapProgress,
   getLearnerProgressReport,
   getScheduleMetrics,
   isCapstoneUnlocked,
@@ -233,6 +234,7 @@ export function ProfilePage({
   const userName = state.settings.userName || 'حسام';
   const metrics = useMemo(() => getScheduleMetrics(state), [state]);
   const report = useMemo(() => getLearnerProgressReport(state), [state]);
+  const fluencyRoadmap = useMemo(() => getFluencyRoadmapProgress(state), [state]);
   const weeklyReport = useMemo(() => generateWeeklyGrowthReport(state), [state]);
   const streakDays = useMemo(() => getCurrentStreakDays(state), [state]);
   const streakFreeze = state.streakFreeze ?? {
@@ -767,11 +769,55 @@ export function ProfilePage({
             )}
           </section>
 
-          {/* 4. Periodic Spiral Checkpoints & Level Capstone Exams Hub */}
+          {/* 4. Periodic Spiral Checkpoints, Fluency A0->C1 Bridge & Level Capstone Exams Hub */}
           <section
-            aria-label="نقاط التحقق التراكمية وامتحانات المستويات الشاملة"
+            aria-label="نقاط التحقق التراكمية وسُلّم الطلاقة نحو C1"
             className="studio-card p-4 sm:p-5 space-y-5"
           >
+            {/* A0 -> C1 Complete Native Fluency Progression Ladder */}
+            <div className="rounded-2xl border border-primary-border/70 bg-primary-tint/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                    خريطة الوصول للطلاقة الكاملة مع الأجانب (<bdi dir="ltr">A0 → B1 → B2 → C1</bdi>)
+                  </h3>
+                  <p className="text-xs text-ink-muted">
+                    بعد تأسيس <bdi dir="ltr">A0–B1</bdi> تستمر الخطة مع فيديوهات وبودكاست الأجانب الحقيقية حتى طلاقة <bdi dir="ltr">C1</bdi> ({fluencyRoadmap.overallFluencyPct}%).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenLibrary}
+                  className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs"
+                >
+                  افتح فيديوهات المحادثة التدرجية
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                {fluencyRoadmap.tiers.map((tier) => (
+                  <div
+                    key={tier.level}
+                    className={`rounded-xl border p-2.5 space-y-1 ${
+                      tier.completed
+                        ? 'border-success-border bg-success-tint/35'
+                        : tier.level === fluencyRoadmap.currentFluencyLevel
+                          ? 'border-primary bg-surface'
+                          : 'border-border-hairline bg-surface/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-extrabold">
+                      <bdi dir="ltr" className="text-primary">{tier.level}</bdi>
+                      <span className="tabular-nums text-ink-muted">{tier.completionPct}%</span>
+                    </div>
+                    <p className="text-[11px] font-bold text-ink line-clamp-1">{tier.titleAr}</p>
+                    <p className="text-[10px] text-ink-muted tabular-nums">
+                      فيديو: {tier.watchedCount} / {tier.videosCount}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">

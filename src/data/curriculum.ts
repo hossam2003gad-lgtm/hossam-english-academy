@@ -1,5 +1,6 @@
 import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
 import type {
+  CefrLevel,
   EnglishLevel,
   EpisodeRange,
   LearningGoal,
@@ -786,6 +787,134 @@ export const BBC_6_MINUTE_EPISODES: PlaylistEpisode[] = [
   { index: 13, videoId: 'xwseWCSXD3Y', title: 'How are smell adjectives different? — BBC 6 Minute English', estMinutes: 6, url: 'https://www.youtube.com/watch?v=xwseWCSXD3Y&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=13' },
   { index: 14, videoId: 'SC_opiKLohg', title: 'Sharing the road with driverless cars — BBC 6 Minute English', estMinutes: 6, url: 'https://www.youtube.com/watch?v=SC_opiKLohg&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=14' },
   { index: 15, videoId: 'D9jZMLm72a8', title: 'Who does the housework? — BBC 6 Minute English', estMinutes: 6, url: 'https://www.youtube.com/watch?v=D9jZMLm72a8&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=15' },
+];
+
+// Verified Progressive Foreign Native Conversation Playlists (A1 -> A2 -> B1 -> B2 -> C1)
+// All video IDs & playlist IDs live-verified via YouTube oEmbed + embed check.
+
+export const EASY_ENGLISH_SLOW_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'LLLJwE6vr2k', title: 'Restaurant Conversation in Slow English — Super Easy English', titleAr: 'محادثة مطعم كاملة بإنجليزية بطيئة وواضحة', estMinutes: 7, isHighYield: true, url: 'https://www.youtube.com/watch?v=LLLJwE6vr2k&list=PLUiFeF9KuaPabTQ1HEZ3pvD-JkiiqZRu9' },
+  { index: 2, videoId: 'LAYbOaKn8DY', title: 'Conversation at the Doctor and Hospital — Super Easy English', titleAr: 'محادثة عند الطبيب والمستشفى بإيقاع واضح', estMinutes: 7, isHighYield: true, url: 'https://www.youtube.com/watch?v=LAYbOaKn8DY&list=PLUiFeF9KuaPabTQ1HEZ3pvD-JkiiqZRu9' },
+  { index: 3, videoId: '-OknSRRyFJE', title: 'Conversations at the Airport in Slow English', titleAr: 'محادثة المطار والسفر للمبتدئين مع نص واضح', estMinutes: 8, isHighYield: true, url: 'https://www.youtube.com/watch?v=-OknSRRyFJE&list=PLUiFeF9KuaPabTQ1HEZ3pvD-JkiiqZRu9' },
+  { index: 4, videoId: 'QdBrS0MQJbg', title: 'Everyday Routine Conversation for Beginners', titleAr: 'حوار الروتين اليومي المبسط بالأكسنت الطبيعي', estMinutes: 6, url: 'https://www.youtube.com/watch?v=QdBrS0MQJbg&list=PLUiFeF9KuaPabTQ1HEZ3pvD-JkiiqZRu9' },
+];
+
+export const BBC_EASY_CONVERSATIONS_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'I_tRSrPru94', title: 'How to Introduce Yourself — BBC Easy English Conversations Ep 1', titleAr: 'حوار التعريف بالنفس — BBC المحادثات السهلة', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=I_tRSrPru94&list=PLcetZ6gSk96_nT4udpbdVFMBgr-TVjkwW' },
+  { index: 2, videoId: 'bq6GBbh3uhU', title: 'Talk About Your Daily Routine — BBC Easy English Conversations Ep 4', titleAr: 'التحدث عن روتينك اليومي في حوار حقيقي', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=bq6GBbh3uhU&list=PLcetZ6gSk96_nT4udpbdVFMBgr-TVjkwW' },
+  { index: 3, videoId: 'kTf0V4HyFtM', title: 'Talk About Last Weekend — BBC Easy English Conversations Ep 13', titleAr: 'حكي عطلة نهاية الأسبوع بالماضي مع بريطانيين', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=kTf0V4HyFtM&list=PLcetZ6gSk96_nT4udpbdVFMBgr-TVjkwW' },
+  { index: 4, videoId: 'Te-UyphkKRk', title: 'Describing Your Home — BBC Easy English Conversations Ep 20', titleAr: 'وصف منزلك وغرفتك في محادثة بريطانية سهلة', estMinutes: 6, url: 'https://www.youtube.com/watch?v=Te-UyphkKRk&list=PLcetZ6gSk96_nT4udpbdVFMBgr-TVjkwW' },
+];
+
+export const TEACHER_MIKE_SPEAKING_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'YRGbRd_UDBA', title: 'Speak English with Me — Talking to Tourists', titleAr: 'تكلم معي: مساعدة السائحين وتوجيههم', estMinutes: 10, isHighYield: true, url: 'https://www.youtube.com/watch?v=YRGbRd_UDBA&list=PL12vocZurruLLCN8m0vKRt3XLzJ0_3Mac' },
+  { index: 2, videoId: 'tuUBFG0wIzw', title: 'Speak English with Me — Clothes Shopping', titleAr: 'تكلم معي: التسوق والسؤال عن المقاسات', estMinutes: 10, isHighYield: true, url: 'https://www.youtube.com/watch?v=tuUBFG0wIzw&list=PL12vocZurruLLCN8m0vKRt3XLzJ0_3Mac' },
+  { index: 3, videoId: 'KhqTL8LUK4g', title: 'How to Talk About Your Job Naturally', titleAr: 'كيف تشرح عملك ووظيفتك ببساطة', estMinutes: 9, url: 'https://www.youtube.com/watch?v=KhqTL8LUK4g&list=PL12vocZurruL4SSqLOirfk5R385LVItTE' },
+  { index: 4, videoId: 'aJa04yx9Ykk', title: 'Answering "Where Are You From?" Naturally', titleAr: 'الرد الطبيعي على أسئلة التعارف والبلد', estMinutes: 8, url: 'https://www.youtube.com/watch?v=aJa04yx9Ykk&list=PL12vocZurruL4SSqLOirfk5R385LVItTE' },
+];
+
+export const VANESSA_SPEAKING_DIALOGUES_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'nnDVoc5GwSc', title: 'Think and Speak in English: Daily Routine Conversation', titleAr: 'التفكير والتحدث مباشرة عن الروتين مع Vanessa', estMinutes: 18, isHighYield: true, url: 'https://www.youtube.com/watch?v=nnDVoc5GwSc&list=PLKWcPfZiScgC_6_u5kdcH6qg_YCyQoZ2e' },
+  { index: 2, videoId: 'KXwxTXzjyyk', title: 'English Speaking Practice: 8 Real-Life Conversations', titleAr: '٨ حوارات يومية متكاملة للاستماع والتكرار', estMinutes: 24, isHighYield: true, url: 'https://www.youtube.com/watch?v=KXwxTXzjyyk&list=PLKWcPfZiScgC_6_u5kdcH6qg_YCyQoZ2e' },
+  { index: 3, videoId: '7xuuz1KQivI', title: 'Speak With Me: Interactive English Conversation', titleAr: 'توقف وأجب معي بصوتك خطوة بخطوة', estMinutes: 19, isHighYield: true, url: 'https://www.youtube.com/watch?v=7xuuz1KQivI&list=PLKWcPfZiScgC_6_u5kdcH6qg_YCyQoZ2e' },
+  { index: 4, videoId: 'a8hsKlzc01A', title: 'Order Food in English: Daily Restaurant Dialogue', titleAr: 'طلب الطعام والدفع في المطعم بأسلوب أمريكي مهذب', estMinutes: 14, url: 'https://www.youtube.com/watch?v=a8hsKlzc01A' },
+  { index: 5, videoId: 'q72o7f_yzis', title: 'Real Life English Conversations Around the City', titleAr: 'محادثات حية في الشارع والمتاجر والمدينة', estMinutes: 16, url: 'https://www.youtube.com/watch?v=q72o7f_yzis' },
+];
+
+export const MMM_ENGLISH_SMALLTALK_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: '0I12mA0EejE', title: 'English Phrases for Daily Conversation (Small Talk)', titleAr: 'أهم عبارات الحديث الودي اليومي وبداية الكلام', estMinutes: 12, isHighYield: true, url: 'https://www.youtube.com/watch?v=0I12mA0EejE&list=PLD_5T89Ssbn2FYBjfhCbtKJEcoML1pT91' },
+  { index: 2, videoId: 'aA8sgiw-8jA', title: 'Small Talk Practice: English Conversations at Work', titleAr: 'أحاديث جانبية مهذبة مع زملاء العمل', estMinutes: 13, isHighYield: true, url: 'https://www.youtube.com/watch?v=aA8sgiw-8jA&list=PLD_5T89Ssbn2FYBjfhCbtKJEcoML1pT91' },
+  { index: 3, videoId: 'go5sBb6FbVM', title: 'Speak With Me: Friends Catch Up Conversation', titleAr: 'ممارسة حديث دافئ عند مقابلة الأصدقاء', estMinutes: 15, isHighYield: true, url: 'https://www.youtube.com/watch?v=go5sBb6FbVM&list=PLD_5T89Ssbn2FYBjfhCbtKJEcoML1pT91' },
+  { index: 4, videoId: 'TeNTh1t7wVo', title: 'Talking On The Phone: Call the Bank With Me', titleAr: 'محادثة هاتفية واقعية مع خدمة العملاء والبنك', estMinutes: 14, url: 'https://www.youtube.com/watch?v=TeNTh1t7wVo&list=PLD_5T89Ssbn1uCVyeIZltIJsHrCIqNZSV' },
+  { index: 5, videoId: 'UcVNwvpQm8A', title: 'Useful Small Talk Phrases & Natural Questions', titleAr: 'أسئلة المتابعة الطبيعية لإبقاء الحوار مستمراً', estMinutes: 11, url: 'https://www.youtube.com/watch?v=UcVNwvpQm8A&list=PLD_5T89Ssbn2FYBjfhCbtKJEcoML1pT91' },
+];
+
+export const BOB_CANADIAN_FIELDTRIPS_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'HQUW4T0w2zY', title: "Let's Learn English at the Shopping Mall (Field Trip)", titleAr: 'جولة ميدانية حقيقية ومفردات التسوق في المول', estMinutes: 16, isHighYield: true, url: 'https://www.youtube.com/watch?v=HQUW4T0w2zY&list=PLQut38RVINERTw9It9-fkKY8jgNEJ5AHC' },
+  { index: 2, videoId: 'SdQBKXnaWGQ', title: 'Two English Teachers Describe Real Food & Taste', titleAr: 'حوار عفوي بين معلمين أصليين في تجربة الطعام', estMinutes: 18, isHighYield: true, url: 'https://www.youtube.com/watch?v=SdQBKXnaWGQ&list=PLQut38RVINERTw9It9-fkKY8jgNEJ5AHC' },
+  { index: 3, videoId: 'ko9OGHeGNsg', title: 'How to Stop Translating in Your Head', titleAr: 'كيف تتوقف عن الترجمة داخل عقلك وتفكر بالإنجليزية', estMinutes: 14, isHighYield: true, url: 'https://www.youtube.com/watch?v=ko9OGHeGNsg&list=PLQut38RVINERTw9It9-fkKY8jgNEJ5AHC' },
+];
+
+export const EASY_ENGLISH_STREET_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'rueXDmgCKCY', title: 'Real Everyday English Conversation Practice — Easy English 239', titleAr: 'محادثات حية من الواقع الإنجليزي اليومي', estMinutes: 11, isHighYield: true, url: 'https://www.youtube.com/watch?v=rueXDmgCKCY&list=PLUiFeF9KuaPZiJqP0dcYoCvZ3dgUYcts2' },
+  { index: 2, videoId: '9Kn14bCrtK0', title: 'Natural Zoom Work & Friends Conversations in English', titleAr: 'حوارات عمل واجتماعات أونلاين حقيقية مع أجانب', estMinutes: 10, isHighYield: true, url: 'https://www.youtube.com/watch?v=9Kn14bCrtK0&list=PLUiFeF9KuaPZiJqP0dcYoCvZ3dgUYcts2' },
+  { index: 3, videoId: 'fEacJtQbTko', title: 'Street Interviews in Brighton: Asking Friends How They Met', titleAr: 'مقابلات شارع غير مكتوبة في بريطانيا مع متحدثين أصليين', estMinutes: 9, isHighYield: true, url: 'https://www.youtube.com/watch?v=fEacJtQbTko&list=PLUiFeF9KuaPZiJqP0dcYoCvZ3dgUYcts2' },
+  { index: 4, videoId: 'JjEJQzRQFa0', title: 'Real Conversations Switching Past, Present & Future', titleAr: 'حوارات تدمج الماضي والمضارع والمستقبل بعفوية تامة', estMinutes: 12, url: 'https://www.youtube.com/watch?v=JjEJQzRQFa0&list=PLUiFeF9KuaPZiJqP0dcYoCvZ3dgUYcts2' },
+  { index: 5, videoId: 'ilovOz2nnRw', title: 'Unscripted Brighton Street Chat (Natural Speed & Captions)', titleAr: 'دردشة شارع بريطانية طبيعية بسرعتها الحقيقية والترجمة النصية', estMinutes: 9, url: 'https://www.youtube.com/watch?v=ilovOz2nnRw&list=PLUiFeF9KuaPZiJqP0dcYoCvZ3dgUYcts2' },
+];
+
+export const TEACHER_MIKE_NATIVE_CHATS_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'cc9Ohic8L8Y', title: 'Ask an American Ep 5 (Michigan) — Unscripted Chat', titleAr: 'اسأل مواطناً أمريكياً: حوار عفوي عن الحياة في ميشيغان', estMinutes: 16, isHighYield: true, url: 'https://www.youtube.com/watch?v=cc9Ohic8L8Y&list=PL12vocZurruIhJjaSfb2QbXtcA8zooi0f' },
+  { index: 2, videoId: 'HZjuWGI8dDg', title: 'Ask an American Ep 4 (Washington DC) — Real Conversation', titleAr: 'حوار مباشر مع أمريكية في واشنطن بأسلوب طبيعي', estMinutes: 15, isHighYield: true, url: 'https://www.youtube.com/watch?v=HZjuWGI8dDg&list=PL12vocZurruIhJjaSfb2QbXtcA8zooi0f' },
+  { index: 3, videoId: '7rgnnEzEGm0', title: '2 Native Language Teachers Share Real Conversation Opinions', titleAr: 'حوار بودكاست بين أستاذين أصليين حول إتقان اللغات', estMinutes: 26, isHighYield: true, url: 'https://www.youtube.com/watch?v=7rgnnEzEGm0&list=PL12vocZurruLUKCfXEV3n6VHr5Rr5Pqr9' },
+  { index: 4, videoId: 'RwOQY3s4-I8', title: 'English Conversation Podcast With Teacher Mike', titleAr: 'بودكاست استماع محادثة أمريكية واضح ومثمر', estMinutes: 22, url: 'https://www.youtube.com/watch?v=RwOQY3s4-I8&list=PL12vocZurruLUKCfXEV3n6VHr5Rr5Pqr9' },
+];
+
+export const REALLIFE_NATIVE_FLUENCY_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'GUGCy82NFQA', title: 'How to Think Directly in English Without Translating', titleAr: 'الانتقال للتفكير المباشر بالإنجليزية أثناء المحادثات', estMinutes: 17, isHighYield: true, url: 'https://www.youtube.com/watch?v=GUGCy82NFQA&list=PL2x4U6OI0-phlEwhuRMQxdDSr2eE0EM7E' },
+  { index: 2, videoId: 'y5PRzSW0Pgw', title: '4 Native Accents Compared: US vs UK vs Australian vs South African', titleAr: 'مقارنة ٤ لهجات أصلية حقيقية وتدريب الأذن عليها', estMinutes: 16, isHighYield: true, url: 'https://www.youtube.com/watch?v=y5PRzSW0Pgw&list=PL2x4U6OI0-piEOsUEVj9-qFgzEJ4xF2EA' },
+  { index: 3, videoId: 'pfb3GuzUWh0', title: 'How to Speak About Work, Careers & Native Expressions', titleAr: 'التحدث باحترافية عن عملك ومسيرتك بتعبيرات الأجانب', estMinutes: 19, isHighYield: true, url: 'https://www.youtube.com/watch?v=pfb3GuzUWh0' },
+  { index: 4, videoId: 'wi-fcjeKv7M', title: 'Speak With Instant Confidence — RealLife English Podcast', titleAr: 'بودكاست الثقة والرد التلقائي في الحوارات الطويلة', estMinutes: 24, url: 'https://www.youtube.com/watch?v=wi-fcjeKv7M' },
+];
+
+export const ALL_EARS_ENGLISH_B2_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'FRpY0CJAqkQ', title: 'All Ears English 2142: Maintain Trust with Remote Colleagues', titleAr: 'حوار بودكاست أمريكي عن بناء الثقة في العمل عن بُعد', estMinutes: 16, isHighYield: true, url: 'https://www.youtube.com/watch?v=FRpY0CJAqkQ&list=PLMEF7db9xj-OfJRj20VT231knBWHBWY0d' },
+  { index: 2, videoId: 'j5KPXhzHY-U', title: 'All Ears English 2251: Listen & Learn to Think on Your Feet', titleAr: 'كيف ترد بسرعة وذكاء أثناء المحادثات السريعة B2', estMinutes: 15, isHighYield: true, url: 'https://www.youtube.com/watch?v=j5KPXhzHY-U&list=PLMEF7db9xj-MFD7yRlBh2-gtZjOBKv9zg' },
+  { index: 3, videoId: 'bJGuKomYFBA', title: "All Ears English 2257: Let's Bury the Hatchet! Resolving Conflict", titleAr: 'حوار ثنائي أمريكي لحل الخلافات وإدارة النقاش باحتراف', estMinutes: 15, isHighYield: true, url: 'https://www.youtube.com/watch?v=bJGuKomYFBA&list=PLMEF7db9xj-MFD7yRlBh2-gtZjOBKv9zg' },
+  { index: 4, videoId: 'xtQQJETlN7c', title: 'Tips for Talking to Coworkers Naturally', titleAr: 'قواعد الحديث الطبيعي مع الزملاء في الشركات العالمية', estMinutes: 14, url: 'https://www.youtube.com/watch?v=xtQQJETlN7c&list=PLMEF7db9xj-OfJRj20VT231knBWHBWY0d' },
+  { index: 5, videoId: '8LXwSNeRlHE', title: 'Answering Common Job Interview Questions Naturally', titleAr: 'محادثة متقدمة للإجابة على أسئلة العمل والمقابلات بطلاقة', estMinutes: 14, url: 'https://www.youtube.com/watch?v=8LXwSNeRlHE&list=PLMEF7db9xj-MdOSA0HpHEZK6thc-jQ921' },
+  { index: 6, videoId: '0fe73fgY3ZA', title: 'All Ears English 2728: Speak English Out of Habit', titleAr: 'تحويل الإنجليزية لعادة تلقائية في المحادثات اليومية', estMinutes: 15, url: 'https://www.youtube.com/watch?v=0fe73fgY3ZA' },
+];
+
+export const EASY_ENGLISH_PODCAST_B2_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'bB4DwsBX8WQ', title: 'The Easy English Podcast #104: Expressions Native Speakers REALLY Use', titleAr: 'بودكاست #104: التعبيرات التي يستخدمها الأجانب فعلاً', estMinutes: 18, isHighYield: true, url: 'https://www.youtube.com/watch?v=bB4DwsBX8WQ&list=PLUiFeF9KuaPYmR2weCDV2zCrrSEnP7p71' },
+  { index: 2, videoId: 'JtmfRwBZONY', title: 'The Easy English Podcast #102: How to be Indirect & Polite', titleAr: 'بودكاست #102: اللباقة والدبلوماسية في الطلب والرفض', estMinutes: 17, isHighYield: true, url: 'https://www.youtube.com/watch?v=JtmfRwBZONY&list=PLUiFeF9KuaPYmR2weCDV2zCrrSEnP7p71' },
+  { index: 3, videoId: 'A3lus5bZ3A4', title: 'The Easy English Podcast #103: Conversations About Friendship', titleAr: 'بودكاست #103: نقاش طبيعي متعمق عن العلاقات والصداقة', estMinutes: 18, url: 'https://www.youtube.com/watch?v=A3lus5bZ3A4&list=PLUiFeF9KuaPYmR2weCDV2zCrrSEnP7p71' },
+];
+
+export const VANESSA_FAST_NATIVE_B2_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'mxDA_WjsRt0', title: 'Understand FAST Native English: Advanced Listening Practice', titleAr: 'تدريب فهم الكلام السريع المتصل عند الأجانب B2', estMinutes: 24, isHighYield: true, url: 'https://www.youtube.com/watch?v=mxDA_WjsRt0&list=PLKWcPfZiScgApTbS43FUY2Bl7Vatt1-r-' },
+  { index: 2, videoId: 'Rr_t9OvBjws', title: 'Advanced Natural Conversation: Phrasal Verbs & Connected Speech', titleAr: 'محادثة متقدمة بالـ Phrasal Verbs واختصارات النطق', estMinutes: 28, isHighYield: true, url: 'https://www.youtube.com/watch?v=Rr_t9OvBjws&list=PLKWcPfZiScgApTbS43FUY2Bl7Vatt1-r-' },
+  { index: 3, videoId: 'AkAPnHiHRdE', title: 'Feel Confident at Work: Professional Small Talk Phrases', titleAr: 'مناقشات مهنية واحترافية بطلاقة أمريكية طبيعية', estMinutes: 22, isHighYield: true, url: 'https://www.youtube.com/watch?v=AkAPnHiHRdE' },
+  { index: 4, videoId: 'LeYIndII13w', title: '1.5 Hour Immersive Native Conversation Practice', titleAr: 'جلسة انغماس صوتي طويلة (ساعة ونصف) في الحوار الطبيعي', estMinutes: 90, url: 'https://www.youtube.com/watch?v=LeYIndII13w&list=PLKWcPfZiScgApTbS43FUY2Bl7Vatt1-r-' },
+];
+
+export const TV_SERIES_PODCASTS_B2_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'rTnbppxiHxc', title: 'Learn English with Real Podcasts — Priyanka Chopra Interview', titleAr: 'تحليل مقابلة بودكاست حقيقية بكلامها السريع وتعبيراتها', estMinutes: 20, isHighYield: true, url: 'https://www.youtube.com/watch?v=rTnbppxiHxc&list=PLlpAWCqcstzoaQQMEU2d5YnZ1FZ60mtoJ' },
+  { index: 2, videoId: 'Ih7MQa5-yTs', title: 'Learn English with Real Interviews — Emma Watson', titleAr: 'تفكيك النطق البريطاني السريع في حوارات البودكاست', estMinutes: 19, isHighYield: true, url: 'https://www.youtube.com/watch?v=Ih7MQa5-yTs&list=PLlpAWCqcstzoaQQMEU2d5YnZ1FZ60mtoJ' },
+  { index: 3, videoId: 'P26AE7NLx4Q', title: 'Learn English with Podcasts — Tom Holland Natural Chat', titleAr: 'فهم الدعابة والاختصارات الواقعية في مقابلات البودكاست', estMinutes: 18, url: 'https://www.youtube.com/watch?v=P26AE7NLx4Q&list=PLlpAWCqcstzoaQQMEU2d5YnZ1FZ60mtoJ' },
+  { index: 4, videoId: 'aU58RGC4IKw', title: 'Learn English with Cinema Dialogue — Fast Connected Speech', titleAr: 'التدريب على فهم السرعة الحقيقية للسينما والأفلام', estMinutes: 17, url: 'https://www.youtube.com/watch?v=aU58RGC4IKw' },
+];
+
+export const LUKE_PODCAST_C1_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'Rd8Auzn-KfI', title: 'Walk & Talk London — Unscripted British Conversation', titleAr: 'جولة وحوار بريطاني عفوي غير مكتوب في شوارع لندن', estMinutes: 45, isHighYield: true, url: 'https://www.youtube.com/watch?v=Rd8Auzn-KfI&list=PLAy2UiT23ET2StEgsl6PWkZMYUa-JsWOL' },
+  { index: 2, videoId: 'uSOZaWMVv8c', title: 'A Big Talk About Small Talk (With Ray Addam) [Ep 1007]', titleAr: 'حوار متعمق C1 مع ضيف أجنبي حول فن إدارة الأحاديث', estMinutes: 55, isHighYield: true, url: 'https://www.youtube.com/watch?v=uSOZaWMVv8c' },
+  { index: 3, videoId: 'OVyAGFojRaw', title: 'Walk & Talk with 3 Native Speakers (Amber, Paul & Kyle)', titleAr: 'حوار رباعي بين ٤ متحدثين أصليين بتداخل وسرعة طبيعية', estMinutes: 50, isHighYield: true, url: 'https://www.youtube.com/watch?v=OVyAGFojRaw&list=PLAy2UiT23ET2StEgsl6PWkZMYUa-JsWOL' },
+  { index: 4, videoId: 'zVLmnOW31c0', title: 'Catching Up with Amber & Paul: Unscripted British Banter', titleAr: 'نقاش مفتوح مليء بالتعبيرات والاصطلاحات البريطانية المتقدمة', estMinutes: 60, url: 'https://www.youtube.com/watch?v=zVLmnOW31c0&list=PLAy2UiT23ET2qxEK51vtoEukfD_-oachg' },
+  { index: 5, videoId: 'lsytY4T4OMU', title: 'The Words of the Year 2025 with Native Co-Hosts', titleAr: 'تحليل المصطلحات الحديثة والثقافية في الإنجليزية المعاصرة', estMinutes: 55, url: 'https://www.youtube.com/watch?v=lsytY4T4OMU&list=PLAy2UiT23ET2qxEK51vtoEukfD_-oachg' },
+  { index: 6, videoId: 'b0THApJaJTs', title: 'Walk & Talk Paris: Natural Storytelling Vlog', titleAr: 'سرد قصصي وتأملات بريطانية متصلة المستوى C1', estMinutes: 42, url: 'https://www.youtube.com/watch?v=b0THApJaJTs&list=PLAy2UiT23ET2StEgsl6PWkZMYUa-JsWOL' },
+];
+
+export const LUCY_ADVANCED_C1_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: '-M9vk7P13Jo', title: '30+ Advanced Everyday English Phrases Natives Really Use', titleAr: 'أكثر من ٣٠ تعبيراً متقدماً لترقية كلامك لمستوى C1', estMinutes: 18, isHighYield: true, url: 'https://www.youtube.com/watch?v=-M9vk7P13Jo&list=PLzMXToX8Kzqj3tX3m3vbIkrhyQzXFK3Mc' },
+  { index: 2, videoId: 'xhieBepo6_A', title: 'Advanced C1–C2 Verbs for Total English Fluency', titleAr: 'أفعال دقيقة وقوية للمستوى المتقدم والطلاقة المهنية', estMinutes: 17, isHighYield: true, url: 'https://www.youtube.com/watch?v=xhieBepo6_A&list=PLzMXToX8Kzqj3tX3m3vbIkrhyQzXFK3Mc' },
+  { index: 3, videoId: 'FZMznBKlbB0', title: 'Action Plan When You Understand Everything But Want Fluency', titleAr: 'خطة عملية لتحويل الفهم النظري لطلاقة لسان فورية', estMinutes: 16, isHighYield: true, url: 'https://www.youtube.com/watch?v=FZMznBKlbB0&list=PLzMXToX8Kzqj3tX3m3vbIkrhyQzXFK3Mc' },
+  { index: 4, videoId: 'VdeENKRVf-I', title: 'C1 Advanced Adjectives to Enrich Your Speaking & Writing', titleAr: 'صفات غنية تعطي عمقاً لحديثك وتقاريرك الاحترافية', estMinutes: 16, url: 'https://www.youtube.com/watch?v=VdeENKRVf-I&list=PLzMXToX8Kzqj3tX3m3vbIkrhyQzXFK3Mc' },
+  { index: 5, videoId: 'kcwXR5XmP2s', title: 'Test Your Level Across A1 to C1 in 20 Real Questions', titleAr: 'اختبار تقييم ذاتي ذكي من A1 حتى C1 في ٢٠ موقفاً', estMinutes: 15, url: 'https://www.youtube.com/watch?v=kcwXR5XmP2s' },
+];
+
+export const TED_MASTERY_C1_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'btWlBHE0pe4', title: 'How to Communicate Clearly — TED-Ed', titleAr: 'كيف تعبّر عن أفكارك المعقدة بوضوح وإقناع بالإنجليزية', estMinutes: 5, isHighYield: true, url: 'https://www.youtube.com/watch?v=btWlBHE0pe4&list=PLJicmE8fK0EiKm0PfjNhjcUCZdJgYun3I' },
+  { index: 2, videoId: '1sOgYNgq88E', title: "What's the Best Way to Give a Presentation? — TED-Ed", titleAr: 'بناء وعرض المشاريع والأفكار أمام فريق أجنبي', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=1sOgYNgq88E&list=PLJicmE8fK0EiKm0PfjNhjcUCZdJgYun3I' },
+  { index: 3, videoId: 'L8HdlknRkA4', title: 'Geoffrey Hinton: AI Risks & Future Conversations — TED', titleAr: 'حوار تقني متقدم C1 عن مستقبل الذكاء الاصطناعي ومخاطره', estMinutes: 18, isHighYield: true, url: 'https://www.youtube.com/watch?v=L8HdlknRkA4' },
+  { index: 4, videoId: '39-b_QsTfjU', title: 'Critical Thinking & Media Literacy — TED Talk', titleAr: 'مناقشة فكرية ناضجة لتدريب الاستماع العالي C1', estMinutes: 12, url: 'https://www.youtube.com/watch?v=39-b_QsTfjU' },
+  { index: 5, videoId: 'H14bBuluwB8', title: 'Grit: The Power of Passion and Perseverance — TED Talk', titleAr: 'أشهر محاضرة إلهامية على TED بنطق واضح ولغة C1 رصينة', estMinutes: 6, url: 'https://www.youtube.com/watch?v=H14bBuluwB8' },
+];
+
+export const ENGVID_C1_PRECISION_EPISODES: PlaylistEpisode[] = [
+  { index: 1, videoId: 'TO2CtYcFYWg', title: 'C1 Grammar Precision: Negative Inversion ("Never have I...")', titleAr: 'تراكيب القلب البلاغية المتقدمة في الخطاب الإنجليزي C1', estMinutes: 16, isHighYield: true, url: 'https://www.youtube.com/watch?v=TO2CtYcFYWg&list=PLs_glF4TIn5aIltRN_QbOQ3AT0kCBW0CZ' },
+  { index: 2, videoId: 'PshkHp8dYE4', title: 'Professional Preposition Collocations (on board, in charge)', titleAr: 'التلازم اللفظي المهني للشركات والاجتماعات الرسمية', estMinutes: 18, isHighYield: true, url: 'https://www.youtube.com/watch?v=PshkHp8dYE4&list=PLs_glF4TIn5aIltRN_QbOQ3AT0kCBW0CZ' },
+  { index: 3, videoId: 'MSYdI4sFlu8', title: 'Beginner -> Intermediate -> Advanced Connectors Upgrade', titleAr: 'ترقية ربط جملك من A2/B1 إلى مستوى C1 الاحترافي', estMinutes: 15, isHighYield: true, url: 'https://www.youtube.com/watch?v=MSYdI4sFlu8' },
 ];
 
 export const CURRICULUM_RESOURCES: VideoResource[] = [
@@ -1736,7 +1865,10 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
     id: 'res-voa-lets-learn-1',
     kind: 'playlist',
     track: 'optional',
-    titleAr: 'سلسلة VOA الرسمية للمبتدئين: Let\'s Learn English — المستوى الأول (A1)',
+    cefrLevel: 'A0',
+    nativeConversationTier: true,
+    conversationStyleAr: 'حوار أمريكي بطيء للمبتدئين',
+    titleAr: 'سلسلة VOA الرسمية للمبتدئين: Let\'s Learn English — المستوى الأول (A0–A1)',
     titleEn: "VOA Let's Learn English Level 1",
     channel: 'VOA Learning English',
     category: 'conversation',
@@ -1748,22 +1880,28 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
     playlistId: 'PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q',
     estMinutes: 45,
     episodes: [
-      { index: 1, videoId: 'WR2sB5w8uY0', title: 'Lesson 1: Welcome!', titleAr: 'الدرس ١: الترحيب والتعريف', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/playlist?list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q' },
-      { index: 2, videoId: '7v9_kF0lF9k', title: 'Lesson 2: Hello, I\'m Anna!', titleAr: 'الدرس ٢: أهلاً أنا آنا (تقديم النفس)', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/playlist?list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q' },
+      { index: 1, videoId: 'WR9_nsLyaEY', title: 'Lesson 1: Welcome!', titleAr: 'الدرس ١: الترحيب والتعريف', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=WR9_nsLyaEY&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=2' },
+      { index: 2, videoId: '1-U7o9xjWQc', title: "Lesson 2: Hello, I'm Anna!", titleAr: 'الدرس ٢: أهلاً أنا آنا (تقديم النفس)', estMinutes: 6, isHighYield: true, url: 'https://www.youtube.com/watch?v=1-U7o9xjWQc&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=3' },
+      { index: 3, videoId: 'IEA9LMy-N3M', title: "Lesson 3: I'm Here!", titleAr: 'الدرس ٣: التعبير عن المكان والسؤال المهذب', estMinutes: 6, url: 'https://www.youtube.com/watch?v=IEA9LMy-N3M&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=4' },
+      { index: 4, videoId: 'Z5PF-vJdUdc', title: 'Lesson 4: What is it?', titleAr: 'الدرس ٤: السؤال عن الأشياء اليومية', estMinutes: 6, url: 'https://www.youtube.com/watch?v=Z5PF-vJdUdc&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=5' },
+      { index: 5, videoId: 'lDaZB5BBw7M', title: 'Lesson 5: Where Are You?', titleAr: 'الدرس ٥: تحديد المواقع والأماكن', estMinutes: 6, url: 'https://www.youtube.com/watch?v=lDaZB5BBw7M&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=6' },
     ],
-    defaultRange: { startEpisode: 1, endEpisode: 2 },
+    defaultRange: { startEpisode: 1, endEpisode: 5 },
     dayHint: 5,
     slotHint: 'evening2',
     priority: 'normal',
     learningGoals: ['daily_fluency', 'listening_speaking'],
     interviewTypes: ['daily_fluency', 'listening_speaking'],
     linkedQuizId: 'quiz-day4-listening-comprehension',
-    tags: ['VOA', 'A1', 'أمريكي', 'مجاني'],
+    tags: ['VOA', 'A0-A1', 'أمريكي', 'مجاني'],
   },
   {
     id: 'res-voa-lets-learn-2',
     kind: 'playlist',
     track: 'optional',
+    cefrLevel: 'A2',
+    nativeConversationTier: true,
+    conversationStyleAr: 'حوارات مواقف يومية وعمل',
     titleAr: 'سلسلة VOA الرسمية للمستوى الثاني: Let\'s Learn English — Level 2 (A2)',
     titleEn: "VOA Let's Learn English Level 2",
     channel: 'VOA Learning English',
@@ -1776,9 +1914,11 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
     playlistId: 'PLd9hCvj34W5hWkRym8sljiEvEBJ1JGIu5',
     estMinutes: 40,
     episodes: [
-      { index: 1, videoId: 'hL1B4sP6s4Y', title: 'Level 2 Lesson 1: Budget Cuts', titleAr: 'الدرس ١: الحديث عن العمل والميزانية', estMinutes: 7, isHighYield: true, url: 'https://www.youtube.com/playlist?list=PLd9hCvj34W5hWkRym8sljiEvEBJ1JGIu5' },
+      { index: 1, videoId: '4XaAE5NRHVM', title: 'Level 2 Lesson 1: Budget Cuts', titleAr: 'الدرس ١: الحديث عن العمل والميزانية', estMinutes: 7, isHighYield: true, url: 'https://www.youtube.com/watch?v=4XaAE5NRHVM&list=PLd9hCvj34W5hWkRym8sljiEvEBJ1JGIu5&index=2' },
+      { index: 2, videoId: 'xokbf-np33Q', title: 'Level 2 Lesson 2: The Interview', titleAr: 'الدرس ٢: مهارات الحوار في المقابلة', estMinutes: 7, isHighYield: true, url: 'https://www.youtube.com/watch?v=xokbf-np33Q&list=PLd9hCvj34W5hWkRym8sljiEvEBJ1JGIu5&index=3' },
+      { index: 3, videoId: 'a7X5ftOnp74', title: 'Level 2 Lesson 3: He Said - She Said', titleAr: 'الدرس ٣: نقل الكلام وسرد الآراء', estMinutes: 7, url: 'https://www.youtube.com/watch?v=a7X5ftOnp74&list=PLd9hCvj34W5hWkRym8sljiEvEBJ1JGIu5&index=4' },
     ],
-    defaultRange: { startEpisode: 1, endEpisode: 1 },
+    defaultRange: { startEpisode: 1, endEpisode: 3 },
     dayHint: 14,
     slotHint: 'evening2',
     priority: 'normal',
@@ -1787,7 +1927,566 @@ export const CURRICULUM_RESOURCES: VideoResource[] = [
     linkedQuizId: 'quiz-bbc-listening-connectors',
     tags: ['VOA', 'A2', 'محادثة', 'مجاني'],
   },
+
+  // =========================================================================
+  // PROGRESSIVE FOREIGN NATIVE CONVERSATION LADDER (A1 -> A2 -> B1 -> B2 -> C1)
+  // =========================================================================
+  {
+    id: 'res-easy-english-slow',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'A1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'حوارات أجانب بطيئة في مواقف حقيقية',
+    titleAr: 'محادثات الأجانب البطيئة في المطعم والمستشفى والمطار (Easy English A1)',
+    titleEn: 'Slow Real-Life Foreign Dialogues — Easy English',
+    channel: 'Easy English',
+    category: 'conversation',
+    descriptionAr:
+      'الخطوة الأولى للاستماع إلى الأجانب وهم يتحدثون معاً في مواقف واقعية واضحة وبطيئة مع ترجمة إنجليزية نظيفة على الشاشة.',
+    whyRecommendedAr:
+      'جسر مثالي ينقلك من شرح القواعد العربي إلى متابعة حوار إنجليزي كامل بين أجنبيين دون ضياع.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLUiFeF9KuaPabTQ1HEZ3pvD-JkiiqZRu9',
+    playlistId: 'PLUiFeF9KuaPabTQ1HEZ3pvD-JkiiqZRu9',
+    estMinutes: 28,
+    episodes: EASY_ENGLISH_SLOW_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 4 },
+    recommendedEpisodes: [1, 2, 3, 4],
+    dayHint: 8,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day3-daily-conversations',
+    tags: ['A1 محادثات أجانب', 'Easy English', 'بطيء وواضح'],
+  },
+  {
+    id: 'res-bbc-real-easy-conversations',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'A1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'بودكاست BBC السهل بين متحدثين بريطانيين',
+    titleAr: 'سلسلة BBC Easy English Conversations — حوارات يومية بين بريطانيين (A1)',
+    titleEn: 'BBC Easy English Conversations — Natural Clear Dialogues',
+    channel: 'BBC Learning English',
+    category: 'conversation',
+    descriptionAr:
+      'حوارات قصيرة وودودة بين مذيعين بريطانيين عن التعارف والروتين اليومي ونهاية الأسبوع والمنزل بسرعة مناسبة جداً لـ A1.',
+    whyRecommendedAr:
+      'تُعوّد أذنك على التحاور الطبيعي بين شخصين بريطانيين دون كلمات معقدة.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLcetZ6gSk96_nT4udpbdVFMBgr-TVjkwW',
+    playlistId: 'PLcetZ6gSk96_nT4udpbdVFMBgr-TVjkwW',
+    estMinutes: 24,
+    episodes: BBC_EASY_CONVERSATIONS_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 4 },
+    recommendedEpisodes: [1, 2, 3, 4],
+    dayHint: 9,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day4-listening-comprehension',
+    tags: ['A1 BBC', 'محادثات بريطانية', 'استماع'],
+  },
+  {
+    id: 'res-teacher-mike-speaking',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'A1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'تكلم ورد بصوتك مع متحدث أمريكي',
+    titleAr: 'تدرّب على الرد التفاعلي مع Teacher Mike — السياح والتسوق والعمل (A1)',
+    titleEn: 'Real Speaking Practice with an American Teacher — Teacher Mike',
+    channel: 'Teacher Mike English',
+    category: 'conversation',
+    descriptionAr:
+      'جمل قصيرة ومتكررة مع فواصل زمنية مدروسة لترد بصوتك مباشرة على مواقف السفر والعمل.',
+    whyRecommendedAr:
+      'يكسر حاجز الصمت في مرحلة A1 بمشاركة صوتية حية مع معلم أمريكي.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PL12vocZurruLLCN8m0vKRt3XLzJ0_3Mac',
+    playlistId: 'PL12vocZurruLLCN8m0vKRt3XLzJ0_3Mac',
+    estMinutes: 36,
+    episodes: TEACHER_MIKE_SPEAKING_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 4 },
+    recommendedEpisodes: [1, 2, 3, 4],
+    dayHint: 10,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day3-daily-conversations',
+    tags: ['A1 تفاعلي', 'Teacher Mike', 'أمريكي'],
+  },
+  {
+    id: 'res-vanessa-speaking-dialogues',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'A2',
+    nativeConversationTier: true,
+    conversationStyleAr: 'حوار أمريكي وتمرين إجابة فورية',
+    titleAr: '٨ حوارات يومية وممارسة الكلام مع Vanessa — بدون ترجمة (A2)',
+    titleEn: '8 Real-Life Conversations & Speak With Me — Speak English With Vanessa',
+    channel: 'Speak English With Vanessa',
+    category: 'conversation',
+    descriptionAr:
+      'حوارات واقعية في المدينة والمطعم والروتين اليومي مع وقفات تفاعلية تتيح لك الإجابة والتظليل الصوتي.',
+    whyRecommendedAr:
+      'يرفع سرعة استجابتك السمعية والشفهية في مرحلة A2 بأسلوب أمريكي لطيف وواضح.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLKWcPfZiScgC_6_u5kdcH6qg_YCyQoZ2e',
+    playlistId: 'PLKWcPfZiScgC_6_u5kdcH6qg_YCyQoZ2e',
+    estMinutes: 90,
+    episodes: VANESSA_SPEAKING_DIALOGUES_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 5 },
+    recommendedEpisodes: [1, 2, 3, 4, 5],
+    dayHint: 15,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day6-shadowing-fluency',
+    tags: ['A2 محادثات', 'Vanessa', 'تفاعل'],
+  },
+  {
+    id: 'res-mmmenglish-small-talk',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'A2',
+    nativeConversationTier: true,
+    conversationStyleAr: 'الأحاديث الودية والاتصالات الهاتفية مع الأجانب',
+    titleAr: 'فن المحادثات الجانبية Small Talk والمكالمات الهاتفية — mmmEnglish (A2)',
+    titleEn: 'Small Talk & Real Phone Calls in English — mmmEnglish',
+    channel: 'mmmEnglish',
+    category: 'conversation',
+    descriptionAr:
+      'كيف تفتح حديثاً طبيعياً مع الأصدقاء وزملاء العمل وكيف تتصل بالبنك أو خدمة العملاء بالإنجليزية بدون خوف.',
+    whyRecommendedAr:
+      'يركز على مهارات التواصل الاجتماعي والهاتفي التي تصادفها يومياً في العمل والحياة.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLD_5T89Ssbn2FYBjfhCbtKJEcoML1pT91',
+    playlistId: 'PLD_5T89Ssbn2FYBjfhCbtKJEcoML1pT91',
+    estMinutes: 65,
+    episodes: MMM_ENGLISH_SMALLTALK_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 5 },
+    recommendedEpisodes: [1, 2, 3, 4, 5],
+    dayHint: 17,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'work_career'],
+    linkedQuizId: 'quiz-day6-shadowing-fluency',
+    tags: ['A2 Small Talk', 'mmmEnglish', 'مكالمات'],
+  },
+  {
+    id: 'res-bob-canadian-field-trips',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'A2',
+    nativeConversationTier: true,
+    conversationStyleAr: 'حوارات ميدانية واقعية من الشارع الكندي',
+    titleAr: 'جولات ميدانية وحوارات طبيعية مع معلم كندي — Bob the Canadian (A2)',
+    titleEn: 'Field Trips & Unscripted Chats — Learn English with Bob the Canadian',
+    channel: 'Learn English with Bob the Canadian',
+    category: 'listening',
+    descriptionAr:
+      'مواقف حية مصوّرة من المولات والمطاعم مع ضيوف ناطقين أصليين وكيفية إيقاف الترجمة في الدماغ.',
+    whyRecommendedAr:
+      'يعرض لك إنجليزية أمريكا الشمالية وسط أجواء الشارع الحقيقية.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLQut38RVINERTw9It9-fkKY8jgNEJ5AHC',
+    playlistId: 'PLQut38RVINERTw9It9-fkKY8jgNEJ5AHC',
+    estMinutes: 48,
+    episodes: BOB_CANADIAN_FIELDTRIPS_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 3 },
+    recommendedEpisodes: [1, 2, 3],
+    dayHint: 18,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day3-daily-conversations',
+    tags: ['A2 كندي', 'Bob the Canadian', 'ميداني'],
+  },
+  {
+    id: 'res-easy-english-street',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'B1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'مقابلات شارع عفوية وحوارات Zoom حقيقية',
+    titleAr: 'حوارات الشارع البريطانية غير المكتوبة واجتماعات Zoom — Easy English (B1)',
+    titleEn: 'Unscripted Brighton Street Interviews & Zoom Chats — Easy English',
+    channel: 'Easy English',
+    category: 'listening',
+    descriptionAr:
+      'أشخاص عاديون في الشارع البريطاني وفي اجتماعات فيديو يتحدثون بطبيعتهم مع وقفات وتردد طبيعي ونص إنجليزي دقيق.',
+    whyRecommendedAr:
+      'أقرب تجربة حقيقية لسماع ناس حقيقيين لا يمثّلون ولا يبطئون الكلام.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLUiFeF9KuaPZiJqP0dcYoCvZ3dgUYcts2',
+    playlistId: 'PLUiFeF9KuaPZiJqP0dcYoCvZ3dgUYcts2',
+    estMinutes: 54,
+    episodes: EASY_ENGLISH_STREET_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 5 },
+    recommendedEpisodes: [1, 2, 3, 4, 5],
+    dayHint: 22,
+    slotHint: 'evening2',
+    priority: 'high',
+    learningGoals: ['daily_fluency', 'listening_speaking', 'work_career'],
+    linkedQuizId: 'quiz-bbc-listening-connectors',
+    tags: ['B1 شارع حقيقي', 'Easy English', 'غير مكتوب'],
+  },
+  {
+    id: 'res-teacher-mike-native-chats',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'B1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'اسأل أمريكياً وبودكاست حوار بين معلمين',
+    titleAr: 'سلسلة Ask an American وحوارات البودكاست — Teacher Mike (B1)',
+    titleEn: 'Ask an American & Teacher Conversation Podcast — Teacher Mike',
+    channel: 'Teacher Mike English',
+    category: 'listening',
+    descriptionAr:
+      'حلقات عفوية بين أمريكيين من ولايات مختلفة (ميشيغان وواشنطن) وبودكاست حوارات طبيعية بطلاقة متوسطة.',
+    whyRecommendedAr:
+      'تدريب ممتاز على الحوار الحر وتبادل الآراء باللهجة الأمريكية الحقيقية.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PL12vocZurruIhJjaSfb2QbXtcA8zooi0f',
+    playlistId: 'PL12vocZurruIhJjaSfb2QbXtcA8zooi0f',
+    estMinutes: 78,
+    episodes: TEACHER_MIKE_NATIVE_CHATS_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 4 },
+    recommendedEpisodes: [1, 2, 3, 4],
+    dayHint: 23,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['listening_speaking', 'daily_fluency'],
+    linkedQuizId: 'quiz-bbc-listening-connectors',
+    tags: ['B1 أمريكي', 'Ask an American', 'بودكاست'],
+  },
+  {
+    id: 'res-reallife-native-fluency',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'B1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'بودكاست التفكير بالإنجليزية واللهجات الأربعة',
+    titleAr: 'فهم اللهجات الأربع (أمريكي/بريطاني/أسترالي) والتفكير بالإنجليزية — RealLife English (B1)',
+    titleEn: 'Think in English & Understand 4 Native Accents — RealLife English',
+    channel: 'RealLife English',
+    category: 'listening',
+    descriptionAr:
+      'مناقشات حوارية لتعويد أذنك على التنوع الصوتي العالمي وكسر حاجز الترجمة الذهنية في محادثات العمل والحياة.',
+    whyRecommendedAr:
+      'يهيئك للتعامل مع أي عميل أو متحدث من أمريكا أو بريطانيا أو أستراليا بثقة.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PL2x4U6OI0-phlEwhuRMQxdDSr2eE0EM7E',
+    playlistId: 'PL2x4U6OI0-phlEwhuRMQxdDSr2eE0EM7E',
+    estMinutes: 76,
+    episodes: REALLIFE_NATIVE_FLUENCY_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 4 },
+    recommendedEpisodes: [1, 2, 3, 4],
+    dayHint: 24,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['listening_speaking', 'work_career', 'daily_fluency'],
+    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
+    tags: ['B1 لهجات عالمية', 'RealLife', 'ثقة'],
+  },
+  {
+    id: 'res-all-ears-english-b2',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'B2',
+    nativeConversationTier: true,
+    conversationStyleAr: 'بودكاست أمريكي سريع بين مضيفتين أصليتين',
+    titleAr: 'بودكاست All Ears English — حوارات سريعة للعمل والمجتمع بالسرعة الطبيعية (B2)',
+    titleEn: 'All Ears English Podcast — Native American Speed & Work Conversations',
+    channel: 'All Ears English Podcast',
+    category: 'listening',
+    descriptionAr:
+      'حلقات بودكاست حية بين أمريكيتين تناقشان فيهما التواصل مع الزملاء عن بُعد، إدارة الاختلاف بلباقة، وسرعة البديهة في الرد.',
+    whyRecommendedAr:
+      'أهم بوابة بعد B1 لسماع حوار ثنائي حقيقي بالسرعة الطبيعية ومصطلحات الشركات الأمريكية.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLMEF7db9xj-MFD7yRlBh2-gtZjOBKv9zg',
+    playlistId: 'PLMEF7db9xj-MFD7yRlBh2-gtZjOBKv9zg',
+    estMinutes: 90,
+    episodes: ALL_EARS_ENGLISH_B2_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 6 },
+    recommendedEpisodes: [1, 2, 3, 5, 6],
+    dayHint: 26,
+    slotHint: 'evening2',
+    priority: 'high',
+    learningGoals: ['daily_fluency', 'work_career', 'listening_speaking'],
+    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
+    tags: ['B2 بودكاست', 'All Ears English', 'عمل وطلاقة'],
+  },
+  {
+    id: 'res-easy-english-podcast-b2',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'B2',
+    nativeConversationTier: true,
+    conversationStyleAr: 'بودكاست تعبيرات الأجانب الحقيقية واللباقة',
+    titleAr: 'بودكاست Easy English (#102–104) — تعبيرات الأجانب والأسلوب غير المباشر (B2)',
+    titleEn: 'The Easy English Podcast — Native Expressions & Indirect Politeness',
+    channel: 'Easy English',
+    category: 'conversation',
+    descriptionAr:
+      'حوارات طبيعية مطوّلة حول كيفية الحديث بلباقة ودبلوماسية واستخدام الاصطلاحات الحقيقية التي لا تُدرّس في الكتب التقليدية.',
+    whyRecommendedAr:
+      'ينقل أسلوب كلامك من صحيح قواعدياً فقط إلى أسلوب أنيق يشبه المتحدثين الأصليين.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLUiFeF9KuaPYmR2weCDV2zCrrSEnP7p71',
+    playlistId: 'PLUiFeF9KuaPYmR2weCDV2zCrrSEnP7p71',
+    estMinutes: 53,
+    episodes: EASY_ENGLISH_PODCAST_B2_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 3 },
+    recommendedEpisodes: [1, 2, 3],
+    dayHint: 26,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-bbc-listening-connectors',
+    tags: ['B2 بودكاست', 'اصطلاحات', 'Easy English'],
+  },
+  {
+    id: 'res-vanessa-fast-native-b2',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'B2',
+    nativeConversationTier: true,
+    conversationStyleAr: 'فهم الكلام الأمريكي السريع وجلسات الانغماس الطويلة',
+    titleAr: 'فهم الكلام السريع والـ Phrasal Verbs في المحادثات المتقدمة — Vanessa (B2)',
+    titleEn: 'Understand FAST Native English & Connected Speech — Speak English With Vanessa',
+    channel: 'Speak English With Vanessa',
+    category: 'listening',
+    descriptionAr:
+      'تدريب عملي على فك تداخل الكلمات في الكلام الأمريكي السريع واستخدام الأفعال المركبة في محادثات العمل والحياة حتى ٩٠ دقيقة.',
+    whyRecommendedAr:
+      'يزيل صعوبة السرعة العالية ويدربك على الاستماع المستمر لفترات طويلة.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLKWcPfZiScgApTbS43FUY2Bl7Vatt1-r-',
+    playlistId: 'PLKWcPfZiScgApTbS43FUY2Bl7Vatt1-r-',
+    estMinutes: 164,
+    episodes: VANESSA_FAST_NATIVE_B2_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 4 },
+    recommendedEpisodes: [1, 2, 3],
+    dayHint: 27,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['listening_speaking', 'work_career', 'daily_fluency'],
+    linkedQuizId: 'quiz-day6-shadowing-fluency',
+    tags: ['B2 كلام سريع', 'Vanessa', 'انغماس'],
+  },
+  {
+    id: 'res-tv-series-podcasts-b2',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'B2',
+    nativeConversationTier: true,
+    conversationStyleAr: 'مقابلات مشاهير وبودكاست بالسرعة السينمائية',
+    titleAr: 'فهم البودكاست والمقابلات الحقيقية والأفلام — Learn English With TV Series (B2)',
+    titleEn: 'Real Celebrity Podcasts & Cinema Connected Speech Breakdown',
+    channel: 'Learn English With TV Series',
+    category: 'listening',
+    descriptionAr:
+      'تحليل مقاطع بودكاست ومقابلات حقيقية بكلامها السريع والاختصارات الواقعية لتفهم المتحدثين خارج بيئة الفصول.',
+    whyRecommendedAr:
+      'يعلمك النكات والاختصارات وسرعة الرد في المقابلات العامة دون التوقف عند الترجمة.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLlpAWCqcstzoaQQMEU2d5YnZ1FZ60mtoJ',
+    playlistId: 'PLlpAWCqcstzoaQQMEU2d5YnZ1FZ60mtoJ',
+    estMinutes: 74,
+    episodes: TV_SERIES_PODCASTS_B2_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 4 },
+    recommendedEpisodes: [1, 2, 3, 4],
+    dayHint: 27,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['listening_speaking', 'daily_fluency'],
+    linkedQuizId: 'quiz-day4-listening-comprehension',
+    tags: ['B2 أفلام وبودكاست', 'TV Series', 'كلام متصل'],
+  },
+  {
+    id: 'res-luke-podcast-c1',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'C1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'حوارات بريطانية طويلة غير مكتوبة مع متحدثين أصليين',
+    titleAr: "بودكاست Luke's ENGLISH — حوارات بريطانية عفوية مطوّلة كالمتحدث الأصلي (C1)",
+    titleEn: "Luke's ENGLISH Podcast — Unscripted British Conversations (C1 Fluency)",
+    channel: "Luke's ENGLISH Podcast",
+    category: 'listening',
+    descriptionAr:
+      'حوارات بريطانية مفتوحة لمدة ٤٥–٦٠ دقيقة مع أصدقاء وضيوف بريطانيين في الشوارع والاستوديو — دعابة طبيعية وسرعة أصلية كاملة.',
+    whyRecommendedAr:
+      'أشهر بودكاست عالمي لبناء قدرة الاستماع والاستيعاب الكامل C1 للحوارات الجماعية غير المرتبة مسبقاً.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLAy2UiT23ET2qxEK51vtoEukfD_-oachg',
+    playlistId: 'PLAy2UiT23ET2qxEK51vtoEukfD_-oachg',
+    estMinutes: 260,
+    episodes: LUKE_PODCAST_C1_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 6 },
+    recommendedEpisodes: [1, 2, 3, 4],
+    dayHint: 28,
+    slotHint: 'evening2',
+    priority: 'high',
+    learningGoals: ['daily_fluency', 'listening_speaking'],
+    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
+    tags: ['C1 إتقان', 'Luke Podcast', 'حوار بريطاني عفوي'],
+  },
+  {
+    id: 'res-lucy-advanced-c1',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'C1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'تعبيرات C1 المتقدمة وطلاقة التحدث الاحترافي',
+    titleAr: 'مفردات وتعبيرات الطلاقة المتقدمة (C1–C2) مع English with Lucy',
+    titleEn: 'Advanced C1–C2 Expressions, Verbs & Fluency Action Plan — English with Lucy',
+    channel: 'English with Lucy',
+    category: 'conversation',
+    descriptionAr:
+      'تعبيرات عالية الدقة وأفعال وصفية متقدمة ترفع مستواك في النقاشات المعقدة والمراسلات الرفيعة من B2 إلى C1.',
+    whyRecommendedAr:
+      'يستبدل الكلمات الأساسية البسيطة بصياغات ذكية يستخدمها المتحدثون المتعلمون.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLzMXToX8Kzqj3tX3m3vbIkrhyQzXFK3Mc',
+    playlistId: 'PLzMXToX8Kzqj3tX3m3vbIkrhyQzXFK3Mc',
+    estMinutes: 82,
+    episodes: LUCY_ADVANCED_C1_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 5 },
+    recommendedEpisodes: [1, 2, 3],
+    dayHint: 28,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['daily_fluency', 'work_career'],
+    linkedQuizId: 'quiz-day7-comprehensive-ai-review',
+    tags: ['C1 Lucy', 'تعبيرات متقدمة', 'طلاقة'],
+  },
+  {
+    id: 'res-ted-mastery-c1',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'C1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'محاضرات وحوارات فكرية وتقنية عالمية C1',
+    titleAr: 'خطابات وحوارات TED & TED-Ed — التواصل الاحترافي والذكاء الاصطناعي (C1)',
+    titleEn: 'TED & TED-Ed — Executive Communication & AI Debates (C1)',
+    channel: 'TED & TED-Ed',
+    category: 'work_career',
+    descriptionAr:
+      'محاضرات أصلية في الوضوح التواصلي وعرض المشاريع ونقاشات تقنية مثل مخاطر الذكاء الاصطناعي للتدرّب على مستوى C1 القيادي.',
+    whyRecommendedAr:
+      'يربط الطلاقة المتقدمة بمجالك العملي في التقنية والذكاء الاصطناعي وبناء الأفكار.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLJicmE8fK0EiKm0PfjNhjcUCZdJgYun3I',
+    playlistId: 'PLJicmE8fK0EiKm0PfjNhjcUCZdJgYun3I',
+    estMinutes: 47,
+    episodes: TED_MASTERY_C1_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 5 },
+    recommendedEpisodes: [1, 2, 3],
+    dayHint: 28,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['work_career', 'listening_speaking', 'daily_fluency'],
+    linkedQuizId: 'quiz-work-domains-terminology',
+    tags: ['C1 TED', 'ذكاء اصطناعي', 'عروض احترافية'],
+  },
+  {
+    id: 'res-engvid-c1-precision',
+    kind: 'playlist',
+    track: 'optional',
+    cefrLevel: 'C1',
+    nativeConversationTier: true,
+    conversationStyleAr: 'الضبط الدقيق لتراكيب العمل المتقدمة C1',
+    titleAr: 'إتقان التراكيب المتقدمة وأساليب العمل الاحترافية C1 — engVid',
+    titleEn: 'C1 Advanced Grammar Inversion & Executive Collocations — engVid',
+    channel: 'engVid',
+    category: 'grammar',
+    descriptionAr:
+      'إتقان أساليب الصياغة القوية والتلازم اللفظي الاحترافي في الاجتماعات والتفاوض والتقارير C1.',
+    whyRecommendedAr:
+      'يصقل دقة لغتك إلى جانب طلاقة الاستماع والمحادثة لتصل لمستوى متقن وموثوق.',
+    youtubeUrl: 'https://www.youtube.com/playlist?list=PLs_glF4TIn5aIltRN_QbOQ3AT0kCBW0CZ',
+    playlistId: 'PLs_glF4TIn5aIltRN_QbOQ3AT0kCBW0CZ',
+    estMinutes: 49,
+    episodes: ENGVID_C1_PRECISION_EPISODES,
+    defaultRange: { startEpisode: 1, endEpisode: 3 },
+    recommendedEpisodes: [1, 2, 3],
+    dayHint: 28,
+    slotHint: 'evening2',
+    priority: 'normal',
+    learningGoals: ['work_career', 'general_foundation'],
+    linkedQuizId: 'quiz-work-domains-terminology',
+    tags: ['C1 engVid', 'دقة متقدمة', 'أعمال'],
+  },
 ];
+
+export interface FluencyTierDescriptor {
+  level: CefrLevel;
+  titleAr: string;
+  subtitleAr: string;
+  goalAr: string;
+  conversationProtocolAr: string;
+  accentStyleAr: string;
+  recommendedResourceIds: string[];
+}
+
+export const FLUENCY_PROGRESSION_TIERS: FluencyTierDescriptor[] = [
+  {
+    level: 'A0',
+    titleAr: 'A0 · التأسيس من الصفر المطلق',
+    subtitleAr: 'الحروف + الصوتيات + التحيات الأولى',
+    goalAr: 'نطق الحروف الـ ٢٦ بوضوح وفهم التراكيب الأولى بدون ترجمة حرفية.',
+    conversationProtocolAr: 'اسمع المقاطع العربية-الإنجليزية وكرّر جملة قصيرة من ٣ كلمات في المكالمة الحية.',
+    accentStyleAr: 'شرح عربي مبسّط + نطق أمريكي واضح (ZAmerican, Rachel, VOA L1)',
+    recommendedResourceIds: ['res-zamerican-letters', 'res-rachel-alphabet', 'res-voa-lets-learn-1'],
+  },
+  {
+    level: 'A1',
+    titleAr: 'A1 · أول حوارات واقعية مع الأجانب',
+    subtitleAr: 'المطعم + المطار + التعارف اليومي',
+    goalAr: 'فهم الأجانب عندما يتحدثون ببطء والرد بجمل كاملة عن يومك وعملك.',
+    conversationProtocolAr: 'شاهد Easy English Slow و BBC Easy Conversations مع إيقاف كل دقيقة لتكرار الرد بصوتك.',
+    accentStyleAr: 'حوار أجنبي بطيء بترجمة إنجليزية (Easy English, BBC Easy, Teacher Mike)',
+    recommendedResourceIds: ['res-easy-english-slow', 'res-bbc-real-easy-conversations', 'res-teacher-mike-speaking'],
+  },
+  {
+    level: 'A2',
+    titleAr: 'A2 · التواصل اليومي والمكالمات الودية',
+    subtitleAr: 'Small Talk + مواقف العمل والسفر',
+    goalAr: 'فتح محادثة طبيعية مع أجنبي وسرد أحداث الماضي والمستقبل بثقة.',
+    conversationProtocolAr: 'مارس التوقف والرد التفاعلي (Speak With Me) والتظليل الصوتي خلف Vanessa و mmmEnglish.',
+    accentStyleAr: 'محادثة أصلية مريحة السرعة (Vanessa, mmmEnglish, Bob the Canadian)',
+    recommendedResourceIds: ['res-vanessa-speaking-dialogues', 'res-mmmenglish-small-talk', 'res-bob-canadian-field-trips'],
+  },
+  {
+    level: 'B1',
+    titleAr: 'B1 · حوارات الشارع والاجتماعات الطبيعية',
+    subtitleAr: 'مقابلات غير مكتوبة + لهجات متعددة',
+    goalAr: 'فهم المتحدثين غير الممثلين في الشارع والاجتماعات وتكوين رأي واضح.',
+    conversationProtocolAr: 'استمع لـ Easy English Street Interviews و BBC 6 Min بدون قراءة النص أولاً ثم أعده مع النص.',
+    accentStyleAr: 'سرعة طبيعية حية واللهجات الأربع (Easy English Street, BBC 6 Min, RealLife)',
+    recommendedResourceIds: ['res-easy-english-street', 'res-bbc-6min-english', 'res-reallife-native-fluency'],
+  },
+  {
+    level: 'B2',
+    titleAr: 'B2 · البودكاست السريع وحوارات العمل الدولية',
+    subtitleAr: 'حوارات ثنائية سريعة + مقابلات + كلام متصل',
+    goalAr: 'فهم الكلام المتصل السريع والاصطلاحات اليومية وإدارة نقاش عمل مع أجانب.',
+    conversationProtocolAr: 'استمع لبودكاست All Ears English و Vanessa Fast على سرعة ١x ولخّص الفكرة بصوتك في المكالمة.',
+    accentStyleAr: 'سرعة أصلية كاملة وحوارات عمل (All Ears English, Easy English Podcast, TV Series)',
+    recommendedResourceIds: ['res-all-ears-english-b2', 'res-easy-english-podcast-b2', 'res-vanessa-fast-native-b2', 'res-tv-series-podcasts-b2'],
+  },
+  {
+    level: 'C1',
+    titleAr: 'C1 · الإتقان والطلاقة الكاملة كالمتحدث الأصلي',
+    subtitleAr: 'بودكاست مطوّل غير مقيد + خطابات TED + تعبيرات عليا',
+    goalAr: 'التحدث بتلقائية تامة ومواكبة النقاشات الجماعية والمناظرات والتقنية بدون مجهود ذهني.',
+    conversationProtocolAr: 'انغماس في Luke’s ENGLISH Podcast و TED والتحدث المرتجل ١٠ دقائق متواصلة مع المعلم.',
+    accentStyleAr: 'حوارات جماعية غير مكتوبة + خطابات قيادية (Luke Podcast, Lucy C1, TED, engVid)',
+    recommendedResourceIds: ['res-luke-podcast-c1', 'res-lucy-advanced-c1', 'res-ted-mastery-c1', 'res-engvid-c1-precision'],
+  },
+];
+
+/** Infers canonical CEFR tier for any curriculum or custom video resource. */
+export function resolveVideoCefrLevel(resource: VideoResource): CefrLevel {
+  if (resource.cefrLevel) return resource.cefrLevel;
+  const hay = `${resource.id} ${resource.titleEn ?? ''} ${resource.titleAr} ${(resource.tags ?? []).join(' ')}`.toUpperCase();
+  if (hay.includes('C1')) return 'C1';
+  if (hay.includes('B2')) return 'B2';
+  if (hay.includes('B1')) return 'B1';
+  if (hay.includes('A2')) return 'A2';
+  if (hay.includes('A1')) return 'A1';
+  return 'A0';
+}
 
 export const RECOMMENDED_RESOURCES: VideoResource[] = CURRICULUM_RESOURCES.filter(
   (r) => r.track !== 'optional' && r.track !== 'custom',
@@ -1912,8 +2611,12 @@ export const ENGLISH_LEVEL_METADATA: Record<
     descriptionAr: 'يبدأ معك من الصفر A0 ويتدرج نحو الأزمنة، السرد بالماضي، والاستماع الطبيعي.',
   },
   'B1-B2': {
-    labelAr: 'متوسط — B1 إلى B2',
-    descriptionAr: 'تعميق الطلاقة، سرد القصص المتماسكة، والتعبير الطبيعي الواثق.',
+    labelAr: 'متوسط متقدم — B1 إلى B2',
+    descriptionAr: 'تعميق الطلاقة، حوارات الأجانب بالسرعة الطبيعية، والتعبير المهني الواثق.',
+  },
+  'B2-C1': {
+    labelAr: 'طلاقة كاملة ومتقنة — B2 إلى C1',
+    descriptionAr: 'فهم البودكاست الحر غير المكتوب، الحوارات الجماعية، وخطابات TED والعمل الاحترافي.',
   },
 };
 
@@ -2372,8 +3075,8 @@ export const LESSON_VIDEO_BUNDLES: Record<string, LessonVideoBundleItem[]> = {
       channel: 'VOA Learning English',
       accentLabelAr: 'حوار أمريكي بطيء (A0-A1)',
       youtubeUrl:
-        'https://www.youtube.com/watch?v=7v9_kF0lF9k&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=2',
-      videoId: '7v9_kF0lF9k',
+        'https://www.youtube.com/watch?v=1-U7o9xjWQc&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=3',
+      videoId: '1-U7o9xjWQc',
       playlistId: 'PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q',
       episodeIndex: 2,
       estMinutes: 6,
@@ -2469,8 +3172,8 @@ export const LESSON_VIDEO_BUNDLES: Record<string, LessonVideoBundleItem[]> = {
       channel: 'VOA Learning English',
       accentLabelAr: 'حوار أمريكي واقعي',
       youtubeUrl:
-        'https://www.youtube.com/watch?v=WR2sB5w8uY0&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=1',
-      videoId: 'WR2sB5w8uY0',
+        'https://www.youtube.com/watch?v=WR9_nsLyaEY&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=2',
+      videoId: 'WR9_nsLyaEY',
       playlistId: 'PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q',
       episodeIndex: 1,
       estMinutes: 6,

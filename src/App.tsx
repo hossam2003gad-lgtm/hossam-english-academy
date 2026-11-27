@@ -1784,6 +1784,7 @@ export function App() {
             }}
             onOpenFsrsReview={() => handleChangeTab('profile')}
             onOpenFreeBooks={() => handleChangeTab('profile')}
+            onOpenStudioResource={(resourceId) => handleQuickOpenResource(resourceId)}
           />
         ) : null}
 

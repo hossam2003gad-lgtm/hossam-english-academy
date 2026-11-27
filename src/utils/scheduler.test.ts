@@ -20,6 +20,7 @@ import {
   getCurrentStreakDays,
   getDaySummaries,
   getDueFsrsCards,
+  getFluencyRoadmapProgress,
   getLearnerProgressReport,
   getMaxDailyCapacityMinutes,
   getScheduleMetrics,
@@ -1646,5 +1647,44 @@ describe('V6 FSRS Spaced Repetition, Streak Freeze, Weekly Growth & Gates', () =
     expect(reloaded.fsrsCards?.[0].id).toBe('persisted-card-1');
     expect(reloaded.checkpointProgress?.['checkpoint-1']?.bestScorePct).toBe(91);
     expect(reloaded.capstoneExams?.['capstone-a0']?.bestScorePct).toBe(88);
+  });
+
+  it('tracks full A0 -> C1 Native Conversation Fluency roadmap progression beyond B1', () => {
+    let state = createInitialAppState();
+    const initial = getFluencyRoadmapProgress(state);
+    expect(initial.currentFluencyLevel).toBe('A0');
+    expect(initial.tiers.map((t) => t.level)).toEqual([
+      'A0',
+      'A1',
+      'A2',
+      'B1',
+      'B2',
+      'C1',
+    ]);
+
+    for (const lesson of INTERACTIVE_LESSONS) {
+      state = recordAiLessonVerification(state, {
+        lessonId: lesson.id,
+        passed: true,
+        scorePct: 90,
+        feedbackAr: 'ممتاز',
+        studentAnswerEn: lesson.aiVerificationSampleEn,
+        verifiedAt: '2026-11-30T10:00:00Z',
+      });
+    }
+
+    const afterB1 = getFluencyRoadmapProgress(state);
+    expect(afterB1.currentFluencyLevel).toBe('B2');
+    expect(afterB1.nextRecommendedResourceId).toBe('res-all-ears-english-b2');
+
+    // Watch B2 native conversation playlists -> advances smoothly into C1 mastery
+    state = toggleEpisodeWatched(state, 'res-all-ears-english-b2', 1, true);
+    state = toggleEpisodeWatched(state, 'res-easy-english-podcast-b2', 1, true);
+    state = toggleEpisodeWatched(state, 'res-vanessa-fast-native-b2', 1, true);
+
+    const afterB2 = getFluencyRoadmapProgress(state);
+    expect(afterB2.tiers.find((t) => t.level === 'B2')?.completed).toBe(true);
+    expect(afterB2.currentFluencyLevel).toBe('C1');
+    expect(afterB2.nextRecommendedResourceId).toBe('res-luke-podcast-c1');
   });
 });

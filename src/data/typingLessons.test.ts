@@ -17,7 +17,13 @@ import {
   resolveCheckpointVideoIndex,
 } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
-import { CURRICULUM_RESOURCES, getLessonVideoBundle } from '@/data/curriculum';
+import {
+  CURRICULUM_RESOURCES,
+  FLUENCY_PROGRESSION_TIERS,
+  LESSON_VIDEO_BUNDLES,
+  getLessonVideoBundle,
+  resolveVideoCefrLevel,
+} from '@/data/curriculum';
 import {
   CURATED_EXTERNAL_CHANNELS,
   FREE_ENGLISH_BOOKS_LIBRARY,
@@ -347,7 +353,7 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
       }
     }
 
-    for (const res of CURRICULUM_RESOURCES.slice(0, 6)) {
+      for (const res of CURRICULUM_RESOURCES.slice(0, 6)) {
       const qs = buildComprehensionQuestionsForResource(res);
       for (const q of qs) {
         expect(q.questionEn.length).toBeGreaterThan(8);
@@ -357,5 +363,59 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
         }
       }
     }
+  });
+
+  it('maintains valid A0-C1 native-conversation YouTube resources with zero known broken 404/401 video IDs', () => {
+    const brokenIds = new Set(['WR2sB5w8uY0', '7v9_kF0lF9k', 'hL1B4sP6s4Y', 'xr2DpHXxY3I']);
+    for (const res of CURRICULUM_RESOURCES) {
+      if (res.videoId) {
+        expect(res.videoId).toMatch(/^[A-Za-z0-9_-]{11}$/);
+        expect(brokenIds.has(res.videoId), `Broken videoId found: ${res.videoId}`).toBe(false);
+      }
+      for (const ep of res.episodes ?? []) {
+        expect(ep.videoId).toMatch(/^[A-Za-z0-9_-]{11}$/);
+        expect(brokenIds.has(ep.videoId), `Broken episode videoId found: ${ep.videoId}`).toBe(false);
+      }
+    }
+
+    for (const bundleList of Object.values(LESSON_VIDEO_BUNDLES)) {
+      for (const item of bundleList) {
+        expect(brokenIds.has(item.videoId), `Broken bundle videoId found: ${item.videoId}`).toBe(false);
+      }
+    }
+
+    expect(FLUENCY_PROGRESSION_TIERS.map((t) => t.level)).toEqual([
+      'A0',
+      'A1',
+      'A2',
+      'B1',
+      'B2',
+      'C1',
+    ]);
+
+    for (const level of ['A1', 'A2', 'B1', 'B2', 'C1'] as const) {
+      const nativeMatches = CURRICULUM_RESOURCES.filter(
+        (r) => resolveVideoCefrLevel(r) === level && r.nativeConversationTier,
+      );
+      expect(
+        nativeMatches.length,
+        `Expected verified native-conversation videos for CEFR ${level}`,
+      ).toBeGreaterThanOrEqual(2);
+
+      for (const res of nativeMatches) {
+        const qs = buildComprehensionQuestionsForResource(res);
+        expect(qs.length).toBeGreaterThanOrEqual(2);
+        for (const q of qs) {
+          expect(hasArabicChars(q.questionEn)).toBe(false);
+          for (const opt of q.options) {
+            expect(hasArabicChars(opt)).toBe(false);
+          }
+        }
+      }
+    }
+
+    expect(CURATED_EXTERNAL_CHANNELS.some((c) => c.name.includes('All Ears English'))).toBe(true);
+    expect(CURATED_EXTERNAL_CHANNELS.some((c) => c.name.includes("Luke's ENGLISH Podcast"))).toBe(true);
+    expect(CURATED_EXTERNAL_CHANNELS.some((c) => c.name.includes('Easy English'))).toBe(true);
   });
 });

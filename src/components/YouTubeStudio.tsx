@@ -35,12 +35,15 @@ import type {
 import { EnglishQuestionHeader } from './EnglishQuestionHeader';
 import {
   CURRICULUM_RESOURCES,
+  FLUENCY_PROGRESSION_TIERS,
   buildYouTubeEmbedAtTimeUrl,
   buildYouTubeEmbedUrl,
   buildYouTubeWatchUrl,
   getResourceById,
   getSelectedEpisodes,
+  resolveVideoCefrLevel,
 } from '@/data/curriculum';
+import { getFluencyRoadmapProgress } from '@/utils/scheduler';
 import {
   INTERACTIVE_LESSONS,
   getLessonCheckpoints,
@@ -302,6 +305,8 @@ export function YouTubeStudio({
   const [internalResourceId, setInternalResourceId] = useState<string>(resolvedResourceId);
   const [previewResource, setPreviewResource] = useState<VideoResource | null>(null);
   const [trackFilter, setTrackFilter] = useState<TrackFilter>('all');
+  const [cefrVideoFilter, setCefrVideoFilter] = useState<'all' | CefrLevel>('all');
+  const [nativeConversationOnly, setNativeConversationOnly] = useState(false);
   const [libraryTab, setLibraryTab] = useState<'videos' | 'books'>('videos');
   const [bookCefrFilter, setBookCefrFilter] = useState<'all' | CefrLevel | 'A0-B1'>('all');
   const [videoCompAnswers, setVideoCompAnswers] = useState<Record<string, number>>({});
@@ -309,6 +314,11 @@ export function YouTubeStudio({
   const [videoCompBusy, setVideoCompBusy] = useState(false);
   const [videoCompEval, setVideoCompEval] =
     useState<PostVideoUnderstandingEvaluation | null>(null);
+
+  const fluencyRoadmap = useMemo(
+    () => (state ? getFluencyRoadmapProgress(state) : null),
+    [state],
+  );
 
   // Paste URL state
   const [pasteUrl, setPasteUrl] = useState('');
@@ -502,12 +512,25 @@ export function YouTubeStudio({
 
   const filteredCatalog = useMemo(() => {
     return catalog.filter((res) => {
-      if (trackFilter === 'all') return true;
-      if (trackFilter === 'recommended') return res.track !== 'optional' && !res.isCustom && res.track !== 'custom';
-      if (trackFilter === 'optional') return res.track === 'optional';
-      return res.isCustom || res.track === 'custom';
+      if (trackFilter === 'recommended') {
+        if (res.track === 'optional' || res.isCustom || res.track === 'custom') return false;
+      } else if (trackFilter === 'optional') {
+        if (res.track !== 'optional') return false;
+      } else if (trackFilter === 'custom') {
+        if (!res.isCustom && res.track !== 'custom') return false;
+      }
+
+      if (cefrVideoFilter !== 'all' && resolveVideoCefrLevel(res) !== cefrVideoFilter) {
+        return false;
+      }
+
+      if (nativeConversationOnly && !res.nativeConversationTier) {
+        return false;
+      }
+
+      return true;
     });
-  }, [catalog, trackFilter]);
+  }, [catalog, trackFilter, cefrVideoFilter, nativeConversationOnly]);
 
   const linkedQuiz = useMemo(() => {
     if (!activeResource) return undefined;
@@ -1025,6 +1048,97 @@ export function YouTubeStudio({
               </div>
             </div>
 
+        {/* Progressive Native-Speaker Fluency Ladder (A0 -> C1) */}
+        <div className="rounded-xl border border-primary-border/60 bg-primary-tint/25 p-3.5 sm:p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <p className="text-xs sm:text-sm font-extrabold text-ink">
+                سُلّم التدرج نحو الطلاقة الكاملة عبر محادثات الأجانب (<bdi dir="ltr">A0 → B1 → B2 → C1</bdi>)
+              </p>
+              <p className="text-xs text-ink-muted">
+                كلما تقدّمت في المستوى تُفتح لك فيديوهات وبودكاست أصلية أسرع وأقرب للحديث الحقيقي مع الأجانب حتى تصل لطلاقة <bdi dir="ltr">C1</bdi>.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {fluencyRoadmap?.nextRecommendedResourceId ? (
+                <button
+                  type="button"
+                  onClick={() => handleSelectResource(fluencyRoadmap.nextRecommendedResourceId!)}
+                  className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs"
+                >
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>رشّح لي فيديو محادثة لمستواي ({fluencyRoadmap.currentFluencyLevel})</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                aria-pressed={nativeConversationOnly}
+                onClick={() => setNativeConversationOnly((prev) => !prev)}
+                className={`studio-btn min-h-[38px] py-1.5 px-3 text-xs ${
+                  nativeConversationOnly ? 'is-selected' : 'bg-surface'
+                }`}
+              >
+                <span>{nativeConversationOnly ? 'محادثات الأجانب فقط (مفعّل)' : 'تصفية: محادثات الأجانب فقط'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={cefrVideoFilter === 'all'}
+              onClick={() => setCefrVideoFilter('all')}
+              className={`studio-btn min-h-[38px] py-1 px-3 text-xs ${
+                cefrVideoFilter === 'all' ? 'is-selected' : 'bg-surface'
+              }`}
+            >
+              كل المستويات (<bdi dir="ltr">{catalog.length}</bdi>)
+            </button>
+            {FLUENCY_PROGRESSION_TIERS.map((tier) => {
+              const count = catalog.filter((r) => resolveVideoCefrLevel(r) === tier.level).length;
+              const isCurrent = fluencyRoadmap?.currentFluencyLevel === tier.level;
+              return (
+                <button
+                  key={tier.level}
+                  type="button"
+                  aria-pressed={cefrVideoFilter === tier.level}
+                  onClick={() => {
+                    setCefrVideoFilter(tier.level);
+                    if (resolveVideoCefrLevel(activeResource) !== tier.level) {
+                      const tierMatch =
+                        catalog.find(
+                          (r) => resolveVideoCefrLevel(r) === tier.level && r.nativeConversationTier,
+                        ) ?? catalog.find((r) => resolveVideoCefrLevel(r) === tier.level);
+                      if (tierMatch) handleSelectResource(tierMatch.id);
+                    }
+                  }}
+                  className={`studio-btn min-h-[38px] py-1 px-3 text-xs ${
+                    cefrVideoFilter === tier.level ? 'is-selected' : 'bg-surface'
+                  }`}
+                >
+                  <bdi dir="ltr">{tier.level}</bdi>
+                  <span>· {count}</span>
+                  {isCurrent ? (
+                    <span className="text-[10px] font-extrabold text-primary">(مستواك)</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          {cefrVideoFilter !== 'all' ? (() => {
+            const activeTierDesc = FLUENCY_PROGRESSION_TIERS.find((t) => t.level === cefrVideoFilter);
+            return activeTierDesc ? (
+              <div className="rounded-lg bg-surface border border-border-hairline px-3 py-2 text-xs text-ink-muted flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="text-ink">{activeTierDesc.titleAr}:</strong> {activeTierDesc.conversationProtocolAr}
+                </span>
+                <span className="text-[11px] text-primary font-semibold">{activeTierDesc.accentStyleAr}</span>
+              </div>
+            ) : null;
+          })() : null}
+        </div>
+
         {/* Filter pills */}
         <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="تصفية مسارات الفيديو">
           {(
@@ -1068,33 +1182,39 @@ export function YouTubeStudio({
           ) : (
             filteredCatalog.map((res) => {
               const selected = !previewResource && activeResource.id === res.id;
+              const resLevel = resolveVideoCefrLevel(res);
               return (
                 <button
                   key={res.id}
                   type="button"
                   onClick={() => handleSelectResource(res.id)}
                   aria-pressed={selected}
-                  className={`studio-card studio-card-interactive shrink-0 w-[16.5rem] sm:w-64 min-h-[116px] p-3.5 text-start flex flex-col justify-between gap-2 ${
+                  className={`studio-card studio-card-interactive shrink-0 w-[16.5rem] sm:w-64 min-h-[126px] p-3.5 text-start flex flex-col justify-between gap-2 ${
                     selected ? 'is-selected ring-2 ring-primary/25' : ''
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2 w-full">
-                    <span
-                      className={`studio-badge ${
-                        res.track === 'optional'
-                          ? 'bg-warning-tint text-warning-hover border-warning-border'
-                          : res.isCustom
-                            ? 'bg-slate-tint text-slate-accent border-border-strong'
-                            : 'bg-primary-tint text-primary border-primary-border'
-                      }`}
-                    >
-                      {res.track === 'optional'
-                        ? 'مسار اختياري'
-                        : res.isCustom
-                          ? 'رابط مخصص'
-                          : 'موصى به'}
-                    </span>
-                    <span className="text-xs font-bold text-ink-muted tabular-nums">
+                  <div className="flex items-start justify-between gap-1.5 w-full">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span
+                        className={`studio-badge text-[10px] ${
+                          resLevel === 'B2' || resLevel === 'C1'
+                            ? 'bg-success-tint text-success border-success-border'
+                            : res.track === 'optional'
+                              ? 'bg-warning-tint text-warning-hover border-warning-border'
+                              : res.isCustom
+                                ? 'bg-slate-tint text-slate-accent border-border-strong'
+                                : 'bg-primary-tint text-primary border-primary-border'
+                        }`}
+                      >
+                        <bdi dir="ltr">{resLevel}</bdi>
+                      </span>
+                      {res.nativeConversationTier ? (
+                        <span className="studio-badge bg-primary-tint/70 text-primary border-primary-border text-[10px]">
+                          محادثة أجانب
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="text-xs font-bold text-ink-muted tabular-nums shrink-0">
                       {res.estMinutes} د
                     </span>
                   </div>
@@ -1103,7 +1223,7 @@ export function YouTubeStudio({
                       {res.titleAr}
                     </p>
                     <p className="text-xs text-ink-muted truncate">
-                      {res.channel} · {res.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو'}
+                      {res.channel} · {res.conversationStyleAr ?? (res.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو')}
                     </p>
                   </div>
                 </button>
