@@ -6,29 +6,44 @@ import {
 import { INTERACTIVE_LESSONS } from '@/data/lessons';
 import { hydrateCloudState, reconcileStates } from '@/utils/cloudSync';
 import {
+  Rating,
+  State,
   adaptScheduleToProgress,
   addCustomResource,
   analyzeWeakSpots,
   applyAiBrainPlanChanges,
+  applyStreakFreezeIfNeeded,
+  createFsrsCardRecord,
   createInitialAppState,
   generateSchedule,
+  generateWeeklyGrowthReport,
+  getCurrentStreakDays,
   getDaySummaries,
+  getDueFsrsCards,
   getLearnerProgressReport,
   getMaxDailyCapacityMinutes,
   getScheduleMetrics,
   getSlotCapacities,
   getStudyDates,
+  isCapstoneUnlocked,
+  isCheckpointUnlocked,
   isLessonUnlocked,
   markSegmentWatched,
   mergeStudyTelemetry,
   recordActiveStudySeconds,
   recordAiLessonVerification,
+  recordCapstoneExamProgress,
+  recordCheckpointProgress,
+  recordLearnerMemoryError,
   recordPostVideoComprehension,
   recordPronunciationScore,
   recordQuizResult,
   rescheduleOnDelay,
+  reviewFsrsCardInState,
   sanitizeStudyTelemetry,
   saveLessonDraft,
+  scheduleFsrsReview,
+  setDailyMood,
   toggleBookReadStatus,
   toggleEpisodeWatched,
   toggleLessonCompleted,
@@ -36,9 +51,11 @@ import {
   toggleTaskStatus,
   toggleVocabMastered,
   updateAudioSettings,
+  updateLessonStageGate,
   updatePlaylistLimit,
   updateSettingsAndRebalance,
   updateVideoTimeLimit,
+  upsertFsrsCardInState,
 } from '@/utils/scheduler';
 import {
   CURATED_EXTERNAL_CHANNELS,
@@ -653,7 +670,7 @@ describe('Storage & Backup JSON persistence', () => {
     storage.setItem(STORAGE_KEY, JSON.stringify(legacyPayload));
 
     const migrated = loadAppState(storage);
-    expect(migrated.version).toBe(5);
+    expect(migrated.version).toBe(6);
     expect(migrated.strictStepLock).toBe(true);
     expect(migrated.settings.masteryMode).toBe(true);
     expect(migrated.aiVerifiedLessons).toEqual({});
@@ -875,7 +892,7 @@ describe('V4 sequential step-locking, AI lesson verification, and CEFR progress'
     saveAppState(local, storage);
 
     const loaded = loadAppState(storage);
-    expect(loaded.version).toBe(5);
+    expect(loaded.version).toBe(6);
     expect(loaded.settings.masteryMode).toBe(true);
     expect(loaded.aiVerifiedLessons?.[INTERACTIVE_LESSONS[0].id]?.scorePct).toBe(91);
     expect(loaded.strictStepLock).toBe(true);
@@ -1025,7 +1042,7 @@ describe('V5 Mastery Mode migration & Adaptive Dynamic Schedule Engine', () => {
     storage.setItem(STORAGE_KEY, JSON.stringify(legacyV4));
     const migratedLocal = loadAppState(storage);
 
-    expect(migratedLocal.version).toBe(5);
+    expect(migratedLocal.version).toBe(6);
     expect(migratedLocal.settings.masteryMode).toBe(true);
     expect(migratedLocal.masteryMode).toBe(true);
     expect(migratedLocal.settings.targetDate).toBe('2026-12-26');
@@ -1050,7 +1067,7 @@ describe('V5 Mastery Mode migration & Adaptive Dynamic Schedule Engine', () => {
     // Cloud hydration performs the exact same safe migration
     const migratedCloud = hydrateCloudState(legacyV4)!;
     expect(migratedCloud).not.toBeNull();
-    expect(migratedCloud.version).toBe(5);
+    expect(migratedCloud.version).toBe(6);
     expect(migratedCloud.settings.masteryMode).toBe(true);
     expect(migratedCloud.settings.targetDate).toBe('2026-12-26');
     expect(migratedCloud.settings.dailyHours).toBe(3);
@@ -1357,5 +1374,277 @@ describe('V5 Mastery Mode migration & Adaptive Dynamic Schedule Engine', () => {
     expect(mergedTelemetry?.byBucketSeconds.lessons).toBe(900);
     expect(mergedTelemetry?.byBucketSeconds.typing).toBe(300);
     expect(mergedTelemetry?.activeDates).toContain('2026-11-30');
+  });
+});
+
+describe('V6 FSRS Spaced Repetition, Streak Freeze, Weekly Growth & Gates', () => {
+  it('integrates ts-fsrs to schedule card reviews across Good, Easy, and Again ratings and filters due cards', () => {
+    const t0 = '2026-11-28T10:00:00.000Z';
+    const card1 = createFsrsCardRecord({
+      id: 'fsrs-vocab-1',
+      frontEn: 'Liquidity',
+      backAr: 'السيولة في السوق',
+      lessonId: 'lesson-1-alphabet-greetings',
+      kind: 'vocab',
+      now: t0,
+    });
+    expect(card1.state).toBe(State.New);
+    expect(card1.reps).toBe(0);
+    expect(card1.lapses).toBe(0);
+
+    // Card is immediately due at t0
+    expect(getDueFsrsCards([card1], t0).map((c) => c.id)).toEqual(['fsrs-vocab-1']);
+
+    const afterGood = scheduleFsrsReview(card1, Rating.Good, t0);
+    expect(afterGood.reps).toBe(1);
+    expect(afterGood.stability).toBeGreaterThan(0);
+    expect(Date.parse(afterGood.due)).toBeGreaterThan(Date.parse(t0));
+
+    const afterEasy = scheduleFsrsReview(card1, Rating.Easy, t0);
+    expect(afterEasy.state).toBe(State.Review);
+    expect(afterEasy.scheduled_days).toBeGreaterThanOrEqual(1);
+    expect(Date.parse(afterEasy.due)).toBeGreaterThan(Date.parse(afterGood.due));
+
+    // Not due 1 hour after Easy review
+    expect(getDueFsrsCards([afterEasy], '2026-11-28T11:00:00.000Z')).toHaveLength(0);
+
+    // Due once future review timestamp passes, and Rating.Again increments lapses
+    const futureReview = afterEasy.due;
+    expect(getDueFsrsCards([afterEasy], futureReview)).toHaveLength(1);
+    const lapsed = scheduleFsrsReview(afterEasy, Rating.Again, futureReview);
+    expect(lapsed.lapses).toBe(1);
+    expect(lapsed.state).toBe(State.Relearning);
+
+    // State-level upsert + review updates fsrsCards and learnerMemory cleanly
+    let state = createInitialAppState();
+    state = upsertFsrsCardInState(state, {
+      id: 'fsrs-chunk-1',
+      frontEn: 'Could you clarify that?',
+      backAr: 'هل يمكنك توضيح ذلك؟',
+      lessonId: 'lesson-2-numbers-polite',
+      kind: 'chunk',
+      now: t0,
+    });
+    state = upsertFsrsCardInState(state, {
+      id: 'fsrs-chunk-1',
+      frontEn: 'Could you clarify that?',
+      backAr: 'هل يمكنك توضيح ذلك؟',
+      lessonId: 'lesson-2-numbers-polite',
+      kind: 'chunk',
+      now: t0,
+    });
+    expect(state.fsrsCards).toHaveLength(1);
+    expect(state.learnerMemory?.learningWordIds).toContain('fsrs-chunk-1');
+
+    state = reviewFsrsCardInState(state, 'fsrs-chunk-1', Rating.Easy, t0);
+    expect(state.fsrsCards?.[0].reps).toBe(1);
+  });
+
+  it('applies Streak Freeze automatically on missed days, preserves streak, and handles exhaustion safely', () => {
+    // Blank state with zero study activity does not burn freezes
+    const blank = createInitialAppState({ currentDate: '2026-11-28' });
+    const blankRes = applyStreakFreezeIfNeeded(blank, '2026-11-30');
+    expect(blankRes.freezeApplied).toBe(false);
+    expect(blankRes.state.streakFreeze?.availableFreezes).toBe(2);
+
+    // Learner studies on Nov 28, misses Nov 29, returns Nov 30 -> 1 freeze used
+    let active = createInitialAppState({ currentDate: '2026-11-28' });
+    active = recordActiveStudySeconds(active, 'lessons', 600, '2026-11-28');
+    const saved = applyStreakFreezeIfNeeded(active, '2026-11-30');
+    expect(saved.freezeApplied).toBe(true);
+    expect(saved.streakPreserved).toBe(true);
+    expect(saved.state.streakFreeze?.availableFreezes).toBe(1);
+    expect(saved.state.streakFreeze?.frozenDates).toEqual(['2026-11-29']);
+    expect(getCurrentStreakDays(saved.state, '2026-11-30')).toBe(2);
+
+    // Calling again on the same day is idempotent
+    const repeat = applyStreakFreezeIfNeeded(saved.state, '2026-11-30');
+    expect(repeat.freezeApplied).toBe(false);
+    expect(repeat.streakPreserved).toBe(true);
+    expect(repeat.state.streakFreeze?.availableFreezes).toBe(1);
+
+    // Missing more days than available freezes fails gracefully without burning freezes
+    const longBreak = applyStreakFreezeIfNeeded(repeat.state, '2026-12-05');
+    expect(longBreak.freezeApplied).toBe(false);
+    expect(longBreak.streakPreserved).toBe(false);
+    expect(longBreak.state.streakFreeze?.availableFreezes).toBe(1);
+  });
+
+  it('generates a WeeklyGrowthReport combining minutes, completed lessons, WPM, improved errors, and priorities', () => {
+    let state = createInitialAppState({
+      startDate: '2026-11-28',
+      currentDate: '2026-12-02',
+    });
+    state = recordActiveStudySeconds(state, 'lessons', 1800, '2026-11-28'); // 30m
+    state = recordActiveStudySeconds(state, 'typing', 900, '2026-11-30'); // 15m
+    state = recordAiLessonVerification(state, {
+      lessonId: INTERACTIVE_LESSONS[0].id,
+      passed: true,
+      scorePct: 92,
+      feedbackAr: 'ممتاز',
+      studentAnswerEn: INTERACTIVE_LESSONS[0].aiVerificationSampleEn,
+      verifiedAt: '2026-11-28T12:00:00Z',
+    });
+    state = recordPronunciationScore(state, 'ph-p-b', 84);
+    state = recordLearnerMemoryError(state, {
+      tag: 'missing-to-be',
+      exampleEn: 'I happy',
+      correctionEn: 'I am happy',
+    });
+    state = recordLearnerMemoryError(state, {
+      tag: 'missing-to-be',
+      exampleEn: 'My name Hossam',
+      correctionEn: 'My name is Hossam',
+    });
+    state = upsertFsrsCardInState(state, {
+      id: 'due-card-1',
+      frontEn: 'Drawdown',
+      backAr: 'التراجع',
+      lessonId: INTERACTIVE_LESSONS[0].id,
+      now: '2026-11-28T10:00:00Z',
+    });
+    state = {
+      ...state,
+      typingProgress: {
+        'typing-1': {
+          lessonId: 'typing-1',
+          bestWpm: 38,
+          bestAccuracyPct: 96,
+          attempts: 3,
+          passed: true,
+          completedAt: '2026-11-30T10:00:00Z',
+        },
+      },
+    };
+
+    const report = generateWeeklyGrowthReport(state, '2026-11-28');
+    expect(report.weekStart).toBe('2026-11-28');
+    expect(report.totalMinutes).toBe(45);
+    expect(report.lessonsCompleted).toBe(1);
+    expect(report.bestTypingWpm).toBe(38);
+    expect(report.improvedErrors.some((e) => e.includes('/p/ vs /b/'))).toBe(true);
+    expect(report.nextFocusPriorities.some((p) => p.includes('FSRS'))).toBe(true);
+    expect(report.nextFocusPriorities.some((p) => p.includes('missing-to-be'))).toBe(true);
+  });
+
+  it('enforces sequential unlocks for Periodic Spiral Checkpoints (3,6,9,12) and CEFR Capstone Exams', () => {
+    let state = createInitialAppState();
+    expect(isCheckpointUnlocked(state, 3)).toBe(false);
+    expect(isCheckpointUnlocked(state, 6)).toBe(false);
+    expect(isCapstoneUnlocked(state, 'A0')).toBe(false);
+    expect(isCapstoneUnlocked(state, 'A1')).toBe(false);
+    expect(isCapstoneUnlocked(state, 'A2-B1')).toBe(false);
+
+    // Complete Lessons 1..3 -> unlocks Checkpoint 3 only, A0 Capstone still locked until Lesson 4
+    for (let i = 0; i < 3; i += 1) {
+      state = recordAiLessonVerification(state, {
+        lessonId: INTERACTIVE_LESSONS[i].id,
+        passed: true,
+        scorePct: 88,
+        feedbackAr: 'ممتاز',
+        studentAnswerEn: INTERACTIVE_LESSONS[i].aiVerificationSampleEn,
+        verifiedAt: '2026-11-28T10:00:00Z',
+      });
+    }
+    expect(isCheckpointUnlocked(state, 3)).toBe(true);
+    expect(isCheckpointUnlocked(state, 6)).toBe(false);
+    expect(isCapstoneUnlocked(state, 'A0')).toBe(false);
+
+    // Complete Lesson 4 (via v2 LessonStageGateState) -> unlocks A0 Capstone
+    state = updateLessonStageGate(state, INTERACTIVE_LESSONS[3].id, {
+      videoWatchedPct: 100,
+      workbookStudied: true,
+      discussionPassed: true,
+      discussionTurns: 3,
+      quizPassed: true,
+      quizScorePct: 90,
+    });
+    expect(isCapstoneUnlocked(state, 'A0')).toBe(true);
+    expect(isCapstoneUnlocked(state, 'A1')).toBe(false);
+
+    // Complete Lessons 5..7 -> unlocks Checkpoint 6 and A1 Capstone
+    for (let i = 4; i < 7; i += 1) {
+      state = recordAiLessonVerification(state, {
+        lessonId: INTERACTIVE_LESSONS[i].id,
+        passed: true,
+        scorePct: 85,
+        feedbackAr: 'جيد جداً',
+        studentAnswerEn: INTERACTIVE_LESSONS[i].aiVerificationSampleEn,
+        verifiedAt: '2026-11-29T10:00:00Z',
+      });
+    }
+    expect(isCheckpointUnlocked(state, 6)).toBe(true);
+    expect(isCapstoneUnlocked(state, 'A1')).toBe(true);
+    expect(isCheckpointUnlocked(state, 9)).toBe(false);
+
+    // Disabling strictStepLock unlocks all checkpoints and capstones
+    const unlockedAll = toggleStrictStepLock(state, false);
+    expect(isCheckpointUnlocked(unlockedAll, 12)).toBe(true);
+    expect(isCapstoneUnlocked(unlockedAll, 'A2-B1')).toBe(true);
+  });
+
+  it('hydrates v5 storage cleanly to v6 with safe v2 defaults and persists v6 fields across localStorage', () => {
+    const storage = createMemoryStorage();
+    const legacyV5 = {
+      ...createInitialAppState(),
+      version: 5,
+    };
+    delete (legacyV5 as Partial<AppState>).fsrsCards;
+    delete (legacyV5 as Partial<AppState>).streakFreeze;
+    delete (legacyV5 as Partial<AppState>).learnerMemory;
+    delete (legacyV5 as Partial<AppState>).dailyMood;
+    storage.setItem(STORAGE_KEY, JSON.stringify(legacyV5));
+
+    const migrated = loadAppState(storage);
+    expect(migrated.version).toBe(6);
+    expect(migrated.dailyMood).toBe('steady');
+    expect(migrated.moaLiteEnabled).toBe(true);
+    expect(migrated.streakFreeze?.availableFreezes).toBe(2);
+    expect(migrated.fsrsCards).toEqual([]);
+    expect(migrated.lessonGates).toEqual({});
+    expect(migrated.checkpointProgress).toEqual({});
+    expect(migrated.capstoneExams).toEqual({});
+
+    let v6 = setDailyMood(migrated, 'tired', '2026-11-28');
+    v6 = upsertFsrsCardInState(v6, {
+      id: 'persisted-card-1',
+      frontEn: 'Breakout',
+      backAr: 'اختراق سعري',
+      lessonId: INTERACTIVE_LESSONS[0].id,
+      now: '2026-11-28T10:00:00Z',
+    });
+    v6 = recordCheckpointProgress(v6, {
+      checkpointId: 'checkpoint-1',
+      afterLessonOrder: 3,
+      passed: true,
+      bestScorePct: 91,
+      lastScorePct: 91,
+      attemptsCount: 1,
+    });
+    v6 = recordCapstoneExamProgress(v6, {
+      examId: 'capstone-a0',
+      levelGroup: 'A0',
+      passed: true,
+      scorePct: 88,
+      bestScorePct: 88,
+      sectionScores: {
+        listeningPct: 90,
+        readingPct: 86,
+        oralPct: 88,
+        writtenPct: 88,
+      },
+      attemptsCount: 1,
+    });
+    saveAppState(v6, storage);
+
+    const reloaded = loadAppState(storage);
+    expect(reloaded.version).toBe(6);
+    expect(reloaded.dailyMood).toBe('tired');
+    expect(reloaded.learnerMemory?.moodHistory).toEqual([
+      { date: '2026-11-28', mood: 'tired' },
+    ]);
+    expect(reloaded.fsrsCards?.[0].id).toBe('persisted-card-1');
+    expect(reloaded.checkpointProgress?.['checkpoint-1']?.bestScorePct).toBe(91);
+    expect(reloaded.capstoneExams?.['capstone-a0']?.bestScorePct).toBe(88);
   });
 });

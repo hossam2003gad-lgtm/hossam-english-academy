@@ -5,10 +5,17 @@ import { getSupabaseClient } from '@/lib/supabase';
 import {
   generateSchedule,
   mergeStudyTelemetry,
+  normalizeDailyMood,
   normalizeUserSettings,
   sanitizeAdaptivePlanAnalysis,
   sanitizeAiBrainPlanDecision,
+  sanitizeCapstoneExams,
+  sanitizeCheckpointProgress,
+  sanitizeFsrsCards,
+  sanitizeLearnerMemoryProfile,
   sanitizeLessonDrafts,
+  sanitizeLessonGates,
+  sanitizeStreakFreezeState,
   sanitizeStudyTelemetry,
 } from '@/utils/scheduler';
 import type {
@@ -16,9 +23,15 @@ import type {
   AiBrainPlanDecision,
   AiLessonVerification,
   AppState,
+  CapstoneExamProgress,
+  FsrsCardRecord,
+  LearnerMemoryProfile,
   LessonDraftProgress,
+  LessonStageGateState,
+  PeriodicCheckpointProgress,
   QuizProgress,
   RescheduleLogEntry,
+  StreakFreezeState,
   StudyTask,
   UserSettings,
   VideoResource,
@@ -72,6 +85,66 @@ const NOT_CONFIGURED_ERROR_AR =
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
+
+const SECRET_PATTERNS: RegExp[] = [
+  /Bearer\s+[A-Za-z0-9._\-+/=]{4,}/gi,
+  /\bgsk_[A-Za-z0-9_\-]{4,}/g,
+  /\bAIza[0-9A-Za-z_\-]{4,}/g,
+  /\bsk-[A-Za-z0-9_\-]{4,}/g,
+];
+
+/**
+ * Redacts personal API keys & authorization tokens (`gsk_`, `AIza`, `sk-`, `Bearer `)
+ * from any string before persisting to cloud storage.
+ */
+export function redactSecretsInText(value: string): string {
+  let sanitized = value;
+  for (const pattern of SECRET_PATTERNS) {
+    sanitized = sanitized.replace(pattern, '[REDACTED]');
+  }
+  return sanitized;
+}
+
+function redactSecretsDeep<T>(value: T): T {
+  if (typeof value === 'string') {
+    return redactSecretsInText(value) as unknown as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSecretsDeep(item)) as unknown as T;
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (key === 'apiKeys') {
+        out[key] = {};
+      } else {
+        out[key] = redactSecretsDeep(val);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * Produces a cloud-safe copy of `AppState`: strictly strips all `apiKeys`
+ * and scrubs any secret tokens (`gsk_`, `AIza`, `sk-`, `Bearer `) across fields.
+ */
+export function sanitizeStateForCloud(state: AppState): AppState {
+  const scrubbed = redactSecretsDeep(state);
+  return {
+    ...scrubbed,
+    settings: {
+      ...scrubbed.settings,
+      aiTutor: scrubbed.settings.aiTutor
+        ? {
+            ...scrubbed.settings.aiTutor,
+            apiKeys: {},
+          }
+        : scrubbed.settings.aiTutor,
+    },
+  };
 }
 
 function translateAuthErrorAr(rawMessage: string): string {
@@ -283,9 +356,25 @@ export function hydrateCloudState(
     }
   }
 
-  return {
-    version: Math.max(rawVersion, 5),
-    settings,
+  const dailyMood = normalizeDailyMood(raw.dailyMood ?? settings.dailyMood);
+  const moaLiteEnabled =
+    typeof raw.moaLiteEnabled === 'boolean'
+      ? raw.moaLiteEnabled
+      : (settings.moaLiteEnabled ?? true);
+
+  const hydrated: AppState = {
+    version: Math.max(rawVersion, 6),
+    settings: {
+      ...settings,
+      dailyMood,
+      moaLiteEnabled,
+      aiTutor: settings.aiTutor
+        ? {
+            ...settings.aiTutor,
+            apiKeys: {},
+          }
+        : settings.aiTutor,
+    },
     customResources,
     tasks,
     watchedEpisodes,
@@ -309,11 +398,23 @@ export function hydrateCloudState(
     typingProgress,
     studyTelemetry: sanitizeStudyTelemetry(raw.studyTelemetry),
     xpPoints,
+    dailyMood,
+    moaLiteEnabled,
+    streakFreeze: sanitizeStreakFreezeState(raw.streakFreeze),
+    learnerMemory: sanitizeLearnerMemoryProfile(
+      raw.learnerMemory,
+      settings.userName,
+    ),
+    fsrsCards: sanitizeFsrsCards(raw.fsrsCards),
+    lessonGates: sanitizeLessonGates(raw.lessonGates),
+    checkpointProgress: sanitizeCheckpointProgress(raw.checkpointProgress),
+    capstoneExams: sanitizeCapstoneExams(raw.capstoneExams),
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt
         : (fallbackUpdatedAt ?? new Date().toISOString()),
   };
+  return sanitizeStateForCloud(hydrated);
 }
 
 function hasMeaningfulProgress(state: AppState): boolean {
@@ -343,6 +444,18 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if ((state.studyTelemetry?.totalActiveSeconds ?? 0) > 0) return true;
   if ((state.studyTelemetry?.readBookIds.length ?? 0) > 0) return true;
   if (Object.keys(state.studyTelemetry?.postVideoChecks ?? {}).length > 0) return true;
+  if ((state.fsrsCards?.length ?? 0) > 0) return true;
+  if (Object.keys(state.lessonGates ?? {}).length > 0) return true;
+  if (Object.keys(state.checkpointProgress ?? {}).length > 0) return true;
+  if (Object.keys(state.capstoneExams ?? {}).length > 0) return true;
+  if ((state.streakFreeze?.frozenDates.length ?? 0) > 0) return true;
+  if (
+    (state.learnerMemory?.recurringErrors.length ?? 0) > 0 ||
+    (state.learnerMemory?.knownWordIds.length ?? 0) > 0 ||
+    (state.learnerMemory?.learningWordIds.length ?? 0) > 0
+  ) {
+    return true;
+  }
   if (state.strictStepLock === false) return true;
   if (state.settings.masteryMode === false) return true;
   if (state.lastAdaptiveUpdate) return true;
@@ -866,22 +979,7 @@ export async function pushCloudState(
     return { ok: false, errorAr: NOT_CONFIGURED_ERROR_AR };
   }
 
-  const rawApiKeys = state.settings.aiTutor?.apiKeys ?? {};
-  const hasRawApiKeys = Object.values(rawApiKeys).some((v) => Boolean(v?.trim()));
-  const cloudSafeState: AppState = hasRawApiKeys
-    ? {
-        ...state,
-        settings: {
-          ...state.settings,
-          aiTutor: state.settings.aiTutor
-            ? {
-                ...state.settings.aiTutor,
-                apiKeys: {},
-              }
-            : state.settings.aiTutor,
-        },
-      }
-    : state;
+  const cloudSafeState = sanitizeStateForCloud(state);
 
   const payloadUpdatedAt = state.updatedAt || new Date().toISOString();
 
@@ -1209,27 +1307,236 @@ export function reconcileStates(
   );
 
   const preservedLocalApiKeys = localState.settings.aiTutor?.apiKeys;
+  const mergedDailyMood =
+    primary.dailyMood ?? secondary.dailyMood ?? primary.settings.dailyMood ?? 'steady';
+  const mergedMoaLiteEnabled =
+    primary.moaLiteEnabled ??
+    secondary.moaLiteEnabled ??
+    primary.settings.moaLiteEnabled ??
+    true;
+
+  const baseSettings = {
+    ...primary.settings,
+    dailyMood: mergedDailyMood,
+    moaLiteEnabled: mergedMoaLiteEnabled,
+  };
   const mergedSettings =
     preservedLocalApiKeys &&
     Object.values(preservedLocalApiKeys).some((v) => Boolean(v?.trim()))
       ? {
-          ...primary.settings,
-          aiTutor: primary.settings.aiTutor
+          ...baseSettings,
+          aiTutor: baseSettings.aiTutor
             ? {
-                ...primary.settings.aiTutor,
+                ...baseSettings.aiTutor,
+                moaLiteEnabled: mergedMoaLiteEnabled,
                 apiKeys: {
-                  ...primary.settings.aiTutor.apiKeys,
+                  ...baseSettings.aiTutor.apiKeys,
                   ...preservedLocalApiKeys,
                 },
               }
-            : primary.settings.aiTutor,
+            : baseSettings.aiTutor,
         }
-      : primary.settings;
+      : baseSettings;
+
+  // Merge v2 Streak Freeze
+  const pFreeze = sanitizeStreakFreezeState(primary.streakFreeze);
+  const sFreeze = sanitizeStreakFreezeState(secondary.streakFreeze);
+  const mergedFrozenDates = Array.from(
+    new Set([...pFreeze.frozenDates, ...sFreeze.frozenDates]),
+  ).sort();
+  const extraFrozenFromSecondary = sFreeze.frozenDates.filter(
+    (d) => !pFreeze.frozenDates.includes(d),
+  ).length;
+  const mergedMaxFreezes = Math.max(pFreeze.maxFreezes, sFreeze.maxFreezes);
+  const mergedStreakFreeze: StreakFreezeState = {
+    maxFreezes: mergedMaxFreezes,
+    availableFreezes: Math.max(
+      0,
+      Math.min(
+        mergedMaxFreezes,
+        Math.min(pFreeze.availableFreezes, sFreeze.availableFreezes) -
+          (pFreeze.availableFreezes === sFreeze.availableFreezes
+            ? extraFrozenFromSecondary
+            : 0),
+      ),
+    ),
+    frozenDates: mergedFrozenDates,
+  };
+
+  // Merge v2 LearnerMemoryProfile
+  const pMem = sanitizeLearnerMemoryProfile(
+    primary.learnerMemory,
+    mergedSettings.userName,
+  );
+  const sMem = sanitizeLearnerMemoryProfile(
+    secondary.learnerMemory,
+    mergedSettings.userName,
+  );
+  const errorMap = new Map(
+    sMem.recurringErrors.map((e) => [e.tag, e]),
+  );
+  for (const err of pMem.recurringErrors) {
+    const prev = errorMap.get(err.tag);
+    if (!prev) {
+      errorMap.set(err.tag, err);
+    } else {
+      const pTime = Date.parse(err.lastSeenAt || '') || 0;
+      const sTime = Date.parse(prev.lastSeenAt || '') || 0;
+      errorMap.set(err.tag, {
+        ...(pTime >= sTime ? err : prev),
+        count: Math.max(err.count, prev.count),
+      });
+    }
+  }
+  const moodMap = new Map(sMem.moodHistory.map((m) => [m.date, m]));
+  for (const m of pMem.moodHistory) {
+    moodMap.set(m.date, m);
+  }
+  const mergedLearnerMemory: LearnerMemoryProfile = {
+    learnerName: pMem.learnerName || sMem.learnerName,
+    cefrTarget: pMem.cefrTarget,
+    interests: Array.from(new Set([...pMem.interests, ...sMem.interests])),
+    recurringErrors: Array.from(errorMap.values()),
+    knownWordIds: Array.from(
+      new Set([...pMem.knownWordIds, ...sMem.knownWordIds]),
+    ),
+    learningWordIds: Array.from(
+      new Set([...pMem.learningWordIds, ...sMem.learningWordIds]),
+    ).filter((id) => !pMem.knownWordIds.includes(id) && !sMem.knownWordIds.includes(id)),
+    moodHistory: Array.from(moodMap.values()).sort((a, b) =>
+      a.date.localeCompare(b.date),
+    ),
+    lastCoachNoteAr: pMem.lastCoachNoteAr || sMem.lastCoachNoteAr,
+  };
+
+  // Merge v2 FSRS Cards
+  const fsrsMap = new Map<string, FsrsCardRecord>();
+  for (const card of secondary.fsrsCards ?? []) {
+    fsrsMap.set(card.id, card);
+  }
+  for (const card of primary.fsrsCards ?? []) {
+    const peer = fsrsMap.get(card.id);
+    if (!peer) {
+      fsrsMap.set(card.id, card);
+    } else {
+      const pReview = Date.parse(card.last_review || '') || 0;
+      const sReview = Date.parse(peer.last_review || '') || 0;
+      const winnerCard =
+        card.reps !== peer.reps
+          ? card.reps > peer.reps
+            ? card
+            : peer
+          : pReview >= sReview
+            ? card
+            : peer;
+      fsrsMap.set(card.id, winnerCard);
+    }
+  }
+  const mergedFsrsCards = Array.from(fsrsMap.values());
+
+  // Merge v2 Lesson Stage Gates
+  const mergedLessonGates: Record<string, LessonStageGateState> = {};
+  for (const key of new Set([
+    ...Object.keys(primary.lessonGates ?? {}),
+    ...Object.keys(secondary.lessonGates ?? {}),
+  ])) {
+    const p = primary.lessonGates?.[key];
+    const s = secondary.lessonGates?.[key];
+    if (p && !s) {
+      mergedLessonGates[key] = p;
+    } else if (!p && s) {
+      mergedLessonGates[key] = s;
+    } else if (p && s) {
+      mergedLessonGates[key] = {
+        lessonId: p.lessonId || s.lessonId,
+        videoWatchedPct: Math.max(p.videoWatchedPct, s.videoWatchedPct),
+        videoCheckpointsPassed: Array.from(
+          new Set([...p.videoCheckpointsPassed, ...s.videoCheckpointsPassed]),
+        ),
+        workbookStudied: p.workbookStudied || s.workbookStudied,
+        discussionPassed: p.discussionPassed || s.discussionPassed,
+        discussionTurns: Math.max(p.discussionTurns, s.discussionTurns),
+        quizPassed: p.quizPassed || s.quizPassed,
+        quizScorePct: Math.max(p.quizScorePct, s.quizScorePct),
+        updatedAt:
+          (Date.parse(p.updatedAt || '') || 0) >=
+          (Date.parse(s.updatedAt || '') || 0)
+            ? p.updatedAt
+            : s.updatedAt,
+      };
+    }
+  }
+
+  // Merge v2 Periodic Checkpoints
+  const mergedCheckpoints: Record<string, PeriodicCheckpointProgress> = {};
+  for (const key of new Set([
+    ...Object.keys(primary.checkpointProgress ?? {}),
+    ...Object.keys(secondary.checkpointProgress ?? {}),
+  ])) {
+    const p = primary.checkpointProgress?.[key];
+    const s = secondary.checkpointProgress?.[key];
+    if (p && !s) {
+      mergedCheckpoints[key] = p;
+    } else if (!p && s) {
+      mergedCheckpoints[key] = s;
+    } else if (p && s) {
+      const pTime = Date.parse(p.completedAt || '') || 0;
+      const sTime = Date.parse(s.completedAt || '') || 0;
+      const latest = pTime >= sTime ? p : s;
+      mergedCheckpoints[key] = {
+        ...latest,
+        passed: p.passed || s.passed,
+        bestScorePct: Math.max(p.bestScorePct, s.bestScorePct),
+        attemptsCount: Math.max(p.attemptsCount, s.attemptsCount),
+      };
+    }
+  }
+
+  // Merge v2 Capstone Exams
+  const mergedCapstones: Record<string, CapstoneExamProgress> = {};
+  for (const key of new Set([
+    ...Object.keys(primary.capstoneExams ?? {}),
+    ...Object.keys(secondary.capstoneExams ?? {}),
+  ])) {
+    const p = primary.capstoneExams?.[key];
+    const s = secondary.capstoneExams?.[key];
+    if (p && !s) {
+      mergedCapstones[key] = p;
+    } else if (!p && s) {
+      mergedCapstones[key] = s;
+    } else if (p && s) {
+      const pTime = Date.parse(p.completedAt || '') || 0;
+      const sTime = Date.parse(s.completedAt || '') || 0;
+      const latest = pTime >= sTime ? p : s;
+      mergedCapstones[key] = {
+        ...latest,
+        passed: p.passed || s.passed,
+        scorePct: Math.max(p.scorePct, s.scorePct),
+        bestScorePct: Math.max(p.bestScorePct, s.bestScorePct),
+        attemptsCount: Math.max(p.attemptsCount, s.attemptsCount),
+        sectionScores: {
+          listeningPct: Math.max(
+            p.sectionScores.listeningPct,
+            s.sectionScores.listeningPct,
+          ),
+          readingPct: Math.max(
+            p.sectionScores.readingPct,
+            s.sectionScores.readingPct,
+          ),
+          oralPct: Math.max(p.sectionScores.oralPct, s.sectionScores.oralPct),
+          writtenPct: Math.max(
+            p.sectionScores.writtenPct,
+            s.sectionScores.writtenPct,
+          ),
+        },
+      };
+    }
+  }
 
   const mergedState: AppState = {
     ...primary,
     settings: mergedSettings,
-    version: Math.max(primary.version || 5, secondary.version || 5, 5),
+    version: Math.max(primary.version || 6, secondary.version || 6, 6),
     customResources: mergedCustomResources,
     watchedEpisodes: mergedEpisodes,
     watchedSegments: mergedSegments,
@@ -1253,6 +1560,14 @@ export function reconcileStates(
     },
     studyTelemetry: mergeStudyTelemetry(primary.studyTelemetry, secondary.studyTelemetry),
     xpPoints: mergedXpPoints,
+    dailyMood: mergedDailyMood,
+    moaLiteEnabled: mergedMoaLiteEnabled,
+    streakFreeze: mergedStreakFreeze,
+    learnerMemory: mergedLearnerMemory,
+    fsrsCards: mergedFsrsCards,
+    lessonGates: mergedLessonGates,
+    checkpointProgress: mergedCheckpoints,
+    capstoneExams: mergedCapstones,
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),
   };
 
@@ -1268,6 +1583,14 @@ export function reconcileStates(
         JSON.stringify(primary.watchedEpisodes) ||
       JSON.stringify(mergedState.aiVerifiedLessons) !==
         JSON.stringify(primary.aiVerifiedLessons ?? {}) ||
+      JSON.stringify(mergedState.fsrsCards) !==
+        JSON.stringify(primary.fsrsCards ?? []) ||
+      JSON.stringify(mergedState.lessonGates) !==
+        JSON.stringify(primary.lessonGates ?? {}) ||
+      JSON.stringify(mergedState.checkpointProgress) !==
+        JSON.stringify(primary.checkpointProgress ?? {}) ||
+      JSON.stringify(mergedState.capstoneExams) !==
+        JSON.stringify(primary.capstoneExams ?? {}) ||
       (mergedState.completedLessonIds?.length ?? 0) !==
         (primary.completedLessonIds?.length ?? 0) ||
       (mergedState.masteredVocabIds?.length ?? 0) !==

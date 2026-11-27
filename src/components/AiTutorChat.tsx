@@ -4,6 +4,7 @@ import {
   BookOpen,
   Bot,
   Brain,
+  Briefcase,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -18,6 +19,8 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  PhoneCall,
+  Plus,
   Send,
   Settings2,
   ShieldCheck,
@@ -36,6 +39,9 @@ import type {
   AiTutorSettings,
   AppState,
   AudioSettings,
+  DailyMood,
+  InteractiveLesson,
+  LessonStageGateState,
   StudyTask,
   VideoResource,
 } from '@/types/coach';
@@ -43,6 +49,7 @@ import {
   AI_PROVIDERS,
   AI_TUTOR_MODES,
   AUTO_FREE_ROUTER_PIPELINE,
+  CHINESE_FREE_GATEWAY_GUIDE,
   DEFAULT_AI_TUTOR_SETTINGS,
   FREE_API_KEY_GUIDE,
   GITHUB_FREE_LLM_REPOS,
@@ -54,8 +61,12 @@ import {
 } from '@/data/aiProviders';
 import { ENGLISH_LEVEL_METADATA, LEARNING_GOAL_METADATA } from '@/data/curriculum';
 import {
+  TUTOR_AFFECTIVE_SKILLS,
+  detectLearnerHesitation,
+  evaluateSocraticDiscussion,
   sendAiTutorMessage,
   testAiProviderConnection,
+  type SocraticDiscussionEvaluation,
   type TestProviderConnectionResult,
 } from '@/utils/aiTutor';
 import {
@@ -66,7 +77,8 @@ import {
   speakEnglish,
   stopSpeaking,
 } from '@/utils/audio';
-import { getScheduleMetrics } from '@/utils/scheduler';
+import { getDueFsrsCards, getScheduleMetrics, type CreateFsrsCardInput } from '@/utils/scheduler';
+import { LiveVoiceCallModal } from '@/components/LiveVoiceCallModal';
 
 export interface AiTutorChatProps {
   state: AppState;
@@ -79,6 +91,22 @@ export interface AiTutorChatProps {
   onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
   onThinkAndModifyPlan?: (userRequestAr?: string) => Promise<AiBrainPlanDecision>;
   onClose?: () => void;
+  /** Optional v2 Socratic & Roleplay classroom props */
+  activeLesson?: InteractiveLesson | null;
+  activeWorkbookSummary?: string;
+  lessonGate?: LessonStageGateState;
+  socraticMode?: boolean;
+  onSocraticEvaluated?: (evaluation: SocraticDiscussionEvaluation) => void;
+  onOpenLiveVoiceCall?: (options?: {
+    mode?: AiTutorMode;
+    roleplayScenarioTitleEn?: string;
+  }) => void;
+  onAddFsrsCard?: (input: CreateFsrsCardInput) => void;
+  onRecordMemoryError?: (error: {
+    tag: string;
+    exampleEn: string;
+    correctionEn: string;
+  }) => void;
 }
 
 interface BrowserSpeechRecognitionAlternative {
@@ -112,6 +140,75 @@ interface StarterChip {
   enPrompt: string;
   arLabel: string;
 }
+
+interface RoleplayMissionSpec {
+  id: string;
+  domainTag: string;
+  titleAr: string;
+  titleEn: string;
+  openingPromptEn: string;
+  hintAr: string;
+  sampleUpgradeEn: string;
+  sampleUpgradeAr: string;
+}
+
+const ROLEPLAY_MISSIONS: RoleplayMissionSpec[] = [
+  {
+    id: 'rp-cafe-airport',
+    domainTag: 'Airport/Cafe',
+    titleAr: 'مقهى ومطار يومي (سفر وطلب)',
+    titleEn: 'Airport Check-In & Coffee Order',
+    openingPromptEn:
+      "Let's roleplay: You are a friendly barista or airline check-in agent. Greet me and ask what I need, and coach my Answer -> Add -> Ask replies.",
+    hintAr: 'استخدم Could I have..., please? ثم أضف تفصيلة واسأل سؤالاً لطيفاً.',
+    sampleUpgradeEn: 'Could I get an iced latte with oat milk to go, please? Also, do you have Wi-Fi?',
+    sampleUpgradeAr: 'صياغة طبيعية مهذبة لطلب القهوة + سؤال متابعة سريع.',
+  },
+  {
+    id: 'rp-standup',
+    domainTag: 'Daily Standup',
+    titleAr: 'اجتماع برمجي يومي (FastAPI & React)',
+    titleEn: 'Daily Engineering Standup (FastAPI + React)',
+    openingPromptEn:
+      "Let's roleplay a 3-turn engineering standup! Ask me what I shipped yesterday on our FastAPI and React app, what I am building today, and any blockers.",
+    hintAr: 'اربط الماضي البسيط (Yesterday I fixed...) بالمضارع/المستقبل (Today I am going to...).',
+    sampleUpgradeEn: 'Yesterday I resolved the API latency spike, and today I am shipping the React cache layer.',
+    sampleUpgradeAr: 'صياغة مهندس برمجيات موجزة وواضحة للاجتماع اليومي.',
+  },
+  {
+    id: 'rp-tech-interview',
+    domainTag: 'Tech Interview',
+    titleAr: 'مقابلة تقنية وذكاء اصطناعي (LLMs & Agents)',
+    titleEn: 'AI & Backend Technical Interview',
+    openingPromptEn:
+      "Let's roleplay a short AI engineer interview. Ask me to explain how I reduce LLM latency and handle API rate limits in production.",
+    hintAr: 'استخدم مصطلحات: latency, prompt, fallback router, rate limit 429.',
+    sampleUpgradeEn: 'I keep prompts concise and route across multiple free providers with a 45-second cooldown.',
+    sampleUpgradeAr: 'جملة تقنية احترافية تشرح إدارة نماذج الذكاء الاصطناعي.',
+  },
+  {
+    id: 'rp-devops',
+    domainTag: 'Linux/Docker Ops',
+    titleAr: 'إدارة السيرفرات (Linux / Docker / Cloudflare)',
+    titleEn: 'VPS, Docker & Cloudflare Incident Sync',
+    openingPromptEn:
+      "Let's roleplay a server ops check-in. Ask me about our Ubuntu VPS uptime, Docker containers, and Cloudflare SSL protection.",
+    hintAr: 'تنطق النسبة المئوية 99.9% هكذا: ninety-nine point nine percent.',
+    sampleUpgradeEn: 'Uptime stayed at ninety-nine point nine percent behind Cloudflare WAF with zero dropped packets.',
+    sampleUpgradeAr: 'تعبير عملي دقيق لتقارير الخوادم والشبكات.',
+  },
+  {
+    id: 'rp-xauusd',
+    domainTag: 'XAUUSD Analysis',
+    titleAr: 'مراجعة صفقات الذهب (XAUUSD & SMC)',
+    titleEn: 'XAUUSD Gold Trading & Risk Review',
+    openingPromptEn:
+      "Let's roleplay a trading desk review! Ask me about my XAUUSD setup, liquidity sweep confirmation, risk-to-reward ratio, and max drawdown.",
+    hintAr: 'اذكر نسبة المخاطرة بوضوح مثل one percent risk و one-to-three reward ratio.',
+    sampleUpgradeEn: 'I waited for a clean liquidity sweep on XAUUSD and risked one percent for a one-to-three target.',
+    sampleUpgradeAr: 'صياغة تداول احترافية واضحة تشرح الانضباط وإدارة المخاطر.',
+  },
+];
 
 const STARTER_CHIPS: StarterChip[] = [
   {
@@ -147,16 +244,33 @@ const STARTER_CHIPS: StarterChip[] = [
   {
     id: 'chip-trading',
     mode: 'daily_chat',
-    enPrompt: 'Teach me English phrases for XAUUSD trading, liquidity sweep, 1:3 ratio, and drawdown.',
+    enPrompt:
+      'Teach me English phrases for XAUUSD trading, liquidity sweep, 1:3 ratio, and drawdown.',
     arLabel: 'مصطلحات التداول والذهب XAUUSD',
   },
   {
     id: 'chip-ai-dev',
     mode: 'daily_chat',
-    enPrompt: 'Teach me practical English for AI prompts, tokens, Python FastAPI, React, Docker, Nginx, and Cloudflare.',
+    enPrompt:
+      'Teach me practical English for AI prompts, tokens, Python FastAPI, React, Docker, Nginx, and Cloudflare.',
     arLabel: 'مصطلحات الـ AI والبرمجة والشبكات',
   },
 ];
+
+const MOOD_BADGES: Record<DailyMood, { labelAr: string; cls: string }> = {
+  energized: {
+    labelAr: 'المزاج: طاقة عالية 🚀',
+    cls: 'bg-success-tint text-success border-success-border',
+  },
+  steady: {
+    labelAr: 'المزاج: تركيز متوازن ✨',
+    cls: 'bg-primary-tint text-primary border-primary-border',
+  },
+  tired: {
+    labelAr: 'المزاج: هادئ / متعب 🌿',
+    cls: 'bg-warning-tint text-warning-hover border-warning-border',
+  },
+};
 
 function isArabicDominant(text: string): boolean {
   const arabicMatches = text.match(/[\u0600-\u06FF]/g) ?? [];
@@ -236,6 +350,13 @@ export function AiTutorChat({
   onUpdateAudioSettings,
   onThinkAndModifyPlan,
   onClose,
+  activeLesson,
+  activeWorkbookSummary,
+  lessonGate,
+  socraticMode = false,
+  onSocraticEvaluated,
+  onOpenLiveVoiceCall,
+  onAddFsrsCard,
 }: AiTutorChatProps) {
   const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
   const userName = state.settings.userName || 'حسام';
@@ -272,6 +393,7 @@ export function AiTutorChat({
   const [isSending, setIsSending] = useState(false);
   const [showAiInfoCard, setShowAiInfoCard] = useState(false);
   const [showProvidersDrawer, setShowProvidersDrawer] = useState(false);
+  const [showSkillsDrawer, setShowSkillsDrawer] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState<string>(
     aiSettings.apiKeys?.[aiSettings.providerId] ?? '',
@@ -294,6 +416,50 @@ export function AiTutorChat({
     providerId: AiProviderId;
     model: string;
   } | null>(null);
+
+  // v2 Socratic, Roleplay Mission, Native Upgrade & Fallback Live Call state
+  const [selectedMissionId, setSelectedMissionId] = useState<string | null>(null);
+  const [upgradeBusy, setUpgradeBusy] = useState(false);
+  const [nativeUpgradeCard, setNativeUpgradeCard] = useState<{
+    missionTitleAr: string;
+    upgradeReply: string;
+    savedFsrs?: boolean;
+  } | null>(null);
+  const [socraticBusy, setSocraticBusy] = useState(false);
+  const [socraticEval, setSocraticEval] =
+    useState<SocraticDiscussionEvaluation | null>(null);
+  const [internalLiveCallOpen, setInternalLiveCallOpen] = useState(false);
+
+  const dailyMood: DailyMood =
+    state.dailyMood ?? state.settings.dailyMood ?? 'steady';
+  const moodMeta = MOOD_BADGES[dailyMood];
+  const lastUserMessage = useMemo(() => {
+    for (let i = chatHistory.length - 1; i >= 0; i -= 1) {
+      if (chatHistory[i].role === 'user') return chatHistory[i].content;
+    }
+    return '';
+  }, [chatHistory]);
+  const hesitationDetected = useMemo(
+    () => detectLearnerHesitation(inputText || lastUserMessage, dailyMood),
+    [inputText, lastUserMessage, dailyMood],
+  );
+
+  const fsrsDueWords = useMemo(
+    () =>
+      getDueFsrsCards(state.fsrsCards ?? [])
+        .slice(0, 6)
+        .map((c) => `${c.frontEn} (${c.backAr})`),
+    [state.fsrsCards],
+  );
+
+  const lessonStudentTurnsCount = useMemo(() => {
+    if (!activeLesson && !socraticMode) return 0;
+    const tag = activeLesson?.titleAr ?? activeLessonContext?.titleAr;
+    const filtered = tag
+      ? chatHistory.filter((m) => m.role === 'user' && (!m.lessonTagAr || m.lessonTagAr === tag))
+      : chatHistory.filter((m) => m.role === 'user');
+    return Math.max(filtered.length, lessonGate?.discussionTurns ?? 0);
+  }, [activeLesson, socraticMode, activeLessonContext?.titleAr, chatHistory, lessonGate?.discussionTurns]);
 
   const latestAssistantMeta = useMemo(() => {
     for (let i = chatHistory.length - 1; i >= 0; i -= 1) {
@@ -328,25 +494,21 @@ export function AiTutorChat({
     aiInfoCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [focusAiInfoToken]);
 
-  // Sync key draft when active provider changes
   useEffect(() => {
     setApiKeyDraft(aiSettings.apiKeys?.[aiSettings.providerId] ?? '');
     setConnectionResult(null);
   }, [aiSettings.providerId, aiSettings.apiKeys]);
 
-  // Sync mode if external defaultMode updates
   useEffect(() => {
     if (aiSettings.defaultMode) {
       setMode(aiSettings.defaultMode);
     }
   }, [aiSettings.defaultMode]);
 
-  // Auto-scroll when messages arrive
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [chatHistory.length, isSending]);
 
-  // Cleanup speech synthesis & mic on unmount
   useEffect(() => {
     return () => {
       stopSpeaking();
@@ -487,7 +649,7 @@ export function AiTutorChat({
       content: textToSend,
       createdAt: new Date().toISOString(),
       mode: activeMode,
-      lessonTagAr: activeLessonContext?.titleAr,
+      lessonTagAr: activeLesson?.titleAr ?? activeLessonContext?.titleAr,
     };
 
     onAppendChatMessages([userMsg]);
@@ -501,6 +663,12 @@ export function AiTutorChat({
         mode: activeMode,
         history: [...chatHistory, userMsg],
         lessonContext: activeLessonContext,
+        taskRole: socraticMode || activeLesson ? 'workbook-socratic' : undefined,
+        dailyMood,
+        hesitationDetected: detectLearnerHesitation(textToSend, dailyMood),
+        learnerMemory: state.learnerMemory,
+        activeWorkbookSummary,
+        fsrsDueWords,
       });
 
       const enrichedAssistantMsg: AiChatMessage = result.fallbackNoticeAr
@@ -522,6 +690,93 @@ export function AiTutorChat({
       }
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const handleEvaluateSocratic = async () => {
+    if (!activeLesson || socraticBusy) return;
+    setSocraticBusy(true);
+    try {
+      const turns = chatHistory
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .slice(-10)
+        .map((m) => ({
+          role: m.role === 'user' ? ('student' as const) : ('tutor' as const),
+          text: m.content,
+        }));
+      const evalRes = await evaluateSocraticDiscussion({
+        lesson: activeLesson,
+        dialogueTurns: turns,
+        targetGrammarFocus: activeLesson.correctFormEn,
+        state,
+      });
+      setSocraticEval(evalRes);
+      onSocraticEvaluated?.(evalRes);
+      playFeedbackTone(
+        evalRes.passed ? 'success' : 'step',
+        state.settings.audio?.soundEffects ?? true,
+      );
+    } finally {
+      setSocraticBusy(false);
+    }
+  };
+
+  const handleLaunchRoleplayMission = (mission: RoleplayMissionSpec) => {
+    setSelectedMissionId(mission.id);
+    setNativeUpgradeCard(null);
+    void handleSendMessage(mission.openingPromptEn, 'roleplay');
+  };
+
+  const handleGenerateNativeUpgrade = async () => {
+    const mission =
+      ROLEPLAY_MISSIONS.find((m) => m.id === selectedMissionId) ?? ROLEPLAY_MISSIONS[0];
+    setUpgradeBusy(true);
+    try {
+      const recentStudentLines = chatHistory
+        .filter((m) => m.role === 'user')
+        .slice(-3)
+        .map((m) => m.content)
+        .join(' | ');
+      const prompt = [
+        `Give Hossam a concise Native Upgrade Suggestion card for roleplay "${mission.titleEn}".`,
+        recentStudentLines
+          ? `Student recent lines: "${recentStudentLines}".`
+          : 'Student practiced opening lines.',
+        'Format briefly: (1) ✨ Native Upgrade sentence in English, (2) 💡 Why natives prefer it (1 Arabic sentence), (3) Answer -> Add -> Ask tip.',
+      ].join(' ');
+
+      const res = await sendAiTutorMessage({
+        userMessage: prompt,
+        state,
+        mode: 'roleplay',
+        history: chatHistory.slice(-6),
+        taskRole: 'roleplay-upgrade',
+        moaLite: true,
+        dailyMood,
+      });
+
+      const replyText =
+        res.reply ||
+        `✨ Native Upgrade: ${mission.sampleUpgradeEn}\n💡 ${mission.sampleUpgradeAr}`;
+      setNativeUpgradeCard({
+        missionTitleAr: mission.titleAr,
+        upgradeReply: replyText,
+      });
+      playFeedbackTone('success', state.settings.audio?.soundEffects ?? true);
+    } finally {
+      setUpgradeBusy(false);
+    }
+  };
+
+  const handleLaunchLiveVoice = () => {
+    const mission = ROLEPLAY_MISSIONS.find((m) => m.id === selectedMissionId);
+    if (onOpenLiveVoiceCall) {
+      onOpenLiveVoiceCall({
+        mode,
+        roleplayScenarioTitleEn: mission?.titleEn,
+      });
+    } else {
+      setInternalLiveCallOpen(true);
     }
   };
 
@@ -612,13 +867,98 @@ export function AiTutorChat({
     LEARNING_GOAL_METADATA[state.settings.learningGoal]?.labelAr ??
     state.settings.learningGoal;
   const activeModelName = aiSettings.model || activeProvider.defaultModel;
+  const selectedMission = ROLEPLAY_MISSIONS.find((m) => m.id === selectedMissionId);
 
   return (
     <section
       aria-label="المعلم الذكي بالذكاء الاصطناعي لتدريب حسام"
       className="space-y-5"
     >
-      {/* Transparent AI Transparency Card ("ما هو الـ AI المستخدم؟ و كيف يعمل مجاناً؟") */}
+      {/* v2 Socratic Discussion Progress Card (when inside Classroom or Socratic mode) */}
+      {(socraticMode || activeLesson) ? (
+        <div className="studio-card border-primary-border bg-primary-tint/35 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>المناقشة السقراطية الإلزامية (3–4 تبادلات لفتح الاختبار)</span>
+                </span>
+                <span className="studio-badge bg-surface text-ink border-border-hairline text-xs tabular-nums">
+                  التبادلات الحالية: <bdi dir="ltr">{lessonStudentTurnsCount} / 3+</bdi>
+                </span>
+                {lessonGate?.discussionPassed || socraticEval?.passed ? (
+                  <span className="studio-badge bg-success-tint text-success border-success-border text-xs">
+                    ✓ تم اجتياز المناقشة
+                  </span>
+                ) : null}
+              </div>
+              {activeLesson ? (
+                <p className="text-xs sm:text-sm text-ink-muted">
+                  ركّز في حوارك على نمط الدرس:{' '}
+                  <bdi dir="ltr" className="font-latin font-bold text-ink">
+                    {activeLesson.correctFormEn}
+                  </bdi>
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleLaunchLiveVoice}
+                className="studio-btn studio-btn-primary text-xs sm:text-sm py-2 px-3.5"
+              >
+                <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>ابدأ مكالمة صوتية حية الآن</span>
+              </button>
+              {activeLesson ? (
+                <button
+                  type="button"
+                  disabled={socraticBusy}
+                  onClick={() => void handleEvaluateSocratic()}
+                  className="studio-btn text-xs sm:text-sm py-2 px-3.5"
+                >
+                  {socraticBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 text-primary" aria-hidden="true" />
+                  )}
+                  <span>قيّم المناقشة السقراطية</span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {socraticEval ? (
+            <div
+              role="status"
+              className={`rounded-xl border p-3 text-xs sm:text-sm space-y-1.5 ${
+                socraticEval.passed
+                  ? 'border-success-border bg-success-tint/45 text-ink'
+                  : 'border-warning-border bg-warning-tint/45 text-ink'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-extrabold">
+                  نتيجة التقييم السقراطي: <bdi dir="ltr">{socraticEval.scorePct}%</bdi>
+                </span>
+                <span className="studio-badge bg-surface text-ink border-border-hairline text-[11px]">
+                  <bdi dir="ltr">{socraticEval.model}</bdi>
+                </span>
+              </div>
+              <p className="leading-relaxed">{socraticEval.feedbackAr}</p>
+              {socraticEval.nextFollowUpEn ? (
+                <p dir="ltr" className="font-latin font-semibold text-primary">
+                  Follow-up: {socraticEval.nextFollowUpEn}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Transparent AI Transparency Card ("Merged AI Router") */}
       <div
         id="ai-tutor-info-card"
         ref={aiInfoCardRef}
@@ -659,9 +999,8 @@ export function AiTutorChat({
                     ? `مفاتيحك المدمجة (${keyPoolStats.totalKeys})`
                     : 'مفاتيحك المدمجة (اختيارية)'}
                 </bdi>{' '}
-                ← <bdi dir="ltr">Pollinations (openai)</bdi> ←{' '}
-                <bdi dir="ltr">Kilo (kilo-auto/free)</bdi> ←{' '}
-                <bdi dir="ltr">LLM7 (codestral-latest)</bdi> + المدرب المحلي
+                ← <bdi dir="ltr">Zhipu GLM / SiliconFlow / Cerebras / Groq / Gemini</bdi> ←{' '}
+                <bdi dir="ltr">Pollinations / Kilo / LLM7</bdi> + المدرب المحلي
               </p>
             </div>
           </div>
@@ -681,12 +1020,12 @@ export function AiTutorChat({
           </button>
         </div>
 
-        {/* Always-scannable Ranked Best Free AI API Keys in 2026 */}
+        {/* Always-scannable Ranked Best Free AI API Keys in 2026 + Chinese Gateways */}
         <div className="rounded-xl border border-border-hairline bg-surface p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
               <KeyRound className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-              <span>أفضل مفاتيح API المجانية في 2026 (بدون بطاقة بنكية)</span>
+              <span>أفضل مفاتيح API المجانية في 2026 (بوابات عالمية + صينية مجانية)</span>
             </h3>
             <span className="text-[11px] text-ink-muted">
               مفاتيح شخصية اختيارية تزيد السرعة وتُحفظ محلياً في متصفحك فقط
@@ -721,7 +1060,10 @@ export function AiTutorChat({
                       {item.whyBestForHossamAr}
                     </p>
                     <p className="text-[10px] text-ink-subtle">
-                      النماذج: <bdi dir="ltr" className="font-mono">{item.recommendedModels.slice(0, 2).join(' · ')}</bdi>
+                      النماذج:{' '}
+                      <bdi dir="ltr" className="font-mono">
+                        {item.recommendedModels.slice(0, 2).join(' · ')}
+                      </bdi>
                     </p>
                   </div>
 
@@ -754,6 +1096,40 @@ export function AiTutorChat({
               );
             })}
           </div>
+
+          {/* Chinese OpenAI-Compatible Gateways Strip */}
+          {CHINESE_FREE_GATEWAY_GUIDE.length > 0 ? (
+            <div className="rounded-lg border border-primary-border/60 bg-primary-tint/20 p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-extrabold text-ink">
+                  بوابات AI الصينية المجانية المتوافقة مع OpenAI (<bdi dir="ltr">Zhipu GLM · SiliconFlow · ModelScope · DashScope · DeepSeek · Moonshot</bdi>):
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {CHINESE_FREE_GATEWAY_GUIDE.map((gw) => {
+                  const selected = aiSettings.providerId === gw.providerId;
+                  return (
+                    <button
+                      key={gw.providerId}
+                      type="button"
+                      onClick={() => {
+                        handleSelectProvider(gw.providerId);
+                        setShowProvidersDrawer(true);
+                      }}
+                      className={`studio-btn py-1 px-2.5 text-[11px] ${
+                        selected ? 'is-selected' : 'bg-surface'
+                      }`}
+                    >
+                      <bdi dir="ltr">{gw.nameEn}</bdi>
+                      <span className="text-[10px] text-ink-muted">
+                        (<bdi dir="ltr">{gw.recommendedModels[0]}</bdi>)
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           {/* Scannable GitHub Free AI & Google AI Studio Projects Bar */}
           <div className="rounded-lg border border-border-hairline bg-surface-muted/40 p-2.5 space-y-2">
@@ -808,24 +1184,7 @@ export function AiTutorChat({
               <bdi dir="ltr" className="font-mono font-semibold text-ink">
                 /api/chat
               </bdi>{' '}
-              بحيث يدمج جميع مفاتيح <bdi dir="ltr">API</bdi> المجانية التي تحفظها في{' '}
-              <bdi dir="ltr">Groq</bdi> و <bdi dir="ltr">Google AI Studio Gemini / Gemma 3</bdi> و{' '}
-              <bdi dir="ltr">Cerebras</bdi> و <bdi dir="ltr">OpenRouter (:free)</bdi> و{' '}
-              <bdi dir="ltr">Mistral</bdi> (مع دعم لصق أكثر من مفتاح لنفس المزود وتدويرها تلقائياً عند بلوغ حد{' '}
-              <bdi dir="ltr">429</bdi>)، ثم يكمل عبر{' '}
-              <bdi dir="ltr" className="font-semibold text-ink">
-                Pollinations AI (openai)
-              </bdi>{' '}
-              ثم{' '}
-              <bdi dir="ltr" className="font-semibold text-ink">
-                Kilo Code Gateway (kilo-auto/free · 200 req/hr)
-              </bdi>{' '}
-              ثم{' '}
-              <bdi dir="ltr" className="font-semibold text-ink">
-                LLM7 (codestral-latest)
-              </bdi>{' '}
-              وبالنهاية{' '}
-              <strong className="text-ink">المدرب المحلي الذكي بدون إنترنت</strong>.
+              بحيث يدمج جميع مفاتيح <bdi dir="ltr">API</bdi> المجانية في <bdi dir="ltr">Groq, Gemini, Cerebras, Zhipu, SiliconFlow, ModelScope, DashScope, DeepSeek, Moonshot, OpenRouter, Mistral</bdi> ويدوّرها تلقائياً عند بلوغ حد <bdi dir="ltr">429</bdi>، ثم يكمل عبر البوابات المفتوحة (<bdi dir="ltr">Pollinations, Kilo, LLM7</bdi>) والمدرب المحلي الذكي.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -875,7 +1234,7 @@ export function AiTutorChat({
         ) : null}
       </div>
 
-      {/* Top Header & Context Summary */}
+      {/* Top Header, Context Summary, Affective Indicators & 8 Skills */}
       <div className="studio-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -892,12 +1251,21 @@ export function AiTutorChat({
                 </span>
               </div>
               <p className="text-sm text-ink-muted">
-                مدربك الشخصي للمحادثة، تصحيح الأخطاء، الاختبارات السريعة، وتمثيل المواقف عبر المحرك المجاني المدمج أو مفاتيح API المجانية (2026)
+                مدربك الشخصي للمحادثة، التصحيح التفاعلي، المكالمات الصوتية الحية، وتمثيل مواقف الحياة والعمل
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleLaunchLiveVoice}
+              className="studio-btn studio-btn-primary text-xs sm:text-sm"
+            >
+              <PhoneCall className="h-4 w-4" aria-hidden="true" />
+              <span>ابدأ مكالمة صوتية حية 🎙️</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setShowProvidersDrawer((prev) => !prev)}
@@ -921,13 +1289,13 @@ export function AiTutorChat({
                 onClick={onClose}
                 className="studio-btn studio-btn-ghost text-sm"
               >
-                العودة للجدول
+                العودة
               </button>
             ) : null}
           </div>
         </div>
 
-        {/* Live Student Context Badges */}
+        {/* Live Student Context + Affective & Hesitation Indicators */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="studio-badge bg-slate-tint text-slate-accent border-border-strong">
             المستوى: {currentLevelLabel}
@@ -935,12 +1303,17 @@ export function AiTutorChat({
           <span className="studio-badge bg-surface-muted text-ink border-border-hairline">
             الهدف: {currentGoalLabel}
           </span>
+          <span className={`studio-badge ${moodMeta.cls}`}>{moodMeta.labelAr}</span>
+          {hesitationDetected ? (
+            <span
+              role="status"
+              className="studio-badge bg-warning-tint text-warning-hover border-warning-border"
+            >
+              🌿 تم رصد تردد — وضع التبسيط والتشجيع نشط
+            </span>
+          ) : null}
           <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
             المهام المنجزة: {metrics.completedTasks} / {metrics.totalTasks} ({metrics.completionPct}%)
-          </span>
-          <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
-            الاختبارات: {metrics.completedQuizzesCount} / {metrics.totalQuizzesCount} · المتوسط{' '}
-            {metrics.averageQuizScorePct}%
           </span>
           <span className="studio-badge bg-surface-muted text-ink-subtle border-border-hairline">
             الموديل النشط:{' '}
@@ -955,6 +1328,51 @@ export function AiTutorChat({
               {activeVoiceLabelAr})
             </span>
           </span>
+        </div>
+
+        {/* 8 Active Pedagogical Skills Strip */}
+        <div className="rounded-xl border border-border-hairline bg-surface-muted/35 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+              <span>٨ مهارات تعليمية مفعّلة في عقل المعلم الموحد (8 Active Affective Skills):</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowSkillsDrawer((prev) => !prev)}
+              className="studio-btn py-1 px-2.5 text-[11px]"
+            >
+              {showSkillsDrawer ? 'إخفاء التفاصيل' : 'عرض وصف المهارات'}
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {TUTOR_AFFECTIVE_SKILLS.map((skill) => (
+              <span
+                key={skill.id}
+                title={skill.directive}
+                className="studio-badge bg-surface text-ink border-border-hairline text-[11px]"
+              >
+                <bdi dir="ltr">{skill.titleEn}</bdi>
+              </span>
+            ))}
+          </div>
+          {showSkillsDrawer ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-border-hairline">
+              {TUTOR_AFFECTIVE_SKILLS.map((skill) => (
+                <div
+                  key={`desc-${skill.id}`}
+                  className="rounded-lg border border-border-hairline bg-surface p-2.5 text-[11px] space-y-0.5"
+                >
+                  <p className="font-bold text-primary">
+                    <bdi dir="ltr">{skill.titleEn}</bdi>
+                  </p>
+                  <p dir="ltr" className="text-ink-muted font-latin">
+                    {skill.directive}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         {/* Active Lesson Context Handoff Banner */}
@@ -1027,7 +1445,7 @@ export function AiTutorChat({
               </div>
             </div>
 
-            {/* Provider Selector Grid */}
+            {/* Provider Selector Grid (includes Zhipu GLM, SiliconFlow, ModelScope, DashScope, DeepSeek, Moonshot, Groq, Gemini, Cerebras) */}
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-ink">
@@ -1120,7 +1538,6 @@ export function AiTutorChat({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-end">
-                {/* Model Picker */}
                 <div>
                   <label
                     htmlFor="ai-model-select"
@@ -1142,7 +1559,6 @@ export function AiTutorChat({
                   </select>
                 </div>
 
-                {/* Multi-Key API Input (supports multiple keys per provider + merged auto pool summary) */}
                 {activeProvider.id !== 'local' && activeProvider.id !== 'auto' ? (
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
@@ -1205,7 +1621,7 @@ export function AiTutorChat({
                     <p className="font-bold">
                       {keyPoolStats.totalKeys > 0
                         ? `وضع الدمج مفعّل الآن: ${keyPoolStats.totalKeys} مفتاح شخصي مدمج + البوابات المجانية!`
-                        : 'يعمل فوراً بدون مفتاح — وإذا أضفت مفتاحاً في Groq أو Gemini أو غيرها سينضم للمجمّع تلقائياً!'}
+                        : 'يعمل فوراً بدون مفتاح — وإذا أضفت مفتاحاً في Groq أو Gemini أو Zhipu أو SiliconFlow سينضم للمجمّع تلقائياً!'}
                     </p>
                     {keyPoolStats.providers.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -1297,7 +1713,7 @@ export function AiTutorChat({
         ) : null}
       </div>
 
-      {/* Practice Modes + Voice Dialogue Mode + AI Brain + Quick Starter Chips */}
+      {/* Practice Modes + Roleplay Mission Selector + Voice Dialogue Mode + AI Brain */}
       <div className="studio-card p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="أوضاع التدريب مع المعلم الذكي">
@@ -1337,7 +1753,7 @@ export function AiTutorChat({
               }`}
             >
               <Headphones className="h-4 w-4" aria-hidden="true" />
-              <span>وضع الحوار الصوتي التفاعلي الذكي 🎙️</span>
+              <span>وضع الحوار الصوتي التفاعلي 🎙️</span>
             </button>
 
             <button
@@ -1354,6 +1770,99 @@ export function AiTutorChat({
               <span>{aiSettings.autoSpeak ? 'النطق التلقائي مفعّل' : 'تفعيل النطق التلقائي'}</span>
             </button>
           </div>
+        </div>
+
+        {/* Real-Life & Career Roleplay Mission Selector */}
+        <div className="rounded-xl border border-primary-border/60 bg-primary-tint/20 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+              <Briefcase className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+              <span>مهام تمثيل الأدوار الحقيقية والمهنية (Roleplay Missions):</span>
+            </span>
+            <button
+              type="button"
+              disabled={upgradeBusy}
+              onClick={() => void handleGenerateNativeUpgrade()}
+              className="studio-btn py-1 px-2.5 text-[11px] bg-surface"
+            >
+              {upgradeBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              )}
+              <span>إنهاء المهمة + بطاقة Native Upgrade</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {ROLEPLAY_MISSIONS.map((m) => {
+              const active = selectedMissionId === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={isSending}
+                  onClick={() => handleLaunchRoleplayMission(m)}
+                  aria-pressed={active}
+                  className={`studio-btn py-1 px-2.5 text-[11px] ${
+                    active ? 'is-selected' : 'bg-surface'
+                  }`}
+                >
+                  <span>{m.titleAr}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedMission ? (
+            <p className="text-[11px] text-ink-muted">
+              🎯 تلميح المهمة: {selectedMission.hintAr}
+            </p>
+          ) : null}
+
+          {nativeUpgradeCard ? (
+            <div
+              role="status"
+              className="rounded-xl border border-success-border bg-surface p-3.5 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="studio-badge bg-success-tint text-success border-success-border text-xs">
+                  ✨ Native Upgrade Suggestion — {nativeUpgradeCard.missionTitleAr}
+                </span>
+                {onAddFsrsCard && !nativeUpgradeCard.savedFsrs ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const mission =
+                        ROLEPLAY_MISSIONS.find((m) => m.id === selectedMissionId) ??
+                        ROLEPLAY_MISSIONS[0];
+                      onAddFsrsCard({
+                        id: `fsrs-rp-${mission.id}-${Date.now()}`,
+                        frontEn: mission.sampleUpgradeEn,
+                        backAr: mission.sampleUpgradeAr,
+                        lessonId: activeLesson?.id ?? 'roleplay-general',
+                        kind: 'chunk',
+                      });
+                      setNativeUpgradeCard((prev) =>
+                        prev ? { ...prev, savedFsrs: true } : prev,
+                      );
+                    }}
+                    className="studio-btn py-1 px-2.5 text-[11px]"
+                  >
+                    <Plus className="h-3 w-3 text-primary" aria-hidden="true" />
+                    <span>احفظ في ذاكرتي FSRS</span>
+                  </button>
+                ) : nativeUpgradeCard.savedFsrs ? (
+                  <span className="text-[11px] font-bold text-success">
+                    تم الحفظ في FSRS ✓
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-xs sm:text-sm text-ink whitespace-pre-line leading-relaxed">
+                {nativeUpgradeCard.upgradeReply}
+              </p>
+            </div>
+          ) : null}
         </div>
 
         {/* Neural Female Voice Bar + AI Thinking Brain Quick Action */}
@@ -1421,16 +1930,26 @@ export function AiTutorChat({
               </strong>{' '}
               — اضغط المايك، تكلّم بالإنجليزية، وسأرسل جملتك وأردّ عليك صوتياً فوراً!
             </span>
-            <button
-              type="button"
-              onClick={handleToggleMicrophone}
-              disabled={!speechRecSupported && !isListening}
-              className={`studio-btn py-1 px-3 text-xs ${
-                isListening ? 'studio-btn-danger' : 'studio-btn-primary'
-              }`}
-            >
-              {isListening ? 'إيقاف الاستماع' : 'تحدث الآن بالمايك 🎤'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleLaunchLiveVoice}
+                className="studio-btn py-1 px-3 text-xs bg-surface"
+              >
+                <PhoneCall className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>افتح المكالمة الحية الكاملة</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleMicrophone}
+                disabled={!speechRecSupported && !isListening}
+                className={`studio-btn py-1 px-3 text-xs ${
+                  isListening ? 'studio-btn-danger' : 'studio-btn-primary'
+                }`}
+              >
+                {isListening ? 'إيقاف الاستماع' : 'تحدث الآن بالمايك 🎤'}
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -1523,7 +2042,11 @@ export function AiTutorChat({
                 <span>أهلاً بك يا {userName}! معلمك الذكي جاهز للبدء.</span>
               </div>
               <p className="text-sm text-ink-muted leading-relaxed">
-                اكتب أي جملة بالإنجليزية (أو اسأل بالعربي)، وسأساعدك في تحسينها وتصحيحها والتحدث معك حسب خطتك اليومية ومستواك ({state.settings.currentLevel}).
+                اكتب أي جملة بالإنجليزية (أو ابدأ مكالمة صوتية حية)، وسأساعدك باستخدام إيقاع{' '}
+                <bdi dir="ltr" className="font-bold text-primary">
+                  Answer → Add → Ask
+                </bdi>{' '}
+                حسب خطتك ومستواك ({state.settings.currentLevel}).
               </p>
               <div dir="ltr" className="rounded-xl bg-surface-muted/80 border border-border-hairline p-3 text-sm font-latin text-ink text-start">
                 <bdi dir="ltr">
@@ -1549,7 +2072,6 @@ export function AiTutorChat({
                         : 'bg-surface text-ink border-border-hairline'
                     }`}
                   >
-                    {/* Message Header */}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
@@ -1610,7 +2132,6 @@ export function AiTutorChat({
                       </div>
                     </div>
 
-                    {/* Message Content with smart per-line RTL/LTR isolation */}
                     <div className="space-y-1.5 text-sm sm:text-base leading-relaxed">
                       {lines.map((line, i) => {
                         const trimmedLine = line.trim();
@@ -1663,7 +2184,6 @@ export function AiTutorChat({
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Voice / Browser Notice */}
         {voiceNoticeAr ? (
           <div
             role="status"
@@ -1748,10 +2268,36 @@ export function AiTutorChat({
           </div>
 
           <p className="text-[11px] text-ink-subtle">
-            اضغط <bdi dir="ltr">Enter</bdi> للإرسال أو <bdi dir="ltr">Shift + Enter</bdi> لسطر جديد. جميع المحادثات تُحفظ في متصفحك وتدعم التبديل التلقائي للمحرك المدمج عند عدم توفر اتصال سحابي.
+            اضغط <bdi dir="ltr">Enter</bdi> للإرسال أو <bdi dir="ltr">Shift + Enter</bdi> لسطر جديد، أو اضغط{' '}
+            <button
+              type="button"
+              onClick={handleLaunchLiveVoice}
+              className="font-bold text-primary hover:underline"
+            >
+              ابدأ مكالمة صوتية حية
+            </button>{' '}
+            للتحدث بدون لوحة مفاتيح.
           </p>
         </form>
       </div>
+
+      {/* Built-in Fallback LiveVoiceCallModal when parent hasn't wired a global launcher */}
+      <LiveVoiceCallModal
+        isOpen={internalLiveCallOpen}
+        state={state}
+        lesson={activeLesson}
+        lessonContext={activeLessonContext}
+        mode={mode}
+        activeWorkbookSummary={activeWorkbookSummary}
+        roleplayScenarioTitleEn={selectedMission?.titleEn}
+        onAppendChatMessages={onAppendChatMessages}
+        onUpdateAudioSettings={onUpdateAudioSettings}
+        onSocraticComplete={(evalRes) => {
+          setSocraticEval(evalRes);
+          onSocraticEvaluated?.(evalRes);
+        }}
+        onClose={() => setInternalLiveCallOpen(false)}
+      />
     </section>
   );
 }

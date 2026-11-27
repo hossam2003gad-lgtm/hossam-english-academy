@@ -92,9 +92,9 @@ function getAppOnboardingSteps(): DriveStep[] {
     {
       element: '[data-tour="header-status-pills"]',
       popover: {
-        title: 'مستواك الحالي ونظام التقدم',
+        title: 'مؤشرات مستواك والذاكرة والتركيز',
         description:
-          'تتابع من هنا مستواك CEFR والنقاط المكتسبة، مع تنبيه نظام القفل المتسلسل الذي يضمن إتقان كل خطوة قبل فتح ما بعدها.',
+          'تابع مستواك CEFR، البطاقات المستحقة في نظام FSRS، درع حماية السلسلة (Streak Freeze)، وحالتك اليومية مع التبديل السريع بين الوضع النهاري والليلي.',
         side: 'bottom',
         align: 'center',
       },
@@ -102,9 +102,9 @@ function getAppOnboardingSteps(): DriveStep[] {
     {
       element: '[data-tour="header-nav-tabs"]',
       popover: {
-        title: 'شريط التنقل الرئيسي',
+        title: 'تنقل هادئ عبر ٣ أقسام رئيسية',
         description:
-          'أقسام المنصة الأساسية في شريط واحد مريح للتبديل السريع بين خطة اليوم، الدروس، الاستوديو، الاختبارات، الصوتيات، والكتابة السريعة.',
+          'تم تبسيط المنصة في ٣ تبويبات واضحة: ١. حصتي الآن (جلسة معلمك الشخصي)، ٢. الكيبورد السريع، و ٣. تقدمي والامتحانات الشاملة.',
         side: 'bottom',
         align: 'center',
       },
@@ -112,29 +112,29 @@ function getAppOnboardingSteps(): DriveStep[] {
     {
       element: '[data-tour="today-hero-card"]',
       popover: {
-        title: 'صفحة درسك الحالي الآن',
+        title: 'بطاقة حصتك الشخصية الآن',
         description:
-          'صفحة درسك الحالي الآن مع معلمك الشخصي؛ ابدأ الحصة مباشرة أو راجع آخر ما توقفت عنده بضغطة واحدة.',
+          'زر واحد واضح لبدء أو مواصلة خطوتك التالية مع معلمك الشخصي، مع وصول فوري للمكالمة الصوتية الحية ومهمات المحادثة الواقعية.',
         side: 'bottom',
         align: 'center',
       },
     },
     {
-      element: '[data-tour="today-prescription-trio"]',
+      element: '[data-tour="today-mood-checkin"]',
       popover: {
-        title: 'وصفة الحصة الثلاثية',
+        title: 'مقياس طاقتك اليومي',
         description:
-          'وصفة الحصة الثلاثية المترابطة لكل يوم: الدرس التفاعلي المنهجي + الفيديو المخصص + الكتاب المجاني المرافق لترسيخ الفهم.',
-        side: 'top',
+          'اختر حالتك اليوم (نشيط 💪، عادي 🙂، تعبان 😴) ليكيّف المعلم الذكي إيقاع الحصة وتوصياته وفق تركيزك الفعلي.',
+        side: 'bottom',
         align: 'center',
       },
     },
     {
       element: '[data-tour="today-teacher-roadmap"]',
       popover: {
-        title: 'خطة اليوم المتدرجة',
+        title: 'مسار الدرس المتسلسل (٤ مراحل)',
         description:
-          'خطة اليوم المتدرجة — لا يمكنك فتح مرحلة قبل إتمام السابقة حتى تبني أساساً متيناً خطوة بخطوة دون تشتت.',
+          'كل درس يتدرج بالترتيب: ١. حزمة الفيديوهات التفاعلية ← ٢. ملف الدراسة والـ PDF ← ٣. مناقشة ومكالمة حية مع المعلم ← ٤. تقييم الدرس.',
         side: 'top',
         align: 'center',
       },
@@ -142,9 +142,9 @@ function getAppOnboardingSteps(): DriveStep[] {
     {
       element: '[data-tour="today-ai-brain"]',
       popover: {
-        title: 'العقل المفكر بالذكاء الاصطناعي',
+        title: 'العقل المفكر الموحّد AI',
         description:
-          'العقل المفكر AI لتحليل أدائك وتعديل جدولك تلقائياً وإضافة مراجعات مركزة عند اكتشاف أي نقطة تحتاج لتقوية.',
+          'موجّه ذكي واحد يضبط جدولك ويراجع أخطاءك المتكررة ويقترح تدريبات مخصصة بناءً على مستواك واهتماماتك.',
         side: 'top',
         align: 'center',
       },
@@ -154,7 +154,7 @@ function getAppOnboardingSteps(): DriveStep[] {
       popover: {
         title: 'أعد الجولة في أي وقت',
         description:
-          'يمكنك إعادة تشغيل الجولة التفاعلية من هنا بأي وقت متى أردت استعراض أي جزء في المنصة من جديد.',
+          'يمكنك إعادة تشغيل هذه الجولة الإرشادية في أي وقت بضغطة واحدة من هنا.',
         side: 'bottom',
         align: 'center',
       },
@@ -176,7 +176,7 @@ function getLessonWorkspaceSteps(
     popover: {
       title: `مراحل ${lessonLabel} الأربعة`,
       description:
-        '4 مراحل متسلسلة داخل كل درس: كل خطوة مقفولة حتى إكمال ما قبلها، بدءاً بالقاعدة والتمارين ثم الفيديو فالحديث وأخيراً التقييم الذكي.',
+        'فصل دراسي هادئ من ٤ مراحل متسلسلة: ١. حزمة الفيديوهات التفاعلية ← ٢. ملف الدراسة والـ PDF ← ٣. المناقشة والمكالمة الحية ← ٤. تقييم الدرس.',
       side: 'bottom',
       align: 'center',
     },
@@ -184,34 +184,59 @@ function getLessonWorkspaceSteps(
 
   let stepSpecific: DriveStep[];
   switch (lessonStep) {
-    case 2:
+    case 1:
+    default:
       stepSpecific = [
         {
-          element: '[data-tour="lesson-step2-video"]',
+          element: '[data-tour="lesson-step1-video"]',
           popover: {
-            title: 'مشاهدة الفيديو التطبيقي',
+            title: 'حزمة الفيديوهات التفاعلية',
             description:
-              'شاهد الفيديو المختار لهذه الحصة ولاحظ استخدام القاعدة والمفردات في سياق إنجليزي طبيعي.',
+              'شاهد الشرح التأسيسي بالعربية ثم الحوار الأصلي للمتحدثين، مع التبديل السريع بين مقاطع الحزمة.',
             side: 'bottom',
             align: 'center',
           },
         },
         {
-          element: '[data-tour="lesson-step2-book"]',
+          element: '[data-tour="lesson-step1-edpuzzle"]',
           popover: {
-            title: 'الكتاب المجاني المرافق',
+            title: 'نقاط الفهم التفاعلية (Edpuzzle)',
             description:
-              'راجع الصفحات الموصى بها من الكتاب المجاني المقرر لربط ما سمعته بالقراءة والتعبير السليم.',
+              'أجب عن أسئلة الفحص المرتبطة بدقائق الفيديو لتثبيت الفهم وفتح ملف الدراسة التفاعلي والـ PDF.',
+            side: 'top',
+            align: 'center',
+          },
+        },
+      ];
+      break;
+    case 2:
+      stepSpecific = [
+        {
+          element: '[data-tour="lesson-step2-workbook"]',
+          popover: {
+            title: 'ملف الدراسة التفاعلي وتحميل الـ PDF',
+            description:
+              'حمّل ورقة العمل بصيغة PDF حقيقية وجرّب الاستكشاف التفاعلي للقاعدة (Brilliant) والتراكيب الملوّنة.',
+            side: 'bottom',
+            align: 'center',
+          },
+        },
+        {
+          element: '[data-tour="lesson-step2-fsrs"]',
+          popover: {
+            title: 'التراكيب الملوّنة والحفظ الفوري في FSRS',
+            description:
+              'اضغط على أي كلمة في الحوار أو المفردات لسماع نطقها، رؤية التباين العربي، وحفظها في ذاكرتك المتباعدة FSRS.',
             side: 'top',
             align: 'center',
           },
         },
         {
-          element: '[data-tour="lesson-step2-quiz"]',
+          element: '[data-tour="lesson-step2-drills"]',
           popover: {
-            title: 'اختبار الفهم بعد الفيديو',
+            title: 'التمارين التفاعلية الأربعة',
             description:
-              'اختبار الفهم بعد الفيديو إلزامي 70%+ لفتح الخطوة ٣ وضمان استيعابك الكامل لمحتوى الحصة.',
+              'بناء الجملة بالسحب والضغط، ملء الفراغ الصوتي، الحوار المتفرع، واسترجاع نهاية الحصة لفتح المرحلة ٣.',
             side: 'top',
             align: 'center',
           },
@@ -221,21 +246,21 @@ function getLessonWorkspaceSteps(
     case 3:
       stepSpecific = [
         {
-          element: '[data-tour="lesson-step3-speaking"]',
+          element: '[data-tour="lesson-step3-livevoice"]',
           popover: {
-            title: 'تدريب التحدث والميكروفون',
+            title: 'المكالمة الصوتية الحية مع المعلم',
             description:
-              'سجّل نطقك للجمل الأساسية واستلم ملاحظات فورية لمخارج الحروف والكلمات التي تحتاج تحسيناً.',
+              'ابدأ مكالمة صوتية حية بدون ضغط مع ميزة المقاطعة الطبيعية (Barge-In) والتفريغ الفوري باللغتين.',
             side: 'bottom',
             align: 'center',
           },
         },
         {
-          element: '[data-tour="lesson-step3-dictation"]',
+          element: '[data-tour="lesson-step3-socratic"]',
           popover: {
-            title: 'تحدي الإملاء والاستماع',
+            title: 'المناقشة السقراطية الإلزامية',
             description:
-              'استمع للجملة بدقة ثم اكتبها بالإنجليزية لتثبيت الإملاء والسمع معاً قبل بوابة التقييم النهائي.',
+              'أكمل ٣–٤ تبادلات مركزة مع معلمك حول محتوى الفيديو وملف الدراسة لفتح اختبار تقييم الدرس.',
             side: 'top',
             align: 'center',
           },
@@ -245,47 +270,12 @@ function getLessonWorkspaceSteps(
     case 4:
       stepSpecific = [
         {
-          element: '[data-tour="lesson-step4-aigate"]',
+          element: '[data-tour="lesson-step4-quiz"]',
           popover: {
-            title: 'بوابة الإتقان بالذكاء الاصطناعي',
+            title: 'تقييم الدرس وفتح الخطوة التالية',
             description:
-              'بوابة الـ AI لفتح الدرس التالي: قدّم خلاصة ما تعلمته ليقيّم المعلم الذكي جاهزيتك ويفتح لك الدرس القادم.',
+              'ابدأ الاختبار النهائي للدرس بنسبة اجتياز 75%+ لتوثيق الإتقان وفتح الدرس التالي في مسارك.',
             side: 'bottom',
-            align: 'center',
-          },
-        },
-      ];
-      break;
-    case 1:
-    default:
-      stepSpecific = [
-        {
-          element: '[data-tour="lesson-step1-rule"]',
-          popover: {
-            title: 'القاعدة المبسطة والأخطاء الشائعة',
-            description:
-              'افهم الفكرة المحورية بسرعة مع مقارنة «لا تقل ↔ قل الصحيح» لتجنب أخطاء المتحدثين العرب الشائعة.',
-            side: 'bottom',
-            align: 'center',
-          },
-        },
-        {
-          element: '[data-tour="lesson-step1-vocab"]',
-          popover: {
-            title: 'مفردات الحصة والنطق الصوتي',
-            description:
-              'استمع للنطق السليم لكل كلمة وجملة مع المعنى والتمثيل الصوتي لتبني حصيلتك قبل التطبيق.',
-            side: 'top',
-            align: 'center',
-          },
-        },
-        {
-          element: '[data-tour="lesson-step1-exercises"]',
-          popover: {
-            title: 'التمارين التفاعلية بالإنجليزية',
-            description:
-              'الأسئلة بالإنجليزية فقط مع أزرار قراءة السؤال وشرح بالإنجليزية وشرح بالعربي لمساعدتك على التفكير باللغة.',
-            side: 'top',
             align: 'center',
           },
         },
@@ -298,7 +288,7 @@ function getLessonWorkspaceSteps(
     popover: {
       title: 'حفظ التقدم والانتقال',
       description:
-        'يتابع هذا الشريط ما تبقى لفتح الخطوة التالية وينقلك مباشرة فور استيفاء متطلبات المرحلة الحالية.',
+        'يتابع هذا الشريط متطلبات المرحلة الحالية وينقلك للمرحلة التالية فور جاهزيتك.',
       side: 'top',
       align: 'center',
     },
@@ -312,9 +302,9 @@ function getQuizEngineSteps(): DriveStep[] {
     {
       element: '[data-tour="quiz-selector-strip"]',
       popover: {
-        title: 'اختيار الاختبار المناسب',
+        title: 'الاختبارات والمراجعات الدورية',
         description:
-          'اختر الاختبار المرتبط بدروسك المفتوحة وتابع حالة الاجتياز وأعلى نسبة إتقان حققتها.',
+          'اختر اختبار الدرس أو المراجعة الدورية التراكمية وتابع حالة الاجتياز وأعلى نسبة إتقان حققتها.',
         side: 'bottom',
         align: 'center',
       },
@@ -324,7 +314,7 @@ function getQuizEngineSteps(): DriveStep[] {
       popover: {
         title: 'الأسئلة بنظام القفل المتسلسل',
         description:
-          'ترتيب الأسئلة مقفول متسلسلاً حتى تحل السؤال الحالي، لتتقدم بتركيز كامل دون القفز العشوائي.',
+          'تتقدم سؤالاً بسؤال بتركيز كامل دون القفز العشوائي حتى تتأكد من فهم كل فكرة.',
         side: 'bottom',
         align: 'center',
       },
@@ -332,9 +322,9 @@ function getQuizEngineSteps(): DriveStep[] {
     {
       element: '[data-tour="quiz-question-card"]',
       popover: {
-        title: 'بطاقة السؤال والتوجيه الذكي',
+        title: 'السؤال بالإنجليزية والتلميح الاختياري',
         description:
-          'السؤال بالإنجليزية فقط + أزرار قراءة السؤال / شرح بالإنجليزية / شرح بالعربي عند الحاجة لفهم المقصود قبل الإجابة.',
+          'اقرأ السؤال بالإنجليزية مباشرة، واستعن عند الحاجة بزر قراءة السؤال أو التلميح أو الشرح العربي.',
         side: 'top',
         align: 'center',
       },
@@ -344,7 +334,7 @@ function getQuizEngineSteps(): DriveStep[] {
       popover: {
         title: 'اعتماد الإجابة والمتابعة',
         description:
-          'تحقق من إجابتك ثم انتقل للسؤال التالي أو أنهِ الاختبار لعرض تقرير الدرجات والمهارات.',
+          'تحقق من إجابتك ثم انتقل للسؤال التالي أو أنهِ التقييم لعرض النتيجة وتحديث تقدمك.',
         side: 'top',
         align: 'center',
       },
@@ -354,6 +344,16 @@ function getQuizEngineSteps(): DriveStep[] {
 
 function getTypingLabSteps(): DriveStep[] {
   return [
+    {
+      element: '[data-tour="typing-workspace-root"]',
+      popover: {
+        title: 'معمل الكيبورد السريع (١٢ درساً متدرجاً)',
+        description:
+          'رحلة متدرجة تبدأ من حرفين في كل خطوة (F & J ثم صف الارتكاز) وتصل بك للكتابة السريعة باللمس مع أوضاع التوقيت ١٥/٣٠/٦٠ ثانية.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
     {
       element: '[data-tour="typing-ergonomics"]',
       popover: {
@@ -369,7 +369,7 @@ function getTypingLabSteps(): DriveStep[] {
       popover: {
         title: 'ساحة التمرين والسرعة اللحظية',
         description:
-          'اكتب الجمل الإنجليزية المعروضة هنا مباشرة مع قياس سرعتك (WPM) ودقتك ونبض الحرف المطلوب.',
+          'اكتب الجمل والكلمات الإنجليزية المعروضة هنا مباشرة مع قياس سرعتك (WPM) ودقتك ونبض الحرف المطلوب.',
         side: 'bottom',
         align: 'center',
       },
@@ -379,7 +379,7 @@ function getTypingLabSteps(): DriveStep[] {
       popover: {
         title: 'لوحة المفاتيح الإرشادية',
         description:
-          'يرشدك التظليل التفاعلي للحرف التالي والإصبع المخصص له أثناء الكتابة لتثبيت الذاكرة الحركية.',
+          'يرشدك التظليل التفاعلي للحرف التالي والإصبع المخصص له (بما في ذلك Left/Right Shift) لتثبيت الذاكرة الحركية.',
         side: 'top',
         align: 'center',
       },
@@ -392,9 +392,9 @@ function getMediaStudioSteps(): DriveStep[] {
     {
       element: '[data-tour="studio-library-tabs"]',
       popover: {
-        title: 'تبويبات الفيديو والكتب المجانية',
+        title: 'تبويبات الفيديو والكتب المفتوحة PDF',
         description:
-          'بدّل هنا بين استوديو الفيديو التفاعلي ومكتبة الكتب الإنجليزية المجانية المرتبطة بمستويات خطتك.',
+          'بدّل هنا بين استوديو الفيديو التفاعلي ومكتبة الكتب والملفات المجانية (VOA و ELLLO و LibreTexts و British Council).',
         side: 'bottom',
         align: 'center',
       },

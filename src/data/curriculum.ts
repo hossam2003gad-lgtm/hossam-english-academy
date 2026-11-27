@@ -2182,3 +2182,648 @@ export function buildYouTubeEmbedUrl(
   }
   return `https://www.youtube.com/embed/${vid}?${params.toString()}`;
 }
+
+// =========================================================================
+// V2 MULTI-VIDEO BUNDLES & INTERACTIVE EDPUZZLE-STYLE CHECKPOINTS
+// =========================================================================
+
+export type VideoBundleRole =
+  | 'foundation_ar'
+  | 'native_technique'
+  | 'dialogue_immersion';
+
+export interface LessonVideoBundleItem {
+  id: string;
+  role: VideoBundleRole;
+  titleAr: string;
+  titleEn: string;
+  channel: string;
+  accentLabelAr: string;
+  youtubeUrl: string;
+  videoId: string;
+  playlistId?: string;
+  episodeIndex?: number;
+  startSec?: number;
+  endSec?: number;
+  estMinutes: number;
+  linkedResourceId?: string;
+  focusSummaryAr: string;
+}
+
+export interface VideoCheckpointItem {
+  id: string;
+  /** Matches either a LessonVideoBundleItem.videoId or 0-based bundle index */
+  videoIdOrIndex: string | number;
+  timeSec: number;
+  promptEn: string;
+  options: string[];
+  correctIndex: number;
+  explanationEn: string;
+  explanationAr: string;
+}
+
+export function buildYouTubeEmbedAtTimeUrl(
+  videoId: string,
+  startSec?: number,
+  endSec?: number,
+): string {
+  const params = new URLSearchParams({ rel: '0', enablejsapi: '1' });
+  if (typeof startSec === 'number' && startSec > 0) {
+    params.set('start', String(Math.floor(startSec)));
+  }
+  if (typeof endSec === 'number' && endSec > (startSec ?? 0)) {
+    params.set('end', String(Math.floor(endSec)));
+  }
+  return `https://www.youtube.com/embed/${videoId}?${params.toString()}`;
+}
+
+export const LESSON_VIDEO_BUNDLES: Record<string, LessonVideoBundleItem[]> = {
+  'lesson-1-alphabet-greetings': [
+    {
+      id: 'vb-l1-zamerican',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: كيف تبدأ من الصفر وتنطق الحروف والكلمات الأولى',
+      titleEn: 'From Zero Ep 1: Alphabet Sounds & First Words — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'شرح عربي مبسّط (A0)',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=77IK9T45kiU&list=PLp22-4PivYmIFAnru_L7fnMhSV5YffLTZ&index=1',
+      videoId: '77IK9T45kiU',
+      playlistId: 'PLp22-4PivYmIFAnru_L7fnMhSV5YffLTZ',
+      episodeIndex: 1,
+      estMinutes: 9,
+      linkedResourceId: 'res-zamerican-letters',
+      focusSummaryAr:
+        'تأسيس الحروف المتحركة والساكنة وطريقة بدء الجمل الأولى بدون خوف.',
+    },
+    {
+      id: 'vb-l1-rachel',
+      role: 'native_technique',
+      titleAr: 'نطق الحروف الأبجدية A–Z بحركة الفم الصحيحة بالأكسنت الأمريكي',
+      titleEn: "How to Pronounce the English Alphabet A–Z — Rachel's English",
+      channel: "Rachel's English",
+      accentLabelAr: 'نطق أمريكي أصلي',
+      youtubeUrl: 'https://www.youtube.com/watch?v=LnXUl2e2Np0',
+      videoId: 'LnXUl2e2Np0',
+      estMinutes: 8,
+      linkedResourceId: 'res-rachel-alphabet',
+      focusSummaryAr:
+        'مشاهدة حركة الشفتين واللسان لتمييز B/P و C/S و Z بوضوح تام.',
+    },
+    {
+      id: 'vb-l1-phonetics',
+      role: 'foundation_ar',
+      titleAr: 'الصوتيات الحلقة ١: مخارج الحروف الصحيحة للمتحدثين بالعربية',
+      titleEn: 'Phonetics Level 1 Ep 1: Core Letter Articulation — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'صوتيات عربي-إنجليزي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=804e5iDYzSc&list=PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc&index=1',
+      videoId: '804e5iDYzSc',
+      playlistId: 'PLp22-4PivYmIiXGqtQMrfE_tzmqE6r7Tc',
+      episodeIndex: 1,
+      estMinutes: 14,
+      linkedResourceId: 'res-zamerican-phonetics',
+      focusSummaryAr: 'تطبيق صوت كل حرف داخل كلمات حقيقية بدل حفظ اسمه فقط.',
+    },
+  ],
+  'lesson-2-numbers-polite': [
+    {
+      id: 'vb-l2-zamerican-numbers',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: الأرقام الإنجليزية من 0 حتى 100 ونطقها الصحيح',
+      titleEn: 'English Numbers 0 to 100 Explained — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'شرح عربي من الصفر',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=pI3CrFMsduY&list=PLp22-4PivYmIFAnru_L7fnMhSV5YffLTZ&index=9',
+      videoId: 'pI3CrFMsduY',
+      playlistId: 'PLp22-4PivYmIFAnru_L7fnMhSV5YffLTZ',
+      episodeIndex: 9,
+      estMinutes: 14,
+      linkedResourceId: 'res-zamerican-letters',
+      focusSummaryAr: 'التمييز الدقيق في النبرة بين 13–19 (-teen) و 30–90 (-ty).',
+    },
+    {
+      id: 'vb-l2-lucy-numbers',
+      role: 'native_technique',
+      titleAr: 'نطق الأرقام والعلامات العشرية والكسور بوضوح — English with Lucy',
+      titleEn: 'How to Read All Numbers, Decimals & Fractions — English with Lucy',
+      channel: 'English with Lucy',
+      accentLabelAr: 'نطق بريطاني واضح',
+      youtubeUrl: 'https://www.youtube.com/watch?v=VYeBYn970a8',
+      videoId: 'VYeBYn970a8',
+      estMinutes: 20,
+      linkedResourceId: 'res-work-numbers-lucy',
+      focusSummaryAr: 'قراءة الأرقام الكبيرة، النقاط العشرية point، والكسور بثقة.',
+    },
+    {
+      id: 'vb-l2-rachel-greetings',
+      role: 'dialogue_immersion',
+      titleAr: 'عبارات التحية المهذبة والرد الطبيعي (Hello! How are you?)',
+      titleEn: "Polite Everyday Greetings: Hello & How are you? — Rachel's English",
+      channel: "Rachel's English",
+      accentLabelAr: 'محادثة أمريكية طبيعية',
+      youtubeUrl: 'https://www.youtube.com/watch?v=orWL34vG3tY',
+      videoId: 'orWL34vG3tY',
+      estMinutes: 9,
+      linkedResourceId: 'res-rachel-greetings',
+      focusSummaryAr: 'استخدام نبرة لطيفة وطبيعية في التحية والشكر والطلب المهذب.',
+    },
+  ],
+  'lesson-3-pronouns-to-be': [
+    {
+      id: 'vb-l3-taleek-pronouns',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: ضمائر الفاعل كاملة بطريقة تفاعلية (طليق)',
+      titleEn: 'Subject Pronouns Interactive Lesson — Taleek',
+      channel: 'Taleek',
+      accentLabelAr: 'شرح عربي تفاعلي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=2pRs3o-EDZs&list=PLhS8ZKlYBoc4lHm4aWCP5X6Qd33v0xiYe&index=8',
+      videoId: '2pRs3o-EDZs',
+      playlistId: 'PLhS8ZKlYBoc4lHm4aWCP5X6Qd33v0xiYe',
+      episodeIndex: 8,
+      estMinutes: 8,
+      linkedResourceId: 'res-taleek-a0-foundations',
+      focusSummaryAr: 'ضبط الضمائر السبعة (I, You, He, She, It, We, They) بلا خلط.',
+    },
+    {
+      id: 'vb-l3-taleek-tobe',
+      role: 'foundation_ar',
+      titleAr: 'تطبيق Verb to Be لوصف الأشخاص والأشياء — طليق',
+      titleEn: 'Using Verb to Be to Describe Things — Taleek',
+      channel: 'Taleek',
+      accentLabelAr: 'شرح عربي تفاعلي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=q-UWTTeYd80&list=PLhS8ZKlYBoc4lHm4aWCP5X6Qd33v0xiYe&index=14',
+      videoId: 'q-UWTTeYd80',
+      playlistId: 'PLhS8ZKlYBoc4lHm4aWCP5X6Qd33v0xiYe',
+      episodeIndex: 14,
+      estMinutes: 10,
+      linkedResourceId: 'res-taleek-a0-foundations',
+      focusSummaryAr: 'منع خطأ حذف am / is / are من الجمل الاسمية والوصفية.',
+    },
+    {
+      id: 'vb-l3-voa-anna',
+      role: 'dialogue_immersion',
+      titleAr: "حوار واقعي بطيء وواضح: Hello, I'm Anna! — VOA Learning English",
+      titleEn: "Let's Learn English Level 1 Ep 2: Hello, I'm Anna! — VOA",
+      channel: 'VOA Learning English',
+      accentLabelAr: 'حوار أمريكي بطيء (A0-A1)',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=7v9_kF0lF9k&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=2',
+      videoId: '7v9_kF0lF9k',
+      playlistId: 'PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q',
+      episodeIndex: 2,
+      estMinutes: 6,
+      linkedResourceId: 'res-voa-lets-learn-1',
+      focusSummaryAr: "سماع اختصارات I'm و She's و Are you في موقف تعارف حقيقي.",
+    },
+  ],
+  'lesson-4-articles-objects': [
+    {
+      id: 'vb-l4-zamerican-articles',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: الفرق الدقيق بين a و an و the (الجزء ١)',
+      titleEn: 'Articles a, an, and the Explained Clearly — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'شرح عربي تأسيسي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=26qCP6YLfiA&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=1',
+      videoId: '26qCP6YLfiA',
+      playlistId: 'PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+      episodeIndex: 1,
+      estMinutes: 11,
+      linkedResourceId: 'res-zamerican-grammar',
+      focusSummaryAr: 'قاعدة الصوت لا الحرف المكتوب مع an hour و a university.',
+    },
+    {
+      id: 'vb-l4-taleek-aan',
+      role: 'foundation_ar',
+      titleAr: 'تدريب تفاعلي على استعمال a و an — طليق',
+      titleEn: 'Interactive Practice with Articles a & an — Taleek',
+      channel: 'Taleek',
+      accentLabelAr: 'تدريب تفاعلي عربي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=GAh_afFjZmM&list=PLhS8ZKlYBoc4lHm4aWCP5X6Qd33v0xiYe&index=5',
+      videoId: 'GAh_afFjZmM',
+      playlistId: 'PLhS8ZKlYBoc4lHm4aWCP5X6Qd33v0xiYe',
+      episodeIndex: 5,
+      estMinutes: 8,
+      linkedResourceId: 'res-taleek-a0-foundations',
+      focusSummaryAr: 'تطبيق فوري على الأشياء اليومية والمفرد والجمع.',
+    },
+    {
+      id: 'vb-l4-vanessa-beginner',
+      role: 'native_technique',
+      titleAr: 'تحدث واستمع بوضوح للمبتدئين — Speak English With Vanessa',
+      titleEn: 'How to Learn English for Beginners — Speak English With Vanessa',
+      channel: 'Speak English With Vanessa',
+      accentLabelAr: 'نطق أمريكي بطيء وودود',
+      youtubeUrl: 'https://www.youtube.com/watch?v=AaRhgWg2R4o',
+      videoId: 'AaRhgWg2R4o',
+      estMinutes: 11,
+      linkedResourceId: 'res-vanessa-beginner',
+      focusSummaryAr: 'تعود الأذن على أسلوب المعلمة الأجنبية وإيقاع الجمل البسيطة.',
+    },
+  ],
+  'lesson-5-present-questions': [
+    {
+      id: 'vb-l5-murad-doyou',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: الفرق الحاسم بين Are you و Do you (مراد — ح١٩)',
+      titleEn: 'Are you vs Do you Masterclass (Ep 19) — Murad English',
+      channel: 'تعلم الانجليزية مع مراد English Language',
+      accentLabelAr: 'شرح عربي عملي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=sxM4hWf9N88&list=PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1&index=19',
+      videoId: 'sxM4hWf9N88',
+      playlistId: 'PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1',
+      episodeIndex: 19,
+      estMinutes: 28,
+      linkedResourceId: 'res-murad-highyield',
+      focusSummaryAr: 'إنهاء الخلط بين سؤال الفعل (Do you) وسؤال الصفة/المكان (Are you).',
+    },
+    {
+      id: 'vb-l5-zamerican-present',
+      role: 'foundation_ar',
+      titleAr: 'المضارع البسيط للروتين والعادات اليومية — ZAmericanEnglish',
+      titleEn: 'Present Simple Tense for Daily Habits — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'شرح عربي شامل',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=7vhocM2c54I&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=4',
+      videoId: '7vhocM2c54I',
+      playlistId: 'PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+      episodeIndex: 4,
+      estMinutes: 18,
+      linkedResourceId: 'res-zamerican-grammar',
+      focusSummaryAr: 'متى نضيف s للفعل مع He/She/It وكيف ننفي بـ doesn’t.',
+    },
+    {
+      id: 'vb-l5-voa-welcome',
+      role: 'dialogue_immersion',
+      titleAr: 'حوار يومي بأسئلة المضارع البسيط — VOA Welcome!',
+      titleEn: "Let's Learn English Level 1 Ep 1: Welcome! — VOA",
+      channel: 'VOA Learning English',
+      accentLabelAr: 'حوار أمريكي واقعي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=WR2sB5w8uY0&list=PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q&index=1',
+      videoId: 'WR2sB5w8uY0',
+      playlistId: 'PLd9hCvj34W5it4a-RMzhlwNJ-edf5HU3Q',
+      episodeIndex: 1,
+      estMinutes: 6,
+      linkedResourceId: 'res-voa-lets-learn-1',
+      focusSummaryAr: 'سماع أسئلة الروتين والعمل في حوار أمريكي واضح السرعة.',
+    },
+  ],
+  'lesson-6-prepositions-rescue': [
+    {
+      id: 'vb-l6-murad-preps',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: أروع درس لحروف الجر (in / at / on / for) — مراد',
+      titleEn: 'Prepositions in, on, at & for Rescue — Murad English',
+      channel: 'تعلم الانجليزية مع مراد English Language',
+      accentLabelAr: 'شرح عربي مركز',
+      youtubeUrl: 'https://www.youtube.com/watch?v=Hl8cwcdRgDA',
+      videoId: 'Hl8cwcdRgDA',
+      estMinutes: 10,
+      linkedResourceId: 'res-murad-prepositions',
+      focusSummaryAr: 'حفظ حروف جر الوقت والمكان بدون ترجمة عربية حرفية.',
+    },
+    {
+      id: 'vb-l6-zamerican-preps',
+      role: 'foundation_ar',
+      titleAr: 'شرح هرم حروف الجر in - on - at بأمثلة الأفلام — ZAmericanEnglish',
+      titleEn: 'Prepositions in, on, at from Movies — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'شرح عربي من الأفلام',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=Q8gMUILX6xk&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=3',
+      videoId: 'Q8gMUILX6xk',
+      playlistId: 'PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+      episodeIndex: 3,
+      estMinutes: 9,
+      linkedResourceId: 'res-zamerican-grammar',
+      focusSummaryAr: 'مقارنة سمعية وبصرية سريعة بين at للساعة و on لليوم و in للمدينة.',
+    },
+    {
+      id: 'vb-l6-vanessa-intro',
+      role: 'dialogue_immersion',
+      titleAr: 'التعريف بالنفس والاهتمامات بثقة مع Vanessa',
+      titleEn: 'How to Introduce Yourself Naturally — Speak English With Vanessa',
+      channel: 'Speak English With Vanessa',
+      accentLabelAr: 'محادثة أمريكية طبيعية',
+      youtubeUrl: 'https://www.youtube.com/watch?v=N0hqwvMCvUk',
+      videoId: 'N0hqwvMCvUk',
+      estMinutes: 20,
+      linkedResourceId: 'res-vanessa-intro',
+      focusSummaryAr: 'استخدام in / at / interested in / good at أثناء التعريف بالنفس.',
+    },
+  ],
+  'lesson-7-listening-family-city': [
+    {
+      id: 'vb-l7-zamerican-listening',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: كورس تقوية الاستماع للمبتدئين (الحلقة ١)',
+      titleEn: 'Listening Mastery Course Ep 1 — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'تدريب استماع عربي-إنجليزي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=FoxJ1JzYnbs&list=PLp22-4PivYmKGwdQda1LVJxE1p7BZYNgJ&index=2',
+      videoId: 'FoxJ1JzYnbs',
+      playlistId: 'PLp22-4PivYmKGwdQda1LVJxE1p7BZYNgJ',
+      episodeIndex: 2,
+      estMinutes: 11,
+      linkedResourceId: 'res-zamerican-listening',
+      focusSummaryAr: 'تكتيك التقاط الكلمات المفتاحية دون توقف عند كل كلمة جديدة.',
+    },
+    {
+      id: 'vb-l7-zamerican-family',
+      role: 'foundation_ar',
+      titleAr: 'مفردات العائلة والتعبير عن الأقارب والبيت — ZAmericanEnglish',
+      titleEn: 'Family & Home Vocabulary From Zero — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'مفردات تأسيسية',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=S_deJPyvtfo&list=PLp22-4PivYmIFAnru_L7fnMhSV5YffLTZ&index=3',
+      videoId: 'S_deJPyvtfo',
+      playlistId: 'PLp22-4PivYmIFAnru_L7fnMhSV5YffLTZ',
+      episodeIndex: 3,
+      estMinutes: 12,
+      linkedResourceId: 'res-zamerican-letters',
+      focusSummaryAr: 'وصف أفراد الأسرة ومكان السكن بجمل سليمة.',
+    },
+    {
+      id: 'vb-l7-bbc-schwa',
+      role: 'native_technique',
+      titleAr: 'سر فهم الكلام السريع: صوت Schwa (/ə/) — BBC Tim Workshop',
+      titleEn: "Tim's Pronunciation Workshop: The Schwa (/ə/) — BBC Learning English",
+      channel: 'BBC Learning English',
+      accentLabelAr: 'ورشة نطق بريطانية',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=KwDJnXt3ZVQ&list=PLcetZ6gSk96-ayXj5thbTpbh2vHWpP08o&index=2',
+      videoId: 'KwDJnXt3ZVQ',
+      playlistId: 'PLcetZ6gSk96-ayXj5thbTpbh2vHWpP08o',
+      episodeIndex: 2,
+      estMinutes: 3,
+      linkedResourceId: 'res-bbc-tim-pronunciation',
+      focusSummaryAr: 'كيف تختصر الكلمات الصغيرة في النطق السريع فلا تفوتك أثناء السماع.',
+    },
+  ],
+  'lesson-8-past-simple': [
+    {
+      id: 'vb-l8-murad-past',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: التحدث عن الماضي بشكل لم تعرفه من قبل — مراد',
+      titleEn: 'Past Simple Storytelling Mastery — Murad English',
+      channel: 'تعلم الانجليزية مع مراد English Language',
+      accentLabelAr: 'شرح عربي مبهر',
+      youtubeUrl: 'https://www.youtube.com/watch?v=7vmHRUfMCeY',
+      videoId: '7vmHRUfMCeY',
+      estMinutes: 14,
+      linkedResourceId: 'res-murad-past',
+      focusSummaryAr: 'تحويل الأفعال الشاذة وسرد أحداث أمس بسهولة تامة.',
+    },
+    {
+      id: 'vb-l8-zamerican-past',
+      role: 'foundation_ar',
+      titleAr: 'زمن الماضي البسيط والنفي بـ didn’t — ZAmericanEnglish',
+      titleEn: 'Simple Past Tense & Negative Form — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'قواعد عربي-إنجليزي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=oSNLR7zep_E&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=7',
+      videoId: 'oSNLR7zep_E',
+      playlistId: 'PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+      episodeIndex: 7,
+      estMinutes: 8,
+      linkedResourceId: 'res-zamerican-grammar',
+      focusSummaryAr: 'تثبيت قاعدة عودة الفعل للمصدر بعد did و didn’t.',
+    },
+    {
+      id: 'vb-l8-bbc-was-were',
+      role: 'native_technique',
+      titleAr: "كيف ينطق الأجانب 'was' و 'were' في القصص — BBC Tim Workshop",
+      titleEn: "Tim's Pronunciation Workshop: 'was' and 'were' — BBC Learning English",
+      channel: 'BBC Learning English',
+      accentLabelAr: 'نطق بريطاني طبيعي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=psI7E_J1zPo&list=PLcetZ6gSk96-ayXj5thbTpbh2vHWpP08o&index=1',
+      videoId: 'psI7E_J1zPo',
+      playlistId: 'PLcetZ6gSk96-ayXj5thbTpbh2vHWpP08o',
+      episodeIndex: 1,
+      estMinutes: 3,
+      linkedResourceId: 'res-bbc-tim-pronunciation',
+      focusSummaryAr: 'تمييز النطق الضعيف والقوي لأفعال الماضي was/were.',
+    },
+  ],
+  'lesson-9-daily-errands': [
+    {
+      id: 'vb-l9-zamerican-shopping',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: محادثة الملابس والتسوق في الحياة اليومية',
+      titleEn: 'Shopping & Everyday Errands Dialogue — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'محادثة مشروحة بالعربية',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=TrKt19UuJJc&list=PLp22-4PivYmKp2aC7PI7K0POsf812xLBN&index=5',
+      videoId: 'TrKt19UuJJc',
+      playlistId: 'PLp22-4PivYmKp2aC7PI7K0POsf812xLBN',
+      episodeIndex: 5,
+      estMinutes: 15,
+      linkedResourceId: 'res-zamerican-conversation',
+      focusSummaryAr: 'عبارات السؤال عن المقاس والسعر والدفع في المتاجر.',
+    },
+    {
+      id: 'vb-l9-vanessa-slow',
+      role: 'dialogue_immersion',
+      titleAr: 'تدريب الفهم والمحادثة اليومية البطيئة مع Vanessa',
+      titleEn: 'Slow & Clear Everyday Conversation Practice — Speak English With Vanessa',
+      channel: 'Speak English With Vanessa',
+      accentLabelAr: 'حوار أمريكي واضح',
+      youtubeUrl: 'https://www.youtube.com/watch?v=LMUUEQd6YFM',
+      videoId: 'LMUUEQd6YFM',
+      estMinutes: 22,
+      linkedResourceId: 'res-vanessa-slow-conversation',
+      focusSummaryAr: 'استخدام الطلب اللطيف Could I have و I would like في حوار طبيعي.',
+    },
+    {
+      id: 'vb-l9-bbc-wouldyou',
+      role: 'native_technique',
+      titleAr: "نطق 'Would you...?' بسلاسة كالمتحدث الأصلي — BBC Tim Workshop",
+      titleEn: "Tim's Pronunciation Workshop: 'Would you...?' — BBC Learning English",
+      channel: 'BBC Learning English',
+      accentLabelAr: 'تكنيك نطق بريطاني',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=3rXlFsd-yUA&list=PLcetZ6gSk96-ayXj5thbTpbh2vHWpP08o&index=8',
+      videoId: '3rXlFsd-yUA',
+      playlistId: 'PLcetZ6gSk96-ayXj5thbTpbh2vHWpP08o',
+      episodeIndex: 8,
+      estMinutes: 3,
+      linkedResourceId: 'res-bbc-tim-pronunciation',
+      focusSummaryAr: 'فهم دمج would + you إلى /wʊdʒuː/ عند الطلب المهذب.',
+    },
+  ],
+  'lesson-10-future-plans': [
+    {
+      id: 'vb-l10-zamerican-future',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: المستقبل البسيط والفرق بين will و going to',
+      titleEn: 'Future Simple: Will vs Going to — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'شرح عربي تأسيسي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=PRp7qezu02A&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=13',
+      videoId: 'PRp7qezu02A',
+      playlistId: 'PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+      episodeIndex: 13,
+      estMinutes: 10,
+      linkedResourceId: 'res-zamerican-grammar',
+      focusSummaryAr: 'متى نستخدم going to للخطة المسبقة و will للقرار الفوري.',
+    },
+    {
+      id: 'vb-l10-murad-will',
+      role: 'foundation_ar',
+      titleAr: "احترف التحدث عن المستقبل (I'll / I won't) — مراد الحلقة ٢٠",
+      titleEn: "Future Fluency with I'll & I won't (Ep 20) — Murad English",
+      channel: 'تعلم الانجليزية مع مراد English Language',
+      accentLabelAr: 'شرح عربي تطبيقي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=9DPNNgWs28s&list=PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1&index=20',
+      videoId: '9DPNNgWs28s',
+      playlistId: 'PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1',
+      episodeIndex: 20,
+      estMinutes: 13,
+      linkedResourceId: 'res-murad-highyield',
+      focusSummaryAr: 'تطبيق عملي على الوعود والقرارات اللحظية في الحوار اليومي.',
+    },
+    {
+      id: 'vb-l10-bbc-linking',
+      role: 'native_technique',
+      titleAr: 'ربط السواكن بالمتحركات في المستقبل السريع — BBC Tim Workshop',
+      titleEn: "Tim's Pronunciation Workshop: Consonant-Vowel Linking — BBC",
+      channel: 'BBC Learning English',
+      accentLabelAr: 'ورشة ربط صوتي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=mV_CEIroJs8&list=PLcetZ6gSk96-ayXj5thbTpbh2vHWpP08o&index=5',
+      videoId: 'mV_CEIroJs8',
+      playlistId: 'PLcetZ6gSk96-ayXj5thbTpbh2vHWpP08o',
+      episodeIndex: 5,
+      estMinutes: 3,
+      linkedResourceId: 'res-bbc-tim-pronunciation',
+      focusSummaryAr: 'ربط الجمل المستقبلية بسلاسة دون تقطيع الكلمات.',
+    },
+  ],
+  'lesson-11-opinions-connectors': [
+    {
+      id: 'vb-l11-yaghi-structure',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: تحليل الجملة وبناء تراكيب متماسكة — أحمد ياغي (مقطع ٦٠د)',
+      titleEn: 'Sentence Analysis & Building Cohesive Ideas — Ahmad Yaghi',
+      channel: 'تعلم الإنجليزية مع أحمد ياغي',
+      accentLabelAr: 'شرح عربي متقدم (B1)',
+      youtubeUrl: 'https://www.youtube.com/watch?v=5CiVaKCswRw&t=130898s',
+      videoId: '5CiVaKCswRw',
+      startSec: 130898,
+      endSec: 134498,
+      estMinutes: 60,
+      linkedResourceId: 'res-ahmad-yaghi-100h',
+      focusSummaryAr: 'ترتيب الجمل المركبة والربط المنطقي بدون ترجمة حرفية.',
+    },
+    {
+      id: 'vb-l11-bbc-6min',
+      role: 'dialogue_immersion',
+      titleAr: 'نقاش واقعي في ٦ دقائق: هل تطبيقات اللغة وحدها كافية؟ — BBC 6 Minute English',
+      titleEn: 'Can apps teach you a language? — BBC 6 Minute English',
+      channel: 'BBC Learning English',
+      accentLabelAr: 'نقاش بريطاني B1',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=-XcALxwXJVY&list=PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt&index=11',
+      videoId: '-XcALxwXJVY',
+      playlistId: 'PLcetZ6gSk96-FECmH9l7Vlx5VDigvgZpt',
+      episodeIndex: 11,
+      estMinutes: 6,
+      linkedResourceId: 'res-bbc-6min-english',
+      focusSummaryAr: 'ملاحظة استخدام In my opinion و However داخل نقاش أصلي.',
+    },
+    {
+      id: 'vb-l11-bbc-confidence',
+      role: 'native_technique',
+      titleAr: 'تكتيكات فهم المتحدثين السريعين وطلب التوضيح بثقة — BBC',
+      titleEn: 'Understand Fast Speakers & Build Confidence — BBC Learning English',
+      channel: 'BBC Learning English',
+      accentLabelAr: 'استراتيجيات استماع B1',
+      youtubeUrl: 'https://www.youtube.com/watch?v=VFA53-P4yPo',
+      videoId: 'VFA53-P4yPo',
+      estMinutes: 12,
+      linkedResourceId: 'res-bbc-confidence',
+      focusSummaryAr: 'كيف تطلب التوضيح بلطف وتتابع الحوار بثبات.',
+    },
+  ],
+  'lesson-12-present-perfect-fluency': [
+    {
+      id: 'vb-l12-zamerican-perfect',
+      role: 'foundation_ar',
+      titleAr: 'الشرح التأسيسي: زمن المضارع التام (Present Perfect) — ZAmericanEnglish',
+      titleEn: 'Present Perfect Tense Explained — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'شرح عربي تأسيسي',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=_eeFz69Z3JE&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=10',
+      videoId: '_eeFz69Z3JE',
+      playlistId: 'PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+      episodeIndex: 10,
+      estMinutes: 7,
+      linkedResourceId: 'res-zamerican-grammar',
+      focusSummaryAr: 'استخدام have/has + V3 للحديث عن الخبرات والإنجازات المستمرة.',
+    },
+    {
+      id: 'vb-l12-zamerican-vs-past',
+      role: 'foundation_ar',
+      titleAr: 'الفرق الحاسم بين المضارع التام والماضي البسيط — ZAmericanEnglish',
+      titleEn: 'Present Perfect vs Past Simple — ZAmericanEnglish',
+      channel: 'zAmericanEnglish',
+      accentLabelAr: 'مقارنة دقيقة بالعربية',
+      youtubeUrl:
+        'https://www.youtube.com/watch?v=pULndA3TeWw&list=PLp22-4PivYmLebd3vD0_WfIteVUlSA44G&index=11',
+      videoId: 'pULndA3TeWw',
+      playlistId: 'PLp22-4PivYmLebd3vD0_WfIteVUlSA44G',
+      episodeIndex: 11,
+      estMinutes: 11,
+      linkedResourceId: 'res-zamerican-grammar',
+      focusSummaryAr: 'متى تجبرك yesterday و last week على الماضي البسيط.',
+    },
+    {
+      id: 'vb-l12-vanessa-speakwithme',
+      role: 'dialogue_immersion',
+      titleAr: 'تكلم معي بطلاقة B1 وسرد الخبرات مع Vanessa',
+      titleEn: 'Speak With Me: Everyday Fluency & Experiences — Speak English With Vanessa',
+      channel: 'Speak English With Vanessa',
+      accentLabelAr: 'حوار وتظليل B1 أمريكي',
+      youtubeUrl: 'https://www.youtube.com/watch?v=LdVSAmOZ2jg',
+      videoId: 'LdVSAmOZ2jg',
+      estMinutes: 25,
+      linkedResourceId: 'res-vanessa-speakwithme',
+      focusSummaryAr: 'ممارسة جمل التخرج وتثبيت الإيقاع المتصل للحديث.',
+    },
+    {
+      id: 'vb-l12-engvid-work',
+      role: 'native_technique',
+      titleAr: 'تطبيق عملي للعمل: قراءة النسب المئوية والكسور والأرقام — engVid',
+      titleEn: 'Say & Write Percentages, Decimals & Work Figures — engVid',
+      channel: 'Business English Benjamin · engVid',
+      accentLabelAr: 'إنجليزية العمل والأرقام',
+      youtubeUrl: 'https://www.youtube.com/watch?v=CpKBwND4A1o',
+      videoId: 'CpKBwND4A1o',
+      estMinutes: 19,
+      linkedResourceId: 'res-work-percentages-english',
+      focusSummaryAr: 'ربط طلاقة التخرج B1 بأرقام الشغل والنسب المئوية بدقة.',
+    },
+  ],
+};
+
+export function getLessonVideoBundle(lessonId: string): LessonVideoBundleItem[] {
+  return LESSON_VIDEO_BUNDLES[lessonId] ?? [];
+}

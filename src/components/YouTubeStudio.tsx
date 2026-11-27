@@ -23,6 +23,7 @@ import type {
   AppState,
   CefrLevel,
   EpisodeRange,
+  LessonStageGateState,
   PlaylistEpisode,
   PostVideoComprehensionRecord,
   StudyTask,
@@ -34,12 +35,21 @@ import type {
 import { EnglishQuestionHeader } from './EnglishQuestionHeader';
 import {
   CURRICULUM_RESOURCES,
+  buildYouTubeEmbedAtTimeUrl,
   buildYouTubeEmbedUrl,
   buildYouTubeWatchUrl,
   getResourceById,
   getSelectedEpisodes,
 } from '@/data/curriculum';
-import { INTERACTIVE_LESSONS } from '@/data/lessons';
+import {
+  INTERACTIVE_LESSONS,
+  getLessonCheckpoints,
+  getLessonVideoBundle,
+  resolveCheckpointVideoIndex,
+  type LessonVideoBundleItem,
+  type VideoCheckpointItem,
+} from '@/data/lessons';
+import { buildWorkbookYouGlishUrl } from '@/data/interactiveWorkbooks';
 import {
   CURATED_EXTERNAL_CHANNELS,
   FREE_ENGLISH_BOOKS_LIBRARY,
@@ -50,6 +60,7 @@ import {
   evaluatePostVideoUnderstandingWithAi,
   type PostVideoUnderstandingEvaluation,
 } from '@/utils/aiTutor';
+import { playFeedbackTone } from '@/utils/audio';
 import { startMediaStudioGuidedTour } from '@/utils/guidedTour';
 
 export interface YouTubeStudioProps {
@@ -80,6 +91,12 @@ export interface YouTubeStudioProps {
   onDelayTask?: (taskId: string, reasonAr?: string) => void;
   onAddCustomResource?: (resource: VideoResource) => void;
   onClose?: () => void;
+  /** Optional v2 Lesson Stage Gate hook */
+  lessonGates?: Record<string, LessonStageGateState>;
+  onUpdateLessonGate?: (
+    lessonId: string,
+    patch: Partial<LessonStageGateState>,
+  ) => void;
 }
 
 interface ParsedYouTubeTarget {
@@ -263,6 +280,8 @@ export function YouTubeStudio({
   onDelayTask,
   onAddCustomResource,
   onClose,
+  lessonGates,
+  onUpdateLessonGate,
 }: YouTubeStudioProps) {
   const catalog = useMemo(() => {
     const base = resources && resources.length > 0 ? resources : CURRICULUM_RESOURCES;
@@ -297,6 +316,14 @@ export function YouTubeStudio({
   const [pasteErrorAr, setPasteErrorAr] = useState<string | null>(null);
   const [actionBannerAr, setActionBannerAr] = useState<string | null>(null);
 
+  // Linked lesson video bundle & Edpuzzle checkpoints state
+  const [activeBundleVideo, setActiveBundleVideo] = useState<{
+    item: LessonVideoBundleItem;
+    seekSec?: number;
+  } | null>(null);
+  const [studioCheckpointAnswers, setStudioCheckpointAnswers] = useState<Record<string, number>>({});
+  const [passedStudioCheckpoints, setPassedStudioCheckpoints] = useState<string[]>([]);
+
   // Sync external activeResourceId or activeTask
   useEffect(() => {
     if (activeResourceId) {
@@ -317,6 +344,41 @@ export function YouTubeStudio({
       catalog[0]
     );
   }, [previewResource, activeResourceId, internalResourceId, catalog]);
+
+  const linkedLessonForVideo = useMemo(() => {
+    if (!activeResource) return undefined;
+    return INTERACTIVE_LESSONS.find(
+      (l) =>
+        l.linkedResourceId === activeResource.id ||
+        getLessonVideoBundle(l.id).some(
+          (vb) =>
+            vb.linkedResourceId === activeResource.id ||
+            (Boolean(activeResource.videoId) && vb.videoId === activeResource.videoId),
+        ),
+    );
+  }, [activeResource]);
+
+  const lessonVideoBundle = useMemo(
+    () => (linkedLessonForVideo ? getLessonVideoBundle(linkedLessonForVideo.id) : []),
+    [linkedLessonForVideo?.id],
+  );
+
+  const lessonCheckpoints = useMemo(
+    () => (linkedLessonForVideo ? getLessonCheckpoints(linkedLessonForVideo.id) : []),
+    [linkedLessonForVideo?.id],
+  );
+
+  useEffect(() => {
+    setActiveBundleVideo(null);
+    setStudioCheckpointAnswers({});
+    if (linkedLessonForVideo) {
+      const gatePassed =
+        (lessonGates ?? state?.lessonGates)?.[linkedLessonForVideo.id]?.videoCheckpointsPassed ?? [];
+      setPassedStudioCheckpoints(gatePassed);
+    } else {
+      setPassedStudioCheckpoints([]);
+    }
+  }, [activeResource?.id, linkedLessonForVideo?.id]);
 
   // Resolve matching StudyTask if activeTask wasn't directly supplied
   const matchedTask: StudyTask | undefined = useMemo(() => {
@@ -465,20 +527,56 @@ export function YouTubeStudio({
   }
 
   // Build iframe & fallback watch URLs
-  const embedUrl =
-    activeResource.kind === 'playlist'
+  const embedUrl = activeBundleVideo
+    ? buildYouTubeEmbedAtTimeUrl(
+        activeBundleVideo.item.videoId,
+        activeBundleVideo.seekSec ?? activeBundleVideo.item.startSec,
+        activeBundleVideo.item.endSec,
+      )
+    : activeResource.kind === 'playlist'
       ? buildYouTubeEmbedUrl(activeResource, { episode: currentEpisode })
       : buildYouTubeEmbedUrl(activeResource, {
           startSec: effectiveTimeRange?.startSec,
           endSec: effectiveTimeRange?.endSec,
         });
 
-  const watchUrl =
-    activeResource.kind === 'playlist'
+  const watchUrl = activeBundleVideo
+    ? activeBundleVideo.item.youtubeUrl
+    : activeResource.kind === 'playlist'
       ? buildYouTubeWatchUrl(activeResource, { episode: currentEpisode })
       : buildYouTubeWatchUrl(activeResource, {
           startSec: effectiveTimeRange?.startSec,
         });
+
+  const handleJumpToLessonCheckpoint = (cp: VideoCheckpointItem) => {
+    if (lessonVideoBundle.length === 0) return;
+    const idx = resolveCheckpointVideoIndex({ videoBundle: lessonVideoBundle }, cp);
+    const targetItem = lessonVideoBundle[idx] ?? lessonVideoBundle[0];
+    if (!targetItem) return;
+    setActiveBundleVideo({ item: targetItem, seekSec: cp.timeSec });
+    setActionBannerAr(`تم القفز في الفيديو إلى الدقيقة ${Math.floor(cp.timeSec / 60)}:${String(cp.timeSec % 60).padStart(2, '0')}.`);
+  };
+
+  const handleAnswerStudioCheckpoint = (cp: VideoCheckpointItem, optIdx: number) => {
+    setStudioCheckpointAnswers((prev) => ({ ...prev, [cp.id]: optIdx }));
+    const isCorrect = optIdx === cp.correctIndex;
+    playFeedbackTone(isCorrect ? 'success' : 'error', state?.settings.audio?.soundEffects);
+    if (isCorrect && linkedLessonForVideo) {
+      const nextPassed = passedStudioCheckpoints.includes(cp.id)
+        ? passedStudioCheckpoints
+        : [...passedStudioCheckpoints, cp.id];
+      setPassedStudioCheckpoints(nextPassed);
+      const reachedThreshold =
+        lessonCheckpoints.length > 0 &&
+        nextPassed.length >= Math.max(1, Math.ceil(lessonCheckpoints.length * 0.7));
+      onUpdateLessonGate?.(linkedLessonForVideo.id, {
+        videoCheckpointsPassed: nextPassed,
+        videoWatchedPct: reachedThreshold
+          ? 100
+          : Math.round((nextPassed.length / Math.max(1, lessonCheckpoints.length)) * 100),
+      });
+    }
+  };
 
   const watchedEpSet = new Set(watchedEpisodes[activeResource.id] ?? []);
   const watchedSegSet = new Set(watchedSegments[activeResource.id] ?? []);
@@ -729,9 +827,6 @@ export function YouTubeStudio({
     : activeEpisodes;
 
   const isRecommended = activeResource.track !== 'optional' && !activeResource.isCustom;
-  const linkedLessonForVideo = INTERACTIVE_LESSONS.find(
-    (l) => l.linkedResourceId === activeResource.id,
-  );
   const comprehensionQs = useMemo(
     () => buildComprehensionQuestionsForResource(activeResource, linkedLessonForVideo),
     [activeResource, linkedLessonForVideo],
@@ -1153,6 +1248,58 @@ export function YouTubeStudio({
                   {activeResource.whyRecommendedAr}
                 </div>
               ) : null}
+
+              {/* Linked Lesson Multi-Video Bundle Switcher (Arabic Foundation + Foreign Teacher) */}
+              {lessonVideoBundle.length > 0 && linkedLessonForVideo ? (
+                <div className="pt-2 space-y-2 border-t border-border-hairline">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-extrabold text-ink">
+                      🎬 حزمة الدرس <bdi dir="ltr">{linkedLessonForVideo.orderIndex}</bdi> (عربي تأسيسي + معلم أجنبي):
+                    </span>
+                    {activeBundleVideo ? (
+                      <button
+                        type="button"
+                        onClick={() => setActiveBundleVideo(null)}
+                        className="text-xs font-bold text-primary underline hover:no-underline"
+                      >
+                        العودة لقائمة المورد الكاملة
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {lessonVideoBundle.map((item) => {
+                      const active = activeBundleVideo?.item.id === item.id;
+                      const roleTag =
+                        item.role === 'foundation_ar'
+                          ? 'شرح عربي'
+                          : item.role === 'dialogue_immersion'
+                            ? 'حوار أجنبي'
+                            : 'نطق أصلي';
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setActiveBundleVideo({ item })}
+                          aria-pressed={active}
+                          className={`studio-card-interactive p-2.5 text-start space-y-1 ${
+                            active ? 'is-selected bg-primary-tint/30' : 'bg-surface'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-[10px]">
+                            <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                              {roleTag}
+                            </span>
+                            <span className="font-bold text-ink-muted tabular-nums">
+                              ~{item.estMinutes} د
+                            </span>
+                          </div>
+                          <p className="text-xs font-bold text-ink line-clamp-2">{item.titleAr}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {/* Embedded YouTube Player */}
@@ -1245,6 +1392,111 @@ export function YouTubeStudio({
                   </button>
                 ) : null}
               </div>
+
+              {/* Edpuzzle Checkpoints & YouGlish Real-Speaker Links for Linked Lesson */}
+              {linkedLessonForVideo && lessonCheckpoints.length > 0 ? (
+                <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs sm:text-sm font-extrabold text-ink">
+                      ⏱ نقاط الفهم التفاعلية أثناء المشاهدة (<bdi dir="ltr">Edpuzzle Checkpoints</bdi>)
+                    </p>
+                    <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
+                      <bdi dir="ltr">{passedStudioCheckpoints.length}/{lessonCheckpoints.length}</bdi>
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {lessonCheckpoints.map((cp, idx) => {
+                      const chosen = studioCheckpointAnswers[cp.id];
+                      const isPassed = passedStudioCheckpoints.includes(cp.id);
+                      const mins = Math.floor(cp.timeSec / 60);
+                      const secs = String(cp.timeSec % 60).padStart(2, '0');
+                      return (
+                        <div
+                          key={cp.id}
+                          className={`rounded-xl border p-3 space-y-2 ${
+                            isPassed
+                              ? 'border-success-border bg-success-tint/25'
+                              : 'border-border-hairline bg-surface-muted/35'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleJumpToLessonCheckpoint(cp)}
+                              className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums cursor-pointer"
+                            >
+                              ⏱ اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi> (نقطة {idx + 1})
+                            </button>
+                            {isPassed ? (
+                              <span className="studio-badge bg-success text-white border-success text-[10px]">
+                                مجتاز ✓
+                              </span>
+                            ) : null}
+                          </div>
+                          <p dir="ltr" className="text-xs sm:text-sm font-latin font-bold text-ink">
+                            {cp.promptEn}
+                          </p>
+                          <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                            {cp.options.map((opt, oIdx) => {
+                              const picked = chosen === oIdx;
+                              const isRight = oIdx === cp.correctIndex;
+                              return (
+                                <button
+                                  key={oIdx}
+                                  type="button"
+                                  onClick={() => handleAnswerStudioCheckpoint(cp, oIdx)}
+                                  className={`studio-card-interactive p-2 text-xs font-latin font-semibold text-start ${
+                                    picked && isRight
+                                      ? 'border-success bg-success-tint/40 text-success'
+                                      : picked && !isRight
+                                        ? 'border-danger bg-danger-tint/40 text-danger'
+                                        : 'bg-surface text-ink'
+                                  }`}
+                                >
+                                  <bdi dir="ltr">{opt}</bdi>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {chosen !== undefined ? (
+                            <p className="text-xs text-ink-muted pt-1 border-t border-border-hairline">
+                              💡 {cp.explanationAr}
+                            </p>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border-hairline">
+                    <span className="text-[11px] font-bold text-ink-muted">
+                      اسمع العبارات من متحدثين أصليين على YouGlish:
+                    </span>
+                    <a
+                      href={buildWorkbookYouGlishUrl(linkedLessonForVideo.correctFormEn)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="studio-btn py-1 px-2.5 text-[11px] font-latin"
+                    >
+                      <bdi dir="ltr">{linkedLessonForVideo.correctFormEn}</bdi>
+                      <ExternalLink className="h-3 w-3 text-primary" aria-hidden="true" />
+                    </a>
+                    {linkedLessonForVideo.vocabCards.slice(0, 2).map((vc) => (
+                      <a
+                        key={vc.id}
+                        href={buildWorkbookYouGlishUrl(vc.wordEn)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="studio-btn py-1 px-2.5 text-[11px] font-latin"
+                      >
+                        <bdi dir="ltr">{vc.wordEn}</bdi>
+                        <ExternalLink className="h-3 w-3 text-primary" aria-hidden="true" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               {/* Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟") inside Video Studio */}
               <div

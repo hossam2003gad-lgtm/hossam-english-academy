@@ -50,6 +50,12 @@ export type AiProviderId =
   | 'cerebras'
   | 'mistral'
   | 'runcrate'
+  | 'zhipu'
+  | 'siliconflow'
+  | 'modelscope'
+  | 'dashscope'
+  | 'deepseek'
+  | 'moonshot'
   | 'local';
 
 export type AudioAccent = 'en-US' | 'en-GB';
@@ -246,6 +252,15 @@ export interface AiChatMessage {
   lessonTagAr?: string;
 }
 
+export type DailyMood = 'energized' | 'steady' | 'tired';
+
+export type TutorTaskRole =
+  | 'live-voice'
+  | 'workbook-socratic'
+  | 'capstone-exam'
+  | 'weekly-plan'
+  | 'roleplay-upgrade';
+
 export interface AiTutorSettings {
   providerId: AiProviderId;
   model: string;
@@ -254,6 +269,7 @@ export interface AiTutorSettings {
   autoSpeak: boolean;
   defaultMode: AiTutorMode;
   preferredReplyLanguage?: 'bilingual' | 'english_simple';
+  moaLiteEnabled?: boolean;
 }
 
 export interface AiModelOption {
@@ -543,6 +559,10 @@ export interface UserSettings {
   pacePreset?: 'light' | 'balanced' | 'intensive';
   /** Optional adaptive coaching notes */
   adaptiveNotesAr?: string[];
+  /** Daily energy / mood state for adaptive pacing */
+  dailyMood?: DailyMood;
+  /** Enable lightweight Mixture-of-Agents synthesis for deep tasks */
+  moaLiteEnabled?: boolean;
 }
 
 export interface StudyTask {
@@ -739,6 +759,110 @@ export interface StudyTelemetry {
   postVideoChecks: Record<string, PostVideoComprehensionRecord>;
 }
 
+export interface LearnerRecurringError {
+  tag: string;
+  exampleEn: string;
+  correctionEn: string;
+  count: number;
+  lastSeenAt: string;
+}
+
+export interface LearnerMoodEntry {
+  date: string;
+  mood: DailyMood;
+}
+
+export interface LearnerMemoryProfile {
+  learnerName: string;
+  cefrTarget: CefrLevel;
+  interests: string[];
+  recurringErrors: LearnerRecurringError[];
+  knownWordIds: string[];
+  learningWordIds: string[];
+  moodHistory: LearnerMoodEntry[];
+  lastCoachNoteAr: string;
+}
+
+export type FsrsCardKind = 'vocab' | 'error' | 'chunk';
+export type FsrsCardState = 0 | 1 | 2 | 3;
+
+export interface FsrsCardRecord {
+  id: string;
+  frontEn: string;
+  backAr: string;
+  lessonId: string;
+  kind: FsrsCardKind;
+  ipa?: string;
+  exampleEn?: string;
+  arabicContrastTip?: string;
+  /** ts-fsrs Card compatible fields (ISO strings for JSON persistence) */
+  due: string;
+  stability: number;
+  difficulty: number;
+  elapsed_days?: number;
+  scheduled_days: number;
+  learning_steps: number;
+  reps: number;
+  lapses: number;
+  state: FsrsCardState;
+  last_review?: string;
+}
+
+export interface StreakFreezeState {
+  availableFreezes: number;
+  maxFreezes: number;
+  frozenDates: string[];
+}
+
+export interface WeeklyGrowthReport {
+  weekStart: string;
+  totalMinutes: number;
+  lessonsCompleted: number;
+  bestTypingWpm: number;
+  improvedErrors: string[];
+  nextFocusPriorities: string[];
+}
+
+export interface LessonStageGateState {
+  lessonId: string;
+  videoWatchedPct: number;
+  videoCheckpointsPassed: string[];
+  workbookStudied: boolean;
+  discussionPassed: boolean;
+  discussionTurns: number;
+  quizPassed: boolean;
+  quizScorePct: number;
+  updatedAt?: string;
+}
+
+export interface PeriodicCheckpointProgress {
+  checkpointId: string;
+  afterLessonOrder: 3 | 6 | 9 | 12;
+  passed: boolean;
+  bestScorePct: number;
+  lastScorePct: number;
+  attemptsCount: number;
+  completedAt?: string;
+  wrongQuestionIds?: string[];
+}
+
+export interface CapstoneExamProgress {
+  examId: string;
+  levelGroup: 'A0' | 'A1' | 'A2-B1';
+  passed: boolean;
+  scorePct: number;
+  bestScorePct: number;
+  sectionScores: {
+    listeningPct: number;
+    readingPct: number;
+    oralPct: number;
+    writtenPct: number;
+  };
+  attemptsCount: number;
+  completedAt?: string;
+  feedbackAr?: string;
+}
+
 export interface AppState {
   version: number;
   settings: UserSettings;
@@ -779,5 +903,21 @@ export interface AppState {
   studyTelemetry?: StudyTelemetry;
   /** Gamified personal XP points */
   xpPoints?: number;
+  /** v2 Daily learner mood & energy state */
+  dailyMood?: DailyMood;
+  /** v2 Streak Freeze state preserving weekly momentum */
+  streakFreeze?: StreakFreezeState;
+  /** v2 Persistent learner memory profile across tutor & drills */
+  learnerMemory?: LearnerMemoryProfile;
+  /** v2 Spaced-repetition FSRS card records */
+  fsrsCards?: FsrsCardRecord[];
+  /** v2 Sequential 4-stage lesson gates keyed by InteractiveLesson.id */
+  lessonGates?: Record<string, LessonStageGateState>;
+  /** v2 Periodic spiral checkpoint exam progress keyed by checkpointId */
+  checkpointProgress?: Record<string, PeriodicCheckpointProgress>;
+  /** v2 Level Capstone exam progress keyed by examId */
+  capstoneExams?: Record<string, CapstoneExamProgress>;
+  /** v2 Enable lightweight Mixture-of-Agents synthesis for deep tutor roles */
+  moaLiteEnabled?: boolean;
   updatedAt: string;
 }

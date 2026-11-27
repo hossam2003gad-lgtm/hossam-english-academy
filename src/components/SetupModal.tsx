@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,6 +11,9 @@ import {
   Copy,
   DatabaseBackup,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
   Film,
   KeyRound,
   Layers,
@@ -20,14 +24,20 @@ import {
   PlusCircle,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
   UserPlus,
   Volume2,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type {
+  AiProviderId,
+  AiTutorSettings,
   AppState,
   AudioAccent,
   AudioSettings,
@@ -41,6 +51,12 @@ import type {
   VideoResource,
   VideoTimeRange,
 } from '@/types/coach';
+import {
+  DEFAULT_AI_TUTOR_SETTINGS,
+  getAiProviderById,
+  parseApiKeyPool,
+  summarizeApiKeyPool,
+} from '@/data/aiProviders';
 import {
   CURRICULUM_RESOURCES,
   DEFAULT_ACTIVE_TRACK_IDS,
@@ -73,7 +89,7 @@ import { exportBackupJson, type ImportBackupResult } from '@/utils/storage';
 import type { CloudSyncStatus } from '@/components/HeaderStats';
 import { parseYouTubeUrl } from '@/components/YouTubeStudio';
 
-export type SetupSection = 'general' | 'tracks' | 'custom' | 'backup' | 'cloud';
+export type SetupSection = 'general' | 'ai' | 'tracks' | 'custom' | 'backup' | 'cloud';
 
 export interface SetupModalProps {
   isOpen: boolean;
@@ -117,6 +133,11 @@ export interface SetupModalProps {
   onCloudSignOut?: () => Promise<CloudSignOutResult>;
   onCloudPushNow?: () => Promise<PushCloudStateResult>;
   onCloudPullNow?: () => Promise<{ ok: boolean; summaryAr?: string; errorAr?: string }>;
+  /** v2 optional enhancements */
+  onUpdateAiSettings?: (patch: Partial<AiTutorSettings>) => void;
+  onToggleMoaLite?: (enabled: boolean) => void;
+  theme?: 'light' | 'dark';
+  onToggleTheme?: (nextTheme: 'light' | 'dark') => void;
 }
 
 const LEARNING_GOAL_ORDER: LearningGoal[] = [
@@ -129,6 +150,24 @@ const LEARNING_GOAL_ORDER: LearningGoal[] = [
 const ENGLISH_LEVEL_ORDER: EnglishLevel[] = ['A1-A2', 'A2-B1', 'B1-B2'];
 
 const MURAD_HIGH_YIELD_EPISODES = [3, 4, 5, 6, 9, 10, 12, 14, 19, 20, 33];
+
+const CHINESE_GATEWAY_IDS: AiProviderId[] = [
+  'zhipu',
+  'siliconflow',
+  'modelscope',
+  'dashscope',
+  'deepseek',
+  'moonshot',
+];
+
+const GLOBAL_FREE_PROVIDER_IDS: AiProviderId[] = [
+  'cerebras',
+  'gemini',
+  'groq',
+  'openrouter',
+  'mistral',
+  'runcrate',
+];
 
 export function SetupModal({
   isOpen,
@@ -160,6 +199,8 @@ export function SetupModal({
   onCloudSignOut,
   onCloudPushNow,
   onCloudPullNow,
+  onUpdateAiSettings,
+  onToggleMoaLite,
 }: SetupModalProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [section, setSection] = useState<SetupSection>(initialSection);
@@ -181,7 +222,9 @@ export function SetupModal({
     state.settings.pacePreset ?? 'balanced',
   );
   const [learningGoal, setLearningGoal] = useState<LearningGoal>(
-    state.settings.learningGoal ?? (state.settings.interviewType as LearningGoal | undefined) ?? 'daily_fluency',
+    state.settings.learningGoal ??
+      (state.settings.interviewType as LearningGoal | undefined) ??
+      'daily_fluency',
   );
   const [currentLevel, setCurrentLevel] = useState<EnglishLevel>(
     state.settings.currentLevel ?? 'A2-B1',
@@ -203,7 +246,29 @@ export function SetupModal({
     audioSettings.preferredNeuralVoiceId,
   );
 
-  // Murad L2 Limits State (Full & High-yield share PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1)
+  // Unified AI Coach + MoA Lite + 12 Provider Keys State
+  const currentAiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const [moaLiteEnabled, setMoaLiteEnabled] = useState<boolean>(
+    state.moaLiteEnabled ??
+      state.settings.moaLiteEnabled ??
+      currentAiSettings.moaLiteEnabled ??
+      true,
+  );
+  const [apiKeyDrafts, setApiKeyDrafts] = useState<Partial<Record<AiProviderId, string>>>(
+    () => ({ ...(currentAiSettings.apiKeys ?? {}) }),
+  );
+  const [revealedProviders, setRevealedProviders] = useState<Partial<Record<AiProviderId, boolean>>>(
+    {},
+  );
+
+  // Offline PWA Diagnostics State
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+  );
+  const [pwaSwReady, setPwaSwReady] = useState<boolean>(false);
+  const [pwaCacheCount, setPwaCacheCount] = useState<number>(0);
+
+  // Murad L2 Limits State
   const muradFullRange = state.settings.playlistLimits['res-murad-l2-full'] ?? {
     startEpisode: 3,
     endEpisode: 10,
@@ -277,7 +342,7 @@ export function SetupModal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  // Reset active section and transient banners only when modal opens or initialSection changes
+  // Reset active section and transient banners when modal opens or initialSection changes
   useEffect(() => {
     if (!isOpen) return;
     setSection(initialSection);
@@ -294,6 +359,36 @@ export function SetupModal({
     }
   }, [isOpen, initialSection]);
 
+  // Monitor Online + PWA Service Worker / Cache status safely
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return;
+    const syncOnline = () => setIsOnline(navigator.onLine !== false);
+    syncOnline();
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+
+    if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistration === 'function') {
+      void navigator.serviceWorker
+        .getRegistration('/')
+        .then((reg) => {
+          setPwaSwReady(Boolean(reg?.active || reg?.installing || reg?.waiting));
+        })
+        .catch(() => setPwaSwReady(false));
+    }
+
+    if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+      void caches
+        .keys()
+        .then((keys) => setPwaCacheCount(keys.length))
+        .catch(() => setPwaCacheCount(0));
+    }
+
+    return () => {
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
+    };
+  }, [isOpen]);
+
   // Sync form inputs whenever modal is open and persisted settings update
   useEffect(() => {
     if (!isOpen) return;
@@ -309,6 +404,13 @@ export function SetupModal({
     );
     setCurrentLevel(state.settings.currentLevel ?? 'A2-B1');
     setStudentName(state.settings.userName || state.settings.studentName || 'حسام');
+    setMoaLiteEnabled(
+      state.moaLiteEnabled ??
+        state.settings.moaLiteEnabled ??
+        state.settings.aiTutor?.moaLiteEnabled ??
+        true,
+    );
+    setApiKeyDrafts({ ...(state.settings.aiTutor?.apiKeys ?? {}) });
 
     const mf = state.settings.playlistLimits['res-murad-l2-full'];
     if (mf) {
@@ -335,9 +437,9 @@ export function SetupModal({
       setAhmadStartMin(Math.floor(ay.startSec / 60));
       setAhmadEndMin(Math.ceil(ay.endSec / 60));
     }
-  }, [isOpen, state.settings]);
+  }, [isOpen, state.settings, state.moaLiteEnabled]);
 
-  // Focus close button on initial modal open only (never steal focus on settings mutations)
+  // Focus close button on initial modal open only
   useEffect(() => {
     if (!isOpen) return;
     closeButtonRef.current?.focus();
@@ -353,6 +455,91 @@ export function SetupModal({
   const slotPreview = getSlotCapacities(dailyHours, state.settings.slotWeights);
   const parsedCustomUrl = parseYouTubeUrl(customUrl);
   const activeSet = new Set(state.settings.activeTrackIds);
+  const keyPoolStats = summarizeApiKeyPool(apiKeyDrafts);
+
+  const persistAiConfiguration = (
+    nextKeys: Partial<Record<AiProviderId, string>>,
+    nextMoa: boolean,
+    bannerTextAr: string,
+  ) => {
+    const cleanedKeys: Partial<Record<AiProviderId, string>> = {};
+    for (const [pid, rawVal] of Object.entries(nextKeys)) {
+      const trimmed = typeof rawVal === 'string' ? rawVal.trim() : '';
+      if (trimmed) {
+        cleanedKeys[pid as AiProviderId] = trimmed;
+      }
+    }
+
+    if (onUpdateAiSettings) {
+      onUpdateAiSettings({
+        apiKeys: cleanedKeys,
+        moaLiteEnabled: nextMoa,
+      });
+    } else {
+      onApplySettings({
+        moaLiteEnabled: nextMoa,
+        aiTutor: {
+          ...currentAiSettings,
+          apiKeys: cleanedKeys,
+          moaLiteEnabled: nextMoa,
+        },
+      });
+    }
+    onToggleMoaLite?.(nextMoa);
+    setFeedbackBanner({ type: 'success', textAr: bannerTextAr });
+  };
+
+  const handleToggleMoaLiteClick = () => {
+    const nextMoa = !moaLiteEnabled;
+    setMoaLiteEnabled(nextMoa);
+    persistAiConfiguration(
+      apiKeyDrafts,
+      nextMoa,
+      nextMoa
+        ? 'تم تفعيل «MoA Lite المدقق المزدوج» للاختبارات الشاملة والخطط والمواقف.'
+        : 'تم إيقاف «MoA Lite» واستخدام الاستجابة السريعة الأحادية فقط.',
+    );
+  };
+
+  const handleSaveAiKeys = (e: React.FormEvent) => {
+    e.preventDefault();
+    const stats = summarizeApiKeyPool(apiKeyDrafts);
+    persistAiConfiguration(
+      apiKeyDrafts,
+      moaLiteEnabled,
+      stats.totalKeys > 0
+        ? `تم حفظ ${stats.totalKeys} مفتاحاً عبر ${stats.providerCount} مزوّد في مسبح التوجيه الموحد (Role Router).`
+        : 'تم مسح المفاتيح الشخصية — يعمل الموجّه حالياً عبر البوابات المجانية بدون مفتاح (Pollinations / Kilo / LLM7).',
+    );
+  };
+
+  const handleRefreshOfflinePwaCache = async () => {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      try {
+        const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+        setPwaSwReady(Boolean(reg.active || reg.installing || reg.waiting));
+        reg.active?.postMessage({
+          type: 'CACHE_OFFLINE_URLS',
+          urls: ['/', '/index.html', '/manifest.webmanifest'],
+        });
+        if (typeof caches !== 'undefined') {
+          const keys = await caches.keys();
+          setPwaCacheCount(keys.length);
+        }
+        setFeedbackBanner({
+          type: 'success',
+          textAr: 'تم تحديث ذاكرة العمل بدون إنترنت (PWA Shell & Offline Books Cache) بنجاح.',
+        });
+        return;
+      } catch {
+        // Fallback below
+      }
+    }
+    setFeedbackBanner({
+      type: 'error',
+      textAr: 'متصفحك الحالي لا يدعم Service Worker أو وضع الأوفلاين.',
+    });
+  };
 
   const handleSaveGeneral = (e: React.FormEvent) => {
     e.preventDefault();
@@ -368,6 +555,7 @@ export function SetupModal({
       currentLevel,
       userName: studentName.trim() || 'حسام',
       studentName: studentName.trim() || 'حسام',
+      moaLiteEnabled,
     });
     setFeedbackBanner({ type: 'success', textAr: res.rescheduleSummary });
   };
@@ -787,6 +975,185 @@ export function SetupModal({
     }
   };
 
+  const renderProviderKeyCard = (providerId: AiProviderId) => {
+    const info = getAiProviderById(providerId);
+    const val = apiKeyDrafts[providerId] ?? '';
+    const count = parseApiKeyPool(val).length;
+    const revealed = Boolean(revealedProviders[providerId]);
+
+    return (
+      <div
+        key={providerId}
+        className="rounded-xl border border-border-hairline bg-surface p-3.5 space-y-2"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <label
+                htmlFor={`api-key-${providerId}`}
+                className="text-xs sm:text-sm font-extrabold text-ink"
+              >
+                <bdi dir="ltr">{info.nameEn}</bdi>
+              </label>
+              <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
+                <bdi dir="ltr">{info.defaultModel}</bdi>
+              </span>
+              {count > 0 ? (
+                <span className="studio-badge bg-success-tint text-success border-success-border text-[11px] tabular-nums">
+                  {count} {count === 1 ? 'مفتاح' : 'مفاتيح'}
+                </span>
+              ) : null}
+            </div>
+            <p className="text-[11px] text-ink-muted">{info.badgeAr}</p>
+          </div>
+
+          {info.getKeyUrl ? (
+            <a
+              href={info.getKeyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="studio-btn min-h-[34px] py-1 px-2.5 text-[11px] shrink-0"
+            >
+              <span>احصل على مفتاح</span>
+              <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+            </a>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            id={`api-key-${providerId}`}
+            type={revealed ? 'text' : 'password'}
+            dir="ltr"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={`Paste ${info.nameEn} API key (comma/newline for multiple)...`}
+            value={val}
+            onChange={(e) =>
+              setApiKeyDrafts((prev) => ({
+                ...prev,
+                [providerId]: e.target.value,
+              }))
+            }
+            className="studio-input text-xs font-mono flex-1"
+          />
+          <button
+            type="button"
+            aria-label={revealed ? `إخفاء مفتاح ${info.nameEn}` : `إظهار مفتاح ${info.nameEn}`}
+            onClick={() =>
+              setRevealedProviders((prev) => ({
+                ...prev,
+                [providerId]: !prev[providerId],
+              }))
+            }
+            className="studio-btn min-h-[40px] px-2.5 shrink-0"
+          >
+            {revealed ? (
+              <EyeOff className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+            ) : (
+              <Eye className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderUnifiedAiOverviewCard = (compact: boolean) => (
+    <div className="studio-card p-4 space-y-3 border-primary-border bg-primary-tint/35">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1 min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>عقل واحد موحّد (Role Router)</span>
+            </span>
+            <span className="studio-badge bg-surface text-ink border-border-strong text-xs tabular-nums">
+              <bdi dir="ltr">{keyPoolStats.totalKeys}</bdi> مفاتيح مدمجة ·{' '}
+              <bdi dir="ltr">{keyPoolStats.providerCount}</bdi> مزوّد
+            </span>
+          </div>
+          <p className="text-xs text-ink-muted leading-relaxed">
+            يوزّع الطلبات تلقائياً حسب المهمة: سرعة فائقة للمكالمة الصوتية الحية، وعمق سياقي لشرح
+            الدفتر والامتحانات الشاملة، مع تدوير تلقائي عند <bdi dir="ltr">429</bdi> وبوابات مجانية
+            مدمجة بدون مفتاح (<bdi dir="ltr">Pollinations / Kilo / LLM7</bdi>).
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            aria-pressed={moaLiteEnabled}
+            onClick={handleToggleMoaLiteClick}
+            className={`studio-btn min-h-[42px] py-1.5 px-3 text-xs ${
+              moaLiteEnabled ? 'is-selected' : ''
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+            <span>
+              <bdi dir="ltr">MoA Lite</bdi> المدقق المزدوج:{' '}
+              <strong>{moaLiteEnabled ? 'مفعّل' : 'متوقف'}</strong>
+            </span>
+          </button>
+
+          {compact ? (
+            <button
+              type="button"
+              onClick={() => setSection('ai')}
+              className="studio-btn studio-btn-primary min-h-[42px] py-1.5 px-3 text-xs"
+            >
+              <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>إدارة مفاتيح الـ 12 مزوّد</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderOfflinePwaCard = () => (
+    <div className="studio-card p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span
+            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+              isOnline
+                ? 'bg-success-tint text-success'
+                : 'bg-warning-tint text-warning-hover'
+            }`}
+          >
+            {isOnline ? (
+              <Wifi className="h-5 w-5" aria-hidden="true" />
+            ) : (
+              <WifiOff className="h-5 w-5" aria-hidden="true" />
+            )}
+          </span>
+          <div>
+            <h3 className="text-sm font-extrabold text-ink">
+              حالة العمل بدون إنترنت (<bdi dir="ltr">Offline PWA</bdi>)
+            </h3>
+            <p className="text-xs text-ink-muted">
+              {isOnline ? 'متصل بالشبكة الآن' : 'وضع الأوفلاين نشط'} ·{' '}
+              {pwaSwReady
+                ? 'خدمة الكاش والتشغيل المسبق مفعّلة (/sw.js)'
+                : 'التخزين المحلي والملف التفاعلي جاهزان'}
+              {pwaCacheCount > 0 ? ` · ${pwaCacheCount} مخازن كاش` : ''}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleRefreshOfflinePwaCache()}
+          className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+        >
+          <RefreshCw className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+          <span>تحديث ذاكرة الأوفلاين</span>
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div
       className={
@@ -820,11 +1187,11 @@ export function SetupModal({
             </span>
             <div className="min-w-0">
               <h2 id="setup-modal-title" className="text-base sm:text-lg font-extrabold text-ink">
-                إعدادات الخطة، حدود الحلقات، والمصادر المخصصة
+                إعدادات الخطة، الذكاء الاصطناعي، المزامنة والأوفلاين
               </h2>
               <p className="text-xs text-ink-muted">
-                عدّل نظام الإتقان والساعات أو حدد مقاطع مراد و <bdi dir="ltr">ZAmericanEnglish</bdi> وأحمد
-                ياغي ١٠٠ ساعة
+                العقل الموحّد (<bdi dir="ltr">Role Router + MoA Lite</bdi>) · مفاتيح الـ 12 مزوّد ·
+                المزامنة السحابية <bdi dir="ltr">Supabase</bdi> · وضع <bdi dir="ltr">PWA</bdi>
               </p>
             </div>
           </div>
@@ -846,15 +1213,16 @@ export function SetupModal({
         <div
           role="tablist"
           aria-label="أقسام الإعدادات"
-          className="flex flex-wrap items-center gap-1.5 border-b border-border-hairline bg-surface-muted/70 px-4 sm:px-6 py-2.5"
+          className="studio-scroll-strip flex items-center gap-1.5 border-b border-border-hairline bg-surface-muted px-4 sm:px-6 py-2.5"
         >
           {(
             [
               { id: 'general', label: 'الإتقان والساعات', icon: SlidersHorizontal },
+              { id: 'ai', label: 'الذكاء الاصطناعي والمفاتيح', icon: Bot },
               { id: 'tracks', label: 'حدود الحلقات والمسارات', icon: Layers },
               { id: 'custom', label: 'فيديو / قائمة مخصصة', icon: PlusCircle },
               { id: 'backup', label: 'النسخ الاحتياطي JSON', icon: DatabaseBackup },
-              { id: 'cloud', label: 'المزامنة (Supabase)', icon: Cloud },
+              { id: 'cloud', label: 'المزامنة (Supabase) والأوفلاين', icon: Cloud },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -868,7 +1236,7 @@ export function SetupModal({
                   setSection(tab.id);
                   setFeedbackBanner(null);
                 }}
-                className={`studio-btn text-xs sm:text-sm py-1.5 px-3 ${
+                className={`studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 ${
                   section === tab.id ? 'is-selected' : ''
                 }`}
               >
@@ -886,8 +1254,8 @@ export function SetupModal({
               role="status"
               className={`rounded-xl border p-3.5 flex items-start gap-2.5 text-xs sm:text-sm ${
                 feedbackBanner.type === 'success'
-                  ? 'border-success-border bg-success-tint/70 text-ink'
-                  : 'border-danger-border bg-danger-tint/70 text-danger'
+                  ? 'border-success-border bg-success-tint text-ink'
+                  : 'border-danger-border bg-danger-tint text-danger'
               }`}
             >
               {feedbackBanner.type === 'success' ? (
@@ -899,9 +1267,10 @@ export function SetupModal({
             </div>
           ) : null}
 
-          {/* SECTION 1: General Settings */}
+          {/* SECTION 1: General Settings + Unified AI Overview + Offline PWA */}
           {section === 'general' ? (
             <form onSubmit={handleSaveGeneral} className="space-y-5">
+              {renderUnifiedAiOverviewCard(true)}
 
               {/* Personalization row: name + level */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1075,7 +1444,7 @@ export function SetupModal({
                     />
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-primary-border bg-primary-tint/35 px-3.5 py-2.5 text-xs text-ink-muted leading-relaxed">
+                  <div className="rounded-xl border border-primary-border bg-primary-tint px-3.5 py-2.5 text-xs text-ink leading-relaxed">
                     وضع <strong className="text-primary">الإتقان والإنجاز</strong> مفعّل — يتقدم جدولك
                     بحسب إتقانك للخطوات بدون عد تنازلي.
                   </div>
@@ -1150,7 +1519,6 @@ export function SetupModal({
 
               {/* Sequential Step-Locking & Female TTS Voice Settings */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-border-hairline">
-                {/* Strict Step Lock Enforcement Card (Always Enforced) */}
                 <div className="studio-card p-4 space-y-2.5 bg-surface">
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
@@ -1280,13 +1648,62 @@ export function SetupModal({
                   </div>
                 </div>
               </div>
+
+              {renderOfflinePwaCard()}
             </form>
           ) : null}
 
-          {/* SECTION 2: Episode Limits & Track Toggles */}
+          {/* SECTION 2: Unified AI Coach (Role Router + MoA Lite + 12 Providers) */}
+          {section === 'ai' ? (
+            <form onSubmit={handleSaveAiKeys} className="space-y-5">
+              {renderUnifiedAiOverviewCard(false)}
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                    البوابات الصينية والمفتوحة (٦ مزودين — مجانية وسريعة)
+                  </h3>
+                  <span className="text-xs text-ink-muted">
+                    يمكنك لصق مفتاح أو عدة مفاتيح مفصولة بسطر أو فاصلة
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {CHINESE_GATEWAY_IDS.map((pid) => renderProviderKeyCard(pid))}
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-2 border-t border-border-hairline">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                    المزودون العالميون والأمريكيون المجانيون (٦ مزودين)
+                  </h3>
+                  <span className="text-xs text-ink-muted">
+                    تُحفظ محلياً فقط وتُحذف تلقائياً من أي مزامنة سحابية
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {GLOBAL_FREE_PROVIDER_IDS.map((pid) => renderProviderKeyCard(pid))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <p className="text-xs text-ink-muted">
+                  الأمان: مفاتيح API لا تخرج أبداً في النسخ السحابي لـ Supabase.
+                </p>
+                <button type="submit" className="studio-btn studio-btn-primary text-sm">
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  <span>حفظ مفاتيح الذكاء الاصطناعي وإعدادات Role Router</span>
+                </button>
+              </div>
+
+              {renderOfflinePwaCard()}
+            </form>
+          ) : null}
+
+          {/* SECTION 3: Episode Limits & Track Toggles */}
           {section === 'tracks' ? (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-border bg-primary-tint/50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-border bg-primary-tint p-3.5">
                 <p className="text-xs sm:text-sm text-ink leading-relaxed">
                   <strong>الخطة الذهبية الموصى بها لحسام</strong> مفعلة افتراضياً لبناء الإنجليزية خطوة
                   بخطوة، مع إمكانية ضبط حدود حلقات مراد و <bdi dir="ltr">ZAmericanEnglish</bdi> ومقاطع
@@ -1326,7 +1743,7 @@ export function SetupModal({
                 </div>
 
                 {/* Recommended High-Yield Subset */}
-                <div className="rounded-xl bg-surface-muted/70 border border-border-hairline p-3 space-y-2.5">
+                <div className="rounded-xl bg-surface-muted border border-border-hairline p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-ink">
                       المسار الموصى به (أهم الحلقات المنتقاة لبناء المحادثة والقواعد):
@@ -1445,8 +1862,7 @@ export function SetupModal({
                   </h3>
                 </div>
 
-                {/* Listening Track (Recommended) */}
-                <div className="rounded-xl bg-surface-muted/70 border border-border-hairline p-3 space-y-2.5">
+                <div className="rounded-xl bg-surface-muted border border-border-hairline p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="text-xs font-bold text-ink block">
@@ -1503,7 +1919,6 @@ export function SetupModal({
                   </div>
                 </div>
 
-                {/* Conversation Level 1 */}
                 <div className="rounded-xl bg-surface border border-border-hairline p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -1694,7 +2109,7 @@ export function SetupModal({
             </div>
           ) : null}
 
-          {/* SECTION 3: Custom YouTube Videos & Playlists */}
+          {/* SECTION 4: Custom YouTube Videos & Playlists */}
           {section === 'custom' ? (
             <div className="space-y-5">
               <form onSubmit={handleCreateCustomResource} className="studio-card p-4 space-y-4">
@@ -1884,7 +2299,6 @@ export function SetupModal({
                 </div>
               </form>
 
-              {/* List of Saved Custom Resources */}
               <div className="studio-card p-4 space-y-3">
                 <h4 className="text-sm font-extrabold text-ink">
                   الموارد المخصصة المضافة ({state.customResources.length})
@@ -1898,7 +2312,7 @@ export function SetupModal({
                     {state.customResources.map((res) => (
                       <li
                         key={res.id}
-                        className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3 flex items-center justify-between gap-3"
+                        className="rounded-xl border border-border-hairline bg-surface-muted p-3 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0 space-y-0.5">
                           <span className="text-sm font-bold text-ink block truncate">
@@ -1928,7 +2342,7 @@ export function SetupModal({
             </div>
           ) : null}
 
-          {/* SECTION 4: JSON Export / Import & Reset */}
+          {/* SECTION 5: JSON Export / Import & Reset */}
           {section === 'backup' ? (
             <div className="space-y-5">
               <div className="studio-card p-4 space-y-3">
@@ -1963,7 +2377,7 @@ export function SetupModal({
                   aria-label="محتوى النسخة الاحتياطية JSON"
                   rows={4}
                   value={backupJsonPreview}
-                  className="studio-input text-xs font-mono bg-surface-muted/60"
+                  className="studio-input text-xs font-mono bg-surface-muted"
                 />
               </div>
 
@@ -2019,7 +2433,7 @@ export function SetupModal({
                     <span>إعادة تعيين الخطة بالكامل</span>
                   </button>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-2 bg-danger-tint/50 p-3 rounded-xl border border-danger-border">
+                  <div className="flex flex-wrap items-center gap-2 bg-danger-tint p-3 rounded-xl border border-danger-border">
                     <span className="text-xs font-bold text-danger">
                       تأكيد: سيتم مسح تقدمك الحالي والبدء من جديد.
                     </span>
@@ -2050,10 +2464,11 @@ export function SetupModal({
             </div>
           ) : null}
 
-          {/* SECTION 5: Cloud Sync (Supabase) */}
+          {/* SECTION 6: Cloud Sync (Supabase) + Offline PWA */}
           {section === 'cloud' ? (
             <div className="space-y-5">
-              {/* Connection Status Card */}
+              {renderOfflinePwaCard()}
+
               <div className="studio-card p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
@@ -2112,7 +2527,7 @@ export function SetupModal({
                 </div>
 
                 {isCloudSessionActive ? (
-                  <div className="rounded-xl border border-success-border bg-success-tint/40 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="rounded-xl border border-success-border bg-success-tint p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span>
                       {cloudUserEmail ? (
                         <>
@@ -2124,7 +2539,7 @@ export function SetupModal({
                       ) : (
                         <>
                           الحفظ التلقائي على <strong className="text-ink"><bdi dir="ltr">Supabase</bdi></strong>{' '}
-                          يعمل الآن! تقدّمك ودرجاتك تُرفع تلقائياً للسحابة.
+                          يعمل الآن! تقدّمك ودرجاتك تُرفع تلقائياً للسحابة (مع حذف مفاتيح API قبل الرفع).
                         </>
                       )}
                     </span>
@@ -2142,7 +2557,6 @@ export function SetupModal({
                 ) : null}
               </div>
 
-              {/* Authenticated Sync Actions OR Email/Password Auth Form */}
               {isCloudSessionActive ? (
                 <div className="space-y-4">
                   <div className="studio-card p-4 space-y-3">
@@ -2272,7 +2686,7 @@ export function SetupModal({
                   </div>
 
                   {!supaConfig.isConfigured ? (
-                    <div className="rounded-xl border border-warning-border bg-warning-tint/60 p-3 text-xs text-warning-hover font-semibold">
+                    <div className="rounded-xl border border-warning-border bg-warning-tint p-3 text-xs text-warning-hover font-semibold">
                       لم يتم العثور على إعدادات <bdi dir="ltr">Supabase</bdi> بعد. أدخل رابط المشروع
                       ومفتاح <bdi dir="ltr">Anon Key</bdi> في القسم أدناه لتفعيل تسجيل الدخول.
                     </div>
@@ -2433,7 +2847,7 @@ export function SetupModal({
               </div>
 
               {/* SQL Migration Note */}
-              <div className="rounded-xl border border-primary-border bg-primary-tint/45 p-3.5 space-y-1.5 text-xs text-ink">
+              <div className="rounded-xl border border-primary-border bg-primary-tint p-3.5 space-y-1.5 text-xs text-ink">
                 <p className="font-extrabold text-primary">
                   ملاحظة إعداد قاعدة البيانات (<bdi dir="ltr">SQL Migration</bdi>):
                 </p>

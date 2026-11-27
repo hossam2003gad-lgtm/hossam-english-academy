@@ -4,14 +4,26 @@ import {
   KEYBOARD_ROWS,
   TYPING_ERGONOMICS_RULES,
   TYPING_LESSONS,
+  TYPING_TIMED_MODES,
+  calculateTimedTypingMetrics,
   calculateTypingMetrics,
   getFingerGuideForChar,
+  getShiftHandForChar,
+  resolveTypingLessonById,
 } from '@/data/typingLessons';
-import { INTERACTIVE_LESSONS } from '@/data/lessons';
-import { QUIZZES } from '@/data/quizzes';
-import { CURRICULUM_RESOURCES } from '@/data/curriculum';
 import {
+  INTERACTIVE_LESSONS,
+  getLessonCheckpoints,
+  resolveCheckpointVideoIndex,
+} from '@/data/lessons';
+import { QUIZZES } from '@/data/quizzes';
+import { CURRICULUM_RESOURCES, getLessonVideoBundle } from '@/data/curriculum';
+import {
+  CURATED_EXTERNAL_CHANNELS,
+  FREE_ENGLISH_BOOKS_LIBRARY,
   buildComprehensionQuestionsForResource,
+  buildYouGlishUrl,
+  filterFreeBooksLibrary,
   getLessonTeacherPrescription,
 } from '@/data/learningLibrary';
 import {
@@ -22,16 +34,60 @@ import {
 } from '@/utils/scheduler';
 import type { StudyTask } from '@/types/coach';
 
-describe('typingLessons & 4-track daily classification', () => {
-  it('provides 6 progressive English keyboard & work-speed typing lessons', () => {
-    expect(TYPING_LESSONS.length).toBe(6);
-    expect(TYPING_LESSONS[0].focusKeysEn).toContain('A S D F');
-    expect(
-      TYPING_LESSONS.some((l) => l.prompts.some((p) => p.textEn.includes('%'))),
-    ).toBe(true);
+const hasArabicChars = (text: string) => /[\u0600-\u06FF]/.test(text);
+
+describe('v2 12-Lesson Typing Dojo', () => {
+  it('provides 12 progressive 2-keys-per-step micro-lessons from F & J through timed 15s/30s/60s fluency', () => {
+    expect(TYPING_LESSONS.length).toBe(12);
+    expect(TYPING_LESSONS.map((l) => l.orderIndex)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+    ]);
+
+    expect(TYPING_LESSONS[0].focusKeysEn).toBe('F & J');
+    expect(TYPING_LESSONS[1].focusKeysEn).toBe('D & K');
+    expect(TYPING_LESSONS[2].focusKeysEn).toBe('S & L');
+    expect(TYPING_LESSONS[3].focusKeysEn).toBe('A & ;');
+    expect(TYPING_LESSONS[4].focusKeysEn).toBe('G & H');
+
+    // Step 1 strictly uses only F, J, and spaces
+    for (const p of TYPING_LESSONS[0].prompts) {
+      expect(p.textEn).toMatch(/^[fj ]+$/);
+    }
+    // Step 2 strictly adds D and K
+    for (const p of TYPING_LESSONS[1].prompts) {
+      expect(p.textEn).toMatch(/^[fjdk ]+$/);
+    }
+    // Step 3 strictly adds S and L
+    for (const p of TYPING_LESSONS[2].prompts) {
+      expect(p.textEn).toMatch(/^[fjdksl ]+$/);
+    }
+    // Step 6 focuses on real short home-row English words only
+    const lesson6Text = TYPING_LESSONS[5].prompts.map((p) => p.textEn).join(' ');
+    for (const word of ['dad', 'sad', 'fall', 'ask', 'salad', 'flask', 'glass']) {
+      expect(lesson6Text).toContain(word);
+    }
+    for (const p of TYPING_LESSONS[5].prompts) {
+      expect(p.textEn).toMatch(/^[asdfghjkl; ]+$/);
+    }
+
+    // Step 7 covers E & I + R & U
+    expect(TYPING_LESSONS[6].focusKeysEn).toContain('E & I');
+    expect(TYPING_LESSONS[6].focusKeysEn).toContain('R & U');
+    // Step 9 covers bottom row C V M N
+    expect(TYPING_LESSONS[8].focusKeysEn).toContain('C V M N');
+    // Step 10 covers Capitals with Left/Right Shift
+    expect(TYPING_LESSONS[9].prompts.some((p) => /[A-Z]/.test(p.textEn))).toBe(true);
+    // Step 11 covers Numbers, %, and code/trading symbols
+    const step11Text = TYPING_LESSONS[10].prompts.map((p) => p.textEn).join(' ');
+    expect(step11Text).toContain('%');
+    expect(step11Text).toContain('XAUUSD');
+    expect(step11Text).toContain('git push');
+    // Step 12 supports 15s, 30s, 60s timed modes with real sentences from Hossam's lessons
+    expect(TYPING_LESSONS[11].timedModesSec).toEqual([15, 30, 60]);
+    expect(TYPING_TIMED_MODES.map((m) => m.durationSec)).toEqual([15, 30, 60]);
   });
 
-  it('maps home bumps F and J, uppercase letters, space, and % symbols to exact fingers', () => {
+  it('maps home bumps F and J, uppercase letters, Shift hand opposition, space, and % symbols accurately', () => {
     const fGuide = getFingerGuideForChar('f');
     expect(fGuide.baseKey).toBe('F');
     expect(fGuide.handAr).toBe('اليد اليسرى');
@@ -40,6 +96,10 @@ describe('typingLessons & 4-track daily classification', () => {
     const upperG = getFingerGuideForChar('G');
     expect(upperG.baseKey).toBe('G');
     expect(upperG.requiresShift).toBe(true);
+    // Left-hand capital G uses Right Shift; right-hand capital H uses Left Shift
+    expect(getShiftHandForChar('G')).toBe('right');
+    expect(getShiftHandForChar('H')).toBe('left');
+    expect(getShiftHandForChar('f')).toBeNull();
 
     const pct = getFingerGuideForChar('%');
     expect(pct.baseKey).toBe('5');
@@ -50,12 +110,12 @@ describe('typingLessons & 4-track daily classification', () => {
     expect(space.handAr).toBe('كلا الإبهامين');
   });
 
-  it('computes WPM, accuracy percentage, and pass threshold accurately', () => {
+  it('computes WPM, timed accuracy, legacy ID resolution, and pass thresholds accurately', () => {
     const res = calculateTypingMetrics({
       targetText: 'Hello Hossam 100% ready!', // 24 chars
       typedLength: 24,
       errorCount: 1,
-      elapsedMs: 12000, // 0.2 minutes -> ~24 WPM
+      elapsedMs: 12000,
       targetWpm: 16,
       minAccuracyPct: 88,
     });
@@ -63,17 +123,144 @@ describe('typingLessons & 4-track daily classification', () => {
     expect(res.accuracyPct).toBe(96);
     expect(res.wpm).toBeGreaterThanOrEqual(20);
     expect(res.passed).toBe(true);
+
+    const timed = calculateTimedTypingMetrics({
+      typedText: TYPING_TIMED_MODES[0].passageEn,
+      targetText: TYPING_TIMED_MODES[0].passageEn,
+      errorCount: 1,
+      durationSec: 15,
+    });
+    expect(timed.wpm).toBeGreaterThanOrEqual(40);
+    expect(timed.accuracyPct).toBeGreaterThanOrEqual(95);
+    expect(timed.passed).toBe(true);
+
+    expect(resolveTypingLessonById('typing-1-home-row').id).toBe('typing-6-home-row-words');
+    expect(resolveTypingLessonById('typing-12-timed-fluency').id).toBe('typing-12-timed-fluency');
   });
 
-  it('enriches all 12 A0-B1 interactive lessons with structured pedagogical guides', () => {
+  it('provides full ergonomics posture rules, 9 finger-color zones, and home-bump QWERTY mapping', () => {
+    expect(TYPING_ERGONOMICS_RULES.length).toBe(4);
+    expect(FINGER_ZONES.length).toBe(9);
+    const homeRow = KEYBOARD_ROWS[2];
+    const bumps = homeRow.filter((k) => k.isHomeBump).map((k) => k.key);
+    expect(bumps).toEqual(['F', 'J']);
+    expect(
+      KEYBOARD_ROWS.flat().every((k) => FINGER_ZONES.some((z) => z.id === k.fingerId)),
+    ).toBe(true);
+  });
+
+  it('records best WPM, accuracy, attempts, and XP in typingProgress', () => {
+    const initial = createInitialAppState();
+    const afterFirst = recordTypingResult(initial, 'typing-1-fj-bumps', 18, 92);
+    expect(afterFirst.typingProgress?.['typing-1-fj-bumps']?.bestWpm).toBe(18);
+    expect(afterFirst.typingProgress?.['typing-1-fj-bumps']?.passed).toBe(true);
+    expect(afterFirst.xpPoints).toBe((initial.xpPoints ?? 0) + 25);
+
+    const afterSecond = recordTypingResult(afterFirst, 'typing-1-fj-bumps', 26, 95);
+    expect(afterSecond.typingProgress?.['typing-1-fj-bumps']?.bestWpm).toBe(26);
+    expect(afterSecond.typingProgress?.['typing-1-fj-bumps']?.attempts).toBe(2);
+  });
+});
+
+describe('v2 Multi-Video Bundles, Checkpoints & Open Library', () => {
+  it('equips all 12 A0-B1 lessons with multi-video bundles (Arabic foundation + native video) and 3-4 Edpuzzle checkpoints', () => {
     expect(INTERACTIVE_LESSONS.length).toBe(12);
+
+    const nativeChannels = new Set([
+      'Speak English With Vanessa',
+      'English with Lucy',
+      'mmmEnglish',
+      'Learn English with Bob the Canadian',
+      "Rachel's English",
+      'BBC Learning English',
+      'VOA Learning English',
+      'Business English Benjamin · engVid',
+    ]);
+    const foundationChannels = new Set([
+      'zAmericanEnglish',
+      'Taleek',
+      'تعلم الانجليزية مع مراد English Language',
+      'تعلم الإنجليزية مع أحمد ياغي',
+    ]);
+
     for (const lesson of INTERACTIVE_LESSONS) {
       expect(lesson.whyItMattersAr?.length).toBeGreaterThan(15);
       expect(lesson.simpleBreakdownAr?.length).toBe(3);
       expect(lesson.pronunciationSecretAr?.length).toBeGreaterThan(10);
+
+      // Video bundle checks
+      expect(lesson.videoBundle.length).toBeGreaterThanOrEqual(2);
+      expect(getLessonVideoBundle(lesson.id)).toEqual(lesson.videoBundle);
+      expect(
+        lesson.videoBundle.some((v) => foundationChannels.has(v.channel)),
+        `Missing foundational Arabic video in ${lesson.id}`,
+      ).toBe(true);
+      expect(
+        lesson.videoBundle.some((v) => nativeChannels.has(v.channel)),
+        `Missing native English video in ${lesson.id}`,
+      ).toBe(true);
+      for (const item of lesson.videoBundle) {
+        expect(item.videoId).toMatch(/^[A-Za-z0-9_-]{11}$/);
+        expect(item.youtubeUrl).toContain(item.videoId);
+      }
+
+      // Timestamped Edpuzzle checkpoints (3-4 per lesson, 100% English prompts/options)
+      expect(lesson.videoCheckpoints.length).toBeGreaterThanOrEqual(3);
+      expect(lesson.videoCheckpoints.length).toBeLessThanOrEqual(4);
+      expect(getLessonCheckpoints(lesson.id)).toEqual(lesson.videoCheckpoints);
+      for (const cp of lesson.videoCheckpoints) {
+        expect(cp.timeSec).toBeGreaterThan(0);
+        expect(hasArabicChars(cp.promptEn)).toBe(false);
+        expect(cp.options.length).toBeGreaterThanOrEqual(3);
+        expect(cp.correctIndex).toBeGreaterThanOrEqual(0);
+        expect(cp.correctIndex).toBeLessThan(cp.options.length);
+        for (const opt of cp.options) {
+          expect(hasArabicChars(opt)).toBe(false);
+        }
+        expect(hasArabicChars(cp.explanationEn)).toBe(false);
+        expect(cp.explanationAr.length).toBeGreaterThan(10);
+        const resolvedIdx = resolveCheckpointVideoIndex(lesson, cp);
+        expect(resolvedIdx).toBeGreaterThanOrEqual(0);
+        expect(resolvedIdx).toBeLessThan(lesson.videoBundle.length);
+      }
     }
   });
 
+  it('includes all required free open books/platforms, CEFR filtering, and YouGlish URL builder', () => {
+    const allUrls = FREE_ENGLISH_BOOKS_LIBRARY.map((b) => b.url).join(' ');
+    expect(allUrls).toContain('elllo.org');
+    expect(allUrls).toContain('americanenglish.state.gov');
+    expect(allUrls).toContain('learningenglish.voanews.com');
+    expect(allUrls).toContain('human.libretexts.org');
+    expect(allUrls).toContain('newsinlevels.com');
+    expect(allUrls).toContain('youglish.com');
+    expect(allUrls).toContain('collectedny.org');
+    expect(allUrls).toContain('english-e-reader.net');
+    expect(allUrls).toContain('learnenglish.britishcouncil.org');
+
+    expect(CURATED_EXTERNAL_CHANNELS.some((c) => c.name === 'mmmEnglish')).toBe(true);
+    expect(
+      CURATED_EXTERNAL_CHANNELS.some((c) => c.name.includes('Bob the Canadian')),
+    ).toBe(true);
+
+    expect(buildYouGlishUrl('good morning')).toBe(
+      'https://youglish.com/pronounce/good%20morning/english/us',
+    );
+    expect(buildYouGlishUrl('liquidity sweep', 'uk')).toBe(
+      'https://youglish.com/pronounce/liquidity%20sweep/english/uk',
+    );
+    expect(buildYouGlishUrl('   ')).toBe('https://youglish.com/english');
+
+    const a0Books = filterFreeBooksLibrary({ cefrLevel: 'A0' });
+    expect(a0Books.length).toBeGreaterThanOrEqual(2);
+    expect(a0Books.every((b) => b.cefrLevel === 'A0')).toBe(true);
+
+    const listeningItems = filterFreeBooksLibrary({ domain: 'listening' });
+    expect(listeningItems.some((b) => b.url.includes('elllo.org'))).toBe(true);
+  });
+});
+
+describe('4-track daily classification & 100% English prompts integrity', () => {
   it('classifies daily study tasks cleanly across grammar, expression, conversation, and writing', () => {
     const mkTask = (overrides: Partial<StudyTask>): StudyTask => ({
       id: 't1',
@@ -95,29 +282,6 @@ describe('typingLessons & 4-track daily classification', () => {
     expect(classifyTaskSkillTrack(mkTask({ titleAr: 'نسب التداول XAUUSD' }))).toBe('expression');
     expect(classifyTaskSkillTrack(mkTask({ titleAr: 'تدريب النطق والمحادثة', kind: 'practice' }))).toBe('conversation');
     expect(classifyTaskSkillTrack(mkTask({ titleAr: 'تمارين الكتابة والإملاء' }))).toBe('writing');
-  });
-
-  it('records best WPM, accuracy, attempts, and XP in typingProgress', () => {
-    const initial = createInitialAppState();
-    const afterFirst = recordTypingResult(initial, 'typing-1-home-row', 18, 92);
-    expect(afterFirst.typingProgress?.['typing-1-home-row']?.bestWpm).toBe(18);
-    expect(afterFirst.typingProgress?.['typing-1-home-row']?.passed).toBe(true);
-    expect(afterFirst.xpPoints).toBe((initial.xpPoints ?? 0) + 25);
-
-    const afterSecond = recordTypingResult(afterFirst, 'typing-1-home-row', 26, 95);
-    expect(afterSecond.typingProgress?.['typing-1-home-row']?.bestWpm).toBe(26);
-    expect(afterSecond.typingProgress?.['typing-1-home-row']?.attempts).toBe(2);
-  });
-
-  it('provides full ergonomics posture rules, 9 finger-color zones, and home-bump QWERTY mapping', () => {
-    expect(TYPING_ERGONOMICS_RULES.length).toBe(4);
-    expect(FINGER_ZONES.length).toBe(9);
-    const homeRow = KEYBOARD_ROWS[2];
-    const bumps = homeRow.filter((k) => k.isHomeBump).map((k) => k.key);
-    expect(bumps).toEqual(['F', 'J']);
-    expect(
-      KEYBOARD_ROWS.flat().every((k) => FINGER_ZONES.some((z) => z.id === k.fingerId)),
-    ).toBe(true);
   });
 
   it('automatically designs a 4-strand balanced Personal Teacher daily plan and advances stages from drafts', () => {
@@ -155,8 +319,6 @@ describe('typingLessons & 4-track daily classification', () => {
   });
 
   it('enforces 100% English prompts and options across all quizzes, lessons, and post-video checks (no Arabic leaks)', () => {
-    const hasArabicChars = (text: string) => /[\u0600-\u06FF]/.test(text);
-
     for (const quiz of QUIZZES) {
       for (const q of quiz.questions) {
         expect(q.promptEn, `Missing promptEn on ${quiz.id}:${q.id}`).toBeTruthy();

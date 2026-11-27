@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
+import { ArrowRight } from 'lucide-react';
 import type {
   AdaptivePlanAnalysis,
   AiBrainPlanDecision,
   AiChatMessage,
   AiLessonVerification,
+  AiTutorMode,
   AiTutorSettings,
   AppState,
   AudioSettings,
+  CapstoneExamProgress,
+  DailyMood,
   DaySummary,
   EpisodeRange,
   InteractiveLesson,
   LessonDraftProgress,
+  LessonStageGateState,
+  PeriodicCheckpointProgress,
   PostVideoComprehensionRecord,
   QuizProgress,
   RescheduleResult,
@@ -22,7 +28,12 @@ import type {
   VideoTimeRange,
 } from '@/types/coach';
 import { CURRICULUM_RESOURCES, PACE_PRESETS } from '@/data/curriculum';
-import { QUIZZES } from '@/data/quizzes';
+import { INTERACTIVE_LESSONS, getLessonByOrderIndex } from '@/data/lessons';
+import {
+  CAPSTONE_LEVEL_EXAMS,
+  PERIODIC_CHECKPOINT_QUIZZES,
+  QUIZZES,
+} from '@/data/quizzes';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
   getCurrentSession,
@@ -41,25 +52,37 @@ import {
 } from '@/utils/cloudSync';
 
 const CLOUD_OPT_OUT_KEY = 'hossam_english_cloud_opt_out_v1';
+const THEME_STORAGE_KEY = 'hea-theme-v2';
+const LEGACY_THEME_STORAGE_KEY = 'hossam-english-theme';
+
 import {
   adaptScheduleToProgress,
   addCustomResource,
   addDays,
   analyzeWeakSpots,
   applyAiBrainPlanChanges,
+  applyStreakFreezeIfNeeded,
+  generateWeeklyGrowthReport,
+  getCurrentStreakDays,
   getDaySummaries,
+  getDueFsrsCards,
   getLearnerProgressReport,
   getScheduleMetrics,
   markSegmentWatched,
   recordActiveStudySeconds,
   recordAiLessonVerification,
+  recordCapstoneExamProgress,
+  recordCheckpointProgress,
+  recordLearnerMemoryError,
   recordPostVideoComprehension,
   recordPronunciationScore,
   recordQuizResult,
   recordTypingResult,
   removeCustomResource,
   rescheduleOnDelay,
+  reviewFsrsCardInState,
   saveLessonDraft,
+  setDailyMood,
   toggleBookReadStatus,
   toggleEpisodeWatched,
   toggleLessonCompleted,
@@ -68,11 +91,17 @@ import {
   toggleVocabMastered,
   updateAiTutorSettings,
   updateAudioSettings,
+  updateLessonStageGate,
   updatePlaylistLimit,
   updateSettingsAndRebalance,
   updateVideoTimeLimit,
+  upsertFsrsCardInState,
+  type CreateFsrsCardInput,
 } from '@/utils/scheduler';
-import { thinkAndModifyScheduleWithAi } from '@/utils/aiTutor';
+import {
+  thinkAndModifyScheduleWithAi,
+  type SocraticDiscussionEvaluation,
+} from '@/utils/aiTutor';
 import {
   hasSeenGuidedTour,
   startAppOnboardingTour,
@@ -97,15 +126,74 @@ import { ProfilePage } from '@/components/ProfilePage';
 import { ScheduleTimeline } from '@/components/ScheduleTimeline';
 import { type SetupSection } from '@/components/SetupModal';
 import { YouTubeStudio } from '@/components/YouTubeStudio';
-import { QuizEngine } from '@/components/QuizEngine';
+import { QuizEngine, type AssessmentPyramidMode } from '@/components/QuizEngine';
 import { AiTutorChat } from '@/components/AiTutorChat';
 import { WorkEnglishHub } from '@/components/WorkEnglishHub';
 import { TypingSpeedLab } from '@/components/TypingSpeedLab';
+import { LiveVoiceCallModal } from '@/components/LiveVoiceCallModal';
 import { SpeakingVoiceBar } from '@/components/MotionPrimitives';
+
+function readInitialAppTheme(): 'light' | 'dark' {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const v2 = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (v2 === 'dark' || v2 === 'light') return v2;
+      const legacy = window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
+      if (legacy === 'dark' || legacy === 'light') return legacy;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'light';
+}
+
+function resolveFsrsAsOfDate(currentDate?: string): Date {
+  const wallNowMs = Date.now();
+  if (currentDate && /^\d{4}-\d{2}-\d{2}$/.test(currentDate)) {
+    const todayIso = new Date(wallNowMs).toISOString().slice(0, 10);
+    if (currentDate > todayIso) {
+      return new Date(`${currentDate}T23:59:59.999Z`);
+    }
+  }
+  return new Date(wallNowMs);
+}
+
+function SubViewReturnBar({
+  titleAr,
+  returnTab,
+  onReturn,
+}: {
+  titleAr: string;
+  returnTab: 'today' | 'profile';
+  onReturn: () => void;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border-hairline bg-surface px-4 py-2.5 shadow-sm">
+      <button
+        type="button"
+        onClick={onReturn}
+        className="studio-btn min-h-[38px] py-1 px-3 text-xs bg-surface-muted"
+      >
+        <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          {returnTab === 'profile'
+            ? 'العودة إلى تقدمي والامتحانات الشاملة'
+            : 'العودة إلى حصتي الآن'}
+        </span>
+      </button>
+      <span className="text-xs sm:text-sm font-extrabold text-ink">{titleAr}</span>
+    </div>
+  );
+}
 
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
+  const [theme, setTheme] = useState<'light' | 'dark'>(readInitialAppTheme);
   const [activeTab, setActiveTab] = useState<ActiveTab>('today');
+  const [subViewReturnTab, setSubViewReturnTab] = useState<'today' | 'profile'>('today');
+  const [profileSubView, setProfileSubView] = useState<'achievements' | 'settings'>(
+    'achievements',
+  );
   const [activeLessonModal, setActiveLessonModal] =
     useState<InteractiveLesson | null>(null);
   const [activeLessonInitialStep, setActiveLessonInitialStep] = useState<
@@ -118,9 +206,27 @@ export function App() {
   const [activeQuizId, setActiveQuizId] = useState<string | undefined>(
     QUIZZES[0]?.id,
   );
+  const [quizAssessmentMode, setQuizAssessmentMode] =
+    useState<AssessmentPyramidMode>('units');
+  const [activeCheckpointId, setActiveCheckpointId] = useState<string | undefined>(
+    PERIODIC_CHECKPOINT_QUIZZES[0]?.id,
+  );
+  const [activeCapstoneId, setActiveCapstoneId] = useState<string | undefined>(
+    CAPSTONE_LEVEL_EXAMS[0]?.id,
+  );
+  const [activeTypingLessonId, setActiveTypingLessonId] = useState<
+    string | undefined
+  >(undefined);
   const [aiLessonContext, setAiLessonContext] = useState<
     StudyTask | VideoResource | null
   >(null);
+  const [liveVoiceState, setLiveVoiceState] = useState<{
+    isOpen: boolean;
+    lesson?: InteractiveLesson | null;
+    lessonContext?: StudyTask | VideoResource | null;
+    mode?: AiTutorMode;
+    roleplayScenarioTitleEn?: string;
+  }>({ isOpen: false });
   const [focusAiInfoToken, setFocusAiInfoToken] = useState(0);
   const [setupSection, setSetupSection] = useState<SetupSection>('general');
   const [showRescheduleBanner, setShowRescheduleBanner] = useState(false);
@@ -137,11 +243,56 @@ export function App() {
   latestStateRef.current = state;
   const skipNextPushRef = useRef(false);
   const syncedUserIdRef = useRef<string | null>(null);
+  const lastFreezeCheckedDateRef = useRef<string | null>(null);
 
   // Persist every state change in localStorage
   useEffect(() => {
     saveAppState(state);
   }, [state]);
+
+  // Sync Cloud Sapphire theme (Light/Dark) to <html> & localStorage
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme', theme);
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) {
+        meta.setAttribute('content', theme === 'dark' ? '#0b1220' : '#1d4ed8');
+      }
+    }
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+        window.localStorage.setItem(LEGACY_THEME_STORAGE_KEY, theme);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [theme]);
+
+  // Register PWA Service Worker cleanly in production builds without breaking Vite dev/test
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      import.meta.env.PROD
+    ) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
+        // Silent no-op when SW registration is blocked or unavailable
+      });
+    }
+  }, []);
+
+  // Automatic Streak Freeze Guard on active study date change
+  useEffect(() => {
+    const activeDate = state.settings.currentDate;
+    if (!activeDate || lastFreezeCheckedDateRef.current === activeDate) return;
+    lastFreezeCheckedDateRef.current = activeDate;
+    setState((prev) => {
+      const outcome = applyStreakFreezeIfNeeded(prev, prev.settings.currentDate);
+      return outcome.freezeApplied ? outcome.state : prev;
+    });
+  }, [state.settings.currentDate]);
 
   // Auto-launch app onboarding tour once on first visit to Today tab
   useEffect(() => {
@@ -344,6 +495,25 @@ export function App() {
   const metrics = useMemo(() => getScheduleMetrics(state), [state]);
   const progressReport = useMemo(() => getLearnerProgressReport(state), [state]);
   const adaptiveAnalysis = useMemo(() => analyzeWeakSpots(state), [state]);
+  const fsrsDueCount = useMemo(
+    () =>
+      getDueFsrsCards(
+        state.fsrsCards ?? [],
+        resolveFsrsAsOfDate(state.settings.currentDate),
+      ).length,
+    [state.fsrsCards, state.settings.currentDate],
+  );
+  const streakDays = useMemo(
+    () => getCurrentStreakDays(state, state.settings.currentDate),
+    [state],
+  );
+  const weeklyReport = useMemo(() => generateWeeklyGrowthReport(state), [state]);
+  const currentUnlockedLesson = useMemo(
+    () =>
+      getLessonByOrderIndex(progressReport.unlockedStepNumber) ??
+      INTERACTIVE_LESSONS[0],
+    [progressReport.unlockedStepNumber],
+  );
 
   const activeStudioTask = useMemo(
     () => state.tasks.find((t) => t.id === studioTaskId),
@@ -468,9 +638,151 @@ export function App() {
     );
   };
 
+  const handleToggleTheme = (nextTheme?: 'light' | 'dark') => {
+    setTheme((prev) => nextTheme ?? (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  const handleChangeDailyMood = (mood: DailyMood) => {
+    setState((prev) => setDailyMood(prev, mood, prev.settings.currentDate));
+  };
+
+  const handleAddFsrsCard = (input: CreateFsrsCardInput) => {
+    setState((prev) => upsertFsrsCardInState(prev, input));
+  };
+
+  const handleRateFsrsCard = (cardId: string, rating: 1 | 2 | 3 | 4) => {
+    setState((prev) =>
+      reviewFsrsCardInState(
+        prev,
+        cardId,
+        rating,
+        resolveFsrsAsOfDate(prev.settings.currentDate),
+      ),
+    );
+  };
+
+  const handleUpdateLessonGate = (
+    lessonId: string,
+    patch: Partial<LessonStageGateState>,
+  ) => {
+    setState((prev) => updateLessonStageGate(prev, lessonId, patch));
+  };
+
+  const handleRecordCheckpoint = (progress: PeriodicCheckpointProgress) => {
+    setState((prev) => recordCheckpointProgress(prev, progress));
+  };
+
+  const handleRecordCapstone = (progress: CapstoneExamProgress) => {
+    setState((prev) => recordCapstoneExamProgress(prev, progress));
+  };
+
+  const handleTriggerStreakFreeze = () => {
+    setState((prev) => {
+      const outcome = applyStreakFreezeIfNeeded(prev, prev.settings.currentDate);
+      return outcome.state;
+    });
+  };
+
+  const handleRecordMemoryError = (error: {
+    tag: string;
+    exampleEn: string;
+    correctionEn: string;
+  }) => {
+    setState((prev) => recordLearnerMemoryError(prev, error));
+  };
+
+  const handleToggleMoaLite = (enabled: boolean) => {
+    setState((prev) => {
+      const next = updateAiTutorSettings(prev, { moaLiteEnabled: enabled });
+      return {
+        ...next,
+        moaLiteEnabled: enabled,
+        settings: {
+          ...next.settings,
+          moaLiteEnabled: enabled,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  };
+
+  const handleOpenLiveVoiceCall = (options?: {
+    lesson?: InteractiveLesson | null;
+    lessonContext?: StudyTask | VideoResource | null;
+    mode?: AiTutorMode;
+    roleplayScenarioTitleEn?: string;
+  }) => {
+    setLiveVoiceState({
+      isOpen: true,
+      lesson: options?.lesson ?? activeLessonModal ?? currentUnlockedLesson,
+      lessonContext: options?.lessonContext ?? aiLessonContext,
+      mode: options?.mode ?? state.settings.aiTutor?.defaultMode ?? 'daily_chat',
+      roleplayScenarioTitleEn: options?.roleplayScenarioTitleEn,
+    });
+  };
+
+  const handleLiveVoiceSocraticComplete = (
+    evaluation: SocraticDiscussionEvaluation,
+  ) => {
+    const targetLesson =
+      liveVoiceState.lesson ?? activeLessonModal ?? currentUnlockedLesson;
+    if (!targetLesson) return;
+    setState((prev) => {
+      let next = prev;
+      if (evaluation.passed) {
+        next = updateLessonStageGate(next, targetLesson.id, {
+          discussionPassed: true,
+          discussionTurns: evaluation.turnsEvaluated,
+        });
+        next = recordAiLessonVerification(next, {
+          lessonId: targetLesson.id,
+          passed: true,
+          scorePct: evaluation.scorePct,
+          feedbackAr: evaluation.feedbackAr,
+          correctedEn: targetLesson.correctFormEn,
+          studentAnswerEn:
+            evaluation.masteredConcepts.join(', ') || targetLesson.correctFormEn,
+          verifiedAt: new Date().toISOString(),
+        });
+      }
+      if (evaluation.recurringErrorTags.length > 0) {
+        next = recordLearnerMemoryError(next, {
+          tag: evaluation.recurringErrorTags[0],
+          exampleEn: targetLesson.commonMistakeEn,
+          correctionEn: targetLesson.correctFormEn,
+        });
+      }
+      return next;
+    });
+  };
+
+  const openSubView = (nextTab: ActiveTab, returnTo?: 'today' | 'profile') => {
+    setActiveLessonModal(null);
+    setActiveLessonInitialStep(undefined);
+    if (returnTo) {
+      setSubViewReturnTab(returnTo);
+    } else if (activeTab === 'profile') {
+      setSubViewReturnTab('profile');
+    } else if (activeTab === 'today') {
+      setSubViewReturnTab('today');
+    }
+    setActiveTab(nextTab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleChangeTab = (nextTab: ActiveTab) => {
     setActiveLessonModal(null);
     setActiveLessonInitialStep(undefined);
+    if (nextTab === 'profile') {
+      setProfileSubView('achievements');
+      setSubViewReturnTab('profile');
+    } else if (nextTab === 'today') {
+      setSubViewReturnTab('today');
+    } else if (activeTab === 'profile') {
+      setSubViewReturnTab('profile');
+    } else if (activeTab === 'today') {
+      setSubViewReturnTab('today');
+    }
     setActiveTab(nextTab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -488,6 +800,7 @@ export function App() {
     setActiveLessonModal(null);
     setStudioResourceId(task.resourceId);
     setStudioTaskId(task.id);
+    setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
     setActiveTab('studio');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -496,13 +809,40 @@ export function App() {
     setActiveLessonModal(null);
     setStudioResourceId(resourceId);
     setStudioTaskId(undefined);
+    setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
     setActiveTab('studio');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenQuizTask = (quizId: string) => {
     setActiveLessonModal(null);
+    setQuizAssessmentMode('units');
     setActiveQuizId(quizId);
+    setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
+    setActiveTab('quiz');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenCheckpointQuiz = (
+    checkpointId: string,
+    returnTo: 'today' | 'profile' = 'profile',
+  ) => {
+    setActiveLessonModal(null);
+    setQuizAssessmentMode('checkpoints');
+    setActiveCheckpointId(checkpointId);
+    setSubViewReturnTab(returnTo);
+    setActiveTab('quiz');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenCapstoneExam = (
+    examId: string,
+    returnTo: 'today' | 'profile' = 'profile',
+  ) => {
+    setActiveLessonModal(null);
+    setQuizAssessmentMode('capstone');
+    setActiveCapstoneId(examId);
+    setSubViewReturnTab(returnTo);
     setActiveTab('quiz');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -525,6 +865,7 @@ export function App() {
   const handleOpenAiTutor = (context?: StudyTask | VideoResource | null) => {
     setActiveLessonModal(null);
     setAiLessonContext(context ?? null);
+    setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
     setActiveTab('ai');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -579,6 +920,7 @@ export function App() {
   };
 
   const handleOpenAiInfo = () => {
+    setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
     setActiveTab('ai');
     setFocusAiInfoToken((prev) => prev + 1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -633,7 +975,21 @@ export function App() {
   };
 
   const handleUpdateAiSettings = (patch: Partial<AiTutorSettings>) => {
-    setState((prev) => updateAiTutorSettings(prev, patch));
+    setState((prev) => {
+      const next = updateAiTutorSettings(prev, patch);
+      if (typeof patch.moaLiteEnabled === 'boolean') {
+        return {
+          ...next,
+          moaLiteEnabled: patch.moaLiteEnabled,
+          settings: {
+            ...next.settings,
+            moaLiteEnabled: patch.moaLiteEnabled,
+          },
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      return next;
+    });
   };
 
   // YouTube Studio & Quiz Callbacks
@@ -689,7 +1045,19 @@ export function App() {
   };
 
   const handleSaveQuizProgress = (progress: QuizProgress) => {
-    setState((prev) => recordQuizResult(prev, progress));
+    setState((prev) => {
+      let next = recordQuizResult(prev, progress);
+      const linkedLesson = INTERACTIVE_LESSONS.find(
+        (l) => l.linkedQuizId === progress.quizId,
+      );
+      if (linkedLesson) {
+        next = updateLessonStageGate(next, linkedLesson.id, {
+          quizPassed: progress.completed,
+          quizScorePct: progress.bestScorePct,
+        });
+      }
+      return next;
+    });
   };
 
   const handleCompleteLinkedQuizTask = (quizId: string) => {
@@ -708,6 +1076,8 @@ export function App() {
   const handleOpenSetup = (section: SetupSection = 'general') => {
     setActiveLessonModal(null);
     setSetupSection(section);
+    setProfileSubView('settings');
+    setSubViewReturnTab('profile');
     setActiveTab('profile');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -853,6 +1223,15 @@ export function App() {
     return performPullAndReconcile(cloudUser.id);
   };
 
+  const resolvedHeaderTab: 'today' | 'typing' | 'profile' =
+    activeLessonModal
+      ? 'today'
+      : activeTab === 'typing'
+        ? 'typing'
+        : activeTab === 'profile'
+          ? 'profile'
+          : subViewReturnTab;
+
   return (
     <div dir="rtl" className="min-h-dvh flex flex-col bg-canvas text-ink">
       <HeaderStats
@@ -860,7 +1239,7 @@ export function App() {
         metrics={metrics}
         progressReport={progressReport}
         strictStepLock={state.strictStepLock ?? true}
-        activeTab={activeLessonModal ? 'lessons' : activeTab}
+        activeTab={resolvedHeaderTab}
         onChangeTab={handleChangeTab}
         onOpenAiInfo={() => {
           setActiveLessonModal(null);
@@ -876,9 +1255,33 @@ export function App() {
         onChangeSimulatedDate={handleChangeSimulatedDate}
         onConfirmTomorrowStart={handleConfirmTomorrowStart}
         onRescheduleDelay={handleHeaderReschedule}
+        fsrsDueCount={fsrsDueCount}
+        streakDays={streakDays}
+        streakFreeze={state.streakFreeze}
+        dailyMood={state.dailyMood ?? state.settings.dailyMood ?? 'steady'}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onChangeDailyMood={handleChangeDailyMood}
+        onOpenFsrsReview={() => {
+          setActiveLessonModal(null);
+          setProfileSubView('achievements');
+          setSubViewReturnTab('profile');
+          setActiveTab('profile');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenLiveVoice={() =>
+          handleOpenLiveVoiceCall({
+            lesson: activeLessonModal ?? currentUnlockedLesson,
+            mode: 'daily_chat',
+          })
+        }
       />
 
-      <main className="studio-container flex-1 py-5 sm:py-6">
+      <main
+        className="studio-container flex-1 py-5 sm:py-6"
+        data-weekly-minutes={weeklyReport.totalMinutes}
+        data-weekly-lessons={weeklyReport.lessonsCompleted}
+      >
         <div
           key={activeLessonModal ? `lesson-${activeLessonModal.id}` : activeTab}
           className="animate-tab-enter"
@@ -926,6 +1329,17 @@ export function App() {
               setActiveLessonInitialStep(undefined);
               setActiveLessonModal(null);
             }}
+            lessonGate={state.lessonGates?.[activeLessonModal.id]}
+            fsrsCards={state.fsrsCards ?? []}
+            onUpdateLessonGate={handleUpdateLessonGate}
+            onAddFsrsCard={handleAddFsrsCard}
+            onRecordMemoryError={handleRecordMemoryError}
+            onAppendChatMessages={handleAppendChatMessages}
+            onUpdateAiSettings={handleUpdateAiSettings}
+            onUpdateAudioSettings={handleUpdateAudioSettings}
+            onStartLiveVoiceCall={(lesson) =>
+              handleOpenLiveVoiceCall({ lesson, mode: 'daily_chat' })
+            }
           />
         ) : (
         <>
@@ -945,62 +1359,113 @@ export function App() {
             onOpenTaskInStudio={(resId, task) => {
               setStudioResourceId(resId);
               setStudioTaskId(task.id);
+              setSubViewReturnTab('today');
               setActiveTab('studio');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onOpenQuiz={handleOpenQuizTask}
             onOpenAiWithContext={(ctx) => handleOpenAiTutor(ctx)}
-            onOpenPronunciationLab={() => handleChangeTab('phonetics')}
-            onOpenWorkHub={() => handleChangeTab('work')}
+            onOpenPronunciationLab={() => openSubView('phonetics', 'today')}
+            onOpenWorkHub={() => openSubView('work', 'today')}
             onOpenTypingLab={() => handleChangeTab('typing')}
-            onOpenLessonsDirectory={() => handleChangeTab('lessons')}
+            onOpenLessonsDirectory={() => openSubView('lessons', 'today')}
             onOpenProfile={() => handleChangeTab('profile')}
-            onOpenTimeline={() => handleChangeTab('timeline')}
+            onOpenTimeline={() => openSubView('timeline', 'today')}
             onToggleTaskStatus={handleToggleTaskStatus}
             onDelayTask={(taskId, reason) => handleDelayTask(taskId, reason)}
             onApplyPacePreset={handleApplyPacePreset}
             onUpdateAudioSettings={handleUpdateAudioSettings}
+            learnerMemory={state.learnerMemory}
+            fsrsDueCount={fsrsDueCount}
+            dailyMood={state.dailyMood ?? state.settings.dailyMood ?? 'steady'}
+            streakDays={streakDays}
+            streakFreeze={state.streakFreeze}
+            lessonGates={state.lessonGates}
+            onChangeDailyMood={handleChangeDailyMood}
+            onOpenLiveVoice={() =>
+              handleOpenLiveVoiceCall({
+                lesson: currentUnlockedLesson,
+                mode: 'daily_chat',
+              })
+            }
+            onOpenRoleplay={() => {
+              handleUpdateAiSettings({ defaultMode: 'roleplay' });
+              openSubView('ai', 'today');
+            }}
+            onOpenFsrsReview={() => handleChangeTab('profile')}
+            onOpenFreeBooks={() => handleChangeTab('profile')}
           />
         ) : null}
 
         {activeTab === 'lessons' ? (
-          <LessonsDirectoryPage
-            state={state}
-            aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
-            strictStepLock={state.strictStepLock ?? true}
-            onOpenLessonPage={handleOpenLessonPage}
-            onOpenLibrary={() => handleChangeTab('studio')}
-            onToggleStrictStepLock={handleToggleStrictStepLock}
-          />
+          <>
+            <SubViewReturnBar
+              titleAr="خريطة المنهج التفاعلي (١٢ خطوة · A0 → B1)"
+              returnTab={subViewReturnTab}
+              onReturn={() => handleChangeTab(subViewReturnTab)}
+            />
+            <LessonsDirectoryPage
+              state={state}
+              aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
+              strictStepLock={state.strictStepLock ?? true}
+              onOpenLessonPage={handleOpenLessonPage}
+              onOpenLibrary={() => openSubView('studio', subViewReturnTab)}
+              onToggleStrictStepLock={handleToggleStrictStepLock}
+              onOpenCheckpointQuiz={(checkpointId) =>
+                handleOpenCheckpointQuiz(checkpointId, subViewReturnTab)
+              }
+            />
+          </>
         ) : null}
 
         {activeTab === 'work' ? (
-          <WorkEnglishHub
-            state={state}
-            onToggleVocabMastered={handleToggleVocabMastered}
-            onRecordPronunciationScore={handleRecordPronunciationScore}
-            onOpenQuiz={handleOpenQuizTask}
-            onOpenResourceInStudio={handleQuickOpenResource}
-            onOpenAiWithContext={(ctx) => handleOpenAiTutor(ctx)}
-          />
+          <>
+            <SubViewReturnBar
+              titleAr="إنجليزية العمل والنسب المئوية (%)"
+              returnTab={subViewReturnTab}
+              onReturn={() => handleChangeTab(subViewReturnTab)}
+            />
+            <WorkEnglishHub
+              state={state}
+              onToggleVocabMastered={handleToggleVocabMastered}
+              onRecordPronunciationScore={handleRecordPronunciationScore}
+              onOpenQuiz={handleOpenQuizTask}
+              onOpenResourceInStudio={handleQuickOpenResource}
+              onOpenAiWithContext={(ctx) => handleOpenAiTutor(ctx)}
+            />
+          </>
         ) : null}
 
         {activeTab === 'phonetics' ? (
-          <PronunciationLab
-            state={state}
-            audio={
-              state.settings.audio ?? {
-                accent: 'en-US',
-                rate: 0.95,
-                soundEffects: true,
+          <>
+            <SubViewReturnBar
+              titleAr="مختبر النطق والصوتيات الإنجليزية"
+              returnTab={subViewReturnTab}
+              onReturn={() => handleChangeTab(subViewReturnTab)}
+            />
+            <PronunciationLab
+              state={state}
+              audio={
+                state.settings.audio ?? {
+                  accent: 'en-US',
+                  rate: 0.95,
+                  soundEffects: true,
+                }
               }
-            }
-            masteredVocabIds={state.masteredVocabIds ?? []}
-            pronunciationScores={state.pronunciationScores ?? {}}
-            onUpdateAudioSettings={handleUpdateAudioSettings}
-            onToggleVocabMastered={handleToggleVocabMastered}
-            onRecordPronunciationScore={handleRecordPronunciationScore}
-          />
+              masteredVocabIds={state.masteredVocabIds ?? []}
+              pronunciationScores={state.pronunciationScores ?? {}}
+              onUpdateAudioSettings={handleUpdateAudioSettings}
+              onToggleVocabMastered={handleToggleVocabMastered}
+              onRecordPronunciationScore={handleRecordPronunciationScore}
+              onAddFsrsCard={handleAddFsrsCard}
+              onStartLiveVoiceCall={() =>
+                handleOpenLiveVoiceCall({
+                  lesson: currentUnlockedLesson,
+                  mode: 'daily_chat',
+                })
+              }
+            />
+          </>
         ) : null}
 
         {activeTab === 'typing' ? (
@@ -1015,35 +1480,44 @@ export function App() {
             }
             typingProgress={state.typingProgress ?? {}}
             onRecordTypingResult={handleRecordTypingResult}
+            initialLessonId={activeTypingLessonId}
+            onSelectTypingLesson={(lessonId) => setActiveTypingLessonId(lessonId)}
           />
         ) : null}
 
         {activeTab === 'timeline' ? (
-          <ScheduleTimeline
-            state={state}
-            resources={allResources}
-            daySummaries={daySummaries}
-            lastReschedule={state.lastReschedule}
-            strictStepLock={state.strictStepLock ?? true}
-            aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
-            progressReport={progressReport}
-            adaptiveAnalysis={adaptiveAnalysis}
-            lastAdaptiveUpdate={state.lastAdaptiveUpdate}
-            lastAiBrainDecision={state.lastAiBrainDecision}
-            onAdaptScheduleToProgress={handleAdaptScheduleToProgress}
-            onThinkAndModifyPlan={handleThinkAndModifyPlan}
-            showBanner={showRescheduleBanner}
-            onDismissBanner={() => setShowRescheduleBanner(false)}
-            onOpenVideoTask={handleOpenVideoTask}
-            onOpenQuizTask={(quizId) => handleOpenQuizTask(quizId)}
-            onToggleTaskStatus={handleToggleTaskStatus}
-            onDelayTask={(taskId) => handleDelayTask(taskId)}
-            onDelayDay={handleDelayDay}
-            onOpenSetup={handleOpenSetup}
-            onQuickOpenResource={handleQuickOpenResource}
-            onOpenAiTutor={handleOpenAiTutor}
-            onOpenInteractiveLesson={(lesson) => handleOpenLessonPage(lesson)}
-          />
+          <>
+            <SubViewReturnBar
+              titleAr="الجدول الزمني الذكي للخطة"
+              returnTab={subViewReturnTab}
+              onReturn={() => handleChangeTab(subViewReturnTab)}
+            />
+            <ScheduleTimeline
+              state={state}
+              resources={allResources}
+              daySummaries={daySummaries}
+              lastReschedule={state.lastReschedule}
+              strictStepLock={state.strictStepLock ?? true}
+              aiVerifiedLessons={state.aiVerifiedLessons ?? {}}
+              progressReport={progressReport}
+              adaptiveAnalysis={adaptiveAnalysis}
+              lastAdaptiveUpdate={state.lastAdaptiveUpdate}
+              lastAiBrainDecision={state.lastAiBrainDecision}
+              onAdaptScheduleToProgress={handleAdaptScheduleToProgress}
+              onThinkAndModifyPlan={handleThinkAndModifyPlan}
+              showBanner={showRescheduleBanner}
+              onDismissBanner={() => setShowRescheduleBanner(false)}
+              onOpenVideoTask={handleOpenVideoTask}
+              onOpenQuizTask={(quizId) => handleOpenQuizTask(quizId)}
+              onToggleTaskStatus={handleToggleTaskStatus}
+              onDelayTask={(taskId) => handleDelayTask(taskId)}
+              onDelayDay={handleDelayDay}
+              onOpenSetup={handleOpenSetup}
+              onQuickOpenResource={handleQuickOpenResource}
+              onOpenAiTutor={handleOpenAiTutor}
+              onOpenInteractiveLesson={(lesson) => handleOpenLessonPage(lesson)}
+            />
+          </>
         ) : null}
 
         {activeTab === 'studio' ? (
@@ -1058,6 +1532,8 @@ export function App() {
             state={state}
             readBookIds={state.studyTelemetry?.readBookIds ?? []}
             postVideoChecks={state.studyTelemetry?.postVideoChecks ?? {}}
+            lessonGates={state.lessonGates}
+            onUpdateLessonGate={handleUpdateLessonGate}
             onToggleBookRead={handleToggleBookRead}
             onRecordPostVideoCheck={handleRecordPostVideoCheck}
             onSelectResource={(resId) => {
@@ -1078,7 +1554,7 @@ export function App() {
             onAddCustomResource={(res) =>
               handleAddCustomResource(res, { scheduleImmediately: true })
             }
-            onClose={() => handleChangeTab('timeline')}
+            onClose={() => handleChangeTab(subViewReturnTab)}
           />
         ) : null}
 
@@ -1091,7 +1567,20 @@ export function App() {
             onSelectQuiz={(quizId) => setActiveQuizId(quizId)}
             onSaveQuizProgress={handleSaveQuizProgress}
             onCompleteLinkedTask={handleCompleteLinkedQuizTask}
-            onClose={() => handleChangeTab('today')}
+            onClose={() => handleChangeTab(subViewReturnTab)}
+            appState={state}
+            checkpoints={PERIODIC_CHECKPOINT_QUIZZES}
+            checkpointProgress={state.checkpointProgress ?? {}}
+            capstoneExams={CAPSTONE_LEVEL_EXAMS}
+            capstoneProgress={state.capstoneExams ?? {}}
+            initialAssessmentMode={quizAssessmentMode}
+            activeCheckpointId={activeCheckpointId}
+            activeCapstoneId={activeCapstoneId}
+            onSelectCheckpoint={(checkpointId) => setActiveCheckpointId(checkpointId)}
+            onSaveCheckpointProgress={handleRecordCheckpoint}
+            onSelectCapstoneExam={(examId) => setActiveCapstoneId(examId)}
+            onSaveCapstoneProgress={handleRecordCapstone}
+            learnerName={state.settings.userName || 'حسام'}
           />
         ) : null}
 
@@ -1106,7 +1595,20 @@ export function App() {
             onUpdateAiSettings={handleUpdateAiSettings}
             onUpdateAudioSettings={handleUpdateAudioSettings}
             onThinkAndModifyPlan={handleThinkAndModifyPlan}
-            onClose={() => handleChangeTab('today')}
+            onClose={() => handleChangeTab(subViewReturnTab)}
+            activeLesson={currentUnlockedLesson}
+            lessonGate={state.lessonGates?.[currentUnlockedLesson.id]}
+            socraticMode={state.settings.aiTutor?.defaultMode === 'lesson_quiz'}
+            onSocraticEvaluated={handleLiveVoiceSocraticComplete}
+            onOpenLiveVoiceCall={(opts) =>
+              handleOpenLiveVoiceCall({
+                lesson: currentUnlockedLesson,
+                mode: opts?.mode,
+                roleplayScenarioTitleEn: opts?.roleplayScenarioTitleEn,
+              })
+            }
+            onAddFsrsCard={handleAddFsrsCard}
+            onRecordMemoryError={handleRecordMemoryError}
           />
         ) : null}
 
@@ -1114,17 +1616,18 @@ export function App() {
           <ProfilePage
             state={state}
             initialSettingsSection={setupSection}
+            initialSubView={profileSubView}
             onOpenLessonPage={handleOpenLessonPage}
             onOpenQuiz={handleOpenQuizTask}
-            onOpenLibrary={() => handleChangeTab('studio')}
+            onOpenLibrary={() => openSubView('studio', 'profile')}
             onToggleBookRead={handleToggleBookRead}
             onApplySettings={handleApplySettings}
             onUpdateAudioSettings={handleUpdateAudioSettings}
             onToggleStrictStepLock={handleToggleStrictStepLock}
             onUpdatePlaylistLimit={handleUpdatePlaylistLimit}
             onUpdateVideoTimeLimit={handleUpdateVideoTimeLimit}
-            onAddCustomResource={(res) =>
-              handleAddCustomResource(res, { scheduleImmediately: true })
+            onAddCustomResource={(res, options) =>
+              handleAddCustomResource(res, options ?? { scheduleImmediately: true })
             }
             onRemoveCustomResource={handleRemoveCustomResource}
             onImportBackup={handleImportBackup}
@@ -1141,12 +1644,59 @@ export function App() {
             onCloudSignOut={handleCloudSignOut}
             onCloudPushNow={handleCloudPushNow}
             onCloudPullNow={handleCloudPullNow}
+            onRateFsrsCard={handleRateFsrsCard}
+            onStartCheckpointQuiz={(checkpointId) =>
+              handleOpenCheckpointQuiz(checkpointId, 'profile')
+            }
+            onStartCapstoneExam={(examId) =>
+              handleOpenCapstoneExam(examId, 'profile')
+            }
+            onOpenRoleplay={() => {
+              handleUpdateAiSettings({ defaultMode: 'roleplay' });
+              openSubView('ai', 'profile');
+            }}
+            onOpenWorkHub={() => openSubView('work', 'profile')}
+            onOpenLessonsDirectory={() => openSubView('lessons', 'profile')}
+            onOpenTimeline={() => openSubView('timeline', 'profile')}
+            onOpenLiveVoice={() =>
+              handleOpenLiveVoiceCall({
+                lesson: currentUnlockedLesson,
+                mode: 'daily_chat',
+              })
+            }
+            onTriggerStreakFreeze={handleTriggerStreakFreeze}
+            onSaveQuizProgress={handleSaveQuizProgress}
+            onSaveCheckpointProgress={handleRecordCheckpoint}
+            onSaveCapstoneProgress={handleRecordCapstone}
+            onUpdateAiSettings={handleUpdateAiSettings}
+            onToggleMoaLite={handleToggleMoaLite}
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
           />
         ) : null}
         </>
         )}
         </div>
       </main>
+
+      {liveVoiceState.isOpen ? (
+        <LiveVoiceCallModal
+          isOpen={liveVoiceState.isOpen}
+          state={state}
+          lesson={liveVoiceState.lesson ?? currentUnlockedLesson}
+          lessonContext={liveVoiceState.lessonContext ?? aiLessonContext}
+          mode={
+            liveVoiceState.mode ??
+            state.settings.aiTutor?.defaultMode ??
+            'daily_chat'
+          }
+          roleplayScenarioTitleEn={liveVoiceState.roleplayScenarioTitleEn}
+          onAppendChatMessages={handleAppendChatMessages}
+          onUpdateAudioSettings={handleUpdateAudioSettings}
+          onSocraticComplete={handleLiveVoiceSocraticComplete}
+          onClose={() => setLiveVoiceState({ isOpen: false })}
+        />
+      ) : null}
 
       <SpeakingVoiceBar />
     </div>

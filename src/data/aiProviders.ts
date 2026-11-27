@@ -3,27 +3,114 @@ import type {
   AiProviderInfo,
   AiTutorMode,
   AiTutorSettings,
+  TutorTaskRole,
 } from '@/types/coach';
 
 /**
  * Verified free LLM API directories & providers curated from GitHub's
- * `mnfst/awesome-free-llm-apis` and `open-free-llm-api/awesome-freellm-apis`.
- * Default `'auto'` mode merges ALL saved user free API keys across providers
- * (`Groq`, `Google AI Studio Gemini/Gemma`, `Cerebras`, `OpenRouter`, `Mistral`,
- * `Runcrate` — even multiple comma/newline-separated keys per provider with
- * automatic `429` rotation), then cascades seamlessly through built-in keyless
- * gateways (`Pollinations`, `Kilo Code Gateway`, `LLM7`) and finally the
- * Offline Smart Coach (`hossam-coach-v2`).
+ * `mnfst/awesome-free-llm-apis` and `open-free-llm-api/awesome-freellm-apis`,
+ * upgraded in v2 with Global & Chinese Free OpenAI-Compatible Gateways
+ * (`Zhipu/Z.ai`, `SiliconFlow`, `ModelScope`, `DashScope`, `DeepSeek`, `Moonshot`)
+ * alongside `Groq`, `Google AI Studio`, `Cerebras`, `OpenRouter`, `Mistral`, `Runcrate`,
+ * and built-in keyless gateways (`Pollinations`, `Kilo`, `LLM7`) + `Offline Smart Coach`.
  */
 
 export const KEY_POOL_PROVIDER_ORDER: AiProviderId[] = [
   'groq',
   'gemini',
   'cerebras',
+  'zhipu',
+  'siliconflow',
+  'modelscope',
+  'dashscope',
+  'deepseek',
+  'moonshot',
   'openrouter',
   'mistral',
   'runcrate',
 ];
+
+export const ROLE_CASCADE_DEFAULTS: Record<TutorTaskRole, AiProviderId[]> = {
+  'live-voice': [
+    'cerebras',
+    'groq',
+    'zhipu',
+    'gemini',
+    'siliconflow',
+    'openrouter',
+    'pollinations',
+    'kilo',
+    'llm7',
+  ],
+  'workbook-socratic': [
+    'gemini',
+    'zhipu',
+    'siliconflow',
+    'modelscope',
+    'dashscope',
+    'cerebras',
+    'groq',
+    'deepseek',
+    'moonshot',
+    'openrouter',
+    'mistral',
+    'ovhcloud',
+    'pollinations',
+    'kilo',
+    'llm7',
+  ],
+  'capstone-exam': [
+    'gemini',
+    'zhipu',
+    'siliconflow',
+    'modelscope',
+    'dashscope',
+    'cerebras',
+    'groq',
+    'deepseek',
+    'moonshot',
+    'openrouter',
+    'mistral',
+    'ovhcloud',
+    'pollinations',
+    'kilo',
+    'llm7',
+  ],
+  'weekly-plan': [
+    'gemini',
+    'zhipu',
+    'siliconflow',
+    'modelscope',
+    'dashscope',
+    'cerebras',
+    'groq',
+    'deepseek',
+    'moonshot',
+    'openrouter',
+    'mistral',
+    'ovhcloud',
+    'pollinations',
+    'kilo',
+    'llm7',
+  ],
+  'roleplay-upgrade': [
+    'groq',
+    'gemini',
+    'zhipu',
+    'cerebras',
+    'siliconflow',
+    'modelscope',
+    'dashscope',
+    'deepseek',
+    'moonshot',
+    'openrouter',
+    'mistral',
+    'ovhcloud',
+    'pollinations',
+    'kilo',
+    'llm7',
+  ],
+};
 
 /**
  * Splits a single or multi-key string (newline, comma, or semicolon separated)
@@ -112,10 +199,17 @@ export const AUTO_FREE_ROUTER_PIPELINE: AutoFreePipelineStage[] = [
     order: 1,
     providerId: 'groq',
     providerName: 'Merged Multi-Key Pool (مفاتيحك المدمجة)',
-    models: ['llama-3.3-70b-versatile', 'gemini-2.5-flash', 'gpt-oss-120b', 'gemma-4-26b-a4b:free'],
-    quotaAr: 'يدمج كل مفاتيحك عبر Groq و Gemini و Cerebras و OpenRouter و Mistral ويبدّل تلقائياً عند 429',
+    models: [
+      'llama-3.3-70b-versatile',
+      'gemini-2.5-flash',
+      'glm-4.7-flash',
+      'Qwen/Qwen3-8B',
+      'gpt-oss-120b',
+    ],
+    quotaAr:
+      'يدمج مفاتيحك عبر Groq و Gemini و Cerebras و Zhipu و SiliconFlow و ModelScope و DashScope و DeepSeek و Moonshot و OpenRouter و Mistral مع تدوير تلقائي عند 429',
     roleAr:
-      'الخط الأول (إن أضفت مفتاحاً أو عدة مفاتيح): يستخدم مفاتيحك الشخصية بالترتيب ويدوّر بينها تلقائياً إذا وصل أحدها للحد الأقصى.',
+      'الخط الأول (توجيه ذكي حسب الدور): يختار أسرع موديل للمحادثة الصوتية وأعمق موديل لشرح الدفتر والاختبارات، ويدوّر المفاتيح تلقائياً.',
   },
   {
     order: 2,
@@ -172,7 +266,7 @@ export const GITHUB_FREE_LLM_REPOS: GitHubFreeApiRepo[] = [
     name: 'open-free-llm-api/awesome-freellm-apis',
     url: 'https://github.com/open-free-llm-api/awesome-freellm-apis',
     summaryAr:
-      'قائمة محدثة بروابط استخراج مفاتيح API المجانية للمطورين والمتعلمين (Google AI Studio, Groq, OpenRouter, Cerebras, Mistral, Pollinations, Kilo).',
+      'قائمة محدثة بروابط استخراج مفاتيح API المجانية للمطورين والمتعلمين (Google AI Studio, Groq, Zhipu, SiliconFlow, DeepSeek, OpenRouter, Cerebras, Mistral).',
   },
   {
     id: 'gemini-free-router',
@@ -314,13 +408,100 @@ export const FREE_API_KEY_GUIDE: FreeApiKeyGuideItem[] = [
   },
 ];
 
+export const CHINESE_FREE_GATEWAY_GUIDE: FreeApiKeyGuideItem[] = [
+  {
+    rank: 7,
+    providerId: 'zhipu',
+    nameAr: 'Zhipu / Z.ai (GLM-4.7-Flash مجاني)',
+    nameEn: 'Zhipu AI (Z.ai)',
+    tierType: 'key_free_no_card',
+    badgeAr: 'GLM-4.7-Flash مجاني · بدون بطاقة',
+    recommendedModels: ['glm-4.7-flash', 'glm-4.5-flash'],
+    limitsSummaryAr: 'نماذج Flash مجانية عالية السرعة عبر واجهة OpenAI المتوافقة',
+    creditCardRequired: false,
+    signupRequirementAr: 'تسجيل مجاني عبر z.ai',
+    whyBestForHossamAr: 'ممتاز للشرح السقراطي وتلخيص الدفتر التفاعلي وتقييم الإجابات.',
+    signupUrl: 'https://z.ai/manage-apikey/apikey-list',
+  },
+  {
+    rank: 8,
+    providerId: 'siliconflow',
+    nameAr: 'SiliconFlow (Qwen3-8B مجاني)',
+    nameEn: 'SiliconFlow',
+    tierType: 'key_free_no_card',
+    badgeAr: 'Qwen3-8B مجاني',
+    recommendedModels: ['Qwen/Qwen3-8B'],
+    limitsSummaryAr: 'بوابة صينية/دولية سريعة للنماذج المفتوحة المجانية',
+    creditCardRequired: false,
+    signupRequirementAr: 'حساب مطور مجاني في SiliconFlow',
+    whyBestForHossamAr: 'ردود دقيقة ومتوازنة للمحادثة والتصحيح النحوي.',
+    signupUrl: 'https://cloud.siliconflow.com/account/ak',
+  },
+  {
+    rank: 9,
+    providerId: 'modelscope',
+    nameAr: 'ModelScope (Alibaba Free Inference)',
+    nameEn: 'ModelScope',
+    tierType: 'key_free_no_card',
+    badgeAr: 'GLM-4.7-Flash مفتوح مجاني',
+    recommendedModels: ['ZhipuAI/GLM-4.7-Flash'],
+    limitsSummaryAr: 'حصة مجانية يومية على واجهة api-inference.modelscope.cn',
+    creditCardRequired: false,
+    signupRequirementAr: 'حساب ModelScope مع Access Token مجاني',
+    whyBestForHossamAr: 'ممتاز للنماذج السياقية الطويلة واختبارات المستوى.',
+    signupUrl: 'https://modelscope.cn/my/myaccesstoken',
+  },
+  {
+    rank: 10,
+    providerId: 'dashscope',
+    nameAr: 'Alibaba DashScope International (Qwen Plus)',
+    nameEn: 'DashScope',
+    tierType: 'key_free_no_card',
+    badgeAr: 'حصص ترحيبية دولية مجانية',
+    recommendedModels: ['qwen-plus'],
+    limitsSummaryAr: 'واجهة دولية متوافقة مع OpenAI من Alibaba Cloud',
+    creditCardRequired: false,
+    signupRequirementAr: 'حساب Alibaba Cloud Model Studio الدولي',
+    whyBestForHossamAr: 'قوي جداً في تحليل النصوص والخطط الدراسية الأسبوعية.',
+    signupUrl: 'https://bailian.console.alibabacloud.com/',
+  },
+  {
+    rank: 11,
+    providerId: 'deepseek',
+    nameAr: 'DeepSeek (deepseek-chat)',
+    nameEn: 'DeepSeek',
+    tierType: 'key_free_no_card',
+    badgeAr: 'استدلال لغوي وتقني عميق',
+    recommendedModels: ['deepseek-chat'],
+    limitsSummaryAr: 'واجهة api.deepseek.com المتوافقة مع OpenAI',
+    creditCardRequired: false,
+    signupRequirementAr: 'حساب مطور في platform.deepseek.com',
+    whyBestForHossamAr: 'دقيق للغاية في مصطلحات البرمجة والـ API والمنطق.',
+    signupUrl: 'https://platform.deepseek.com/api_keys',
+  },
+  {
+    rank: 12,
+    providerId: 'moonshot',
+    nameAr: 'Moonshot AI (Kimi / moonshot-v1-8k)',
+    nameEn: 'Moonshot AI',
+    tierType: 'key_free_no_card',
+    badgeAr: 'حوار سلس وسياق ذكي',
+    recommendedModels: ['moonshot-v1-8k'],
+    limitsSummaryAr: 'واجهة api.moonshot.ai متوافقة مع OpenAI',
+    creditCardRequired: false,
+    signupRequirementAr: 'حساب مطور في platform.moonshot.ai',
+    whyBestForHossamAr: 'ردود طبيعية ومرتبة للتمثيل الحواري ومراجعة الأخطاء.',
+    signupUrl: 'https://platform.moonshot.ai/console/api-keys',
+  },
+];
+
 export const RETIRED_PROVIDER_NOTICES: RetiredProviderNotice[] = [
   {
     id: 'github-models',
     nameEn: 'GitHub Models (models.github.ai)',
     retiredDate: '2026-07-30',
     noteAr:
-      'توقفت خدمة GitHub Models (models.github.ai) رسمياً في 30 يوليو 2026، لذا لا نوصي بها واستبدلناها بأفضل البدائل المجانية العاملة حالياً (Groq و Google AI Studio و OpenRouter و Cerebras و Mistral و Pollinations).',
+      'توقفت خدمة GitHub Models (models.github.ai) رسمياً في 30 يوليو 2026، لذا لا نوصي بها واستبدلناها بأفضل البدائل المجانية العاملة حالياً (Groq و Google AI Studio و Zhipu و SiliconFlow و OpenRouter و Cerebras و Mistral و Pollinations).',
   },
 ];
 
@@ -331,7 +512,7 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     nameEn: 'Merged Auto Free Router',
     badgeAr: 'دمج كل المفاتيح · مجاني 100%',
     descriptionAr:
-      'يدمج جميع مفاتيح API المجانية التي تحفظها (Groq، Gemini، Cerebras، OpenRouter، Mistral، Runcrate — حتى لو أدخلت أكثر من مفتاح لنفس المزود) ويدوّر بينها تلقائياً عند 429، ثم يكمل عبر Pollinations AI و Kilo Code Gateway و LLM7 وأخيراً Offline Smart Coach.',
+      'يدمج جميع مفاتيح API المجانية التي تحفظها (Groq، Gemini، Cerebras، Zhipu، SiliconFlow، ModelScope، DashScope، DeepSeek، Moonshot، OpenRouter، Mistral، Runcrate — حتى لو أدخلت أكثر من مفتاح لنفس المزود) ويدوّر بينها تلقائياً عند 429 حسب الدور (صوتي سريع أو شرح عميق)، ثم يكمل عبر Pollinations و Kilo و LLM7 وأخيراً Offline Smart Coach.',
     requiresKey: false,
     supportsBrowserCors: false,
     baseUrl: '/api/chat',
@@ -341,10 +522,10 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
       {
         id: 'kilo-auto/free',
         labelAr:
-          'Merged Pool + Auto Free: مفاتيحك المدمجة ← Pollinations (openai) ← Kilo (ERNIE/Beam) ← LLM7',
+          'Unified Role Router: مفاتيحك المدمجة ← Pollinations (openai) ← Kilo (ERNIE/Beam) ← LLM7',
         contextWindow: '128K+',
         notesAr:
-          'يعرض دائماً اسم المزود والموديل الفعلي الذي رد عليك، ويدوّر المفاتيح تلقائياً بدون أي تعطل.',
+          'يعرض دائماً اسم المزود والموديل الفعلي الذي رد عليك، ويدعم MoA Lite للاختبارات والخطط.',
       },
     ],
     rateLimitAr: 'تدوير تلقائي لمفاتيحك المدمجة + Pollinations + Kilo 200 req/hr + LLM7 + Offline Coach',
@@ -586,6 +767,155 @@ export const AI_PROVIDERS: AiProviderInfo[] = [
     signupNoteAr: 'سجّل مجاناً في cloud.cerebras.ai بدون بطاقة ائتمان وأنشئ مفتاحاً فورياً.',
   },
   {
+    id: 'zhipu',
+    nameAr: 'Zhipu AI / Z.ai (GLM-4.7-Flash مجاني)',
+    nameEn: 'Zhipu AI (Z.ai)',
+    badgeAr: 'بوابة صينية مجانية · GLM-4.7-Flash',
+    descriptionAr:
+      'بوابة Z.ai الرسمية المتوافقة مع OpenAI، تقدم نموذج glm-4.7-flash المجاني السريع مع احتياطي glm-4.5-flash للشرح السقراطي وتقييم الدروس.',
+    requiresKey: true,
+    supportsBrowserCors: false,
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    chatEndpoint: 'https://api.z.ai/api/paas/v4/chat/completions',
+    defaultModel: 'glm-4.7-flash',
+    availableModels: [
+      {
+        id: 'glm-4.7-flash',
+        labelAr: 'GLM-4.7 Flash (الافتراضي — مجاني وسريع)',
+        contextWindow: '128K',
+      },
+      {
+        id: 'glm-4.5-flash',
+        labelAr: 'GLM-4.5 Flash (بديل احتياطي مجاني)',
+        contextWindow: '128K',
+      },
+    ],
+    rateLimitAr: 'حصة مجانية سخية على نماذج Flash عبر api.z.ai',
+    getKeyUrl: 'https://z.ai/manage-apikey/apikey-list',
+    docsUrl: 'https://docs.z.ai/',
+    signupNoteAr: 'أنشئ مفتاح API مجانياً من z.ai واستخدمه عبر الخادم الوسيط /api/chat.',
+  },
+  {
+    id: 'siliconflow',
+    nameAr: 'SiliconFlow (Qwen3-8B مجاني)',
+    nameEn: 'SiliconFlow',
+    badgeAr: 'بوابة مجانية · Qwen/Qwen3-8B',
+    descriptionAr:
+      'منصة استدلال سريعة تدعم Qwen/Qwen3-8B مجاناً وبجودة ممتازة في الشرح الإنجليزي والعربي.',
+    requiresKey: true,
+    supportsBrowserCors: false,
+    baseUrl: 'https://api.siliconflow.com/v1',
+    chatEndpoint: 'https://api.siliconflow.com/v1/chat/completions',
+    defaultModel: 'Qwen/Qwen3-8B',
+    availableModels: [
+      {
+        id: 'Qwen/Qwen3-8B',
+        labelAr: 'Qwen 3 8B (سريع ومجاني للشرح والتصحيح)',
+        contextWindow: '128K',
+      },
+    ],
+    rateLimitAr: 'حصة مجانية يومية على النماذج المفتوحة عبر /api/chat',
+    getKeyUrl: 'https://cloud.siliconflow.com/account/ak',
+    docsUrl: 'https://docs.siliconflow.com/',
+    signupNoteAr: 'أنشئ مفتاحاً مجانياً في cloud.siliconflow.com.',
+  },
+  {
+    id: 'modelscope',
+    nameAr: 'ModelScope (Alibaba Free Inference)',
+    nameEn: 'ModelScope',
+    badgeAr: 'بوابة مجانية · GLM-4.7-Flash',
+    descriptionAr:
+      'خدمة الاستدلال المجانية من ModelScope المتوافقة مع OpenAI وتدعم ZhipuAI/GLM-4.7-Flash للحوارات والمناقشات السقراطية.',
+    requiresKey: true,
+    supportsBrowserCors: false,
+    baseUrl: 'https://api-inference.modelscope.cn/v1',
+    chatEndpoint: 'https://api-inference.modelscope.cn/v1/chat/completions',
+    defaultModel: 'ZhipuAI/GLM-4.7-Flash',
+    availableModels: [
+      {
+        id: 'ZhipuAI/GLM-4.7-Flash',
+        labelAr: 'ZhipuAI GLM-4.7-Flash (مجاني عبر ModelScope)',
+        contextWindow: '128K',
+      },
+    ],
+    rateLimitAr: 'حصة مجانية يومية لحسابات ModelScope عبر /api/chat',
+    getKeyUrl: 'https://modelscope.cn/my/myaccesstoken',
+    docsUrl: 'https://modelscope.cn/docs',
+    signupNoteAr: 'احصل على رمز الوصول المجاني من modelscope.cn.',
+  },
+  {
+    id: 'dashscope',
+    nameAr: 'Alibaba DashScope (Qwen Plus الدولي)',
+    nameEn: 'DashScope',
+    badgeAr: 'واجهة OpenAI دولية · qwen-plus',
+    descriptionAr:
+      'بوابة Alibaba Cloud DashScope الدولية المتوافقة مع OpenAI وتشغّل qwen-plus بدقة عالية للخطط والاختبارات.',
+    requiresKey: true,
+    supportsBrowserCors: false,
+    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    chatEndpoint: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions',
+    defaultModel: 'qwen-plus',
+    availableModels: [
+      {
+        id: 'qwen-plus',
+        labelAr: 'Qwen Plus (دقيق جداً في القواعد والخطط)',
+        contextWindow: '128K',
+      },
+    ],
+    rateLimitAr: 'حصة مجانية ترحيبية عبر DashScope International',
+    getKeyUrl: 'https://bailian.console.alibabacloud.com/',
+    docsUrl: 'https://www.alibabacloud.com/help/en/model-studio/',
+    signupNoteAr: 'أنشئ مفتاح API في Alibaba Cloud Model Studio الدولي.',
+  },
+  {
+    id: 'deepseek',
+    nameAr: 'DeepSeek (deepseek-chat)',
+    nameEn: 'DeepSeek',
+    badgeAr: 'دقة عالية · deepseek-chat',
+    descriptionAr:
+      'واجهة DeepSeek الرسمية المتوافقة مع OpenAI، مثالية للمناقشات التقنية وشرح القواعد المنطقية واختبارات التخرج.',
+    requiresKey: true,
+    supportsBrowserCors: false,
+    baseUrl: 'https://api.deepseek.com/v1',
+    chatEndpoint: 'https://api.deepseek.com/v1/chat/completions',
+    defaultModel: 'deepseek-chat',
+    availableModels: [
+      {
+        id: 'deepseek-chat',
+        labelAr: 'DeepSeek Chat (دقة متقدمة للمنطق والكود)',
+        contextWindow: '64K',
+      },
+    ],
+    rateLimitAr: 'رصيد تجريبي مجاني/منخفض التكلفة عبر /api/chat',
+    getKeyUrl: 'https://platform.deepseek.com/api_keys',
+    docsUrl: 'https://api-docs.deepseek.com/',
+    signupNoteAr: 'أنشئ مفتاحك من platform.deepseek.com.',
+  },
+  {
+    id: 'moonshot',
+    nameAr: 'Moonshot AI (Kimi · moonshot-v1-8k)',
+    nameEn: 'Moonshot AI',
+    badgeAr: 'حوار طبيعي · moonshot-v1-8k',
+    descriptionAr:
+      'بوابة Moonshot العالمية المتوافقة مع OpenAI وتشغّل moonshot-v1-8k لحوارات منظمة وتغذية راجعة واضحة.',
+    requiresKey: true,
+    supportsBrowserCors: false,
+    baseUrl: 'https://api.moonshot.ai/v1',
+    chatEndpoint: 'https://api.moonshot.ai/v1/chat/completions',
+    defaultModel: 'moonshot-v1-8k',
+    availableModels: [
+      {
+        id: 'moonshot-v1-8k',
+        labelAr: 'Moonshot v1 8K (سلس للحوار والتصحيح)',
+        contextWindow: '8K',
+      },
+    ],
+    rateLimitAr: 'حصة مطور عبر api.moonshot.ai',
+    getKeyUrl: 'https://platform.moonshot.ai/console/api-keys',
+    docsUrl: 'https://platform.moonshot.ai/docs/',
+    signupNoteAr: 'أنشئ مفتاحك من platform.moonshot.ai.',
+  },
+  {
     id: 'mistral',
     nameAr: 'Mistral AI Experiment (مفتاح مجاني برقم الهاتف)',
     nameEn: 'Mistral AI',
@@ -709,6 +1039,7 @@ export const DEFAULT_AI_TUTOR_SETTINGS: AiTutorSettings = {
   autoSpeak: true,
   defaultMode: 'daily_chat',
   preferredReplyLanguage: 'bilingual',
+  moaLiteEnabled: true,
 };
 
 export interface AiTutorModeMeta {

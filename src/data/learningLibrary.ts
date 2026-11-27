@@ -187,7 +187,168 @@ export const FREE_ENGLISH_BOOKS_LIBRARY: FreeBookResource[] = [
     chaptersHintAr: 'استمع لفصل قصير ١٠ دقائق بالتوازي مع قراءة النص.',
     estMinutes: 20,
   },
+  {
+    id: 'book-collectedny-esl-readers',
+    titleAr: 'كتب القراءة التأسيسية للمبتدئين من الصفر (CollectEdNY ESL Literacy Readers)',
+    titleEn: 'CollectEdNY ESL Literacy Readers (Printable Beginner Stories PDF)',
+    sourceName: 'CollectEdNY Open Literacy',
+    cefrLevel: 'A0',
+    format: 'pdf',
+    domain: 'reading',
+    url: 'https://www.collectedny.org/framework/esl-literacy-readers/',
+    descriptionAr:
+      'سلسلة قصص قصيرة جداً ومصورة مخصصة للمبتدئين من الصفر A0 مع ملفات PDF مجانية قابلة للطباعة وتدريبات مفردات بسيطة.',
+    chaptersHintAr: 'ابدأ بقصص المستوى الأول ذات الجمل القصيرة والصور الواضحة.',
+    estMinutes: 15,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-american-english-everyday-pdf',
+    titleAr: 'كتاب المحادثات اليومية الأمريكية PDF (American English — US Dept of State)',
+    titleEn: 'American English — Everyday Conversations PDF (US Dept of State)',
+    sourceName: 'American English (americanenglish.state.gov)',
+    cefrLevel: 'A1',
+    format: 'pdf',
+    domain: 'general',
+    url: 'https://americanenglish.state.gov/resources/everyday-conversations-learning-american-english',
+    descriptionAr:
+      'كتاب رسمي مجاني PDF من وزارة الخارجية الأمريكية يضم حوارات الحياة اليومية (التحية، الهاتف، التسوق، الطبيب، العمل) مع ملاحظات نطق.',
+    chaptersHintAr: 'حوارات قصيرة جاهزة للترديد بصوت عالٍ مع المعلمة الصوتية.',
+    estMinutes: 20,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-voa-word-book',
+    titleAr: 'قاموس الكلمات الأساسية ١٥٠٠ كلمة بالصوت و PDF (VOA Learning English Word Book)',
+    titleEn: 'VOA Learning English Word Book (1,500 Core Words & Definitions)',
+    sourceName: 'VOA Learning English',
+    cefrLevel: 'A1',
+    format: 'pdf',
+    domain: 'general',
+    url: 'https://learningenglish.voanews.com/p/6021.html',
+    descriptionAr:
+      'القاموس المجاني الرسمي لأهم ١٥٠٠ كلمة في الإنجليزية المبسطة (VOA Special English) مع أمثلة وشرح واضح لكل كلمة.',
+    chaptersHintAr: 'راجع ١٠ كلمات يومياً واربطها بجملة من حياتك وشغلك.',
+    estMinutes: 15,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-elllo-listening',
+    titleAr: 'مكتبة الاستماع العالمية ELLLO.org (أكثر من ٣٠٠٠ حوار بالنص والاختبار)',
+    titleEn: 'ELLLO.org — English Listening Lesson Library Online (Audio + Scripts)',
+    sourceName: 'ELLLO.org',
+    cefrLevel: 'A1',
+    format: 'audio_book',
+    domain: 'listening',
+    url: 'https://www.elllo.org/',
+    descriptionAr:
+      'أكبر منصة مجانية مجربة للاستماع المتدرج (Beginner A1 حتى Upper-Intermediate B1+) مع نصوص حوارات حقيقية، ملفات صوت، واختبارات فهم فورية.',
+    chaptersHintAr: 'اختر One Minute English أو Mixer حسب مستواك واستمع مع إخفاء النص أولاً.',
+    estMinutes: 15,
+  },
+  {
+    id: 'book-news-in-levels',
+    titleAr: 'أخبار العالم بـ ٣ مستويات سهلة بالصوت (News in Levels — L1 / L2 / L3)',
+    titleEn: 'News in Levels — Daily World News at CEFR Levels 1, 2 & 3',
+    sourceName: 'News in Levels',
+    cefrLevel: 'A0-B1',
+    format: 'graded_reader',
+    domain: 'reading',
+    url: 'https://www.newsinlevels.com/',
+    descriptionAr:
+      'نفس الخبر اليومي مكتوب ومقروء بـ ٣ مستويات متدرجة (المستوى ١ للمبتدئين حتى ١٠٠٠ كلمة، المستوى ٢، والمستوى ٣ للوصول إلى B1) مع تسجيل صوتي.',
+    chaptersHintAr: 'اقرأ الخبر بالمستوى 1 أولاً، ثم انتقل للمستوى 2 لملاحظة المفردات الجديدة.',
+    estMinutes: 12,
+  },
+  {
+    id: 'book-libretexts-esl-bookshelves',
+    titleAr: 'مكتبة الكتب الجامعية المفتوحة ESL كاملة (Humanities LibreTexts — ESL Bookshelves)',
+    titleEn: 'Humanities LibreTexts — Open ESL Textbooks Bookshelves',
+    sourceName: 'Humanities LibreTexts',
+    cefrLevel: 'A0-B1',
+    format: 'web_book',
+    domain: 'grammar',
+    url: 'https://human.libretexts.org/Bookshelves/Languages/English_as_a_Second_Language',
+    descriptionAr:
+      'فهرس مفتوح المصدر بالكامل يضم عشرات الكتب المجانية في القواعد، القراءة الأكاديمية، النطق، والكتابة المهنية من A0 حتى B2.',
+    chaptersHintAr: 'تصفح أي كتاب أو صدّر فصوله مجاناً كمرجع مفتوح.',
+    estMinutes: 25,
+    isDownloadablePdf: true,
+  },
+  {
+    id: 'book-youglish-pronunciation',
+    titleAr: 'مختبر النطق من الواقع الحي — YouGlish (سماع الكلمة في آلاف الفيديوهات)',
+    titleEn: 'YouGlish — Hear Any English Phrase in Real Native Videos',
+    sourceName: 'YouGlish',
+    cefrLevel: 'A0-B1',
+    format: 'audio_book',
+    domain: 'listening',
+    url: 'https://youglish.com/english',
+    descriptionAr:
+      'ابحث عن أي كلمة أو تعبير إنجليزي واسمعه فوراً بصوت متحدثين أصليين (أمريكي US أو بريطاني UK) داخل آلاف المقاطع الواقعية مع الترجمة النصية.',
+    chaptersHintAr: 'جرّب البحث عن عباراتك الصعبة أو مصطلحات شغلك مع تفعيل فلتر US.',
+    estMinutes: 10,
+  },
+  {
+    id: 'book-british-council-skills',
+    titleAr: 'بوابة مهارات المجلس الثقافي البريطاني (British Council LearnEnglish Skills)',
+    titleEn: 'British Council LearnEnglish — Listening, Reading & Speaking Skills',
+    sourceName: 'British Council LearnEnglish',
+    cefrLevel: 'A2',
+    format: 'web_book',
+    domain: 'listening',
+    url: 'https://learnenglish.britishcouncil.org/skills',
+    descriptionAr:
+      'تمارين مجانية مصنفة بدقة من A1 حتى B2 في الاستماع، القراءة، التحدث، والكتابة مع نصوص مفرغة وأسئلة تصحيح فورية.',
+    chaptersHintAr: 'ابدأ بقسم A2 Listening ثم جرّب تمارين B1 Reading.',
+    estMinutes: 20,
+  },
 ];
+
+/**
+ * Builds a verified YouGlish pronunciation search link for any English word or phrase.
+ */
+export function buildYouGlishUrl(
+  phrase: string,
+  accent: 'us' | 'uk' | 'all' = 'us',
+): string {
+  const clean = phrase.trim().replace(/\s+/g, ' ');
+  if (!clean) {
+    return 'https://youglish.com/english';
+  }
+  const encoded = encodeURIComponent(clean);
+  if (accent === 'all') {
+    return `https://youglish.com/pronounce/${encoded}/english`;
+  }
+  return `https://youglish.com/pronounce/${encoded}/english/${accent}`;
+}
+
+/**
+ * Filters the free open-access library by CEFR level, format, domain, or text search.
+ */
+export function filterFreeBooksLibrary(options?: {
+  cefrLevel?: FreeBookResource['cefrLevel'] | 'all';
+  format?: FreeBookResource['format'] | 'all';
+  domain?: FreeBookResource['domain'] | 'all';
+  search?: string;
+}): FreeBookResource[] {
+  const cefr = options?.cefrLevel ?? 'all';
+  const format = options?.format ?? 'all';
+  const domain = options?.domain ?? 'all';
+  const q = (options?.search ?? '').trim().toLowerCase();
+
+  return FREE_ENGLISH_BOOKS_LIBRARY.filter((item) => {
+    if (cefr !== 'all' && item.cefrLevel !== cefr) return false;
+    if (format !== 'all' && item.format !== format) return false;
+    if (domain !== 'all' && item.domain !== domain) return false;
+    if (q) {
+      const hay =
+        `${item.titleEn} ${item.titleAr} ${item.sourceName} ${item.descriptionAr}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
 
 export const CURATED_EXTERNAL_CHANNELS: Array<{
   id: string;
@@ -236,6 +397,30 @@ export const CURATED_EXTERNAL_CHANNELS: Array<{
     levelRangeAr: 'A1 → B1+',
     focusAr: 'التحدث التلقائي في المحادثات اليومية بدون تردد.',
     url: 'https://www.youtube.com/@SpeakEnglishWithVanessa',
+  },
+  {
+    id: 'chan-mmmenglish',
+    name: 'mmmEnglish',
+    accentLabelAr: 'أسترالي واضح وطبيعي',
+    levelRangeAr: 'A1 → B1+',
+    focusAr: 'تكنيك التقليد الصوتي (Imitation) وبناء الثقة في المحادثات.',
+    url: 'https://www.youtube.com/@mmmEnglish_Emma',
+  },
+  {
+    id: 'chan-bob',
+    name: 'Learn English with Bob the Canadian',
+    accentLabelAr: 'كندي/أمريكي بسيط',
+    levelRangeAr: 'A0 → B1',
+    focusAr: 'دروس ميدانية للحياة اليومية والمفردات الواقعية من الشارع.',
+    url: 'https://www.youtube.com/@LearnEnglishWithBobtheCanadian',
+  },
+  {
+    id: 'chan-engvid',
+    name: 'engVid (Free English Lessons)',
+    accentLabelAr: 'أمريكي / بريطاني / كندي',
+    levelRangeAr: 'A1 → B2',
+    focusAr: 'قواعد واضحة، النسب المئوية، التداول، ومهارات العمل.',
+    url: 'https://www.youtube.com/@engvid',
   },
   {
     id: 'chan-zamerican',

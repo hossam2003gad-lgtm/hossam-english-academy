@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { HelpCircle, Square, Volume2, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   getSpeechPlaybackState,
@@ -15,6 +15,8 @@ export function CountUpNumber({
   durationMs?: number;
 }) {
   const [displayed, setDisplayed] = useState(value);
+  const displayedRef = useRef(value);
+  displayedRef.current = displayed;
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -22,12 +24,12 @@ export function CountUpNumber({
       return;
     }
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced || displayed === value) {
+    const startVal = displayedRef.current;
+    if (reduced || startVal === value) {
       setDisplayed(value);
       return;
     }
 
-    const startVal = displayed;
     const diff = value - startVal;
     const startTime = performance.now();
     let rafId = 0;

@@ -221,18 +221,23 @@ describe('guidedTour', () => {
     });
   });
 
-  describe('getGuidedTourSteps builders across all scopes', () => {
-    it('builds all 7 app_onboarding steps with exact selectors and Arabic copy', () => {
+  describe('getGuidedTourSteps builders across all v2 scopes', () => {
+    it('builds all 7 v2 app_onboarding steps aligned with 3-tab navigation and Arabic copy', () => {
       const steps = getGuidedTourSteps('app_onboarding');
       expect(steps.map((s) => s.element)).toEqual([
         '[data-tour="header-status-pills"]',
         '[data-tour="header-nav-tabs"]',
         '[data-tour="today-hero-card"]',
-        '[data-tour="today-prescription-trio"]',
+        '[data-tour="today-mood-checkin"]',
         '[data-tour="today-teacher-roadmap"]',
         '[data-tour="today-ai-brain"]',
         '[data-tour="header-tour-launcher"]',
       ]);
+
+      const navStep = steps[1];
+      expect(navStep.popover?.description).toContain('حصتي الآن');
+      expect(navStep.popover?.description).toContain('الكيبورد السريع');
+      expect(navStep.popover?.description).toContain('تقدمي والامتحانات الشاملة');
 
       for (const step of steps) {
         expect(step.popover?.title).toBeTruthy();
@@ -240,13 +245,12 @@ describe('guidedTour', () => {
       }
     });
 
-    it('builds lesson_workspace steps cleanly for steps 1..4 with stepper first and footer last', () => {
+    it('builds lesson_workspace steps cleanly for v2 stages 1..4 with stepper first and footer last', () => {
       const step1 = getGuidedTourSteps('lesson_workspace', 1, 3);
       expect(step1.map((s) => s.element)).toEqual([
         '[data-tour="lesson-stepper-tabs"]',
-        '[data-tour="lesson-step1-rule"]',
-        '[data-tour="lesson-step1-vocab"]',
-        '[data-tour="lesson-step1-exercises"]',
+        '[data-tour="lesson-step1-video"]',
+        '[data-tour="lesson-step1-edpuzzle"]',
         '[data-tour="lesson-step-footer"]',
       ]);
       expect(step1[0].popover?.title).toContain('3');
@@ -254,29 +258,29 @@ describe('guidedTour', () => {
       const step2 = getGuidedTourSteps('lesson_workspace', 2);
       expect(step2.map((s) => s.element)).toEqual([
         '[data-tour="lesson-stepper-tabs"]',
-        '[data-tour="lesson-step2-video"]',
-        '[data-tour="lesson-step2-book"]',
-        '[data-tour="lesson-step2-quiz"]',
+        '[data-tour="lesson-step2-workbook"]',
+        '[data-tour="lesson-step2-fsrs"]',
+        '[data-tour="lesson-step2-drills"]',
         '[data-tour="lesson-step-footer"]',
       ]);
 
       const step3 = getGuidedTourSteps('lesson_workspace', 3);
       expect(step3.map((s) => s.element)).toEqual([
         '[data-tour="lesson-stepper-tabs"]',
-        '[data-tour="lesson-step3-speaking"]',
-        '[data-tour="lesson-step3-dictation"]',
+        '[data-tour="lesson-step3-livevoice"]',
+        '[data-tour="lesson-step3-socratic"]',
         '[data-tour="lesson-step-footer"]',
       ]);
 
       const step4 = getGuidedTourSteps('lesson_workspace', 4);
       expect(step4.map((s) => s.element)).toEqual([
         '[data-tour="lesson-stepper-tabs"]',
-        '[data-tour="lesson-step4-aigate"]',
+        '[data-tour="lesson-step4-quiz"]',
         '[data-tour="lesson-step-footer"]',
       ]);
     });
 
-    it('builds quiz_engine, typing_lab, and media_studio steps with exact selectors', () => {
+    it('builds quiz_engine, typing_lab (with typing-workspace-root), and media_studio steps with exact selectors', () => {
       expect(getGuidedTourSteps('quiz_engine').map((s) => s.element)).toEqual([
         '[data-tour="quiz-selector-strip"]',
         '[data-tour="quiz-step-pills"]',
@@ -285,6 +289,7 @@ describe('guidedTour', () => {
       ]);
 
       expect(getGuidedTourSteps('typing_lab').map((s) => s.element)).toEqual([
+        '[data-tour="typing-workspace-root"]',
         '[data-tour="typing-ergonomics"]',
         '[data-tour="typing-arena"]',
         '[data-tour="typing-keyboard"]',
@@ -374,12 +379,10 @@ describe('guidedTour', () => {
         '[data-tour="today-hero-card"]',
       ]);
 
-      // Not seen until a step is highlighted or user dismisses/finishes
       expect(hasSeenGuidedTour('app_onboarding')).toBe(false);
       firstRun.simulateHighlight();
       expect(hasSeenGuidedTour('app_onboarding')).toBe(true);
 
-      // Launching a second tour destroys the running tour first
       const onQuizComplete = vi.fn();
       startQuizGuidedTour({ onComplete: onQuizComplete });
 
@@ -403,13 +406,20 @@ describe('guidedTour', () => {
       stubWindowStorage(storage);
       vi.stubGlobal('document', {
         querySelector: vi.fn((selector: string) =>
-          selector === '[data-tour="typing-arena"]' ? {} : null,
+          selector === '[data-tour="typing-workspace-root"]' ||
+          selector === '[data-tour="typing-arena"]'
+            ? {}
+            : null,
         ),
       });
 
       const onComplete = vi.fn();
       startTypingGuidedTour({ onComplete });
       const run = driverMockState.instances[0];
+      expect(run.config.steps?.map((s) => s.element)).toEqual([
+        '[data-tour="typing-workspace-root"]',
+        '[data-tour="typing-arena"]',
+      ]);
       run.simulateDestroy('overlay');
 
       expect(hasSeenGuidedTour('typing_lab')).toBe(true);

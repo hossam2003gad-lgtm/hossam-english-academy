@@ -4,10 +4,17 @@ import { QUIZZES } from '@/data/quizzes';
 import {
   createInitialAppState,
   generateSchedule,
+  normalizeDailyMood,
   normalizeUserSettings,
   sanitizeAdaptivePlanAnalysis,
   sanitizeAiBrainPlanDecision,
+  sanitizeCapstoneExams,
+  sanitizeCheckpointProgress,
+  sanitizeFsrsCards,
+  sanitizeLearnerMemoryProfile,
   sanitizeLessonDrafts,
+  sanitizeLessonGates,
+  sanitizeStreakFreezeState,
   sanitizeStudyTelemetry,
 } from '@/utils/scheduler';
 import type {
@@ -250,9 +257,19 @@ function hydrateAppState(raw: unknown): AppState | null {
     }
   }
 
+  const dailyMood = normalizeDailyMood(raw.dailyMood ?? settings.dailyMood);
+  const moaLiteEnabled =
+    typeof raw.moaLiteEnabled === 'boolean'
+      ? raw.moaLiteEnabled
+      : (settings.moaLiteEnabled ?? true);
+
   return {
-    version: 5,
-    settings,
+    version: 6,
+    settings: {
+      ...settings,
+      dailyMood,
+      moaLiteEnabled,
+    },
     customResources,
     tasks,
     watchedEpisodes,
@@ -276,6 +293,17 @@ function hydrateAppState(raw: unknown): AppState | null {
     typingProgress,
     studyTelemetry: sanitizeStudyTelemetry(raw.studyTelemetry),
     xpPoints,
+    dailyMood,
+    moaLiteEnabled,
+    streakFreeze: sanitizeStreakFreezeState(raw.streakFreeze),
+    learnerMemory: sanitizeLearnerMemoryProfile(
+      raw.learnerMemory,
+      settings.userName,
+    ),
+    fsrsCards: sanitizeFsrsCards(raw.fsrsCards),
+    lessonGates: sanitizeLessonGates(raw.lessonGates),
+    checkpointProgress: sanitizeCheckpointProgress(raw.checkpointProgress),
+    capstoneExams: sanitizeCapstoneExams(raw.capstoneExams),
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt

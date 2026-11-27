@@ -138,6 +138,8 @@ export const TYPING_ERGONOMICS_RULES = [
   },
 ];
 
+export type TypingTimedDurationSec = 15 | 30 | 60;
+
 export interface TypingPromptLine {
   textEn: string;
   meaningAr: string;
@@ -152,10 +154,25 @@ export interface TypingLessonItem {
   titleEn: string;
   subtitleAr: string;
   focusKeysEn: string;
+  /** Exact keys newly introduced in this micro-step (TypingClub / Keybr style) */
+  introducedKeys?: string[];
+  /** Cumulative keys practiced up to this lesson */
+  cumulativeKeys?: string[];
   targetWpm: number;
   minAccuracyPct: number;
   handGuideAr: string;
+  /** Monkeytype-style timed durations supported in speed challenge mode */
+  timedModesSec?: TypingTimedDurationSec[];
   prompts: TypingPromptLine[];
+}
+
+export interface TypingTimedModePreset {
+  durationSec: TypingTimedDurationSec;
+  labelAr: string;
+  labelEn: string;
+  targetWpm: number;
+  passageEn: string;
+  meaningAr: string;
 }
 
 export interface FingerGuideInfo {
@@ -425,151 +442,421 @@ export function calculateTypingMetrics(options: {
   };
 }
 
+export function getShiftHandForChar(char: string): 'left' | 'right' | null {
+  const guide = getFingerGuideForChar(char);
+  if (!guide.requiresShift) return null;
+  return guide.handAr === 'اليد اليسرى' ? 'right' : 'left';
+}
+
+export function calculateTimedTypingMetrics(options: {
+  typedText: string;
+  targetText: string;
+  errorCount: number;
+  durationSec: TypingTimedDurationSec;
+  minAccuracyPct?: number;
+}): TypingMetricsSummary {
+  const target = options.targetText;
+  let correctChars = 0;
+  const maxCheck = Math.min(options.typedText.length, target.length);
+  for (let i = 0; i < maxCheck; i += 1) {
+    if (options.typedText[i] === target[i]) {
+      correctChars += 1;
+    }
+  }
+  return calculateTypingMetrics({
+    targetText: target,
+    typedLength: correctChars,
+    errorCount: options.errorCount,
+    elapsedMs: options.durationSec * 1000,
+    targetWpm: 22,
+    minAccuracyPct: options.minAccuracyPct ?? 90,
+  });
+}
+
+export const TYPING_TIMED_MODES: TypingTimedModePreset[] = [
+  {
+    durationSec: 15,
+    labelAr: 'سباق ١٥ ثانية',
+    labelEn: '15s Sprint',
+    targetWpm: 20,
+    passageEn: 'Good morning! My name is Hossam. I am ready to practice English today.',
+    meaningAr: 'صباح الخير! اسمي حسام. أنا مستعد للتدرب على الإنجليزية اليوم.',
+  },
+  {
+    durationSec: 30,
+    labelAr: 'تحدي ٣٠ ثانية',
+    labelEn: '30s Focus',
+    targetWpm: 24,
+    passageEn:
+      'Do you usually study English in the morning? Yesterday I went to the library and learned ten new words.',
+    meaningAr: 'هل تدرس الإنجليزية صباحاً عادةً؟ أمس ذهبت إلى المكتبة وتعلمت عشر كلمات جديدة.',
+  },
+  {
+    durationSec: 60,
+    labelAr: 'اختبار ٦٠ ثانية الكامل',
+    labelEn: '60s Endurance',
+    targetWpm: 28,
+    passageEn:
+      'In my opinion, daily listening helps you speak much more naturally. Although some words seem tricky at first, I have practiced every day and made great progress!',
+    meaningAr:
+      'في رأيي، الاستماع اليومي يساعدك على التحدث بشكل أكثر طبيعية. ورغم صعوبة بعض الكلمات في البداية، فقد تدربت يومياً وأحرزت تقدماً رائعاً!',
+  },
+];
+
 export const TYPING_LESSONS: TypingLessonItem[] = [
   {
-    id: 'typing-1-home-row',
+    id: 'typing-1-fj-bumps',
     orderIndex: 1,
     category: 'keyboard_basics',
-    titleAr: 'الدرس ١: صف الارتكاز الأساسي (A S D F — J K L)',
-    titleEn: 'Home Row Foundation (A S D F - J K L)',
+    titleAr: 'الدرس ١: سبابتا الارتكاز والنتوء البارز (F & J)',
+    titleEn: 'Step 1: Home Row Bumps & Index Fingers (F & J)',
     subtitleAr:
-      'تعلّم وضع أصابعك دون النظر للكيبورد: سبابتك اليسرى على F واليمنى على J.',
-    focusKeysEn: 'A S D F J K L',
-    targetWpm: 16,
-    minAccuracyPct: 88,
-    handGuideAr: 'ضع إصبعيك السبابتين على F و J (ستشعر بنتوء بارز صغير تحتهما).',
+      'ابدأ من نقطة الارتكاز: تلمّس النتوء البارز تحت F بالسبابة اليسرى وتحت J بالسبابة اليمنى بدون نظر.',
+    focusKeysEn: 'F & J',
+    introducedKeys: ['F', 'J'],
+    cumulativeKeys: ['F', 'J', ' '],
+    targetWpm: 12,
+    minAccuracyPct: 90,
+    handGuideAr: 'ضع سبابة اليسرى على F وسبابة اليمنى على J، والإبهام على المسافة.',
     prompts: [
       {
-        textEn: 'asdf jkl asdf jkl dad sad fall',
-        meaningAr: 'إحماء صف الارتكاز وكلمات قصيرة أولى',
-        tipAr: 'حافظ على بقاء أصابعك فوق صف الوسط ولا تحرك كفك كاملاً.',
+        textEn: 'fff jjj fjf jfj ff jj fj jf',
+        meaningAr: 'تثبيت إحساس السبابتين على نتوء F و J والمسافة',
+        tipAr: 'اضغط F بسبابة اليسرى و J بسبابة اليمنى، والمسافة Space بالإبهام.',
       },
       {
-        textEn: 'ask a lad all day a small salad falls',
-        meaningAr: 'تركيب كلمات بسيطة من صف الارتكاز بدون النظر للوحة',
-        tipAr: 'اضغط زر المسافة Space بإبهامك الأيمن بسلاسة بين كل كلمة.',
+        textEn: 'fjf jfj fff jjj f j fj jf fjf',
+        meaningAr: 'إيقاع متوازن بين اليد اليسرى واليمنى',
+        tipAr: 'أبقِ بقية الأصابع مسترخية فوق صف الارتكاز.',
       },
     ],
   },
   {
-    id: 'typing-2-top-row',
+    id: 'typing-2-dk-middle',
     orderIndex: 2,
     category: 'keyboard_basics',
-    titleAr: 'الدرس ٢: الصف العلوي وكلمات البدء (Q W E R T Y U I O P)',
-    titleEn: 'Top Row & First English Words',
+    titleAr: 'الدرس ٢: الإصبع الأوسط في صف الارتكاز (D & K)',
+    titleEn: 'Step 2: Middle Fingers (D & K)',
     subtitleAr:
-      'مد أصابعك للصف العلوي وأرجعها لصف الارتكاز لكتابة تحيات وكلمات يومية.',
-    focusKeysEn: 'E R T U I O P',
-    targetWpm: 18,
-    minAccuracyPct: 88,
-    handGuideAr: 'امدُد السبابة إلى R/T أو Y/U ثم أعدها فوراً فوق F و J.',
-    prompts: [
-      {
-        textEn: 'hello world good morning you are ready',
-        meaningAr: 'مرحباً بالعالم، صباح الخير، أنت مستعد',
-        tipAr: 'السبابة اليمنى تضرب Y و U، والبنصر الأيمن يضرب O، والخنصر يضرب P.',
-      },
-      {
-        textEn: 'write type practice daily progress work',
-        meaningAr: 'اكتب، اطبع، تدرب يومياً، تقدم، عمل',
-        tipAr: 'ركز على الإيقاع الهادئ؛ الدقة أهم من السرعة في البداية.',
-      },
-    ],
-  },
-  {
-    id: 'typing-3-full-sentences',
-    orderIndex: 3,
-    category: 'daily_english',
-    titleAr: 'الدرس ٣: الكيبورد الكامل وجمل المحادثة اليومية',
-    titleEn: 'Full Keyboard & Everyday Sentences',
-    subtitleAr:
-      'استخدم الحروف الكبيرة مع Shift والنقطة وعلامات الترقيم في جمل يومية كاملة.',
-    focusKeysEn: 'Shift + A–Z + .',
-    targetWpm: 20,
+      'أضف الإصبع الأوسط الأيسر على D والأيمن على K مع الحفاظ على F و J كنقطة مرجعية.',
+    focusKeysEn: 'D & K',
+    introducedKeys: ['D', 'K'],
+    cumulativeKeys: ['F', 'J', 'D', 'K', ' '],
+    targetWpm: 14,
     minAccuracyPct: 90,
-    handGuideAr: 'للحرف الكبير: اضغط Shift باليد المعاكسة للحرف ثم اضغط الحرف.',
+    handGuideAr: 'الأصبع الأوسط الأيسر يضرب D، والأيمن يضرب K.',
     prompts: [
       {
-        textEn: 'Good morning! My name is Hossam.',
-        meaningAr: 'صباح الخير! اسمي حسام.',
-        tipAr: 'تذكّر الضغط على Shift لكتابة G و M و H بالحجم الكبير.',
+        textEn: 'ddd kkk dkd kdk df jk fd kj',
+        meaningAr: 'تدريب الإصبع الأوسط مع السبابتين (D, K, F, J)',
+        tipAr: 'لا تحرك كفك كاملاً؛ حرّك الإصبع الأوسط فقط برفق.',
       },
       {
-        textEn: 'I practice English for twenty minutes every day.',
-        meaningAr: 'أتدرب على الإنجليزية عشرين دقيقة كل يوم.',
-        tipAr: 'انطق كل كلمة في ذهنك وأنت تكتبها لتثبيت الإملاء.',
+        textEn: 'fjdk kdjd jfkd dkfj fjdk dfjk',
+        meaningAr: 'تركيبات عشوائية لتسريع الاستجابة العضلية للأصابع الأربعة',
+        tipAr: 'حافظ على دقة 90%+ قبل محاولة زيادة السرعة.',
       },
     ],
   },
   {
-    id: 'typing-4-numbers-percentages',
-    orderIndex: 4,
-    category: 'work_numbers',
-    titleAr: 'الدرس ٤: الأرقام والنسب المئوية (%) لتقارير شغلك',
-    titleEn: 'Numbers & Percentage Reports (%)',
+    id: 'typing-3-sl-ring',
+    orderIndex: 3,
+    category: 'keyboard_basics',
+    titleAr: 'الدرس ٣: إصبعا البنصر في صف الارتكاز (S & L)',
+    titleEn: 'Step 3: Ring Fingers (S & L)',
     subtitleAr:
-      'تدرّب على كتابة النسب المئوية والكسور العشرية (0.5%, 12.5%, 99.9%) بسرعة.',
-    focusKeysEn: '0-9  .  :  %',
-    targetWpm: 18,
+      'تدرّب على إصبعي البنصر (S لليسار و L لليمين) وهي خطوة مهمة لبناء الثبات.',
+    focusKeysEn: 'S & L',
+    introducedKeys: ['S', 'L'],
+    cumulativeKeys: ['F', 'J', 'D', 'K', 'S', 'L', ' '],
+    targetWpm: 15,
     minAccuracyPct: 88,
-    handGuideAr: 'لرمز النسبة % اضغط Shift باليد اليمنى + الرقم 5 بسبابة اليسرى.',
+    handGuideAr: 'البنصر الأيسر فوق S والبنصر الأيمن فوق L.',
     prompts: [
       {
-        textEn: 'Risk is 1% per trade with 1:3 reward.',
-        meaningAr: 'المخاطرة ١٪ لكل صفقة بعائد ١ إلى ٣.',
-        tipAr: 'لنقطة الكسر العشري (.) استخدم البنصر الأيمن، وللنقطتين (:) Shift + حرف ;.',
+        textEn: 'sss lll sls lsl sdf jkl sld kfj',
+        meaningAr: 'إحماء إصبعي البنصر S و L مع بقية مفاتيح الارتكاز',
+        tipAr: 'عضلات البنصر أضعف قليلاً في البداية؛ اضغط بلمسة واضحة وهادئة.',
+      },
+      {
+        textEn: 'sdf jkl lkj fds sls dkd fjf sld',
+        meaningAr: 'تنقل سلس بين السبابة والوسطى والبنصر في كلتا اليدين',
+        tipAr: 'انظر دائماً للشاشة ولا تختلس النظر للكيبورد.',
+      },
+    ],
+  },
+  {
+    id: 'typing-4-a-semicolon',
+    orderIndex: 4,
+    category: 'keyboard_basics',
+    titleAr: 'الدرس ٤: إصبعا الخنصر وإغلاق صف الارتكاز (A & ;)',
+    titleEn: 'Step 4: Pinky Anchors (A & ;)',
+    subtitleAr:
+      'أكمل أصابع صف الارتكاز بإضافة الخنصر الأيسر على A والأيمن على الفاصلة المنقوطة ;.',
+    focusKeysEn: 'A & ;',
+    introducedKeys: ['A', ';'],
+    cumulativeKeys: ['A', 'S', 'D', 'F', 'J', 'K', 'L', ';', ' '],
+    targetWpm: 16,
+    minAccuracyPct: 88,
+    handGuideAr: 'الخنصر الأيسر يرتكز على A، والأيمن على ; (بدون Shift).',
+    prompts: [
+      {
+        textEn: 'aaa ;;; asdf jkl; a; s; d; f;',
+        meaningAr: 'تفعيل الخنصر على A و ; مع كامل صف الارتكاز',
+        tipAr: 'تأكد من عدم رفع يدك عند استخدام الخنصر.',
+      },
+      {
+        textEn: 'sad; dad; ask; all; fall; a lad;',
+        meaningAr: 'أول كلمات إنجليزية حقيقية مع علامة الفاصلة المنقوطة',
+        tipAr: 'لاحظ أن كل هذه الكلمات تُكتب الآن بدون ترك صف الارتكاز.',
+      },
+    ],
+  },
+  {
+    id: 'typing-5-gh-home-combos',
+    orderIndex: 5,
+    category: 'keyboard_basics',
+    titleAr: 'الدرس ٥: الامتداد الداخلي (G & H) + تركيبات صف الارتكاز',
+    titleEn: 'Step 5: Inner Home Reach (G & H) & Combos',
+    subtitleAr:
+      'مد السبابة اليسرى لـ G واليمنى لـ H ثم أعدها فوراً فوق نتوء F و J.',
+    focusKeysEn: 'G & H',
+    introducedKeys: ['G', 'H'],
+    cumulativeKeys: ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';', ' '],
+    targetWpm: 17,
+    minAccuracyPct: 88,
+    handGuideAr: 'سبابة اليسار تتحرك يميناً لـ G وتعود لـ F؛ وسبابة اليمين يساراً لـ H وتعود لـ J.',
+    prompts: [
+      {
+        textEn: 'ggg hhh fgf jhj asdfg hjkl;',
+        meaningAr: 'تدريب حركة السبابة الداخلية نحو G و H والعودة الفورية',
+        tipAr: 'بعد كل ضغطة على G أو H، أعد السبابة لتلمس النتوء.',
+      },
+      {
+        textEn: 'has had half glad flag ash dash flash',
+        meaningAr: 'مجموعة كلمات حقيقية تجمع كامل صف الارتكاز العشري',
+        tipAr: 'حافظ على إيقاع موحد بين الحروف.',
+      },
+    ],
+  },
+  {
+    id: 'typing-6-home-row-words',
+    orderIndex: 6,
+    category: 'daily_english',
+    titleAr: 'الدرس ٦: كلمات إنجليزية حقيقية من صف الارتكاز فقط',
+    titleEn: 'Step 6: Real Short Home-Row English Words',
+    subtitleAr:
+      'طبّق كل ما تعلمته في كتابة كلمات إنجليزية حقيقية قصيرة من صف الارتكاز 100%.',
+    focusKeysEn: 'Home Row Words',
+    introducedKeys: [],
+    cumulativeKeys: ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';', ' '],
+    targetWpm: 18,
+    minAccuracyPct: 90,
+    handGuideAr: 'جميع الكلمات هنا تُكتب من الصف الأوسط فقط دون لمس الصف العلوي أو السفلي.',
+    prompts: [
+      {
+        textEn: 'dad sad fall ask salad flask glass',
+        meaningAr: 'أب، حزين، يسقط، يسأل، سلطة، قارورة، زجاج/كوب',
+        tipAr: 'اقرأ الكلمة في ذهنك كاملة واكتبها كوحدة واحدة بدل حرف بحرف.',
+      },
+      {
+        textEn: 'a glad lad has half a salad; dad has a glass flask',
+        meaningAr: 'فتى سعيد لديه نصف سلطة؛ الأب لديه قارورة زجاجية',
+        tipAr: 'تدريب سلس يرسخ ثقتك في الكتابة دون النظر للوحة المفاتيح.',
+      },
+    ],
+  },
+  {
+    id: 'typing-7-ei-ru-top-row',
+    orderIndex: 7,
+    category: 'keyboard_basics',
+    titleAr: 'الدرس ٧: أهم مفاتيح الصف العلوي (E & I ثم R & U)',
+    titleEn: 'Step 7: Top Row Core Vowels & Reaches (E & I + R & U)',
+    subtitleAr:
+      'تعلّم أهم ٤ مفاتيح في الصف العلوي: الوسطى لـ E و I، والسبابة لـ R و U.',
+    focusKeysEn: 'E & I  R & U',
+    introducedKeys: ['E', 'I', 'R', 'U'],
+    cumulativeKeys: [
+      'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';',
+      'E', 'I', 'R', 'U', ' ',
+    ],
+    targetWpm: 19,
+    minAccuracyPct: 88,
+    handGuideAr: 'الوسطى اليسرى تصعد إلى E واليمنى إلى I؛ والسبابتان إلى R و U.',
+    prompts: [
+      {
+        textEn: 'de ki fr ju ded kik frf juj fire ride side',
+        meaningAr: 'ربط صف الارتكاز بمفاتيح الصف العلوي E و I و R و U',
+        tipAr: 'أعد الإصبع لصف الارتكاز بعد كل صعود للصف العلوي.',
+      },
+      {
+        textEn: 'red like user dark rule life desk figure',
+        meaningAr: 'أحمر، يحب، مستخدم، مظلم، قاعدة، حياة، مكتب، رقم',
+        tipAr: 'أربعون بالمائة من الكلمات الإنجليزية الشائعة تعتمد على E و I و R و U.',
+      },
+    ],
+  },
+  {
+    id: 'typing-8-top-row-words',
+    orderIndex: 8,
+    category: 'daily_english',
+    titleAr: 'الدرس ٨: بقية الصف العلوي (Q W T Y O P) وكلمات يومية',
+    titleEn: 'Step 8: Remaining Top Row (Q W T Y O P) & Everyday Words',
+    subtitleAr:
+      'أتمّ الصف العلوي كاملاً واكتب كلمات وتحيات يومية مألوفة.',
+    focusKeysEn: 'Q W T Y O P',
+    introducedKeys: ['Q', 'W', 'T', 'Y', 'O', 'P'],
+    cumulativeKeys: [
+      'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';',
+      'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', ' ',
+    ],
+    targetWpm: 20,
+    minAccuracyPct: 88,
+    handGuideAr: 'الخنصر يضرب Q و P، والبنصر W و O، والسبابة تصل إلى T و Y.',
+    prompts: [
+      {
+        textEn: 'aq ;p sw lo ft jy quiet power today type',
+        meaningAr: 'إحماء مفاتيح الصف العلوي المتبقية Q W T Y O P',
+        tipAr: 'حافظ على استقرار المعصم أثناء تحريك الخنصر إلى P و Q.',
+      },
+      {
+        textEn: 'hello world good morning you are ready to write',
+        meaningAr: 'مرحباً بالعالم صباح الخير أنت مستعد للكتابة',
+        tipAr: 'السرعة تأتي تلقائياً مع ثبات مواضع الأصابع.',
+      },
+    ],
+  },
+  {
+    id: 'typing-9-bottom-row',
+    orderIndex: 9,
+    category: 'keyboard_basics',
+    titleAr: 'الدرس ٩: الصف السفلي للأصابع الدقيقة (C V M N + Z X B)',
+    titleEn: 'Step 9: Bottom Row Mastery (C V M N & Z X B , . /)',
+    subtitleAr:
+      'درّب أصابعك على الهبوط السلس للصف السفلي لكتابة الجمل الإنجليزية الكاملة.',
+    focusKeysEn: 'C V M N  Z X B',
+    introducedKeys: ['C', 'V', 'M', 'N', 'Z', 'X', 'B', ',', '.', '/'],
+    targetWpm: 20,
+    minAccuracyPct: 88,
+    handGuideAr: 'السبابتان تنزلان إلى V/B و N/M، والوسطى إلى C والفاصلة (،).',
+    prompts: [
+      {
+        textEn: 'dc fv jm jn cd vf mj nj calm move name voice',
+        meaningAr: 'تدرّب على C V M N ثم كلمات تبدأ وتنتهي بها',
+        tipAr: 'تجنب لمس صف المسافة أو الضغط بالخطأ على المفاتيح المجاورة.',
+      },
+      {
+        textEn: 'my voice can move calm minds, next big step back.',
+        meaningAr: 'صوتي يستطيع تحريك العقول الهادئة، خطوة كبيرة قادمة للخلف.',
+        tipAr: 'للنقطة (.) استخدم البنصر الأيمن، وللفاصلة (,) الوسطى اليمنى.',
+      },
+    ],
+  },
+  {
+    id: 'typing-10-capitals-shift',
+    orderIndex: 10,
+    category: 'daily_english',
+    titleAr: 'الدرس ١٠: الحروف الكبيرة باستخدام Shift الأيمن والأيسر',
+    titleEn: 'Step 10: Capitals with Left & Right Shift',
+    subtitleAr:
+      'القاعدة الذهبية: الحرف في اليد اليسرى يأخذ Right Shift، والحرف في اليمنى يأخذ Left Shift.',
+    focusKeysEn: 'L-Shift / R-Shift',
+    introducedKeys: ['L-Shift', 'R-Shift'],
+    targetWpm: 21,
+    minAccuracyPct: 90,
+    handGuideAr: 'استخدم دائماً زر Shift في اليد المعاكسة ليد الحرف الكبير.',
+    prompts: [
+      {
+        textEn: 'Hello! My name is Hossam. Nice to meet you in Cairo.',
+        meaningAr: 'مرحباً! اسمي حسام. تشرفت بلقائك في القاهرة.',
+        tipAr: 'لحرف H و M و N اضغط Left Shift؛ ولحرف C و S اضغط Right Shift.',
+      },
+      {
+        textEn: 'Good morning! Are you ready to practice with Vanessa and BBC?',
+        meaningAr: 'صباح الخير! هل أنت مستعد للتدرب مع فانيسا و BBC؟',
+        tipAr: 'اضغط Shift باستمرار، اضغط الحرف، ثم اترك Shift بهدوء.',
+      },
+    ],
+  },
+  {
+    id: 'typing-11-numbers-symbols',
+    orderIndex: 11,
+    category: 'work_numbers',
+    titleAr: 'الدرس ١١: الأرقام، النسب المئوية (%)، ورموز الكود والتداول',
+    titleEn: 'Step 11: Numbers, % & Code / Trading Symbols',
+    subtitleAr:
+      'سرعة ودقة في كتابة النسب المئوية، تقارير XAUUSD، وأوامر FastAPI و Git و Docker.',
+    focusKeysEn: '0-9  %  /  _  -  :',
+    introducedKeys: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '%', '/', '_', '-', ':'],
+    targetWpm: 21,
+    minAccuracyPct: 88,
+    handGuideAr: 'لرمز % اضغط Right Shift + الرقم 5؛ وللنقطتين (:) Left Shift + ;.',
+    prompts: [
+      {
+        textEn: 'Risk is 1.5% per trade with 1:3 reward on XAUUSD.',
+        meaningAr: 'المخاطرة 1.5% لكل صفقة بعائد 1 إلى 3 على الذهب XAUUSD.',
+        tipAr: 'حافظ على دقة الكسور العشرية والنسب المئوية.',
+      },
+      {
+        textEn: 'git push origin main && uvicorn api_v2:app --port 8000',
+        meaningAr: 'رفع الكود وتشغيل خادم FastAPI على المنفذ 8000.',
+        tipAr: 'للشرطة السفلية (_) اضغط Left Shift + الشرطة (-).',
       },
       {
         textEn: 'Uptime stayed at 99.9% while drawdown dropped 2.5%.',
-        meaningAr: 'استمر التشغيل عند 99.9% وانخفض التراجع 2.5%.',
-        tipAr: 'الكتابة السريعة للنسب المئوية تسهل كتابة التقارير والأوامر لاحقاً.',
+        meaningAr: 'استمر التشغيل عند 99.9% بينما انخفض التراجع بنسبة 2.5%.',
       },
     ],
   },
   {
-    id: 'typing-5-trading-ai-speed',
-    orderIndex: 5,
-    category: 'work_numbers',
-    titleAr: 'الدرس ٥: سرعة الكتابة لمصطلحات التداول و الذكاء الاصطناعي',
-    titleEn: 'Trading & AI Prompts Typing Speed',
+    id: 'typing-12-timed-fluency',
+    orderIndex: 12,
+    category: 'daily_english',
+    titleAr: 'الدرس ١٢: تحدي السرعة والدقة المؤقّت (15s / 30s / 60s) من دروس حسام',
+    titleEn: 'Step 12: Timed Speed & Accuracy Modes (15s / 30s / 60s)',
     subtitleAr:
-      'ألفاظ تحتاجها يومياً في أوامر AI (Prompts) وتحليل الذهب XAUUSD.',
-    focusKeysEn: 'XAUUSD + AI Terms',
-    targetWpm: 22,
-    minAccuracyPct: 90,
-    handGuideAr: 'حافظ على استقامة معصميك ولا تضغط بعنف على الأزرار.',
+      'اجمع بين السرعة والدقة في أنماط 15 و 30 و 60 ثانية باستخدام جمل حقيقية من دروسك الـ ١٢.',
+    focusKeysEn: '15s / 30s / 60s',
+    targetWpm: 24,
+    minAccuracyPct: 92,
+    handGuideAr: 'اكتب الجمل الكاملة بإيقاع منتظم — الدقة العالية (92%+) أهم من التسرع.',
+    timedModesSec: [15, 30, 60],
     prompts: [
       {
-        textEn: 'XAUUSD liquidity sweep above the key high.',
-        meaningAr: 'سحب السيولة على الذهب أعلى القمة المحورية.',
+        textEn: 'Good morning! My name is Hossam. I am ready and she is a good teacher.',
+        meaningAr: 'جمل الدروس ١–٣: التحية والتعريف وفعل الكينونة (وضع 15s)',
+        tipAr: 'تجنب التوقف بين الكلمات؛ اقرأ الكلمة التالية بعينيك أثناء الكتابة.',
       },
       {
-        textEn: 'Keep AI prompts short for fast latency.',
-        meaningAr: 'اجعل أوامر الذكاء الاصطناعي قصيرة لاستجابة أسرع.',
-      },
-    ],
-  },
-  {
-    id: 'typing-6-code-networking',
-    orderIndex: 6,
-    category: 'work_numbers',
-    titleAr: 'الدرس ٦: كتابة أوامر البرمجة والشبكات بدون أخطاء',
-    titleEn: 'Programming & Networking Commands',
-    subtitleAr:
-      'درّب يديك على الرموز والأوامر الواقعية في Python و Git و Docker و Linux.',
-    focusKeysEn: '-  /  _  .  :',
-    targetWpm: 22,
-    minAccuracyPct: 90,
-    handGuideAr: 'الشرطة (-) و الشرطة المائلة (/) بيدك اليمنى بالخنصر.',
-    prompts: [
-      {
-        textEn: 'git push origin main and verify deploy.',
-        meaningAr: 'رفع التحديثات للفرع الرئيسي والتحقق من النشر.',
+        textEn: 'Do you usually study English in the morning? Yesterday I went to the library.',
+        meaningAr: 'جمل الدروس ٤–٨: المضارع البسيط والماضي البسيط (وضع 30s)',
+        tipAr: 'حافظ على انسيابية Shift في بداية الجمل وبعد علامة الاستفهام.',
       },
       {
-        textEn: 'docker compose up with nginx ssl 443.',
-        meaningAr: 'تشغيل الحاويات مع Nginx وحماية SSL على المنفذ 443.',
+        textEn: 'In my opinion, daily listening helps you speak naturally. I have made great progress!',
+        meaningAr: 'جمل الدروس ٩–١٢: إبداء الرأي والمضارع التام للتخرج (وضع 60s)',
+        tipAr: 'هذا التمرين يثبّت إملاء التراكيب المتقدمة B1 في ذاكرة يديك.',
       },
     ],
   },
 ];
+
+const LEGACY_TYPING_ID_MAP: Record<string, string> = {
+  'typing-1-home-row': 'typing-6-home-row-words',
+  'typing-2-top-row': 'typing-8-top-row-words',
+  'typing-3-full-sentences': 'typing-10-capitals-shift',
+  'typing-4-numbers-percentages': 'typing-11-numbers-symbols',
+  'typing-5-trading-ai-speed': 'typing-11-numbers-symbols',
+  'typing-6-code-networking': 'typing-11-numbers-symbols',
+};
+
+export function resolveTypingLessonById(lessonId: string): TypingLessonItem {
+  const exact = TYPING_LESSONS.find((item) => item.id === lessonId);
+  if (exact) return exact;
+  const mappedId = LEGACY_TYPING_ID_MAP[lessonId];
+  if (mappedId) {
+    const mapped = TYPING_LESSONS.find((item) => item.id === mappedId);
+    if (mapped) return mapped;
+  }
+  return TYPING_LESSONS[0];
+}

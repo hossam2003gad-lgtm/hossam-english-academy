@@ -1,4 +1,9 @@
-import type { Quiz } from '@/types/coach';
+import type {
+  CefrLevel,
+  McqQuestion,
+  Quiz,
+  QuizQuestion,
+} from '@/types/coach';
 
 /**
  * Hossam's Comprehensive Arabic + English Interactive Quizzes (A0 From Zero -> B1).
@@ -41,6 +46,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'الأبجدية الإنجليزية ٢٦ حرفاً: ٥ حروف متحركة أساسية (A, E, I, O, U) و٢١ حرفاً ساكناً (Consonants).',
+        hintEn: 'English has 26 letters: 5 vowels that open vowel sounds (A, E, I, O, U) and 21 consonants.',
         difficulty: 'beginner',
         skillTag: 'a0-vowels',
       },
@@ -116,6 +122,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['hello', 'good morning', 'name is', 'hossam', 'meet you'],
         explanationAr:
           'رائع! هذه أول خطوة حقيقية من الصفر لبناء ثقتك في التحدث والكتابة.',
+        hintEn: 'Start with a warm greeting ("Good morning!"), add "My name is..." or "I am...", and close with "Nice to meet you!".',
         difficulty: 'beginner',
         skillTag: 'a0-greeting-speaking',
       },
@@ -150,6 +157,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'انتبه: 15 هي Fifteen (مشددة في المقطع الثاني)، بينما 50 هي Fifty، ولا توجد كلمة Fiveteen.',
+        hintEn: 'Numbers 13-19 end in "-teen" — watch the spelling change from "five" to "fif-" in 15.',
         difficulty: 'beginner',
         skillTag: 'a0-numbers',
       },
@@ -162,6 +170,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'نقول (Excuse me) للفت الانتباه أو الاستئذان بأدب، بينما (I am sorry) عند الاعتذار عن خطأ.',
+        hintEn: 'Use "Excuse me" BEFORE interrupting or asking a question; save "Sorry" for apologizing afterward.',
         difficulty: 'beginner',
         skillTag: 'a0-polite',
       },
@@ -214,6 +223,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['please', 'thank you', 'two', 'blue'],
         explanationAr:
           'الجمع بين الكلمات البسيطة وعبارات اللطف يجعلك قادراً على التواصل منذ الأيام الأولى.',
+        hintEn: 'Use polite "please" and "thank you", and place any color adjective BEFORE the noun ("blue notebook").',
         difficulty: 'beginner',
         skillTag: 'a0-polite-practice',
       },
@@ -253,6 +263,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'القاعدة الذهبية: I -> am | He, She, It -> is | You, We, They -> are.',
+        hintEn: 'Match singular "She" with "is", and plural "they" with "are".',
         difficulty: 'beginner',
         skillTag: 'a0-verb-to-be',
       },
@@ -265,6 +276,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'نستخدم (an) قبل المفرد المعدود الذي يبدأ بصوت متحرك (an apple, an orange, an idea)، و(a) قبل الساكن (a book, a pen).',
+        hintEn: '"Apple" starts with a vowel sound, so choose the indefinite article with "-n".',
         difficulty: 'beginner',
         skillTag: 'a0-articles-a-an',
       },
@@ -321,6 +333,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['i am', 'is', 'we are'],
         explanationAr:
           'أحسنت! بإتقانك للضمائر و Verb to Be أنت جاهز تماماً للانتقال من الصفر A0 إلى مستوى A1.',
+        hintEn: 'Write three complete sentences using "I am...", "He/She is...", and "We are...".',
         difficulty: 'beginner',
         skillTag: 'a0-be-speaking',
       },
@@ -362,6 +375,7 @@ export const QUIZZES: Quiz[] = [
         explanationAr:
           'سر الـ Shadowing هو النطق بصوت مسموع متزامن مع المتحدث وتقليد النبرة والإيقاع؛ هذا يمرّن عضلات اللسان والأذن معاً على الكلام الطبيعي.',
         hintAr: 'الكلمة المفتاحية: النطق بصوت مسموع متزامن.',
+        hintEn: 'Shadowing trains mouth muscles and listening together by speaking aloud in sync with the audio.',
         difficulty: 'beginner',
         skillTag: 'shadowing-technique',
       },
@@ -379,6 +393,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'الجملة الأولى طبيعية ومكتملة الأركان: التحية (nice to meet you) + الاسم مع am + مكان السكن والاهتمام في المضارع البسيط.',
+        hintEn: 'Pick the sentence that keeps "am/is", uses base Present Simple verbs, and greets naturally.',
         difficulty: 'beginner',
         skillTag: 'self-intro',
       },
@@ -433,6 +448,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'الربط الصوتي (Connected Speech) مثل ربط going to إلى gonna أو نطق did you بسرعة يغيّر شكل الكلمة سمعياً؛ لذا الاستماع المتكرر يحل هذه العقبة.',
+        hintEn: 'Native speakers blend ending consonants into the next vowel ("connected speech") and soften weak syllables.',
         difficulty: 'elementary',
         skillTag: 'listening-basics',
       },
@@ -459,6 +475,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['my name is hossam', 'currently', 'enjoy', 'english', 'what about you'],
         explanationAr:
           'إنهاء تعريفك بسؤال بسيط مثل (What about you?) يحوّل الكلام من إجابة جامدة إلى حوار حقيقي مريح.',
+        hintEn: 'Share your name with "My name is...", what you are currently practicing, an interest, and finish with a return question.',
         difficulty: 'beginner',
         skillTag: 'hossam-intro',
       },
@@ -494,6 +511,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 2,
         explanationAr:
           'نستخدم Do you مع الفعل الأساسي في المصدر (Do you practice / Do you work / Do you have)، بينما نستخدم Are you مع الصفات والأسماء والأماكن (Are you ready / Are you at home).',
+        hintEn: 'Use "Do you..." with action verbs like "practice", and keep the verb in its base form.',
         difficulty: 'beginner',
         skillTag: 'are-you-vs-do-you',
       },
@@ -511,6 +529,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'المضارع المستمر (am/is/are + V-ing) يصف حدثاً يجري الآن أو هذه الأيام. لا تنس أبداً فعل الكينونة am/is/are قبل V-ing!',
+        hintEn: '"Right now" calls for Present Continuous: am/is/are + verb-ing.',
         difficulty: 'beginner',
         skillTag: 'present-continuous',
       },
@@ -564,6 +583,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'الترتيب الذهبي في الإنجليزية: الفاعل (I) → الفعل (watched) → المفعول (a helpful video) → المكان (at home) → الزمان (yesterday).',
+        hintEn: 'Follow natural English order: Subject -> Verb -> Object -> Place -> Time.',
         difficulty: 'beginner',
         skillTag: 'word-order',
       },
@@ -590,6 +610,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['yesterday', 'today', 'am', 'tomorrow', 'will'],
         explanationAr:
           'القدرة على التنقل السلس بين الماضي والحاضر والمستقبل تمنحك ٧٠٪ مما تحتاجه في أي محادثة يومية.',
+        hintEn: 'Use Past Simple V2 for yesterday, Present Continuous/Simple for today, and "will" or "going to" + base verb for tomorrow.',
         difficulty: 'elementary',
         skillTag: 'three-tenses',
       },
@@ -629,6 +650,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'تعبير (I would like to check in ...) مهذب وعملي في كل المطارات والفنادق، و check a bag تعني تسليم الحقيبة للشحن.',
+        hintEn: 'Replace blunt commands with polite "I would like to check in..." + "please".',
         difficulty: 'beginner',
         skillTag: 'airport-conversation',
       },
@@ -646,6 +668,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'في السفر نوضح الغرض (for tourism / for business / for study) متبوعاً بالمدة باستخدام for (وليس during).',
+        hintEn: 'State your clear purpose ("for tourism / training") plus total length of stay using "for" (not "during").',
         difficulty: 'beginner',
         skillTag: 'travel-dialogue',
       },
@@ -660,6 +683,7 @@ export const QUIZZES: Quiz[] = [
         correctAnswer: 'much ... larger',
         explanationAr:
           'للسؤال عن السعر نستخدم دائماً (How much is ...?) لأن النقود غير معدودة، ونستخدم larger size لمقاس أكبر.',
+        hintEn: 'Ask about money/prices with "How much" (never "How many") and request a bigger fit with "larger".',
         difficulty: 'beginner',
         skillTag: 'shopping-english',
       },
@@ -679,6 +703,7 @@ export const QUIZZES: Quiz[] = [
           'Could I have a coffee, please, and could you tell me what the Wi-Fi password is?',
         explanationAr:
           'استخدام (Could I have ... please?) أو (I would like ...) بدلاً من الأمر (Give me) يحدث فرقاً ضخماً في اللباقة اليومية.',
+        hintEn: 'Soften "Give me..." into "Could I have..., please?" and place "is" at the end of indirect questions.',
         difficulty: 'elementary',
         skillTag: 'polite-requests',
       },
@@ -696,6 +721,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'بدء الحديث بـ (Excuse me, do you have a quick minute?) يحترم وقت الشخص الآخر ويعطي انطباعاً احترافياً ولطيفاً.',
+        hintEn: 'Open politely by checking whether your colleague has a moment ("Excuse me, do you have a quick minute?").',
         difficulty: 'elementary',
         skillTag: 'etiquette',
       },
@@ -721,6 +747,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['would like', 'please', 'how much', 'could you', 'thank you'],
         explanationAr:
           'إتقان الطلب بلطف باللغة الإنجليزية يفتح لك كل مواقف الحياة اليومية بسهولة.',
+        hintEn: 'Greet back, order politely with "I would like..." or "Could I have...", and ask one price or Wi-Fi question.',
         difficulty: 'beginner',
         skillTag: 'cafe-roleplay',
       },
@@ -760,6 +787,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'التوقف الذهني عند كلمة واحدة يفقدك باقي الجملة. استمر في تتبع المعنى العام والكلمات المفتاحية وسيتضح السياق تلقائياً.',
+        hintEn: 'Stay calm and track the main subject, verb, and context rather than freezing on a single unknown word.',
         difficulty: 'elementary',
         skillTag: 'listening-strategy',
       },
@@ -777,6 +805,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'تعبير (I didn’t catch that / Could you say that again, please?) طبيعي جداً ويستخدمه حتى المتحدثون الأصليون عندما يكون الصوت غير واضح.',
+        hintEn: 'Apologize briefly ("Sorry, I didn’t quite catch that") and ask politely with "Could you..., please?".',
         difficulty: 'beginner',
         skillTag: 'clarification',
       },
@@ -809,6 +838,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'تعبير (give someone a hand) اصطلاح شائع جداً في الإنجليزية اليومية بمعنى "تقديم المساعدة".',
+        hintEn: '"Give someone a hand" is a common everyday idiom meaning to help someone.',
         difficulty: 'elementary',
         skillTag: 'daily-idioms',
       },
@@ -854,6 +884,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['sounds', 'hope', 'my day was', 'listening to', 'evening'],
         explanationAr:
           'المحادثة الناجحة تبدأ دائماً بالتفاعل مع ما قاله الطرف الآخر قبل الانتقال للحديث عن نفسك.',
+        hintEn: 'React warmly to your friend’s busy day first, describe your own day clearly, and close with a friendly question.',
         difficulty: 'elementary',
         skillTag: 'natural-listening-reply',
       },
@@ -908,6 +939,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'التركيبات الثابتة: good at + interested in + proud of! أما في الخيارات الخاطئة: married بدون with، والسنوات تأخذ in 2021، و arrived at/in وليس to، و in the morning.',
+        hintEn: 'Lock in the fixed pairs: "good at", "interested in", and "proud of".',
         difficulty: 'elementary',
         skillTag: 'fixed-prepositions',
       },
@@ -925,6 +957,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'التصريف الثاني الصحيح: go → went، buy → bought، see → saw، tell → told.',
+        hintEn: 'Check all four irregular Past Simple V2 forms: go -> went, buy -> bought, see -> saw, tell -> told.',
         difficulty: 'beginner',
         skillTag: 'irregular-verbs',
       },
@@ -959,6 +992,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'تعبير (as a result) يربط السبب بالنتيجة بسلاسة: "تدربتُ كل مساء؛ ونتيجةً لذلك نمت ثقتي بسرعة".',
+        hintEn: 'Choose the transition phrase that introduces an effect or outcome ("as a result").',
         difficulty: 'elementary',
         skillTag: 'story-connectors',
       },
@@ -985,6 +1019,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['ago', 'met', 'at', 'on', 'as a result'],
         explanationAr:
           'سرد قصة قصيرة من ٤ جمل بثقة هو أقوى تمرين عملي لتثبيت الماضي البسيط في الذاكرة.',
+        hintEn: 'Anchor the story time ("Two weeks ago"), use three clear Past Simple verbs, check in/on/at, and close with a result.',
         difficulty: 'elementary',
         skillTag: 'past-storytelling',
       },
@@ -1025,6 +1060,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'الوضوح والبنية المرتبة بجمل قصيرة تتفوق دائماً على التعقيد الذي يوقعك في الأخطاء أو التلعثم.',
+        hintEn: 'Short, clear, well-structured sentences with one concrete example always beat complicated memorized lines.',
         difficulty: 'elementary',
         skillTag: 'clarity-rule',
       },
@@ -1042,6 +1078,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'عبارة (That’s an interesting point — let me think for a second) تحفظ هدوءك واحترافيتك بدلاً من التمتمة.',
+        hintEn: 'Buy thinking time gracefully with a calm bridging comment ("That is a very interesting point...").',
         difficulty: 'beginner',
         skillTag: 'thinking-time',
       },
@@ -1093,6 +1130,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'الجمع بين الوعي بموضع التحسن (Sometimes I ...) والخطوة العملية التي تقوم بها الآن (so I am practicing ...) يعكس ثقة ونضجاً عالياً.',
+        hintEn: 'Pair honest self-awareness ("Sometimes I...") with an active improvement step ("so I am practicing...").',
         difficulty: 'elementary',
         skillTag: 'growth-mindset',
       },
@@ -1118,6 +1156,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['currently', 'past week', 'practiced', 'next', 'aim to'],
         explanationAr:
           'هذه الفقرة تجمع كل مهارات الأسبوع في إجابة جاهزة تفتخر بنطقها.',
+        hintEn: 'Structure your answer in three steps: Present focus ("Currently..."), Past action ("Over the past week..."), Future goal ("Next...").',
         difficulty: 'intermediate',
         skillTag: 'ppf-fluency',
       },
@@ -1153,6 +1192,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 2,
         explanationAr:
           'الجملة الثالثة صحيحة تماماً (passionate about + V-ing). أما الأولى فالصحيح interested in، والثانية I have worked here for two years، والرابعة She doesn’t like coffee in the morning.',
+        hintEn: 'Check fixed prepositions ("passionate about + -ing") and routine Present Simple ("practice every day").',
         difficulty: 'elementary',
         skillTag: 'comprehensive-grammar',
       },
@@ -1206,6 +1246,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'مهارة الشرح بكلمات أبسط (Paraphrasing) هي علامة المتحدث الذكي: مثلاً بدل نسيان كلمة commuter قل "someone who travels to work every day".',
+        hintEn: 'Keep the conversation flowing by describing the concept in simpler words you already know (paraphrasing).',
         difficulty: 'intermediate',
         skillTag: 'communication-strategy',
       },
@@ -1232,6 +1273,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['enjoy', 'because', 'would love to', 'recently', 'have you'],
         explanationAr:
           'ممتاز يا حسام! بعد إنهاء هذا الاختبار افتح تبويب "المعلم الذكي AI" وخض محادثة حرة كاملة بالصوت والكتابة.',
+        hintEn: 'Open with an interest ("I really enjoy..."), give two reasons with "because", and end with a question back.',
         difficulty: 'elementary',
         skillTag: 'free-conversation',
       },
@@ -1273,6 +1315,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'مع الفعل الأساسي work نستخدم Do you في السؤال، أما Are you فتستخدم مع الصفات أو V-ing مثل Are you working today?',
+        hintEn: 'Because "work" is an action verb, form a Present Simple question with "Do you work...?".',
         difficulty: 'beginner',
         skillTag: 'are-you-vs-do-you',
       },
@@ -1285,6 +1328,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'نستخدم (am + V-ing) للتعبير عن مشروع أو تعلم مستمر هذه الأيام.',
+        hintEn: '"These days" describes an ongoing current project -> Present Continuous ("am learning").',
         difficulty: 'beginner',
         skillTag: 'present-continuous',
       },
@@ -1329,6 +1373,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'للقرار اللحظي نستخدم (I’ll + الفعل المجرد) بدون to أو تصريف ماضٍ.',
+        hintEn: 'Spontaneous decisions made right now at the moment of speaking use "\'ll + base verb".',
         difficulty: 'beginner',
         skillTag: 'future-will',
       },
@@ -1354,6 +1399,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['right now', 'last month', 'started', "i'll"],
         explanationAr:
           'أحسنت يا حسام! دمج القواعد البسيطة مع الكلام المباشر هو سر الثقة.',
+        hintEn: 'Combine one Present Continuous action ("right now"), one Past Simple step ("last month"), and one "\'ll" future goal.',
         difficulty: 'elementary',
         skillTag: 'murad-integration',
       },
@@ -1384,6 +1430,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'مقعد النافذة هو window seat، ومقعد الممر هو aisle seat (حرف s لا يُنطق).',
+        hintEn: 'Common airplane seats are "window seat" (by the glass) and "aisle seat" (by the walkway).',
         difficulty: 'beginner',
         skillTag: 'travel-vocab',
       },
@@ -1416,6 +1463,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'السؤال عن الرحلة (How was your flight?) وعرض المساعدة عبارة استقبال طبيعية ومحبوبة.',
+        hintEn: 'Welcome a traveler warmly by asking about their flight and offering help with luggage.',
         difficulty: 'beginner',
         skillTag: 'greetings',
       },
@@ -1458,6 +1506,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['for', 'to attend', 'stay', 'week', 'return'],
         explanationAr:
           'إجابة مباشرة ومرتبة تعطيك ثقة فورية عند أي نقطة سفر أو استقبال.',
+        hintEn: 'State your reason ("for tourism / tech event"), stay duration with "for", and accommodation/return plan clearly.',
         difficulty: 'beginner',
         skillTag: 'passport-roleplay',
       },
@@ -1526,6 +1575,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'بعد want نضع دائماً (to + الفعل المجرد): want to learn، وبعد can يأتي الفعل المجرد (travel).',
+        hintEn: 'Follow "want" with "to + base verb" ("want to learn"), and follow "can" with base verb "travel".',
         difficulty: 'beginner',
         skillTag: 'infinitive',
       },
@@ -1543,6 +1593,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'استخدام المقاطع الزمنية المحددة (50–60 دقيقة) مع التطبيق المنطوق يضاعف الفائدة دون إرهاق.',
+        hintEn: 'Break a mega course into focused 50-minute active speaking chunks instead of passive marathon watching.',
         difficulty: 'beginner',
         skillTag: 'study-strategy',
       },
@@ -1568,6 +1619,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['usually', 'in the morning', 'always', 'english', 'before'],
         explanationAr:
           'ترتيب الجمل اليومية بوضوح يجعل التعبير عن نفسك تلقائياً دون تفكير زائد.',
+        hintEn: 'Place frequency adverbs ("usually", "always") between subject and verb, and order your routine chronologically.',
         difficulty: 'elementary',
         skillTag: 'daily-routine',
       },
@@ -1603,6 +1655,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'حرف P في بداية الكلمة يخرج بدفعة هواء واضحة تحرك ورقة أمام الفم ولا تهز الأحبال الصوتية، بعكس B.',
+        hintEn: 'Place a tissue in front of your mouth: /p/ pushes a crisp burst of air; /b/ vibrates your throat instead.',
         difficulty: 'beginner',
         skillTag: 'phonetics-p-b',
       },
@@ -1615,6 +1668,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'حرف K قبل N في أول الكلمة لا يُنطق (know / knife / knee) — وكذلك L في walk و talk.',
+        hintEn: 'Watch for silent initial "k" right before "n" (e.g., "know", "knife", "knee").',
         difficulty: 'beginner',
         skillTag: 'silent-letters',
       },
@@ -1682,6 +1736,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 1,
         explanationAr:
           'عبارة (That is an interesting point; however, ...) تُظهر ثقة واحتراماً ولغة B1 متماسكة.',
+        hintEn: 'Acknowledge the other view politely first, then bridge smoothly with "; however,".',
         difficulty: 'elementary',
         skillTag: 'polite-opinion',
       },
@@ -1740,6 +1795,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['in my opinion', 'however', 'because', 'practice'],
         explanationAr:
           'الجمع بين الفكرة والسبب والجانب الآخر هو جوهر الكلام الواثق في مستوى B1.',
+        hintEn: 'Open with "In my opinion," (without "I think"), support it, and add one balanced contrast with "However,".',
         difficulty: 'elementary',
         skillTag: 'opinion-paragraph',
       },
@@ -1775,6 +1831,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'نستخدم Present Perfect (have + التصريف الثالث) للتجارب العامة مثل never/ever، بينما نستخدم الماضي البسيط مع وجود وقت محدد مثل yesterday.',
+        hintEn: 'Open life experiences with no finished timestamp use Present Perfect ("have never visited").',
         difficulty: 'elementary',
         skillTag: 'present-perfect-vs-past',
       },
@@ -1832,6 +1889,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['have', 'last week', 'improved', 'practiced'],
         explanationAr:
           'الجمع السليم بين الزمنين يمنح حديثك دقة ومصداقية طبيعية.',
+        hintEn: 'Use "I have + V3" for open monthly accomplishments, and switch to Past Simple V2 for "Last week...".',
         difficulty: 'intermediate',
         skillTag: 'b1-storytelling',
       },
@@ -1867,6 +1925,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'بعد الفاصلة العشرية (point) نقرأ كل رقم منفرداً: zero point two five، وكلمة percent لا تُجمع بـ s.',
+        hintEn: 'Read decimals digit-by-digit after "point" ("zero point two five"), and never add "-s" to "percent".',
         difficulty: 'beginner',
         skillTag: 'percentages-decimals',
       },
@@ -1884,6 +1943,7 @@ export const QUIZZES: Quiz[] = [
         correctIndex: 0,
         explanationAr:
           'عند التعبير عن مقدار الزيادة أو النقص نستخدم حرف الجر by: dropped by 1.5% (انخفض بمقدار ١٫٥٪).',
+        hintEn: 'When expressing the amount of a change, use "dropped by X%".',
         difficulty: 'elementary',
         skillTag: 'percentage-change-prepositions',
       },
@@ -1960,6 +2020,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['percent', '%', 'rate', 'by', 'reached'],
         explanationAr:
           'الجمع بين النسبة الدقيقة (99.9%) وفعل التغيير (dropped by 35%) يجعلك تتحدث بلغة المهندسين والمحللين.',
+        hintEn: 'Use real metrics ("64.5%", "by 35%", "99.9%") with action verbs ("reached", "dropped by") and singular "percent".',
         difficulty: 'intermediate',
         skillTag: 'work-percentage-writing',
       },
@@ -2095,6 +2156,7 @@ export const QUIZZES: Quiz[] = [
         sampleKeywords: ['python', 'api', 'react', 'docker', 'vps', 'xauusd', 'risk', 'uptime', '%'],
         explanationAr:
           'هذه الفقرة تمنحك جاهزية فورية لتقديم نفسك وشغلك لأي عميل أو مقابلة تقنية أو شريك عمل.',
+        hintEn: 'Name your real stack or domain (FastAPI, Docker, Nginx, XAUUSD), include one metric/percentage, and use clean Present/Past verbs.',
         difficulty: 'intermediate',
         skillTag: 'work-portfolio-summary',
       },
@@ -2102,8 +2164,1629 @@ export const QUIZZES: Quiz[] = [
   },
 ];
 
+export interface PeriodicCheckpointQuiz extends Quiz {
+  checkpointNumber: 1 | 2 | 3 | 4;
+  afterLessonOrder: 3 | 6 | 9 | 12;
+  coveredLessonOrders: number[];
+  coveredLessonIds: string[];
+  cefrLevel: CefrLevel;
+  spiralFocusEn: string[];
+  spiralFocusAr: string[];
+}
+
+export interface CapstoneRubricCriterion {
+  id: string;
+  criterionEn: string;
+  criterionAr: string;
+  weightPct: number;
+}
+
+export interface CapstoneLevelExam {
+  id: string;
+  levelGroup: 'A0' | 'A1' | 'A2-B1';
+  levelLabel: 'A0' | 'A1' | 'A2/B1';
+  titleEn: string;
+  titleAr: string;
+  descriptionAr: string;
+  coveredLessonOrders: number[];
+  coveredLessonIds: string[];
+  estMinutes: number;
+  passingScorePct: 75;
+  listeningComprehension: {
+    titleEn: string;
+    titleAr: string;
+    speakerAccent: 'en-US' | 'en-GB';
+    playbackNoteEn: string;
+    audioScriptEn: string;
+    weightPct: number;
+    questions: McqQuestion[];
+  };
+  readingComprehension: {
+    titleEn: string;
+    titleAr: string;
+    passageTitleEn: string;
+    passageEn: string;
+    wordCount: number;
+    weightPct: number;
+    questions: McqQuestion[];
+  };
+  oralDiscussionRubric: {
+    titleEn: string;
+    titleAr: string;
+    promptEn: string;
+    promptAr: string;
+    targetDurationSec: number;
+    minTurnsRequired: number;
+    weightPct: number;
+    followUpProbesEn: string[];
+    rubricCriteria: CapstoneRubricCriterion[];
+    modelResponseEn: string;
+    passingRubricScorePct: 75;
+  };
+  cumulativeWrittenExam: {
+    titleEn: string;
+    titleAr: string;
+    instructionsEn: string;
+    weightPct: number;
+    questions: QuizQuestion[];
+  };
+}
+
+/**
+ * 4 Cumulative Periodic Spiral Checkpoints unlocked after Lessons 3, 6, 9, and 12.
+ * Each checkpoint revisits earlier material alongside the newest lessons (100% English prompts + hints).
+ */
+export const PERIODIC_CHECKPOINT_QUIZZES: PeriodicCheckpointQuiz[] = [
+  {
+    id: 'checkpoint-lessons-1-3',
+    checkpointNumber: 1,
+    afterLessonOrder: 3,
+    coveredLessonOrders: [1, 2, 3],
+    coveredLessonIds: [
+      'lesson-1-alphabet-greetings',
+      'lesson-2-numbers-polite',
+      'lesson-3-pronouns-to-be',
+    ],
+    cefrLevel: 'A0',
+    titleAr: 'نقطة التحقق التراكمية ١ (بعد الدرس ٣) — التأسيس من الصفر وبناء الجملة',
+    titleEn: 'Periodic Checkpoint 1 (Lessons 1–3): Sounds, Politeness & Verb to Be',
+    descriptionAr:
+      'اختبار تراكمي بعد إتمام الدروس ١–٣ يدمج الحروف والأرقام والألوان واللطف مع ضمائر الفاعل وفعل الكينونة.',
+    moduleTagAr: 'نقطة تحقق ١ · الدروس ١–٣',
+    dayHint: 3,
+    estMinutes: 12,
+    passingScorePct: 75,
+    spiralFocusEn: [
+      '5 vowels + /p/ vs /b/ aspiration',
+      'Numbers 1-20 & color-before-noun order',
+      'Subject pronouns + am / is / are agreement',
+    ],
+    spiralFocusAr: [
+      'الحروف المتحركة ونطق P مقابل B',
+      'الأرقام ١–٢٠ وتقديم اللون قبل الاسم',
+      'ضمائر الفاعل مع am / is / are',
+    ],
+    questions: [
+      {
+        id: 'cp1-1',
+        type: 'mcq',
+        promptAr: 'أي جملة تقدم فيها نفسك بأسلوب إنجليزي سليم ١٠٠٪؟',
+        promptEn: 'Choose the complete, error-free English self-introduction:',
+        options: [
+          'Good morning! My name is Hossam, and I am ready.',
+          'Good morning! My name Hossam, and I ready.',
+          'Good morning! I is Hossam, and my name are ready.',
+          'Morning! Me name Hossam.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'الجملة الأولى كاملة الأركان لأنها تحتوي فعل الكينونة is بعد My name و am بعد I.',
+        hintEn: 'Every English clause needs a verb: look for both "is" after "my name" and "am" after "I".',
+        difficulty: 'beginner',
+        skillTag: 'cp1-be-intro',
+      },
+      {
+        id: 'cp1-2',
+        type: 'mcq',
+        promptAr: 'أي عبارة تطلب بها دفترين أزرقين وأنت تبدأ بلباقة؟',
+        promptEn: 'Select the polite request with the right number and color word order:',
+        options: [
+          'Excuse me, two blue notebooks, please.',
+          'Sorry, notebooks blue two.',
+          'Excuse me, blue two notebook, please.',
+          'Give me two notebooks blue.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'نبدأ بـ Excuse me للاستئذان، ونرتب الرقم ثم اللون ثم الاسم الجمع (two blue notebooks) مع please.',
+        hintEn: 'Put "Excuse me" first, then Number -> Color -> Plural Noun, and end with "please".',
+        difficulty: 'beginner',
+        skillTag: 'cp1-adjective-order',
+      },
+      {
+        id: 'cp1-3',
+        type: 'mcq',
+        promptAr: 'ما الفرق الصوتي الدقيق بين /p/ في "pen" و /b/ في "book"؟',
+        promptEn: 'How does initial /p/ in "pen" differ from /b/ in "book"?',
+        options: [
+          '/p/ releases a clear puff of air with zero throat vibration.',
+          '/p/ and /b/ are identical sounds in English.',
+          '/p/ vibrates your throat more strongly than /b/.',
+          '/p/ is silent at the beginning of words.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'حرف P يخرج بدفعة هواء قوية بدون اهتزاز الحبال الصوتية، بعكس B المجهور.',
+        hintEn: 'Hold a thin paper in front of your mouth: aspirated /p/ pushes air; voiced /b/ vibrates your throat.',
+        difficulty: 'beginner',
+        skillTag: 'cp1-phonetics-pb',
+      },
+      {
+        id: 'cp1-4',
+        type: 'fill',
+        promptAr: 'أكمل هذه الجملة التراكمية باستخدام الضمير وفعل الكينونة المناسبين:',
+        promptEn: 'Complete the sentence with the matching forms of "to be":',
+        sentenceTemplate: 'She ___ my sister, and they ___ from Cairo.',
+        wordBank: ['is', 'are', 'am', 'be', 'not'],
+        acceptedAnswers: ['is are'],
+        correctAnswer: 'is ... are',
+        explanationAr:
+          'المفرد المؤنث She يأخذ is، والجمع they يأخذ are.',
+        hintEn: '"She" pairs with singular "is"; plural "they" pairs with "are".',
+        difficulty: 'beginner',
+        skillTag: 'cp1-pronouns-be',
+      },
+      {
+        id: 'cp1-5',
+        type: 'fix',
+        promptAr: 'صحح الخطأين في هذه الجملة التي تجمع الأرقام والألوان وفعل الكينونة:',
+        promptEn: 'Fix the number spelling and "to be" error in this sentence:',
+        incorrectSentence: 'We is fiveteen students with pens blue.',
+        acceptedAnswers: [
+          'We are fifteen students with blue pens.',
+          'We are 15 students with blue pens.',
+        ],
+        modelCorrection: 'We are fifteen students with blue pens.',
+        explanationAr:
+          'We تأخذ are، والرقم ١٥ يُكتب fifteen، واللون يسبق الاسم (blue pens).',
+        hintEn: 'Change "is" to "are", spell 15 as "fifteen", and put "blue" before "pens".',
+        difficulty: 'beginner',
+        skillTag: 'cp1-mixed-fix',
+      },
+      {
+        id: 'cp1-6',
+        type: 'interview_prompt',
+        promptAr: 'مهمة شفهية وكتابية (الدروس ١–٣): قدّم نفسك وصديقك في ٣ جمل مترابطة تشمل تحية ولوناً أو رقماً:',
+        promptEn: 'Greet your teacher, introduce yourself and a friend using am/is/are, and include one number or color.',
+        framework: 'General',
+        keyPointsAr: [
+          'تحية لبقة مع My name is أو I am',
+          'جملة عن صديق باستخدام He is أو She is',
+          'رقم أو لون قبل الاسم بشكل صحيح',
+        ],
+        rubricItemsAr: [
+          'استخدمتُ am و is و are في مواضعها الدقيقة',
+          'وضعتُ اللون أو الرقم قبل الاسم',
+        ],
+        modelAnswerEn:
+          'Good morning! My name is Hossam, and I am ready to learn. My friend is Ali, and he has three blue notebooks. We are excited to practice!',
+        modelAnswerAr:
+          'صباح الخير! اسمي حسام وأنا مستعد للتعلم. صديقي هو علي ولديه ثلاثة دفاتر زرقاء. نحن متحمسون للتدرب!',
+        sampleKeywords: ['my name is', 'is', 'we are', 'three', 'blue'],
+        explanationAr:
+          'جمع التحية والضمائر واللطف والأرقام في ٣ جمل يثبّت أساس A0 بالكامل.',
+        hintEn: 'Write 3 sentences: 1) greeting + "My name is...", 2) "He/She is...", 3) "We are..." with a number or color.',
+        difficulty: 'beginner',
+        skillTag: 'cp1-production',
+      },
+    ],
+  },
+  {
+    id: 'checkpoint-lessons-1-6',
+    checkpointNumber: 2,
+    afterLessonOrder: 6,
+    coveredLessonOrders: [1, 2, 3, 4, 5, 6],
+    coveredLessonIds: [
+      'lesson-1-alphabet-greetings',
+      'lesson-2-numbers-polite',
+      'lesson-3-pronouns-to-be',
+      'lesson-4-articles-objects',
+      'lesson-5-present-questions',
+      'lesson-6-prepositions-rescue',
+    ],
+    cefrLevel: 'A1',
+    titleAr: 'نقطة التحقق التراكمية ٢ (بعد الدرس ٦) — الأدوات، المضارع البسيط، وحروف الجر',
+    titleEn: 'Periodic Checkpoint 2 (Lessons 1–6): Articles, Present Simple & Prepositions',
+    descriptionAr:
+      'اختبار لولبي يجمع الدروس ١–٦: أدوات a/an/the، التفريق بين Do/Does و Are، هرم حروف الجر، مع مراجعة أفعال الكينونة والألوان.',
+    moduleTagAr: 'نقطة تحقق ٢ · الدروس ١–٦',
+    dayHint: 6,
+    estMinutes: 14,
+    passingScorePct: 75,
+    spiralFocusEn: [
+      'Spiral review: Verb to Be & polite adjective order',
+      'Sound-based articles (a/an/the) & silent-h "an hour"',
+      'Present Simple routines (Do/Does vs Am/Is/Are)',
+      'Prepositions pyramid (at/on/in, for/since, good at / interested in)',
+    ],
+    spiralFocusAr: [
+      'مراجعة لولبية لأفعال الكينونة وترتيب الصفات',
+      'أدوات النكرة والتعريف حسب الصوت (an hour / a university)',
+      'المضارع البسيط والفرق بين Do/Does و Are',
+      'هرم حروف الجر والتراكيب الثابتة',
+    ],
+    questions: [
+      {
+        id: 'cp2-1',
+        type: 'mcq',
+        promptAr: 'أي عبارة تستخدم أدوات التنكير والتعريف حسب الصوت الأول بشكل سليم ١٠٠٪؟',
+        promptEn: 'Which phrase chooses "a" and "an" accurately by opening sound?',
+        options: [
+          'an hour of study at a university with a blue pen',
+          'a hour of study at an university with a pen blue',
+          'an university with an hour and a apple',
+          'a orange and an green notebook',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'كلمة hour تبدأ بصوت متحرك (h صامت) فتأخذ an، بينما university تبدأ بصوت الساكن y فتأخذ a، واللون يسبق الاسم (a blue pen).',
+        hintEn: 'Trust the SPOKEN opening sound: silent-h "hour" opens with a vowel sound ("an"), while "university" opens with consonant /y/ ("a").',
+        difficulty: 'elementary',
+        skillTag: 'cp2-articles-spiral',
+      },
+      {
+        id: 'cp2-2',
+        type: 'mcq',
+        promptAr: 'اختر السؤال الصحيح الذي يجمع سؤال الفعل (Do/Does) مع سؤال الحالة (Are):',
+        promptEn: 'Which question pair distinguishes action verbs from adjectives accurately?',
+        options: [
+          'Do you study Python every day, and are you ready for a review?',
+          'Are you study Python every day, and do you ready for a review?',
+          'Does you study Python, and is you ready?',
+          'Do you studying Python, and are you have time?',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'مع فعل الحركة study نسأل بـ Do you، ومع الصفة ready نسأل بـ Are you.',
+        hintEn: 'Use "Do you" + base action verb ("study"), and "Are you" + adjective ("ready").',
+        difficulty: 'elementary',
+        skillTag: 'cp2-do-vs-are',
+      },
+      {
+        id: 'cp2-3',
+        type: 'mcq',
+        promptAr: 'أي جملة تستخدم حروف الجر الثابتة وهرم الوقت بدقة تامة؟',
+        promptEn: 'Choose the sentence with zero preposition mistakes:',
+        options: [
+          'I am good at coding, interested in AI, and study at 8 AM on Monday.',
+          'I am good in coding, interested on AI, and study on 8 AM in Monday.',
+          'I am good at coding in the morning since two years.',
+          'They is interested in English at Monday in home.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'التركيبات الصحيحة هي: good at و interested in، ومع الساعة at 8 AM، ومع اليوم on Monday.',
+        hintEn: 'Lock in: "good AT", "interested IN", "AT" for clock times, and "ON" for weekdays.',
+        difficulty: 'elementary',
+        skillTag: 'cp2-prepositions',
+      },
+      {
+        id: 'cp2-4',
+        type: 'fill',
+        promptAr: 'أكمل هذه الجملة التراكمية باستخدام حرف الجر الصحيح للمدة وظرف التكرار:',
+        promptEn: 'Complete the sentence with the right duration preposition and frequency adverb:',
+        sentenceTemplate: 'I ___ practice English ___ an hour in the morning.',
+        wordBank: ['usually', 'for', 'since', 'are', 'an'],
+        acceptedAnswers: ['usually for'],
+        correctAnswer: 'usually ... for',
+        explanationAr:
+          'ظرف التكرار usually يسبق الفعل (I usually practice)، ولمدة الساعة نستخدم for (for an hour).',
+        hintEn: 'Place "usually" between "I" and "practice", and use "for" before a length of time ("an hour").',
+        difficulty: 'elementary',
+        skillTag: 'cp2-adverb-for',
+      },
+      {
+        id: 'cp2-5',
+        type: 'fix',
+        promptAr: 'صحح الأخطاء الثلاثة في هذه الجملة المجمعة من الدروس ١–٦:',
+        promptEn: 'Fix the verb agreement, preposition, and "for/since" mistakes in this sentence:',
+        incorrectSentence: 'Are she work here since three years, and is she good in math?',
+        acceptedAnswers: [
+          'Does she work here, has she been here for three years, and is she good at math?',
+          'Does she work here for three years, and is she good at math?',
+          'Has she worked here for three years, and is she good at math?',
+        ],
+        modelCorrection: 'Does she work here for three years, and is she good at math?',
+        explanationAr:
+          'مع فعل العمل work نسأل بـ Does she work (لا Are she work)، ومع المدة المحسوبة نستخدم for three years، ومع المهارة good at.',
+        hintEn: 'Replace "Are" before action verb "work" with "Does", use "for" with "three years", and say "good at".',
+        difficulty: 'intermediate',
+        skillTag: 'cp2-cumulative-fix',
+      },
+      {
+        id: 'cp2-6',
+        type: 'interview_prompt',
+        promptAr: 'مهمة تراكمية (الدروس ١–٦): عرّف بنفسك، اذكر مهارة تجيدها واهتماماً لك، وحدد موعد دراستك المعتاد بـ at و on و in:',
+        promptEn: 'Introduce yourself, state one strength ("good at") and interest ("interested in"), and explain when you usually study.',
+        framework: 'General',
+        keyPointsAr: [
+          'جملة تقديم بـ I am أو My name is',
+          'استخدام good at و interested in بدقة',
+          'ذكر روتين بـ usually وحروف جر الوقت at / on / in',
+        ],
+        rubricItemsAr: [
+          'لم أستخدم good in أو interested on',
+          'ضبطتُ أداة النكرة a / an قبل الأسماء المفردة',
+        ],
+        modelAnswerEn:
+          'Hello! My name is Hossam, and I am a software developer from Egypt. I am good at Python and interested in AI. I usually study English for an hour at eight o’clock in the evening, especially on Mondays.',
+        modelAnswerAr:
+          'مرحباً! اسمي حسام وأنا مطور برمجيات من مصر. أنا ماهر في بايثون ومهتم بالذكاء الاصطناعي. عادةً أدرس الإنجليزية لمدة ساعة الساعة الثامنة مساءً، وخاصة أيام الاثنين.',
+        sampleKeywords: ['my name is', 'good at', 'interested in', 'usually', 'for an hour'],
+        explanationAr:
+          'قدرتك على دمج التعريف والمهارة والروتين وحروف الجر بلا أخطاء تنقلك بقوة لمرحلة A1-A2.',
+        hintEn: 'Include "My name is...", "good at...", "interested in...", "usually...", and accurate at/on/in time phrases.',
+        difficulty: 'elementary',
+        skillTag: 'cp2-production',
+      },
+    ],
+  },
+  {
+    id: 'checkpoint-lessons-1-9',
+    checkpointNumber: 3,
+    afterLessonOrder: 9,
+    coveredLessonOrders: [1, 2, 3, 4, 5, 6, 7, 8, 9],
+    coveredLessonIds: [
+      'lesson-1-alphabet-greetings',
+      'lesson-2-numbers-polite',
+      'lesson-3-pronouns-to-be',
+      'lesson-4-articles-objects',
+      'lesson-5-present-questions',
+      'lesson-6-prepositions-rescue',
+      'lesson-7-listening-family-city',
+      'lesson-8-past-simple',
+      'lesson-9-daily-errands',
+    ],
+    cefrLevel: 'A2',
+    titleAr: 'نقطة التحقق التراكمية ٣ (بعد الدرس ٩) — الوصف، الماضي البسيط، والمشاوير المهذبة',
+    titleEn: 'Periodic Checkpoint 3 (Lessons 1–9): Past Stories, City Life & Polite Errands',
+    descriptionAr:
+      'تقييم لولبي شامل بعد الدرس ٩ يجمع There is/are، والماضي البسيط مع الأفعال الشاذة، والأسئلة المهذبة غير المباشرة، مع استرجاع حروف الجر والأدوات.',
+    moduleTagAr: 'نقطة تحقق ٣ · الدروس ١–٩',
+    dayHint: 14,
+    estMinutes: 15,
+    passingScorePct: 75,
+    spiralFocusEn: [
+      'There is / There are vs false "In my city have..."',
+      'Past Simple irregular verbs & didn’t + V1 reset',
+      'Indirect polite questions ("Could you tell me where ... is?")',
+      'Spiral review: a/an, at/on/in, Do/Does vs Are',
+    ],
+    spiralFocusAr: [
+      'There is / There are بدل have الخاطئة',
+      'الماضي البسيط والأفعال الشاذة والمصدر بعد didn’t',
+      'ترتيب السؤال المهذب غير المباشر',
+      'استرجاع الأدوات وحروف الجر والأسئلة',
+    ],
+    questions: [
+      {
+        id: 'cp3-1',
+        type: 'mcq',
+        promptAr: 'أي جملة تصف حيّك السكني والذهاب إلى مقهى أمس بدون أي خطأ؟',
+        promptEn: 'Choose the sentence that combines place existence and Past Simple accurately:',
+        options: [
+          'There are two cafés in my neighborhood, and yesterday I went there with a friend.',
+          'In my neighborhood have two cafés, and yesterday I was go there.',
+          'There is two cafés in my neighborhood, and yesterday I didn’t went.',
+          'My neighborhood are two cafés, and I goed yesterday.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'الجمع two cafés يأخذ There are، والماضي الشاذ من go هو went.',
+        hintEn: 'Use "There are" for plural cafés and irregular V2 "went" for "yesterday".',
+        difficulty: 'elementary',
+        skillTag: 'cp3-there-past',
+      },
+      {
+        id: 'cp3-2',
+        type: 'mcq',
+        promptAr: 'اختر الجملة التي تستخدم السؤال المهذب غير المباشر وصيغة الطلب الصحيحة:',
+        promptEn: 'Which café request and indirect question uses natural English order?',
+        options: [
+          'Could I have a tea, please? Also, could you tell me where the exit is?',
+          'Give me a tea, please! Tell me where is the exit?',
+          'Could I having a tea, and how many is it?',
+          'I would like tea, and do you know where are the restroom?',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'نطلب بلطف بـ Could I have... please?، وفي السؤال غير المباشر نضع is بعد الفاعل في النهاية (where the exit is).',
+        hintEn: 'Use "Could I have..., please?" and place "is" at the end of "could you tell me where the exit is?".',
+        difficulty: 'elementary',
+        skillTag: 'cp3-polite-indirect',
+      },
+      {
+        id: 'cp3-3',
+        type: 'mcq',
+        promptAr: 'متى تُنطق نهاية الماضي -ed كمقطع إضافي /ɪd/؟',
+        promptEn: 'In which Past Simple verb is "-ed" pronounced as an extra /ɪd/ syllable?',
+        options: ['decided', 'worked', 'checked', 'practiced'],
+        correctIndex: 0,
+        explanationAr:
+          'ننطق المقطع الإضافي /ɪd/ فقط إذا انتهى أصل الفعل بصوت /t/ أو /d/ مثل decide -> decided؛ أما worked و checked و practiced فتُلفظ /t/ خفيفة.',
+        hintEn: 'Check the final consonant sound of the base verb: only verbs ending in /t/ or /d/ add /ɪd/.',
+        difficulty: 'elementary',
+        skillTag: 'cp3-ed-pronunciation',
+      },
+      {
+        id: 'cp3-4',
+        type: 'fill',
+        promptAr: 'أكمل الحوار التراكمي بالماضي البسيط وحرف الجر والسعر:',
+        promptEn: 'Complete the past-errand sentence with base verb and price question word:',
+        sentenceTemplate: 'Yesterday I did not ___ the blue jacket because I did not ask how ___ it cost.',
+        wordBank: ['buy', 'much', 'bought', 'many', 'at'],
+        acceptedAnswers: ['buy much'],
+        correctAnswer: 'buy ... much',
+        explanationAr:
+          'بعد did not يعود الفعل للمصدر (buy لا bought)، وللسعر نستخدم how much.',
+        hintEn: '"did not" requires base verb "buy", and prices always take "how much".',
+        difficulty: 'elementary',
+        skillTag: 'cp3-past-price',
+      },
+      {
+        id: 'cp3-5',
+        type: 'fix',
+        promptAr: 'صحح الأخطاء الثلاثة في هذه الجملة من دروس ١–٩:',
+        promptEn: 'Fix the existence phrase, Past Simple verb, and indirect question order:',
+        incorrectSentence: 'In my city have an old library, so yesterday I didn’t stayed home and asked where is it.',
+        acceptedAnswers: [
+          'There is an old library in my city, so yesterday I didn’t stay home and asked where it is.',
+          'My city has an old library, so yesterday I didn’t stay home and asked where it is.',
+        ],
+        modelCorrection:
+          'There is an old library in my city, so yesterday I didn’t stay home and asked where it is.',
+        explanationAr:
+          'نبدأ بـ There is an old library، وبعد didn’t يعود الفعل للمصدر stay، وفي السؤال غير المباشر نضع is في الآخر (where it is).',
+        hintEn: 'Replace "In my city have" with "There is", change "didn’t stayed" to "didn’t stay", and put "is" after "it".',
+        difficulty: 'intermediate',
+        skillTag: 'cp3-cumulative-fix',
+      },
+      {
+        id: 'cp3-6',
+        type: 'interview_prompt',
+        promptAr: 'مهمة تراكمية (الدروس ١–٩): احكِ في ٣–٤ جمل عن مشوار قمت به أمس إلى مقهى أو متجر في حيك:',
+        promptEn: 'Describe an errand you ran yesterday in your neighborhood using "There is/are", Past Simple, and one polite question.',
+        framework: 'General',
+        keyPointsAr: [
+          'وصف مكان في الحي بـ There is / There are',
+          'فعلان بالماضي البسيط (أو صيغة didn’t + مصدر)',
+          'طلب مهذب أو سؤال غير مباشر',
+        ],
+        rubricItemsAr: [
+          'تجنبتُ In my city have و didn’t + V2',
+          'ضبطتُ حروف الجر in / on / at',
+        ],
+        modelAnswerEn:
+          'There is a quiet café near my neighborhood, so yesterday I went there at five o’clock. I ordered a medium coffee and asked politely, "Could you tell me what the Wi-Fi password is?" I didn’t stay too late because I practiced English at home.',
+        modelAnswerAr:
+          'يوجد مقهى هادئ قرب حيي، لذا ذهبتُ إليه أمس الساعة الخامسة. طلبت قهوة متوسطة وسألت بأدب عن كلمة سر الواي فاي. لم أبقَ متأخراً لأنني تدربت على الإنجليزية في البيت.',
+        sampleKeywords: ['there is', 'yesterday', 'went', 'could you tell me', 'didn’t'],
+        explanationAr:
+          'دمج الوصف المكاني مع القصة الماضية والطلب اللطيف يؤهلك تماماً لمستوى A2.',
+        hintEn: 'Include "There is/are...", at least two Past Simple verbs, "didn’t + base verb", and one polite question.',
+        difficulty: 'elementary',
+        skillTag: 'cp3-production',
+      },
+    ],
+  },
+  {
+    id: 'checkpoint-lessons-1-12',
+    checkpointNumber: 4,
+    afterLessonOrder: 12,
+    coveredLessonOrders: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    coveredLessonIds: [
+      'lesson-1-alphabet-greetings',
+      'lesson-2-numbers-polite',
+      'lesson-3-pronouns-to-be',
+      'lesson-4-articles-objects',
+      'lesson-5-present-questions',
+      'lesson-6-prepositions-rescue',
+      'lesson-7-listening-family-city',
+      'lesson-8-past-simple',
+      'lesson-9-daily-errands',
+      'lesson-10-future-plans',
+      'lesson-11-opinions-connectors',
+      'lesson-12-present-perfect-fluency',
+    ],
+    cefrLevel: 'B1',
+    titleAr: 'نقطة التحقق التراكمية ٤ (بعد الدرس ١٢) — مراجعة المنهج الكامل حتى طلاقة B1',
+    titleEn: 'Periodic Checkpoint 4 (Lessons 1–12): Full Curriculum Spiral Review (A0–B1)',
+    descriptionAr:
+      'الاختبار التراكمي النهائي بعد الدرس ١٢: يربط المستقبل (will vs going to)، الرأي وأدوات الربط، والمضارع التام مقابل الماضي البسيط مع أساسيات الدروس ١–٩.',
+    moduleTagAr: 'نقطة تحقق ٤ · الدروس ١–١٢',
+    dayHint: 26,
+    estMinutes: 16,
+    passingScorePct: 75,
+    spiralFocusEn: [
+      'Future distinction (going to vs will) + look forward to + V-ing',
+      'B1 Connectors (Although / However / Because — single bridge rule)',
+      'Present Perfect (have/has + V3) vs Past Simple finished timestamps',
+      'Spiral review: prepositions, articles, polite questions, collocations',
+    ],
+    spiralFocusAr: [
+      'المستقبل المخطط واللحظي و look forward to + V-ing',
+      'الروابط المنطقية بدون جمع although و but',
+      'المضارع التام مقابل الماضي البسيط و make progress',
+      'مراجعة لولبية لحروف الجر والأدوات والأسئلة المهذبة',
+    ],
+    questions: [
+      {
+        id: 'cp4-1',
+        type: 'mcq',
+        promptAr: 'أي جملة تفرّق بدقة بين الخطة المسبقة والقرار اللحظي وتتبع look forward to بشكل صحيح؟',
+        promptEn: 'Select the sentence with 100% accurate future forms and gerund usage:',
+        options: [
+          'Next week I am going to deploy the update, and right now I will check the logs — looking forward to hearing your feedback!',
+          'Next week I will going to deploy the update, and I look forward to hear from you.',
+          'Tomorrow I am going to check it yesterday, and I will studying later.',
+          'Right now I going to fix it, and I am looking forward to test.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'الخطة المسبقة (Next week) تأخذ am going to + المصدر، والقرار اللحظي (right now) يأخذ will + المصدر، وبعد look forward to يأتي الفعل + ing (hearing).',
+        hintEn: 'Planned next week -> "am going to"; right now -> "will"; "looking forward to" -> "-ing".',
+        difficulty: 'intermediate',
+        skillTag: 'cp4-future-gerund',
+      },
+      {
+        id: 'cp4-2',
+        type: 'mcq',
+        promptAr: 'أي جملة B1 تربط التناقض بدون تكرار أداتي ربط في نفس الجملة؟',
+        promptEn: 'Choose the B1 opinion sentence with clean contrast grammar:',
+        options: [
+          'In my opinion, although fast native speech feels challenging, consistent listening makes it clear.',
+          'In my opinion, I think although fast speech feels hard, but listening helps.',
+          'Because I practiced every day, so my speaking improved fast.',
+          'Although the server was slow; however, we didn’t fix it yesterday.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'لا نجمع In my opinion مع I think، ولا نجمع although مع but، ولا because مع so.',
+        hintEn: 'Never pair "Although... but", "Because... so", or "In my opinion, I think...".',
+        difficulty: 'intermediate',
+        skillTag: 'cp4-connectors',
+      },
+      {
+        id: 'cp4-3',
+        type: 'mcq',
+        promptAr: 'أي جملة تجمع المضارع التام للإنجاز المفتوح مع الماضي البسيط للتوقيت المحدد بدقة؟',
+        promptEn: 'Which sentence pairs Present Perfect and Past Simple accurately?',
+        options: [
+          'I have made steady progress this month, and yesterday I finished a full XAUUSD backtest.',
+          'I have took steady progress this month, and yesterday I have finished a backtest.',
+          'Last week I have practiced English for an hour and made good in it.',
+          'I have been practice English since three weeks.',
+        ],
+        correctIndex: 0,
+        explanationAr:
+          'الإنجاز حتى الآن يستخدم Present Perfect (have made progress)، ومع وجود yesterday نتحول للماضي البسيط (finished).',
+        hintEn: 'Use "have made progress" for open monthly achievements, and Past Simple ("finished") with "yesterday".',
+        difficulty: 'intermediate',
+        skillTag: 'cp4-perfect-vs-past',
+      },
+      {
+        id: 'cp4-4',
+        type: 'fill',
+        promptAr: 'أكمل العبارة التراكمية التي تجمع المضارع التام المستمر وحرف جر المدة:',
+        promptEn: 'Complete the sentence with the right Present Perfect Continuous words:',
+        sentenceTemplate: 'I have ___ building FastAPI services ___ three years, and I am proud of my progress.',
+        wordBank: ['been', 'for', 'since', 'being', 'at'],
+        acceptedAnswers: ['been for'],
+        correctAnswer: 'been ... for',
+        explanationAr:
+          'صيغة المضارع التام المستمر: have been + V-ing، ومع المدة المحسوبة three years نستخدم for.',
+        hintEn: 'Use "been" after "have" before "-ing", and pair duration ("three years") with "for".',
+        difficulty: 'intermediate',
+        skillTag: 'cp4-perfect-continuous',
+      },
+      {
+        id: 'cp4-5',
+        type: 'fix',
+        promptAr: 'صحح الأخطاء الأربعة الشائعة في هذه الفقرة المجمعة (الروابط + الأزمنة + القوالب):',
+        promptEn: 'Fix the connector, tense, and collocation errors in this sentence:',
+        incorrectSentence: 'Although I have watched two videos yesterday, but I didn’t took progress yet.',
+        acceptedAnswers: [
+          'Although I watched two videos yesterday, I haven’t made progress yet.',
+          'Although I watched two videos yesterday, I have not made progress yet.',
+          'I watched two videos yesterday; however, I haven’t made progress yet.',
+        ],
+        modelCorrection: 'Although I watched two videos yesterday, I haven’t made progress yet.',
+        explanationAr:
+          '١) نحذف but بعد Although، ٢) مع yesterday نستخدم watched لا have watched، ٣) يحرز تقدماً هي make progress (V3: made)، ٤) مع yet نستخدم المضارع التام المنفي haven’t made.',
+        hintEn: 'Remove "but" after "Although", switch "have watched" to Past Simple "watched" for "yesterday", and use "haven’t made progress yet".',
+        difficulty: 'intermediate',
+        skillTag: 'cp4-master-fix',
+      },
+      {
+        id: 'cp4-6',
+        type: 'interview_prompt',
+        promptAr: 'التحدي التراكمي الشامل (الدروس ١–١٢): اكتب فقرة متماسكة من ٤ جمل تربط خبرتك حتى الآن (Present Perfect)، وتفصيلاً محدداً بالماضي، ورأياً بـ In my opinion/However، وخطتك بـ going to:',
+        promptEn: 'Write a cohesive 4-sentence B1 summary combining Present Perfect progress, one finished past detail, an opinion with a connector, and a future goal.',
+        framework: 'Present-Past-Future',
+        keyPointsAr: [
+          'جملة مضارع تام (I have made progress / I have learned)',
+          'جملة ماضٍ بسيط بوقت محدد (Last week / Yesterday)',
+          'رأي مع رابط واحد سليم (In my opinion / However / Although)',
+          'خطة مستقبلية بـ am going to',
+        ],
+        rubricItemsAr: [
+          'خالية من أخطاء حروف الجر و will going to و Although... but',
+          'استخدمتُ make progress وليس take progress',
+        ],
+        modelAnswerEn:
+          'Over the past month, I have made real progress in speaking English clearly. Yesterday, I practiced a tech roleplay for an hour and didn’t hesitate when answering follow-up questions. In my opinion, daily active recall works best; however, it requires steady discipline. Next week, I am going to start full B2 discussions!',
+        modelAnswerAr:
+          'خلال الشهر الماضي أحرزتُ تقدماً حقيقياً في التحدث بالإنجليزية بوضوح. أمس تدربتُ على تمثيل مقابلة تقنية لمدة ساعة ولم أتردد عند الإجابة عن أسئلة المتابعة. في رأيي، الاسترجاع النشط اليومي هو الأفضل؛ ومع ذلك يتطلب التزاماً ثابتاً. الأسبوع القادم سأبدأ نقاشات مستوى B2 الكاملة!',
+        sampleKeywords: ['have made', 'yesterday', 'in my opinion', 'however', 'going to'],
+        explanationAr:
+          'هذه الفقرة تثبت انتقالك العملي من الصفر إلى طلاقة B1 المنظمة.',
+        hintEn: 'Cover all 4 parts smoothly: 1) "I have made...", 2) "Yesterday I...", 3) "In my opinion...; however,...", 4) "Next week I am going to...".',
+        difficulty: 'intermediate',
+        skillTag: 'cp4-graduation-production',
+      },
+    ],
+  },
+];
+
+/**
+ * 3 Comprehensive Level Capstone Exams (A0, A1, A2/B1), passing score >= 75%.
+ * Every exam includes 4 explicit sections:
+ * 1) Listening Comprehension
+ * 2) Reading Passage & Questions
+ * 3) AI Oral Discussion Prompt Rubric
+ * 4) Cumulative Written Exam
+ */
+export const CAPSTONE_LEVEL_EXAMS: CapstoneLevelExam[] = [
+  // =========================================================================
+  // CAPSTONE 1: LEVEL A0 (Lessons 1–4)
+  // =========================================================================
+  {
+    id: 'capstone-a0',
+    levelGroup: 'A0',
+    levelLabel: 'A0',
+    titleEn: 'A0 Foundation Capstone Exam (Lessons 1–4)',
+    titleAr: 'الاختبار الشامل لمستوى A0 (الدروس ١–٤): التأسيس من الصفر',
+    descriptionAr:
+      'يقيّم جاهزيتك الكاملة للانتقال من A0 إلى A1 عبر 4 أقسام: الاستماع، القراءة، التحدث مع المعلم الذكي، والاختبار الكتابي التراكمي (نسبة النجاح 75%).',
+    coveredLessonOrders: [1, 2, 3, 4],
+    coveredLessonIds: [
+      'lesson-1-alphabet-greetings',
+      'lesson-2-numbers-polite',
+      'lesson-3-pronouns-to-be',
+      'lesson-4-articles-objects',
+    ],
+    estMinutes: 25,
+    passingScorePct: 75,
+    listeningComprehension: {
+      titleEn: 'Section 1: Listening Comprehension (Morning Check-In)',
+      titleAr: 'القسم ١: فهم الاستماع (حوار تعارف صباحي)',
+      speakerAccent: 'en-US',
+      playbackNoteEn: 'Play the audio twice at normal speed (or 0.7x once first), then answer all 3 questions.',
+      audioScriptEn:
+        'Good morning! My name is Maya, and I am an English teacher from Boston. Today I have fifteen blue pens, an umbrella, and a green notebook on my desk. My brother Omar is here too, and we are ready to start in an hour!',
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-a0-l1',
+          type: 'mcq',
+          promptAr: 'ما وظيفة مايا في المقطع المسموع؟',
+          promptEn: 'Who is Maya according to the audio script?',
+          options: [
+            'An English teacher from Boston',
+            'A student looking for fifteen books',
+            'A café cashier from Cairo',
+            'Omar’s neighbor',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'قالت مايا بوضوح: My name is Maya, and I am an English teacher from Boston.',
+          hintEn: 'Listen closely to what Maya states right after "My name is Maya, and I am...".',
+          difficulty: 'beginner',
+          skillTag: 'a0-listening-role',
+        },
+        {
+          id: 'cap-a0-l2',
+          type: 'mcq',
+          promptAr: 'كم قلماً أزرق على مكتب مايا؟',
+          promptEn: 'How many blue pens are on Maya’s desk?',
+          options: ['15 (fifteen)', '50 (fifty)', '5 (five)', '14 (fourteen)'],
+          correctIndex: 0,
+          explanationAr:
+            'ذكرت مايا: Today I have fifteen blue pens — لاحظ التشديد على مقطع -teen في ١٥.',
+          hintEn: 'Listen carefully for the -TEEN ending rather than -TY.',
+          difficulty: 'beginner',
+          skillTag: 'a0-listening-numbers',
+        },
+        {
+          id: 'cap-a0-l3',
+          type: 'mcq',
+          promptAr: 'بعد كم من الوقت سيبدأون؟',
+          promptEn: 'When are Maya and Omar ready to start?',
+          options: [
+            'In an hour',
+            'At fifteen o’clock',
+            'In three days',
+            'At night',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'ختمت المقطع بعبارة: we are ready to start in an hour (خلال ساعة).',
+          hintEn: 'Listen to the silent-h time phrase in the final sentence.',
+          difficulty: 'beginner',
+          skillTag: 'a0-listening-time',
+        },
+      ],
+    },
+    readingComprehension: {
+      titleEn: 'Section 2: Reading Passage & Comprehension (Hossam’s Study Desk)',
+      titleAr: 'القسم ٢: القراءة والفهم (مكتب حسام الدراسي)',
+      passageTitleEn: 'A Calm Morning at Hossam’s Desk',
+      passageEn:
+        'Hello! My name is Hossam, and I am from Egypt. Every morning, I prepare my desk for an hour of English practice. On the table, I have a black laptop, an apple, two blue pens, and three green notebooks. My friend Karim is in the room with me. He is not tired today, and we are excited to learn new sounds like /p/ and /th/.',
+      wordCount: 64,
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-a0-r1',
+          type: 'mcq',
+          promptAr: 'لماذا جاءت أداة an قبل كلمة hour في النص؟',
+          promptEn: 'Why does the passage say "an hour" instead of "a hour"?',
+          options: [
+            'Because "h" in "hour" is silent, so the word starts with a vowel sound',
+            'Because "hour" is a plural noun',
+            'Because "hour" is a color adjective',
+            'Because "an" is used before every time word',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'حرف h في hour صامت، فتبدأ الكلمة بصوت متحرك وتأخذ دائماً أداة an.',
+          hintEn: 'Think about the opening SPOKEN sound of "hour".',
+          difficulty: 'beginner',
+          skillTag: 'a0-reading-articles',
+        },
+        {
+          id: 'cap-a0-r2',
+          type: 'mcq',
+          promptAr: 'أي أغراض يملكها حسام على مكتبه وفقاً للنص؟',
+          promptEn: 'Which items are on Hossam’s table according to the passage?',
+          options: [
+            'A black laptop, an apple, two blue pens, and three green notebooks',
+            'Fifteen black laptops and one red umbrella',
+            'Only a white book and a key',
+            'Three apples and two orange pens',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'الفقرة تذكر بدقة: a black laptop, an apple, two blue pens, and three green notebooks.',
+          hintEn: 'Match the exact number + color + noun combinations from sentence 3.',
+          difficulty: 'beginner',
+          skillTag: 'a0-reading-detail',
+        },
+        {
+          id: 'cap-a0-r3',
+          type: 'mcq',
+          promptAr: 'كيف يصف النص حالة كريم وحسام اليوم؟',
+          promptEn: 'How are Hossam and Karim feeling today?',
+          options: [
+            'Karim is not tired, and they are excited to learn.',
+            'Karim is very tired and wants to sleep.',
+            'They are angry about the homework.',
+            'Karim is not in the room.',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'يقول النص: He is not tired today, and we are excited to learn.',
+          hintEn: 'Check the last two sentences describing Karim and "we".',
+          difficulty: 'beginner',
+          skillTag: 'a0-reading-inference',
+        },
+      ],
+    },
+    oralDiscussionRubric: {
+      titleEn: 'Section 3: AI Oral Discussion Prompt & Rubric',
+      titleAr: 'القسم ٣: اختبار المحادثة الشفهية والتقييم بالذكاء الاصطناعي',
+      promptEn:
+        'Imagine greeting an English tutor on a video call for the very first time. Greet them politely, introduce yourself and one friend/teammate using "am / is / are", describe 2 objects on your desk using "a / an / colors", and close politely.',
+      promptAr:
+        'تخيّل أنك تقابل معلمك لأول مرة في مكالمة فيديو: ألقِ التحية بأدب، وعرّف بنفسك وبصديق باستخدام am/is/are، وصف غرضين على مكتبك بألوانهما وأدواتهما، واختم بلطف.',
+      targetDurationSec: 45,
+      minTurnsRequired: 2,
+      weightPct: 25,
+      followUpProbesEn: [
+        'Nice to meet you, Hossam! What objects are on your desk right now?',
+        'How many notebooks or pens do you have today, and what color are they?',
+      ],
+      rubricCriteria: [
+        {
+          id: 'a0-rubric-1',
+          criterionEn: 'Uses complete greeting + "My name is..." / "I am..." without dropping "to be"',
+          criterionAr: 'إلقاء تحية سليمة وذكر الاسم مع فعل الكينونة am أو is دون حذفه',
+          weightPct: 30,
+        },
+        {
+          id: 'a0-rubric-2',
+          criterionEn: 'Matches am / is / are accurately across I, he/she, and we/they',
+          criterionAr: 'مطابقة الضمائر السبعة مع am / is / are بدقة',
+          weightPct: 25,
+        },
+        {
+          id: 'a0-rubric-3',
+          criterionEn: 'Uses "a / an / the" and number + color + noun order cleanly',
+          criterionAr: 'اختيار a/an بشكل سليم وتقديم الرقم واللون قبل الاسم',
+          weightPct: 25,
+        },
+        {
+          id: 'a0-rubric-4',
+          criterionEn: 'Includes polite words ("please", "thank you", or "nice to meet you") with clear /p/ & /θ/',
+          criterionAr: 'استخدام عبارات اللطف ووضوح نطق /p/ و /θ/',
+          weightPct: 20,
+        },
+      ],
+      modelResponseEn:
+        'Good morning! My name is Hossam, and I am happy to meet you. My friend is Ali, and we are ready to practice English. On my desk, I have a black laptop, an apple, and two blue pens. Thank you for helping me!',
+      passingRubricScorePct: 75,
+    },
+    cumulativeWrittenExam: {
+      titleEn: 'Section 4: Cumulative A0 Written Exam',
+      titleAr: 'القسم ٤: الاختبار الكتابي التراكمي لمستوى A0',
+      instructionsEn: 'Answer all 6 questions carefully without Arabic assistance unless you open a hint.',
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-a0-w1',
+          type: 'mcq',
+          promptAr: 'أي كلمة تبدأ بحرف ساكن في النطق وتأخذ أداة a وليس an؟',
+          promptEn: 'Which singular noun takes "a" rather than "an"?',
+          options: ['university', 'umbrella', 'hour', 'apple'],
+          correctIndex: 0,
+          explanationAr:
+            'كلمة university تبدأ بصوت الساكن /j/ ("يو") فتأخذ a university، أما umbrella و hour و apple فتبدأ بأصوات متحركة وتأخذ an.',
+          hintEn: 'Listen to the FIRST sound of each word aloud — which one begins with a "yoo" consonant sound?',
+          difficulty: 'beginner',
+          skillTag: 'a0-cap-articles',
+        },
+        {
+          id: 'cap-a0-w2',
+          type: 'mcq',
+          promptAr: 'أي جملة تستخدم الضمائر وفعل الكينونة في السؤال والنفي بدقة؟',
+          promptEn: 'Choose the sentence with accurate "to be" negative and question forms:',
+          options: [
+            'Are they ready? No, they are not ready yet.',
+            'Is they ready? No, they not ready.',
+            'Are he ready? No, he aren’t.',
+            'Am they ready? No, I isn’t.',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'الجمع they يأخذ Are في السؤال (Are they...?) و are not في النفي.',
+          hintEn: 'Match plural "they" with "are" in both the question and negative reply.',
+          difficulty: 'beginner',
+          skillTag: 'a0-cap-be',
+        },
+        {
+          id: 'cap-a0-w3',
+          type: 'fill',
+          promptAr: 'أكمل هذه العبارة المهذبة لطلب كوب ماء:',
+          promptEn: 'Complete the polite request with the missing attention opener and courtesy word:',
+          sentenceTemplate: '___ me, could I have one glass of water, ___?',
+          wordBank: ['Excuse', 'please', 'Sorry', 'thank', 'blue'],
+          acceptedAnswers: ['Excuse please'],
+          correctAnswer: 'Excuse ... please',
+          explanationAr:
+            'نبدأ بلفت الانتباه (Excuse me) ونختم الطلب بكلمة اللطف (please).',
+          hintEn: 'Use "Excuse" before "me" to start politely, and end with "please".',
+          difficulty: 'beginner',
+          skillTag: 'a0-cap-polite',
+        },
+        {
+          id: 'cap-a0-w4',
+          type: 'fix',
+          promptAr: 'صحح الأخطاء الثلاثة في هذه الجملة المبتدئة:',
+          promptEn: 'Fix the missing verb, article, and color-order errors:',
+          incorrectSentence: 'My name Hossam and I have a orange pen red.',
+          acceptedAnswers: [
+            'My name is Hossam and I have an orange and red pen.',
+            'My name is Hossam and I have a red pen and an orange.',
+            'My name is Hossam, and I have an orange and red pen.',
+          ],
+          modelCorrection: 'My name is Hossam and I have a red pen and an orange.',
+          explanationAr:
+            'يجب وجود is بعد My name، ووضع اللون قبل الاسم (red pen)، ووضع an قبل كلمة orange.',
+          hintEn: 'Add "is" after "My name", put colors before nouns, and pair vowel-start "orange" with "an".',
+          difficulty: 'beginner',
+          skillTag: 'a0-cap-fix',
+        },
+        {
+          id: 'cap-a0-w5',
+          type: 'mcq',
+          promptAr: 'أي كلمة تحوي صوت الثاء الخفيف /θ/ (وليس الذال /ð/)؟',
+          promptEn: 'Which word starts with the voiceless /θ/ sound (tongue between teeth, no throat vibration)?',
+          options: ['three', 'they', 'this', 'brother'],
+          correctIndex: 0,
+          explanationAr:
+            'كلمة three (وكذلك thank, think) تبدأ بالثاء الخفيفة /θ/، أما they و this و brother فتستخدم الذال المجهورة /ð/.',
+          hintEn: 'Compare "three" (voiceless puff) with voiced "they / this / brother".',
+          difficulty: 'beginner',
+          skillTag: 'a0-cap-th',
+        },
+        {
+          id: 'cap-a0-w6',
+          type: 'interview_prompt',
+          promptAr: 'اكتب ٣ جمل كاملة تعرف فيها نفسك وتصف حقيبتك بألوان وأرقام وأدوات a/an صحيحة:',
+          promptEn: 'Write 3 complete sentences introducing yourself and listing 2-3 items in your bag using a/an, colors, and numbers.',
+          framework: 'General',
+          keyPointsAr: [
+            'تحية واسم مع is أو am',
+            'أداتا a و an في موضعهما الصحيح',
+            'رقم ولون قبل الاسم',
+          ],
+          rubricItemsAr: [
+            'خالية من حذف am/is/are',
+            'الصفات والألوان قبل الأسماء',
+          ],
+          modelAnswerEn:
+            'Hello! My name is Hossam and I am a student from Egypt. In my bag, I have a black notebook, an umbrella, and two blue pens. Nice to meet you!',
+          modelAnswerAr:
+            'مرحباً! اسمي حسام وأنا طالب من مصر. في حقيبتي لدي دفتر أسود ومظلة وقلمان أزرقان. تشرفت بلقائك!',
+          sampleKeywords: ['my name is', 'i am', 'a', 'an', 'two'],
+          explanationAr:
+            'إتقان هذه العناصر يضمن عبور مستوى A0 بثقة تامة.',
+          hintEn: 'Include "My name is / I am", one "a + noun", one "an + vowel noun", and a number + color + plural noun.',
+          difficulty: 'beginner',
+          skillTag: 'a0-cap-writing',
+        },
+      ],
+    },
+  },
+
+  // =========================================================================
+  // CAPSTONE 2: LEVEL A1 (Lessons 5–7)
+  // =========================================================================
+  {
+    id: 'capstone-a1',
+    levelGroup: 'A1',
+    levelLabel: 'A1',
+    titleEn: 'A1 Core Fluency Capstone Exam (Lessons 5–7)',
+    titleAr: 'الاختبار الشامل لمستوى A1 (الدروس ٥–٧): المضارع البسيط، حروف الجر، والاستماع',
+    descriptionAr:
+      'يقيس تمكنك الكامل من مستوى A1 (المضارع البسيط والأسئلة بـ Do/Does، هرم حروف الجر، There is/are والاستماع) عبر 4 أقسام متكاملة (النجاح >= 75%).',
+    coveredLessonOrders: [5, 6, 7],
+    coveredLessonIds: [
+      'lesson-5-present-questions',
+      'lesson-6-prepositions-rescue',
+      'lesson-7-listening-family-city',
+    ],
+    estMinutes: 28,
+    passingScorePct: 75,
+    listeningComprehension: {
+      titleEn: 'Section 1: Listening Comprehension (Daily Study & Neighborhood Call)',
+      titleAr: 'القسم ١: فهم الاستماع (مكالمة عن الروتين والحي السكني)',
+      speakerAccent: 'en-GB',
+      playbackNoteEn: 'Listen to the routine and neighborhood update carefully without translating word-by-word.',
+      audioScriptEn:
+        'Hi! I live in a quiet neighborhood in Alexandria with my family. There are two small parks near my apartment, and there is a great café on the corner. I usually wake up at seven in the morning and study Python for an hour. On Saturdays, my brother and I meet at nine o’clock to practice speaking English. He is very good at pronunciation and interested in AI tools!',
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-a1-l1',
+          type: 'mcq',
+          promptAr: 'ماذا يوجد قرب شقة المتحدث وفقاً للنص المسموع؟',
+          promptEn: 'What exists near the speaker’s apartment?',
+          options: [
+            'Two small parks and a great café on the corner',
+            'A noisy airport and three large malls',
+            'Five libraries and a university',
+            'Only one hospital',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'قال المتحدث: There are two small parks near my apartment, and there is a great café on the corner.',
+          hintEn: 'Listen for the two "There are / There is" sentences right after "Alexandria".',
+          difficulty: 'elementary',
+          skillTag: 'a1-listening-places',
+        },
+        {
+          id: 'cap-a1-l2',
+          type: 'mcq',
+          promptAr: 'في أي وقت يستيقظ المتحدث عادةً، وماذا يدرس؟',
+          promptEn: 'When does the speaker usually wake up, and what does he study?',
+          options: [
+            'At 7:00 AM, and he studies Python for an hour',
+            'At 9:00 AM, and he studies math for two hours',
+            'At 8:00 PM, and he watches football',
+            'At 6:00 AM on Sundays only',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'سمعنا: I usually wake up at seven in the morning and study Python for an hour.',
+          hintEn: 'Catch the clock time after "wake up" and the language he studies.',
+          difficulty: 'elementary',
+          skillTag: 'a1-listening-routine',
+        },
+        {
+          id: 'cap-a1-l3',
+          type: 'mcq',
+          promptAr: 'بمَ يتميز أخو المتحدث وبمَ يهتم؟',
+          promptEn: 'What is the speaker’s brother good at and interested in?',
+          options: [
+            'Good at pronunciation and interested in AI tools',
+            'Good at cooking and interested in music',
+            'Good at swimming and interested in travel',
+            'Good at driving and interested in movies',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'الجملة الأخيرة: He is very good at pronunciation and interested in AI tools!',
+          hintEn: 'Listen to the final sentence featuring "good at" and "interested in".',
+          difficulty: 'elementary',
+          skillTag: 'a1-listening-collocations',
+        },
+      ],
+    },
+    readingComprehension: {
+      titleEn: 'Section 2: Reading Passage & Comprehension (Remote Morning Schedule)',
+      titleAr: 'القسم ٢: القراءة والفهم (الروتين الصباحي للعمل عن بُعد)',
+      passageTitleEn: 'Hossam’s Remote Morning Workflow',
+      passageEn:
+        'Hossam lives in Cairo and has worked as a developer for three years, since 2023. He usually starts his morning at 8:30 AM in his home office. There is a fast Linux workstation on his desk, and there are two monitors for testing APIs and XAUUSD charts. Does Hossam work all day without breaks? No, he doesn’t! Every afternoon at two o’clock, he walks to a quiet café nearby for twenty minutes. He is good at staying consistent and interested in speaking English smoothly on international calls.',
+      wordCount: 91,
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-a1-r1',
+          type: 'mcq',
+          promptAr: 'منذ متى يعمل حسام كمطور برمجيات؟',
+          promptEn: 'How long has Hossam worked as a developer according to the text?',
+          options: [
+            'For three years, since 2023',
+            'For twenty minutes since 8:30 AM',
+            'For five months in Alexandria',
+            'Since last Saturday only',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'النص يذكر بوضوح: has worked as a developer for three years, since 2023.',
+          hintEn: 'Check the first sentence combining "for" and "since".',
+          difficulty: 'elementary',
+          skillTag: 'a1-reading-duration',
+        },
+        {
+          id: 'cap-a1-r2',
+          type: 'mcq',
+          promptAr: 'ماذا يفعل حسام كل ظهر الساعة الثانية؟',
+          promptEn: 'What does Hossam do every afternoon at 2:00 PM?',
+          options: [
+            'He walks to a quiet café nearby for twenty minutes',
+            'He sleeps for two hours at home',
+            'He skips lunch and writes documentation until midnight',
+            'He travels to another city',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'تقول الفقرة: Every afternoon at two o’clock, he walks to a quiet café nearby for twenty minutes.',
+          hintEn: 'Look for the sentence starting with "Every afternoon at two o’clock".',
+          difficulty: 'elementary',
+          skillTag: 'a1-reading-habit',
+        },
+        {
+          id: 'cap-a1-r3',
+          type: 'mcq',
+          promptAr: 'لماذا استُخدمت "Does Hossam work..." في النص بدلاً من "Is Hossam work..."؟',
+          promptEn: 'Why does the passage ask "Does Hossam work..." instead of "Is Hossam work..."?',
+          options: [
+            'Because "work" is an action verb in Present Simple with singular "Hossam"',
+            'Because "work" is an adjective',
+            'Because questions never use "is" in English',
+            'Because Hossam is plural',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'في المضارع البسيط نستخدم Does مع المفرد الغائب عند وجود فعل حركة مثل work.',
+          hintEn: 'Remember the Lesson 5 rule separating action questions (Do/Does) from state questions (Am/Is/Are).',
+          difficulty: 'elementary',
+          skillTag: 'a1-reading-grammar',
+        },
+      ],
+    },
+    oralDiscussionRubric: {
+      titleEn: 'Section 3: AI Oral Discussion Prompt & Rubric',
+      titleAr: 'القسم ٣: اختبار المحادثة الشفهية والتقييم بالذكاء الاصطناعي',
+      promptEn:
+        'Describe your daily routine, your neighborhood, and your main technical/personal strengths in 4-5 clear sentences, and ask your conversation partner two follow-up questions (one with "Do/Does" and one with "Are/Is").',
+      promptAr:
+        'صف روتينك اليومي وحيّك السكني ومهاراتك في ٤–٥ جمل واضحة، ثم وجّه لمعلمك سؤالين: الأول بـ Do/Does والثاني بـ Are/Is.',
+      targetDurationSec: 60,
+      minTurnsRequired: 3,
+      weightPct: 25,
+      followUpProbesEn: [
+        'Interesting! What time do you usually start and finish your evening study?',
+        'Are there quiet places near your house where you like to read or relax?',
+      ],
+      rubricCriteria: [
+        {
+          id: 'a1-rubric-1',
+          criterionEn: 'Uses Present Simple habits accurately (adverb placement + -s for he/she/it)',
+          criterionAr: 'توظيف المضارع البسيط وظروف التكرار و s الغائب بدقة',
+          weightPct: 25,
+        },
+        {
+          id: 'a1-rubric-2',
+          criterionEn: 'Correctly separates action questions (Do/Does) from state questions (Are/Is)',
+          criterionAr: 'التفريق التام بين سؤال الفعل Do/Does وسؤال الصفة/المكان Are/Is',
+          weightPct: 25,
+        },
+        {
+          id: 'a1-rubric-3',
+          criterionEn: 'Applies AT/ON/IN, FOR/SINCE, and fixed pairs ("good at", "interested in") accurately',
+          criterionAr: 'ضبط حروف الجر AT/ON/IN و FOR/SINCE والتراكيب الثابتة',
+          weightPct: 25,
+        },
+        {
+          id: 'a1-rubric-4',
+          criterionEn: 'Uses "There is / There are" instead of "In my city have" + clear /v/ vs /f/',
+          criterionAr: 'استخدام There is/are لوصف المكان ووضوح نطق /v/ و /f/',
+          weightPct: 25,
+        },
+      ],
+      modelResponseEn:
+        'I live in Cairo in a friendly neighborhood. There are nice cafés nearby, and there is a calm park near my house. I usually practice English at nine o’clock in the evening, and I am good at Python and interested in AI. Do you practice speaking every day? Are you free for a quick chat tomorrow?',
+      passingRubricScorePct: 75,
+    },
+    cumulativeWrittenExam: {
+      titleEn: 'Section 4: Cumulative A1 Written Exam',
+      titleAr: 'القسم ٤: الاختبار الكتابي التراكمي لمستوى A1',
+      instructionsEn: 'Complete all 6 written tasks covering Lessons 5–7 and foundational spiral rules.',
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-a1-w1',
+          type: 'mcq',
+          promptAr: 'أي جملة تصف العادة اليومية والوقت بشكل صحيح؟',
+          promptEn: 'Choose the sentence with accurate adverb position and time prepositions:',
+          options: [
+            'She usually practices speaking at 7 PM on Mondays.',
+            'Usually she practice speaking on 7 PM at Mondays.',
+            'She practices usually speaking in 7 PM on Monday.',
+            'She do usually practice at Monday.',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'ظرف التكرار usually يأتي قبل الفعل (She usually practices) مع إضافة s للمفرد الغائب، والساعة تأخذ at، واليوم يأخذ on.',
+          hintEn: 'Place "usually" between "She" and "practices" (with -s), use "at" for 7 PM, and "on" for Mondays.',
+          difficulty: 'elementary',
+          skillTag: 'a1-cap-routine-prep',
+        },
+        {
+          id: 'cap-a1-w2',
+          type: 'mcq',
+          promptAr: 'اختر الجملة الخالية من أخطاء "live vs leave" و "There is/are":',
+          promptEn: 'Select the error-free sentence about where someone lives:',
+          options: [
+            'I live in a calm neighborhood, and there are three libraries nearby.',
+            'I leave in a calm neighborhood, and have three libraries nearby.',
+            'I live at a calm neighborhood, and there is three libraries.',
+            'In my neighborhood have three libraries where I leave.',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'يعيش = live، المدينة/الحي يأخذ in، والجمع three libraries يأخذ There are.',
+          hintEn: 'Choose short-"i" "live" (reside) + "in" + plural "there are".',
+          difficulty: 'elementary',
+          skillTag: 'a1-cap-live-there',
+        },
+        {
+          id: 'cap-a1-w3',
+          type: 'fill',
+          promptAr: 'أكمل السؤالين بالتفريق الصحيح بين الفعل والصفة:',
+          promptEn: 'Fill in the two question starters accurately:',
+          sentenceTemplate: '___ your brother work in tech, and ___ he happy with his team?',
+          wordBank: ['Does', 'is', 'Is', 'does', 'are'],
+          acceptedAnswers: ['Does is'],
+          correctAnswer: 'Does ... is',
+          explanationAr:
+            'مع الفعل work نستخدم Does (ويبقى الفعل مصدراً)، ومع الصفة happy نستخدم is.',
+          hintEn: 'First blank introduces action verb "work" (singular "your brother"); second blank pairs with adjective "happy".',
+          difficulty: 'elementary',
+          skillTag: 'a1-cap-does-is',
+        },
+        {
+          id: 'cap-a1-w4',
+          type: 'fix',
+          promptAr: 'صحح الأخطاء الثلاثة في هذه الجملة (حروف الجر و There are):',
+          promptEn: 'Fix the preposition, duration, and existence errors in this sentence:',
+          incorrectSentence: 'I am good in English since two years, and in my city have many parks.',
+          acceptedAnswers: [
+            'I am good at English for two years, and there are many parks in my city.',
+            'I have been good at English for two years, and there are many parks in my city.',
+          ],
+          modelCorrection:
+            'I am good at English for two years, and there are many parks in my city.',
+          explanationAr:
+            'نصحح good in إلى good at، و since two years إلى for two years، و in my city have إلى there are ... in my city.',
+          hintEn: 'Fix: "good at", "for two years", and "there are many parks in my city".',
+          difficulty: 'elementary',
+          skillTag: 'a1-cap-fix',
+        },
+        {
+          id: 'cap-a1-w5',
+          type: 'mcq',
+          promptAr: 'ما الكلمة التي تبدأ بصوت V مهتز (/v/) لا F (/f/)؟',
+          promptEn: 'Which word starts with a voiced /v/ sound (vibrating lower lip)?',
+          options: ['voice', 'fast', 'five', 'friend'],
+          correctIndex: 0,
+          explanationAr:
+            'كلمة voice تبدأ بالـ /v/ المجهور؛ أما fast و friend و بداية five فتبدأ بـ /f/.',
+          hintEn: 'Put two fingers lightly on your throat — voiced /v/ makes your vocal cords buzz from the very first sound.',
+          difficulty: 'beginner',
+          skillTag: 'a1-cap-vf',
+        },
+        {
+          id: 'cap-a1-w6',
+          type: 'interview_prompt',
+          promptAr: 'اكتب فقرة من ٣–٤ جمل تصف فيها حيك السكني ومواعيد مذاكرتك باستخدام There is/are و good at / interested in:',
+          promptEn: 'Write 3-4 clear sentences describing your neighborhood, your weekly study schedule (at/on/in), and one thing you are good at or interested in.',
+          framework: 'General',
+          keyPointsAr: [
+            'استخدم There is أو There are لوصف الحي',
+            'استخدم usually مع روتين المضارع البسيط',
+            'اذكر حروف الجر at / on / in و good at / interested in',
+          ],
+          rubricItemsAr: [
+            'لا توجد أخطاء في حروف الجر الثابتة',
+            'ترتيب الكلمات وظرف التكرار سليم',
+          ],
+          modelAnswerEn:
+            'I live in a calm neighborhood where there are nice parks and quiet cafés. I usually practice speaking at 8 PM on weekdays because I am interested in fluent communication. I am also good at writing Python scripts for my projects.',
+          modelAnswerAr:
+            'أعيش في حي هادئ توجد فيه حدائق لطيفة ومقاهٍ هادئة. عادةً أتدرب على التحدث الساعة ٨ مساءً في أيام الأسبوع لأنني مهتم بالتواصل الطلق، وأنا أيضاً بارع في كتابة سكربتات بايثون لمشاريعي.',
+          sampleKeywords: ['there are', 'usually', 'at', 'on', 'interested in', 'good at'],
+          explanationAr:
+            'أداء ممتاز يجمع كل قواعد ومفردات مستوى A1 بوضوح وتلقائية.',
+          hintEn: 'Include "There is/are...", "usually...", exact time/day prepositions, and "good at / interested in".',
+          difficulty: 'elementary',
+          skillTag: 'a1-cap-writing',
+        },
+      ],
+    },
+  },
+
+  // =========================================================================
+  // CAPSTONE 3: LEVEL A2 / B1 (Lessons 8–12)
+  // =========================================================================
+  {
+    id: 'capstone-a2-b1',
+    levelGroup: 'A2-B1',
+    levelLabel: 'A2/B1',
+    titleEn: 'A2/B1 Fluency Graduation Capstone Exam (Lessons 8–12)',
+    titleAr: 'الاختبار الشامل لتخرج مستوى A2/B1 (الدروس ٨–١٢): الطلاقة المتكاملة',
+    descriptionAr:
+      'اختبار التخرج الأكبر لمستوى A2/B1: يجمع الماضي البسيط والمواقف اليومية والمستقبل وأدوات الربط والمضارع التام وسيناريوهات الشغل (النسبة المطلوبة 75%).',
+    coveredLessonOrders: [8, 9, 10, 11, 12],
+    coveredLessonIds: [
+      'lesson-8-past-simple',
+      'lesson-9-daily-errands',
+      'lesson-10-future-plans',
+      'lesson-11-opinions-connectors',
+      'lesson-12-present-perfect-fluency',
+    ],
+    estMinutes: 35,
+    passingScorePct: 75,
+    listeningComprehension: {
+      titleEn: 'Section 1: Listening Comprehension (Engineering Retrospective & Gold Strategy Update)',
+      titleAr: 'القسم ١: فهم الاستماع (تحديث مشروع هندسي وتداول الذهب)',
+      speakerAccent: 'en-US',
+      playbackNoteEn: 'Listen once at natural speed (0.95x) and capture exact tenses, percentages, and decisions.',
+      audioScriptEn:
+        'Over the past month, our engineering and trading automation workflow has made real progress. Last Tuesday, an unexpected 502 Bad Gateway alert appeared behind Nginx; however, I checked the Docker logs right away and didn’t reboot the server. Instead, I fixed one upstream port setting, and uptime returned to 99.9 percent. Although manual checks take discipline, in my opinion automated tests prevent costly mistakes. Next week, we are going to validate a new XAUUSD liquidity-sweep rule while keeping risk at one percent per trade. Oh, and if anyone needs the CSV report now, I will export it right away!',
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-b1-l1',
+          type: 'mcq',
+          promptAr: 'كيف تعامل المتحدث مع تنبيه 502 Bad Gateway يوم الثلاثاء الماضي؟',
+          promptEn: 'How did the speaker resolve last Tuesday’s 502 alert?',
+          options: [
+            'Checked Docker logs, did not reboot the server, and fixed an upstream port setting',
+            'Rebuilt the entire Linux server from scratch',
+            'Ignored the alert until uptime dropped to 50 percent',
+            'Turned off Nginx permanently',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'قال المتحدث: I checked the Docker logs right away and didn’t reboot the server. Instead, I fixed one upstream port setting.',
+          hintEn: 'Catch what the speaker did AND what they "didn’t" do when Nginx returned 502.',
+          difficulty: 'intermediate',
+          skillTag: 'b1-listening-incident',
+        },
+        {
+          id: 'cap-b1-l2',
+          type: 'mcq',
+          promptAr: 'ما خطة الأسبوع القادم لصفقات XAUUSD ونسبة المخاطرة؟',
+          promptEn: 'What is the planned XAUUSD validation goal for next week?',
+          options: [
+            'Test a liquidity-sweep rule while keeping risk at 1% per trade',
+            'Increase risk per trade to 15% during news',
+            'Stop backtesting completely',
+            'Trade only on Fridays with 50% drawdown',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'سمعنا بوضوح: Next week, we are going to validate a new XAUUSD liquidity-sweep rule while keeping risk at one percent per trade.',
+          hintEn: 'Listen for the "are going to..." sentence mentioning XAUUSD and risk percentage.',
+          difficulty: 'intermediate',
+          skillTag: 'b1-listening-plan',
+        },
+        {
+          id: 'cap-b1-l3',
+          type: 'mcq',
+          promptAr: 'أي جزء في التسجيل يُعد قراراً لحظياً فورياً باستخدام "will"؟',
+          promptEn: 'Which action in the audio is a spontaneous "will" offer made right now?',
+          options: [
+            'Exporting the CSV report right away if anyone needs it',
+            'Validating the XAUUSD rule next week',
+            'Checking Docker logs last Tuesday',
+            'Making progress over the past month',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'في الجملة الأخيرة قال: if anyone needs the CSV report now, I will export it right away!',
+          hintEn: 'Look for "right away" + "I will..." in the final sentence.',
+          difficulty: 'intermediate',
+          skillTag: 'b1-listening-will',
+        },
+      ],
+    },
+    readingComprehension: {
+      titleEn: 'Section 2: Reading Passage & Comprehension (From Zero to Confident B1 Communication)',
+      titleAr: 'القسم ٢: القراءة والفهم (من الصفر إلى تواصل B1 واثق في الحياة والعمل)',
+      passageTitleEn: 'Why Consistency Beats Memorizing Rare Words',
+      passageEn:
+        'Many learners believe they need thousands of rare words before holding an English conversation. In reality, researchers have noticed that mastering core grammar structures and polite conversational moves matters far more. Last year, Hossam started reviewing real dialogues for just twenty-five minutes a day. At first, fast native speech sounded confusing; however, he didn’t quit when he missed a word. Instead, he practiced paraphrasing ideas and asking indirect polite questions like, "Could you tell me how much this costs?" Recently, he has noticed that he speaks without translating every sentence in Arabic first. Although reaching full B2 fluency will still take steady effort, he is looking forward to leading international technical discussions with calm confidence.',
+      wordCount: 118,
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-b1-r1',
+          type: 'mcq',
+          promptAr: 'وفقاً للنص، ما الذي يفوق حفظ الكلمات النادرة في الأهمية؟',
+          promptEn: 'According to the passage, what matters more than memorizing thousands of rare words?',
+          options: [
+            'Mastering core grammar structures and polite conversational moves',
+            'Watching 10-hour videos silently without speaking',
+            'Translating every sentence word for word into Arabic',
+            'Avoiding conversations until reaching C2',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'تذكر الجملة الثانية: mastering core grammar structures and polite conversational moves matters far more.',
+          hintEn: 'Read sentence 2 carefully for the main contrast against rare vocabulary.',
+          difficulty: 'intermediate',
+          skillTag: 'b1-reading-main-idea',
+        },
+        {
+          id: 'cap-b1-r2',
+          type: 'mcq',
+          promptAr: 'ما الأسلوب الذي ساعد حسام عندما فاتته كلمة أو أراد الاستمرار في الحوار؟',
+          promptEn: 'Which strategies helped Hossam keep conversations flowing?',
+          options: [
+            'Paraphrasing ideas and asking indirect polite questions',
+            'Stopping completely whenever he missed one word',
+            'Giving direct commands like "Give me coffee"',
+            'Ignoring listening practice altogether',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'يذكر النص: he practiced paraphrasing ideas and asking indirect polite questions.',
+          hintEn: 'Check the middle of the passage right after "didn’t quit".',
+          difficulty: 'elementary',
+          skillTag: 'b1-reading-strategy',
+        },
+        {
+          id: 'cap-b1-r3',
+          type: 'mcq',
+          promptAr: 'ما الدليل النحوي على سبب استخدام "Recently, he has noticed" في النص؟',
+          promptEn: 'Why does the author use Present Perfect in "Recently, he has noticed..."?',
+          options: [
+            'Because "recently" describes an ongoing change connected to the present moment',
+            'Because "recently" is a closed timestamp like "last Tuesday"',
+            'Because "noticed" has no Past Simple form',
+            'Because "he" always requires "have" instead of "has"',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'كلمة recently تربط التغير الحادث باللحظة الراهنة (بدون تاريخ منتهٍ مغلق)، لذا نستخدم Present Perfect.',
+          hintEn: 'Compare open time marker "recently" with finished timestamps like "last year".',
+          difficulty: 'intermediate',
+          skillTag: 'b1-reading-grammar',
+        },
+      ],
+    },
+    oralDiscussionRubric: {
+      titleEn: 'Section 3: AI Oral Discussion Prompt & B1 Graduation Rubric',
+      titleAr: 'القسم ٣: اختبار المناقشة الشفهية والتقييم التخرجي بالذكاء الاصطناعي',
+      promptEn:
+        'Hold a 3-turn B1 discussion with your AI Examiner: 1) Summarize your English & technical progress using Present Perfect ("I have..."), 2) Share one specific past story or solved challenge ("Last week/Yesterday I..."), 3) Give a balanced opinion using "In my opinion" + "however/although", and 4) Ask one polite indirect or return question.',
+      promptAr:
+        'أجرِ حوار تخرج من ٣ أدوار مع المعلم الذكي: ١) لخّص إنجازاتك بالمضارع التام، ٢) احكِ موقفاً محدداً بالماضي البسيط، ٣) عبّر عن رأي متوازن بـ however/although، ٤) اختم بسؤال لبق.',
+      targetDurationSec: 90,
+      minTurnsRequired: 3,
+      weightPct: 25,
+      followUpProbesEn: [
+        'That is awesome progress! Tell me one specific bug, trade, or study challenge you solved last week.',
+        'In your opinion, what habit makes the biggest difference when learning fast — and how do you handle setbacks?',
+        'What are you going to achieve next month, and what question do you have for me?',
+      ],
+      rubricCriteria: [
+        {
+          id: 'b1-rubric-1',
+          criterionEn: 'Cleanly switches between Present Perfect (open achievements) and Past Simple (finished timestamps)',
+          criterionAr: 'الفصل الدقيق بين المضارع التام للإنجازات والماضي البسيط للأحداث المحددة زمنياً',
+          weightPct: 25,
+        },
+        {
+          id: 'b1-rubric-2',
+          criterionEn: 'Links reasons/results/contrasts with ONE valid connector ("Although..., ..." or "; however,") without "Although... but"',
+          criterionAr: 'استخدام الروابط المنطقية (because / although / however) بدون جمع although و but',
+          weightPct: 25,
+        },
+        {
+          id: 'b1-rubric-3',
+          criterionEn: 'Separates "going to" plans from "will" instant replies and applies indirect question order',
+          criterionAr: 'التفريق بين going to و will وضبط ترتيب السؤال غير المباشر',
+          weightPct: 25,
+        },
+        {
+          id: 'b1-rubric-4',
+          criterionEn: 'Uses natural fillers, active listening, collocations ("make progress"), and clean Arabic-contrast pronunciation',
+          criterionAr: 'استخدام عبارات التمهّل والتفاعل و make progress ونطق الحروف الفارقة بوضوح',
+          weightPct: 25,
+        },
+      ],
+      modelResponseEn:
+        'Over the past month, I have made real progress in speaking English comfortably. Last week, I fixed a Docker proxy issue without restarting the server; as a result, uptime stayed at 99.9 percent. In my opinion, daily speaking practice builds confidence fastest; however, you also need strong listening habits. Next month, I am going to practice B2 roleplays — could you tell me which topic you recommend starting with?',
+      passingRubricScorePct: 75,
+    },
+    cumulativeWrittenExam: {
+      titleEn: 'Section 4: Cumulative A2/B1 Written Exam',
+      titleAr: 'القسم ٤: الاختبار الكتابي الشامل لمستوى A2/B1',
+      instructionsEn: 'Complete all 6 cumulative B1 questions covering grammar, error repair, and technical/real-life writing.',
+      weightPct: 25,
+      questions: [
+        {
+          id: 'cap-b1-w1',
+          type: 'mcq',
+          promptAr: 'اختر الجملة التي تطبق أزمنة الماضي والمضارع التام والروابط بدقة كاملة:',
+          promptEn: 'Which B1 sentence is 100% grammatically accurate?',
+          options: [
+            'Although our API was slow last week, we fixed the bottleneck and have made steady progress since then.',
+            'Although our API was slow last week, but we have fixed it yesterday.',
+            'I have took good progress last week because I will going to practice.',
+            'In my opinion, I think we didn’t went offline yesterday.',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'الجملة الأولى تطبق: Although بدون but، والماضي البسيط مع last week، والمضارع التام have made progress مع since then.',
+          hintEn: 'Check three rules at once: no "but" after "Although", Past Simple for "last week", and "made progress" with "since then".',
+          difficulty: 'intermediate',
+          skillTag: 'b1-cap-integration',
+        },
+        {
+          id: 'cap-b1-w2',
+          type: 'mcq',
+          promptAr: 'أي جملة تستخدم السؤال غير المباشر والمستقبل و look forward to بشكل سليم؟',
+          promptEn: 'Choose the sentence with accurate indirect word order and "look forward to":',
+          options: [
+            'Could you tell me when the briefing starts? I look forward to joining on time.',
+            'Could you tell me when does the briefing starts? I look forward to join.',
+            'Tell me where is the meeting room and I will going to come.',
+            'I am looking forward to see you at Monday.',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'في السؤال غير المباشر نلغي does ونحفظ الترتيب الخبري (when the briefing starts)، وبعد look forward to نضع -ing (joining).',
+          hintEn: 'Indirect questions drop "do/does" and keep subject before verb; "look forward to" always takes "-ing".',
+          difficulty: 'intermediate',
+          skillTag: 'b1-cap-indirect-gerund',
+        },
+        {
+          id: 'cap-b1-w3',
+          type: 'fill',
+          promptAr: 'أكمل هذه العبارة العملية في التداول والنسب المئوية بدون أخطاء:',
+          promptEn: 'Complete this risk & contrast statement accurately:',
+          sentenceTemplate: 'Max drawdown dropped ___ 2.5 percent; ___, we will verify more trades next week.',
+          wordBank: ['by', 'however', 'at', 'although', 'percents'],
+          acceptedAnswers: ['by however'],
+          correctAnswer: 'by ... however',
+          explanationAr:
+            'لمقدار الانخفاض نستخدم dropped by X percent، وللاستدراك بين جملتين نضع ; however,.',
+          hintEn: 'Use "by" for the size of a percentage drop, and "; however," to contrast two independent clauses.',
+          difficulty: 'intermediate',
+          skillTag: 'b1-cap-metrics-connector',
+        },
+        {
+          id: 'cap-b1-w4',
+          type: 'fix',
+          promptAr: 'صحح الأخطاء الأربعة في هذه الجملة (المستقبل + النسب + الماضي + الروابط):',
+          promptEn: 'Fix the double future, plural "percents", negative past, and connector errors:',
+          incorrectSentence: 'Although uptime reached 99.9 percents yesterday, but I will going to say we didn’t finished yet.',
+          acceptedAnswers: [
+            'Although uptime reached 99.9 percent yesterday, I am going to say we haven’t finished yet.',
+            'Although uptime reached 99.9% yesterday, I am going to say we haven’t finished yet.',
+            'Uptime reached 99.9 percent yesterday; however, I am going to say we haven’t finished yet.',
+          ],
+          modelCorrection:
+            'Although uptime reached 99.9 percent yesterday, I am going to say we haven’t finished yet.',
+          explanationAr:
+            '١) percent لا تُجمع، ٢) نحذف but بعد Although، ٣) نختار am going to لا will going to، ٤) مع yet نستخدم haven’t finished (أو didn’t finish للمصدر).',
+          hintEn: 'Fix "percents" -> "percent", drop "but" after "Although", change "will going to" -> "am going to", and use "haven’t finished yet".',
+          difficulty: 'intermediate',
+          skillTag: 'b1-cap-master-fix',
+        },
+        {
+          id: 'cap-b1-w5',
+          type: 'mcq',
+          promptAr: 'أي جملة تستخدم زمني الماضي والتام وحروف الجر بدون أي لبس؟',
+          promptEn: 'Which sentence uses "for", "since", and Present Perfect vs Past Simple properly?',
+          options: [
+            'I have lived in Cairo for five years, and last month I visited Alexandria.',
+            'I live in Cairo since five years, and last month I have visited Alexandria.',
+            'I am living in Cairo for 2021, and yesterday I didn’t went out.',
+            'I have visited Alexandria last month for three days.',
+          ],
+          correctIndex: 0,
+          explanationAr:
+            'مع المدة (five years) نستخدم for والمضارع التام، ومع الوقت المحدد المنتهي (last month) نستخدم الماضي البسيط visited.',
+          hintEn: 'Pair duration ("five years") with Present Perfect + "for", and finished "last month" with Past Simple.',
+          difficulty: 'intermediate',
+          skillTag: 'b1-cap-tense-split',
+        },
+        {
+          id: 'cap-b1-w6',
+          type: 'interview_prompt',
+          promptAr: 'مهمة الكتابة الختامية لتخرج B1: اكتب فقرة من ٤–٥ جمل تلخص فيها مشروعاً أو تطوراً شخصياً مستخدماً: ١) Present Perfect، ٢) ماضٍ بسيط، ٣) رابط منطقي سليم، ٤) نسبة مئوية، ٥) خطة بـ going to:',
+          promptEn: 'Write a 4-5 sentence B1 capstone paragraph combining Present Perfect, Past Simple, one clean connector, one real percentage, and one "going to" next goal.',
+          framework: 'Present-Past-Future',
+          keyPointsAr: [
+            'إنجاز حتى الآن بـ have/has + V3 أو make progress',
+            'تفصيل بوقت محدد بالماضي البسيط (Last week / Yesterday)',
+            'أداة ربط دقيقة (Although / However / Because)',
+            'نسبة مئوية صحيحة (percent أو %) وخطة بـ going to',
+          ],
+          rubricItemsAr: [
+            'تحقق جميع الأزمنة والروابط بلا أخطاء شائعة',
+            'الأسلوب طبيعي ومناسب لبيئة العمل والمحادثة اليومية',
+          ],
+          modelAnswerEn:
+            'Over the past month, I have made major progress in both my English fluency and backend systems. Last week, I optimized our FastAPI endpoint; as a result, server latency dropped by 35 percent while uptime stayed at 99.9 percent. Although balancing study and engineering takes real discipline, daily short sessions keep me moving forward. Next month, I am going to practice full B2 discussions and backtest new XAUUSD rules!',
+          modelAnswerAr:
+            'خلال الشهر الماضي أحرزتُ تقدماً كبيراً في طلاقتي بالإنجليزية وأنظمة الخلفية. الأسبوع الماضي حسّنتُ مسار FastAPI؛ ونتيجة لذلك انخفض التأخير بنسبة ٣٥٪ مع بقاء وقت التشغيل ٩٩٫٩٪. ورغم أن الموازنة بين الدراسة والهندسة تتطلب انضباطاً حقيقياً، فإن الجلسات اليومية القصيرة تحافظ على تقدمي. الشهر القادم سأتدرب على نقاشات B2 الكاملة وأختبر قواعد جديدة لـ XAUUSD!',
+          sampleKeywords: ['have made', 'last week', 'percent', 'although', 'going to'],
+          explanationAr:
+            'هذا النموذج يعكس نضجاً لغوياً وتقنياً يؤهلك باقتدار لاجتياز مستوى A2/B1!',
+          hintEn: 'Include 5 elements cleanly: "have + V3", "Last week + V2", "Although/However", a "percent" metric, and "am going to".',
+          difficulty: 'intermediate',
+          skillTag: 'b1-cap-writing',
+        },
+      ],
+    },
+  },
+];
+
 export function getQuizById(quizId: string): Quiz | undefined {
-  return QUIZZES.find((q) => q.id === quizId);
+  return (
+    QUIZZES.find((q) => q.id === quizId) ??
+    PERIODIC_CHECKPOINT_QUIZZES.find((q) => q.id === quizId)
+  );
 }
 
 export function getQuizzesForDay(dayIndex: number): Quiz[] {
@@ -2112,4 +3795,31 @@ export function getQuizzesForDay(dayIndex: number): Quiz[] {
 
 export function getQuizzesForResource(resourceId: string): Quiz[] {
   return QUIZZES.filter((q) => q.relatedResourceIds?.includes(resourceId));
+}
+
+export function getPeriodicCheckpointById(
+  checkpointId: string,
+): PeriodicCheckpointQuiz | undefined {
+  return PERIODIC_CHECKPOINT_QUIZZES.find((cp) => cp.id === checkpointId);
+}
+
+export function getPeriodicCheckpointAfterLesson(
+  orderIndex: number,
+): PeriodicCheckpointQuiz | undefined {
+  return PERIODIC_CHECKPOINT_QUIZZES.find(
+    (cp) => cp.afterLessonOrder === orderIndex,
+  );
+}
+
+export function getCapstoneExamById(
+  examId: string,
+): CapstoneLevelExam | undefined {
+  return CAPSTONE_LEVEL_EXAMS.find((exam) => exam.id === examId);
+}
+
+export function getCapstoneExamByLevel(
+  level: 'A0' | 'A1' | 'A2-B1' | 'A2/B1',
+): CapstoneLevelExam | undefined {
+  const normalized = level === 'A2/B1' ? 'A2-B1' : level;
+  return CAPSTONE_LEVEL_EXAMS.find((exam) => exam.levelGroup === normalized);
 }

@@ -1,0 +1,1553 @@
+import type { LiveServerMessage, Session } from '@google/genai';
+import type {
+  AiChatMessage,
+  AiTutorMode,
+  AppState,
+  AudioAccent,
+  DailyMood,
+  InteractiveLesson,
+  StudyTask,
+  VideoResource,
+} from '@/types/coach';
+import {
+  buildUnifiedTutorSystemPrompt,
+  detectLearnerHesitation,
+  parseApiKeyPool,
+  redactClientSecrets,
+  sendAiTutorMessage,
+} from '@/utils/aiTutor';
+import {
+  getSpeechRecognitionCtor,
+  resolveNeuralFemaleVoice,
+  speakEnglish,
+  stopSpeaking,
+} from '@/utils/audio';
+
+export type LiveVoiceTrack = 'gemini-live' | 'hybrid-vad';
+
+export type LiveVoicePhase =
+  | 'idle'
+  | 'connecting'
+  | 'listening'
+  | 'thinking'
+  | 'speaking'
+  | 'muted'
+  | 'error';
+
+export interface LiveTranscriptTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  textEn: string;
+  textAr?: string;
+  timestamp: string;
+  providerLabel?: string;
+  isStreaming?: boolean;
+  interrupted?: boolean;
+}
+
+export interface LiveVoiceCallConfig {
+  state: AppState;
+  mode?: AiTutorMode;
+  lessonContext?: StudyTask | VideoResource | null;
+  lesson?: InteractiveLesson | null;
+  activeWorkbookSummary?: string;
+  dailyMood?: DailyMood;
+  fsrsDueWords?: string[];
+  useLocalKokoro?: boolean;
+  roleplayScenarioTitleEn?: string;
+  onPhaseChange?: (phase: LiveVoicePhase) => void;
+  onTrackChange?: (track: LiveVoiceTrack, labelAr: string) => void;
+  onTranscriptChange?: (turns: LiveTranscriptTurn[]) => void;
+  onLivePartialUserText?: (text: string) => void;
+  onLivePartialAssistantText?: (text: string) => void;
+  onMicLevel?: (levelPct: number) => void;
+  onBargeIn?: () => void;
+  onHesitationChange?: (hesitant: boolean) => void;
+  onNotice?: (noticeAr: string | null) => void;
+  onError?: (errorAr: string) => void;
+}
+
+export interface LiveVoiceSessionController {
+  start: () => Promise<void>;
+  stop: () => Promise<LiveTranscriptTurn[]>;
+  toggleMute: () => boolean;
+  setMuted: (muted: boolean) => void;
+  interruptPlayback: () => void;
+  sendTextTurn: (text: string) => Promise<void>;
+  getTranscript: () => LiveTranscriptTurn[];
+  getPhase: () => LiveVoicePhase;
+  getTrack: () => LiveVoiceTrack;
+}
+
+interface LiveTokenApiResponse {
+  ok?: boolean;
+  configured?: boolean;
+  token?: string;
+  model?: string;
+  fallbackMode?: string;
+  errorAr?: string;
+}
+
+interface KokoroPipelineLike {
+  generate: (
+    text: string,
+    opts?: { voice?: string; speed?: number },
+  ) => Promise<{ audio: Float32Array; sampling_rate?: number }>;
+}
+
+let cachedKokoroInstance: KokoroPipelineLike | null = null;
+let cachedKokoroPromise: Promise<KokoroPipelineLike | null> | null = null;
+
+// ---------------------------------------------------------------------------
+// Pure PCM / WAV / Sentence Streaming Utilities (Unit-Testable)
+// ---------------------------------------------------------------------------
+
+/** Converts normalized [-1, 1] Float32 PCM samples into little-endian Int16 PCM. */
+export function float32ToInt16Pcm(float32: Float32Array): Int16Array {
+  const pcm16 = new Int16Array(float32.length);
+  for (let i = 0; i < float32.length; i += 1) {
+    const clamped = Math.max(-1, Math.min(1, float32[i] ?? 0));
+    pcm16[i] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+  }
+  return pcm16;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(base64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(base64, 'base64'));
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/** Encodes Float32 PCM audio into base64 little-endian Int16 PCM for Gemini Live WebSocket. */
+export function float32ToBase64Pcm16(float32: Float32Array): string {
+  const pcm16 = float32ToInt16Pcm(float32);
+  return uint8ToBase64(new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength));
+}
+
+/** Decodes base64 Int16 PCM (e.g. 24kHz Gemini Live audio output) into Float32 [-1, 1]. */
+export function pcm16Base64ToFloat32(base64: string): Float32Array {
+  const bytes = base64ToUint8(base64);
+  const sampleCount = Math.floor(bytes.byteLength / 2);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
+  const out = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i += 1) {
+    out[i] = view.getInt16(i * 2, true) / 32768;
+  }
+  return out;
+}
+
+/** Linearly resamples Float32 audio from native mic sampleRate down to 16kHz. */
+export function downsampleFloat32(
+  input: Float32Array,
+  inputSampleRate: number,
+  outputSampleRate = 16000,
+): Float32Array {
+  if (!input.length || inputSampleRate <= 0 || inputSampleRate === outputSampleRate) {
+    return input;
+  }
+  const ratio = inputSampleRate / outputSampleRate;
+  const newLength = Math.max(1, Math.round(input.length / ratio));
+  const result = new Float32Array(newLength);
+  for (let i = 0; i < newLength; i += 1) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    if (end <= start) {
+      result[i] = input[Math.min(start, input.length - 1)] ?? 0;
+    } else {
+      let sum = 0;
+      for (let j = start; j < end; j += 1) {
+        sum += input[j] ?? 0;
+      }
+      result[i] = sum / (end - start);
+    }
+  }
+  return result;
+}
+
+/** Wraps Float32 PCM samples in a standard RIFF/WAVE mono PCM16 Blob for Groq Whisper STT. */
+export function encodePcm16ToWavBlob(
+  samples: Float32Array,
+  sampleRate = 16000,
+): Blob {
+  const pcm16 = float32ToInt16Pcm(samples);
+  const dataByteLength = pcm16.byteLength;
+  const buffer = new ArrayBuffer(44 + dataByteLength);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLength, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // AudioFormat = PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // ByteRate
+  view.setUint16(32, 2, true); // BlockAlign
+  view.setUint16(34, 16, true); // BitsPerSample
+  writeStr(36, 'data');
+  view.setUint32(40, dataByteLength, true);
+
+  new Int16Array(buffer, 44).set(pcm16);
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+/** Splits spoken English text into crisp sentences for low-latency sentence-streaming TTS. */
+export function splitSentencesForStreaming(text: string): string[] {
+  const clean = text
+    .replace(/[*_`#🔊🎤✅❌💡👩🎧🎙️🧠🔄📌📊🎯☕✈️🤝]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return [];
+
+  const rawChunks = clean
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // Merge tiny fragments so Edge/Kokoro TTS delivers natural cadence
+  const merged: string[] = [];
+  for (const chunk of rawChunks) {
+    if (merged.length > 0 && chunk.length < 18) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${chunk}`.trim();
+    } else {
+      merged.push(chunk);
+    }
+  }
+  return merged.length > 0 ? merged : [clean];
+}
+
+/** Extracts clean spoken English lines from a bilingual tutor reply. */
+export function extractSpeakableEnglishFromReply(reply: string): string {
+  const lines = reply
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const englishLines = lines.filter((line) => {
+    const clean = line.replace(/[✅❌💡📊🎯📌☕✈️🤝]/g, '').trim();
+    if (!clean) return false;
+    const latin = (clean.match(/[A-Za-z]/g) ?? []).length;
+    const arabic = (clean.match(/[\u0600-\u06FF]/g) ?? []).length;
+    return latin > arabic && latin >= 4;
+  });
+
+  if (englishLines.length > 0) {
+    return englishLines
+      .join(' ')
+      .replace(/[✅❌💡📊🎯📌☕✈️🤝"]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  const strippedArabic = reply
+    .replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g, ' ')
+    .replace(/[✅❌💡📊🎯📌☕✈️🤝"«»()[\]{}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return /[A-Za-z]{2,}/.test(strippedArabic) ? strippedArabic : '';
+}
+
+/** Extracts concise Arabic guidance line from a bilingual tutor reply for optional transcript toggle. */
+export function extractArabicSupportLine(reply: string): string | undefined {
+  const arabicLines = reply
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /[\u0600-\u06FF]/.test(l));
+  if (arabicLines.length === 0) return undefined;
+  return arabicLines.join(' · ').slice(0, 260);
+}
+
+// ---------------------------------------------------------------------------
+// Runtime Opt-in Local Browser Kokoro TTS Loader (Zero Bundle Bloat)
+// ---------------------------------------------------------------------------
+
+async function loadKokoroAtRuntime(): Promise<KokoroPipelineLike | null> {
+  if (cachedKokoroInstance) return cachedKokoroInstance;
+  if (cachedKokoroPromise) return cachedKokoroPromise;
+
+  cachedKokoroPromise = (async () => {
+    try {
+      const runtimeCdnUrl = 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm';
+      const mod = (await import(/* @vite-ignore */ runtimeCdnUrl)) as {
+        KokoroTTS?: {
+          from_pretrained: (
+            modelId: string,
+            options?: { dtype?: string; device?: string },
+          ) => Promise<KokoroPipelineLike>;
+        };
+      };
+      if (!mod?.KokoroTTS?.from_pretrained) return null;
+
+      const hasWebGpu =
+        typeof navigator !== 'undefined' &&
+        'gpu' in navigator &&
+        Boolean((navigator as unknown as { gpu?: unknown }).gpu);
+      const instance = await mod.KokoroTTS.from_pretrained(
+        'onnx-community/Kokoro-82M-v1.0-ONNX',
+        {
+          dtype: hasWebGpu ? 'fp32' : 'q8',
+          device: hasWebGpu ? 'webgpu' : 'wasm',
+        },
+      );
+      cachedKokoroInstance = instance;
+      return instance;
+    } catch {
+      return null;
+    } finally {
+      cachedKokoroPromise = null;
+    }
+  })();
+
+  return cachedKokoroPromise;
+}
+
+// ---------------------------------------------------------------------------
+// Ephemeral Token & Whisper STT Helpers
+// ---------------------------------------------------------------------------
+
+async function fetchLiveEphemeralToken(
+  userGeminiKey?: string,
+): Promise<LiveTokenApiResponse | null> {
+  if (typeof fetch !== 'function') return null;
+
+  const tryCall = async (payload: Record<string, unknown>): Promise<LiveTokenApiResponse | null> => {
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+      try {
+        const res = await fetch('/api/live-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller?.signal,
+        });
+        const contentType = res.headers?.get?.('content-type') ?? '';
+        if (!contentType.includes('application/json')) {
+          return null;
+        }
+        return (await res.json()) as LiveTokenApiResponse;
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    } catch {
+      return null;
+    }
+  };
+
+  // First check server-configured key WITHOUT ever transmitting user's local Gemini key
+  const serverAttempt = await tryCall({});
+  if (serverAttempt?.ok && serverAttempt.token) {
+    return serverAttempt;
+  }
+
+  // Only pass user's personal Gemini key when no server env is configured
+  const cleanUserKey = userGeminiKey?.trim();
+  if (serverAttempt && serverAttempt.configured === false && cleanUserKey) {
+    const byokAttempt = await tryCall({ apiKey: cleanUserKey });
+    if (byokAttempt?.ok && byokAttempt.token) {
+      return byokAttempt;
+    }
+  }
+
+  return serverAttempt;
+}
+
+async function transcribeWithGroqWhisper(
+  samples16k: Float32Array,
+  groqApiKey: string,
+): Promise<string | null> {
+  if (!groqApiKey.trim() || samples16k.length < 2400 || typeof fetch !== 'function') {
+    return null;
+  }
+  try {
+    const wavBlob = encodePcm16ToWavBlob(samples16k, 16000);
+    const form = new FormData();
+    form.append('file', wavBlob, 'speech.wav');
+    form.append('model', 'whisper-large-v3-turbo');
+    form.append('language', 'en');
+    form.append('response_format', 'json');
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 6500) : null;
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqApiKey.trim()}`,
+        },
+        body: form,
+        signal: controller?.signal,
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as { text?: string };
+      const text = json?.text?.trim();
+      return text && text.length > 0 ? text : null;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Live Voice Call Controller (Track 1 Gemini Live + Track 2 Free Hybrid VAD)
+// ---------------------------------------------------------------------------
+
+function createAudioContextSafe(sampleRate?: number): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const Ctor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  try {
+    return sampleRate ? new Ctor({ sampleRate }) : new Ctor();
+  } catch {
+    try {
+      return new Ctor();
+    } catch {
+      return null;
+    }
+  }
+}
+
+function buildLiveVoiceSystemPrompt(config: LiveVoiceCallConfig): string {
+  const mode = config.mode ?? 'daily_chat';
+  const base = buildUnifiedTutorSystemPrompt({
+    state: config.state,
+    mode,
+    taskRole: 'live-voice',
+    lessonContext: config.lessonContext,
+    dailyMood: config.dailyMood,
+    learnerMemory: config.state.learnerMemory,
+    activeWorkbookSummary: config.activeWorkbookSummary,
+    fsrsDueWords: config.fsrsDueWords,
+  });
+
+  const extraLines = [
+    'LIVE VOICE CALL RULES:',
+    '- Respond in natural spoken English (1–3 concise, clear sentences) ideal for real-time audio dialogue.',
+    '- Practice Answer -> Add -> Ask rhythm: answer Hossam warmly, add one helpful detail or gentle recast if needed, and ask one inviting follow-up question.',
+    '- Include at most 1 short Arabic coaching hint line only when helpful for clarity or encouragement.',
+    config.lesson
+      ? `Active Lesson Focus: "${config.lesson.titleEn}" — Pattern: "${config.lesson.correctFormEn}".`
+      : '',
+    config.roleplayScenarioTitleEn
+      ? `Roleplay Mission Active: "${config.roleplayScenarioTitleEn}". Stay in character and encourage Hossam to reply naturally.`
+      : '',
+  ].filter(Boolean);
+
+  return `${base}\n${extraLines.join('\n')}`;
+}
+
+export function createLiveVoiceController(
+  config: LiveVoiceCallConfig,
+): LiveVoiceSessionController {
+  let phase: LiveVoicePhase = 'idle';
+  let activeTrack: LiveVoiceTrack = 'hybrid-vad';
+  let isMuted = false;
+  let stopped = false;
+
+  const transcript: LiveTranscriptTurn[] = [];
+  const chatHistory: AiChatMessage[] = [...(config.state.aiChatHistory ?? []).slice(-8)];
+
+  // Playback / Barge-in State
+  let playbackCtx: AudioContext | null = null;
+  let nextPlayTime = 0;
+  const activeAudioNodes = new Set<AudioBufferSourceNode>();
+  let playbackGeneration = 0;
+  let ttsAbortControllers = new Set<AbortController>();
+  let isAiAudioPlaying = false;
+
+  // Track 1 (Gemini Live) resources
+  let geminiSession: Session | null = null;
+  let geminiMicCtx: AudioContext | null = null;
+  let geminiMicStream: MediaStream | null = null;
+  let geminiProcessor: ScriptProcessorNode | null = null;
+  let geminiSourceNode: MediaStreamAudioSourceNode | null = null;
+  let activeStreamingUserTurnId: string | null = null;
+  let activeStreamingAiTurnId: string | null = null;
+
+  // Track 2 (Hybrid VAD + STT + Brain + Streaming TTS) resources
+  let micVadInstance: { start: () => Promise<void>; pause: () => Promise<void>; destroy: () => Promise<void> } | null = null;
+  let rmsStream: MediaStream | null = null;
+  let rmsCtx: AudioContext | null = null;
+  let rmsTimer: ReturnType<typeof setInterval> | null = null;
+  let speechRec: {
+    lang: string;
+    continuous: boolean;
+    interimResults: boolean;
+    maxAlternatives: number;
+    onresult: ((ev: { results: ArrayLike<{ isFinal?: boolean; 0?: { transcript: string } }> }) => void) | null;
+    onerror: ((ev: { error?: string }) => void) | null;
+    onend: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+  } | null = null;
+  let speechRecTranscriptBuffer = '';
+  let processingTurn = false;
+
+  const setPhase = (next: LiveVoicePhase) => {
+    phase = next;
+    config.onPhaseChange?.(next);
+  };
+
+  const emitTranscript = () => {
+    config.onTranscriptChange?.([...transcript]);
+  };
+
+  const upsertTurn = (turn: LiveTranscriptTurn) => {
+    const idx = transcript.findIndex((t) => t.id === turn.id);
+    if (idx >= 0) {
+      transcript[idx] = turn;
+    } else {
+      transcript.push(turn);
+    }
+    emitTranscript();
+  };
+
+  const ensurePlaybackCtx = (preferredRate?: number): AudioContext | null => {
+    if (playbackCtx && playbackCtx.state !== 'closed') {
+      if (playbackCtx.state === 'suspended') {
+        void playbackCtx.resume();
+      }
+      return playbackCtx;
+    }
+    playbackCtx = createAudioContextSafe(preferredRate);
+    nextPlayTime = 0;
+    return playbackCtx;
+  };
+
+  /** Immediately halts every queued/playing AudioBufferSourceNode & pending TTS fetch (<50ms Barge-In). */
+  const interruptPlayback = () => {
+    const wasPlaying = isAiAudioPlaying || activeAudioNodes.size > 0;
+    playbackGeneration += 1;
+    nextPlayTime = 0;
+    isAiAudioPlaying = false;
+
+    for (const ctrl of ttsAbortControllers) {
+      try {
+        ctrl.abort();
+      } catch {
+        // Ignore abort errors
+      }
+    }
+    ttsAbortControllers.clear();
+
+    for (const node of activeAudioNodes) {
+      try {
+        node.onended = null;
+        node.stop(0);
+        node.disconnect();
+      } catch {
+        // Ignore stop errors on already-ended nodes
+      }
+    }
+    activeAudioNodes.clear();
+
+    stopSpeaking();
+
+    if (activeStreamingAiTurnId) {
+      const idx = transcript.findIndex((t) => t.id === activeStreamingAiTurnId);
+      if (idx >= 0) {
+        transcript[idx] = {
+          ...transcript[idx],
+          isStreaming: false,
+          interrupted: true,
+        };
+        emitTranscript();
+      }
+      activeStreamingAiTurnId = null;
+    }
+
+    if (wasPlaying) {
+      config.onBargeIn?.();
+    }
+    if (!stopped && !isMuted && phase === 'speaking') {
+      setPhase('listening');
+    }
+  };
+
+  const scheduleFloat32PcmPlayback = (samples: Float32Array, sampleRate = 24000) => {
+    if (stopped || samples.length === 0) return;
+    const ctx = ensurePlaybackCtx(sampleRate);
+    if (!ctx) return;
+
+    const audioBuffer = ctx.createBuffer(1, samples.length, sampleRate);
+    audioBuffer.getChannelData(0).set(samples);
+
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(ctx.destination);
+
+    const now = ctx.currentTime;
+    const startAt = Math.max(now + 0.01, nextPlayTime);
+    nextPlayTime = startAt + audioBuffer.duration;
+
+    activeAudioNodes.add(source);
+    isAiAudioPlaying = true;
+    if (phase !== 'speaking') {
+      setPhase('speaking');
+    }
+
+    source.onended = () => {
+      activeAudioNodes.delete(source);
+      if (activeAudioNodes.size === 0) {
+        isAiAudioPlaying = false;
+        if (!stopped && phase === 'speaking') {
+          setPhase(isMuted ? 'muted' : 'listening');
+        }
+      }
+    };
+
+    source.start(startAt);
+  };
+
+  const playEncodedAudioBytesWithBargeIn = async (
+    arrayBuffer: ArrayBuffer,
+    generation: number,
+  ): Promise<boolean> => {
+    if (stopped || generation !== playbackGeneration) return false;
+    const ctx = ensurePlaybackCtx();
+    if (!ctx) return false;
+
+    try {
+      const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
+      if (stopped || generation !== playbackGeneration) return false;
+
+      return await new Promise<boolean>((resolve) => {
+        const source = ctx.createBufferSource();
+        source.buffer = decoded;
+        source.connect(ctx.destination);
+        activeAudioNodes.add(source);
+        isAiAudioPlaying = true;
+        setPhase('speaking');
+
+        const cleanupWatcher = setInterval(() => {
+          if (stopped || generation !== playbackGeneration) {
+            clearInterval(cleanupWatcher);
+            try {
+              source.stop(0);
+              source.disconnect();
+            } catch {
+              // Ignore
+            }
+            activeAudioNodes.delete(source);
+            resolve(false);
+          }
+        }, 30);
+
+        source.onended = () => {
+          clearInterval(cleanupWatcher);
+          activeAudioNodes.delete(source);
+          if (activeAudioNodes.size === 0) {
+            isAiAudioPlaying = false;
+          }
+          resolve(generation === playbackGeneration && !stopped);
+        };
+
+        source.start(0);
+      });
+    } catch {
+      return false;
+    }
+  };
+
+  const fetchNeuralTtsBuffer = async (
+    sentence: string,
+    generation: number,
+  ): Promise<ArrayBuffer | null> => {
+    if (stopped || generation !== playbackGeneration || typeof fetch !== 'function') {
+      return null;
+    }
+    const accent: AudioAccent = config.state.settings.audio?.accent ?? 'en-US';
+    const voice = resolveNeuralFemaleVoice(
+      accent,
+      config.state.settings.audio?.preferredNeuralVoiceId,
+    );
+    const rate = config.state.settings.audio?.rate ?? 0.95;
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (controller) ttsAbortControllers.add(controller);
+    const timeout = controller ? setTimeout(() => controller.abort(), 5500) : null;
+
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: sentence,
+          voice: voice.id,
+          rate,
+        }),
+        signal: controller?.signal,
+      });
+      if (!res.ok) return null;
+      const contentType = res.headers?.get?.('content-type') ?? '';
+      if (contentType && !contentType.includes('audio')) return null;
+      const buf = await res.arrayBuffer();
+      return buf.byteLength >= 200 ? buf : null;
+    } catch {
+      return null;
+    } finally {
+      if (timeout !== null) clearTimeout(timeout);
+      if (controller) ttsAbortControllers.delete(controller);
+    }
+  };
+
+  const speakSentencesStreaming = async (replyText: string) => {
+    const speakable = extractSpeakableEnglishFromReply(replyText);
+    if (!speakable || stopped) {
+      if (!stopped) setPhase(isMuted ? 'muted' : 'listening');
+      return;
+    }
+
+    const sentences = splitSentencesForStreaming(speakable);
+    if (sentences.length === 0) {
+      if (!stopped) setPhase(isMuted ? 'muted' : 'listening');
+      return;
+    }
+
+    const myGen = playbackGeneration;
+    setPhase('speaking');
+
+    const kokoroPipeline = config.useLocalKokoro ? await loadKokoroAtRuntime() : null;
+    if (stopped || myGen !== playbackGeneration) return;
+
+    // Prefetch sentence 0 immediately
+    let nextBufferPromise: Promise<ArrayBuffer | null> | null = !kokoroPipeline
+      ? fetchNeuralTtsBuffer(sentences[0], myGen)
+      : null;
+
+    for (let i = 0; i < sentences.length; i += 1) {
+      if (stopped || myGen !== playbackGeneration) break;
+      const sentence = sentences[i];
+
+      if (kokoroPipeline) {
+        try {
+          const out = await kokoroPipeline.generate(sentence, {
+            voice: 'af_bella',
+            speed: config.state.settings.audio?.rate ?? 1,
+          });
+          if (stopped || myGen !== playbackGeneration) break;
+          if (out?.audio?.length) {
+            const sampleRate = out.sampling_rate ?? 24000;
+            const ctx = ensurePlaybackCtx(sampleRate);
+            if (ctx) {
+              const buf = ctx.createBuffer(1, out.audio.length, sampleRate);
+              buf.getChannelData(0).set(out.audio);
+              await new Promise<void>((resolve) => {
+                const source = ctx.createBufferSource();
+                source.buffer = buf;
+                source.connect(ctx.destination);
+                activeAudioNodes.add(source);
+                isAiAudioPlaying = true;
+                const watcher = setInterval(() => {
+                  if (stopped || myGen !== playbackGeneration) {
+                    clearInterval(watcher);
+                    try {
+                      source.stop(0);
+                    } catch {
+                      // Ignore
+                    }
+                    activeAudioNodes.delete(source);
+                    resolve();
+                  }
+                }, 30);
+                source.onended = () => {
+                  clearInterval(watcher);
+                  activeAudioNodes.delete(source);
+                  if (activeAudioNodes.size === 0) isAiAudioPlaying = false;
+                  resolve();
+                };
+                source.start(0);
+              });
+              continue;
+            }
+          }
+        } catch {
+          // Fall back cleanly to /api/tts for remaining sentences
+        }
+      }
+
+      const currentBufferPromise = nextBufferPromise ?? fetchNeuralTtsBuffer(sentence, myGen);
+      nextBufferPromise =
+        i + 1 < sentences.length ? fetchNeuralTtsBuffer(sentences[i + 1], myGen) : null;
+
+      const audioBuf = await currentBufferPromise;
+      if (stopped || myGen !== playbackGeneration) break;
+
+      if (audioBuf) {
+        const played = await playEncodedAudioBytesWithBargeIn(audioBuf, myGen);
+        if (!played) break;
+      } else {
+        // Fallback to Web Speech API sentence playback
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearInterval(guard);
+            resolve();
+          };
+          const guard = setInterval(() => {
+            if (stopped || myGen !== playbackGeneration) {
+              stopSpeaking();
+              finish();
+            }
+          }, 40);
+          const ok = speakEnglish(sentence, {
+            accent: config.state.settings.audio?.accent ?? 'en-US',
+            rate: config.state.settings.audio?.rate ?? 0.95,
+            voicePreference: 'female',
+            useNeuralTts: false,
+            onEnd: finish,
+            onError: finish,
+          });
+          if (!ok) finish();
+        });
+      }
+    }
+
+    isAiAudioPlaying = false;
+    if (!stopped && myGen === playbackGeneration) {
+      setPhase(isMuted ? 'muted' : 'listening');
+    }
+  };
+
+  const handleTrack2UserUtterance = async (
+    rawTranscript: string,
+    audioFloat32?: Float32Array,
+  ) => {
+    if (stopped || processingTurn) return;
+    processingTurn = true;
+
+    try {
+      let finalText = rawTranscript.trim();
+      const groqKeys = parseApiKeyPool(config.state.settings.aiTutor?.apiKeys?.groq);
+      if (groqKeys.length > 0 && audioFloat32 && audioFloat32.length >= 3200) {
+        const whisperText = await transcribeWithGroqWhisper(audioFloat32, groqKeys[0]);
+        if (whisperText) {
+          finalText = whisperText;
+        }
+      }
+
+      if (!finalText) {
+        if (!stopped) setPhase(isMuted ? 'muted' : 'listening');
+        return;
+      }
+
+      const hesitant = detectLearnerHesitation(finalText, config.dailyMood);
+      config.onHesitationChange?.(hesitant);
+      config.onLivePartialUserText?.('');
+
+      const userTurnId = `lv-user-${Date.now()}`;
+      upsertTurn({
+        id: userTurnId,
+        role: 'user',
+        textEn: finalText,
+        timestamp: new Date().toISOString(),
+      });
+
+      const userChatMsg: AiChatMessage = {
+        id: userTurnId,
+        role: 'user',
+        content: finalText,
+        createdAt: new Date().toISOString(),
+        mode: config.mode ?? 'daily_chat',
+      };
+      chatHistory.push(userChatMsg);
+
+      setPhase('thinking');
+      const result = await sendAiTutorMessage({
+        userMessage: finalText,
+        state: config.state,
+        mode: config.mode ?? 'daily_chat',
+        history: chatHistory,
+        lessonContext: config.lessonContext,
+        taskRole: 'live-voice',
+        dailyMood: config.dailyMood,
+        hesitationDetected: hesitant,
+        learnerMemory: config.state.learnerMemory,
+        activeWorkbookSummary: config.activeWorkbookSummary,
+        fsrsDueWords: config.fsrsDueWords,
+      });
+
+      if (stopped) return;
+      chatHistory.push(result.assistantMessage);
+
+      const cleanReply = redactClientSecrets(result.reply);
+      const textEn = extractSpeakableEnglishFromReply(cleanReply) || cleanReply;
+      const textAr = extractArabicSupportLine(cleanReply);
+
+      upsertTurn({
+        id: result.assistantMessage.id,
+        role: 'assistant',
+        textEn,
+        textAr,
+        timestamp: result.assistantMessage.createdAt,
+        providerLabel:
+          result.providerId === 'local'
+            ? 'Offline Coach'
+            : `${result.providerId} · ${result.model}`,
+      });
+
+      await speakSentencesStreaming(cleanReply);
+    } catch {
+      if (!stopped) {
+        setPhase(isMuted ? 'muted' : 'listening');
+      }
+    } finally {
+      processingTurn = false;
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Track 1 Starter: Gemini 3.8 Live WebSocket
+  // -------------------------------------------------------------------------
+
+  const disposeTrack1 = () => {
+    try {
+      geminiProcessor?.disconnect();
+    } catch {
+      // Ignore
+    }
+    try {
+      geminiSourceNode?.disconnect();
+    } catch {
+      // Ignore
+    }
+    geminiProcessor = null;
+    geminiSourceNode = null;
+
+    if (geminiMicStream) {
+      geminiMicStream.getTracks().forEach((t) => t.stop());
+      geminiMicStream = null;
+    }
+    if (geminiMicCtx && geminiMicCtx.state !== 'closed') {
+      void geminiMicCtx.close().catch(() => {});
+    }
+    geminiMicCtx = null;
+
+    try {
+      geminiSession?.close();
+    } catch {
+      // Ignore
+    }
+    geminiSession = null;
+  };
+
+  const tryStartTrack1GeminiLive = async (): Promise<boolean> => {
+    const geminiKey = parseApiKeyPool(config.state.settings.aiTutor?.apiKeys?.gemini)[0];
+    const tokenRes = await fetchLiveEphemeralToken(geminiKey);
+    if (!tokenRes?.ok || !tokenRes.token) {
+      return false;
+    }
+
+    try {
+      const { GoogleGenAI, Modality } = await import('@google/genai');
+      const ai = new GoogleGenAI({
+        apiKey: tokenRes.token,
+        httpOptions: { apiVersion: 'v1alpha' },
+      });
+
+      let opened = false;
+      let setupReady = false;
+      const systemPrompt = buildLiveVoiceSystemPrompt(config);
+      const modelId = tokenRes.model || 'models/gemini-3.8-live';
+
+      const session = await ai.live.connect({
+        model: modelId,
+        config: {
+          responseModalities: [Modality.AUDIO],
+          systemInstruction: systemPrompt,
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          enableAffectiveDialog: true,
+        },
+        callbacks: {
+          onopen: () => {
+            opened = true;
+          },
+          onmessage: (msg: LiveServerMessage) => {
+            if (stopped) return;
+            if (msg.setupComplete) {
+              setupReady = true;
+            }
+            const sc = msg.serverContent;
+            if (!sc) return;
+
+            if (sc.interrupted) {
+              interruptPlayback();
+            }
+
+            const interimInput = sc.interimInputTranscription?.text;
+            if (interimInput) {
+              config.onLivePartialUserText?.(interimInput);
+              config.onHesitationChange?.(
+                detectLearnerHesitation(interimInput, config.dailyMood),
+              );
+            }
+
+            const inputTx = sc.inputTranscription?.text;
+            if (inputTx) {
+              const turnId = activeStreamingUserTurnId ?? `gl-user-${Date.now()}`;
+              activeStreamingUserTurnId = turnId;
+              const existing = transcript.find((t) => t.id === turnId);
+              const mergedText = existing ? `${existing.textEn} ${inputTx}`.trim() : inputTx.trim();
+              config.onLivePartialUserText?.(mergedText);
+              config.onHesitationChange?.(
+                detectLearnerHesitation(mergedText, config.dailyMood),
+              );
+              upsertTurn({
+                id: turnId,
+                role: 'user',
+                textEn: mergedText,
+                timestamp: new Date().toISOString(),
+                isStreaming: !sc.inputTranscription?.finished,
+              });
+              if (sc.inputTranscription?.finished) {
+                activeStreamingUserTurnId = null;
+                config.onLivePartialUserText?.('');
+              }
+            }
+
+            const outputTx = sc.outputTranscription?.text;
+            if (outputTx) {
+              const turnId = activeStreamingAiTurnId ?? `gl-ai-${Date.now()}`;
+              activeStreamingAiTurnId = turnId;
+              const existing = transcript.find((t) => t.id === turnId);
+              const nextText = existing ? `${existing.textEn} ${outputTx}`.trim() : outputTx.trim();
+              config.onLivePartialAssistantText?.(nextText);
+              upsertTurn({
+                id: turnId,
+                role: 'assistant',
+                textEn: nextText,
+                timestamp: new Date().toISOString(),
+                providerLabel: 'Gemini 3.8 Live',
+                isStreaming: !sc.turnComplete,
+              });
+            }
+
+            const parts = sc.modelTurn?.parts ?? [];
+            for (const part of parts) {
+              if (part.inlineData?.data) {
+                const float32 = pcm16Base64ToFloat32(part.inlineData.data);
+                scheduleFloat32PcmPlayback(float32, 24000);
+              }
+              if (part.text && !outputTx) {
+                const turnId = activeStreamingAiTurnId ?? `gl-ai-${Date.now()}`;
+                activeStreamingAiTurnId = turnId;
+                const existing = transcript.find((t) => t.id === turnId);
+                const nextText = existing ? `${existing.textEn} ${part.text}`.trim() : part.text.trim();
+                upsertTurn({
+                  id: turnId,
+                  role: 'assistant',
+                  textEn: nextText,
+                  timestamp: new Date().toISOString(),
+                  providerLabel: 'Gemini 3.8 Live',
+                  isStreaming: !sc.turnComplete,
+                });
+              }
+            }
+
+            if (sc.turnComplete) {
+              if (activeStreamingAiTurnId) {
+                const idx = transcript.findIndex((t) => t.id === activeStreamingAiTurnId);
+                if (idx >= 0) {
+                  transcript[idx] = { ...transcript[idx], isStreaming: false };
+                  emitTranscript();
+                }
+                activeStreamingAiTurnId = null;
+              }
+              activeStreamingUserTurnId = null;
+              config.onLivePartialAssistantText?.('');
+              if (!isAiAudioPlaying && !stopped) {
+                setPhase(isMuted ? 'muted' : 'listening');
+              }
+            }
+          },
+          onerror: () => {
+            if (!setupReady && !stopped) {
+              config.onNotice?.(
+                'تعذر استمرار اتصال Gemini Live — تم التبديل للوضع الهجين الحر فوراً.',
+              );
+              disposeTrack1();
+              void startTrack2HybridVad();
+            }
+          },
+          onclose: () => {
+            if (!opened && !stopped) {
+              disposeTrack1();
+              void startTrack2HybridVad();
+            }
+          },
+        },
+      });
+
+      geminiSession = session;
+
+      // Capture microphone 16kHz PCM stream -> Gemini Live WebSocket
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.mediaDevices?.getUserMedia
+      ) {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        geminiMicStream = stream;
+        const micCtx = createAudioContextSafe(16000);
+        if (micCtx) {
+          geminiMicCtx = micCtx;
+          const source = micCtx.createMediaStreamSource(stream);
+          geminiSourceNode = source;
+          const processor = micCtx.createScriptProcessor(2048, 1, 1);
+          geminiProcessor = processor;
+          processor.onaudioprocess = (ev) => {
+            if (stopped || isMuted || !geminiSession) return;
+            const raw = ev.inputBuffer.getChannelData(0);
+            let sumSq = 0;
+            for (let i = 0; i < raw.length; i += 1) {
+              sumSq += raw[i] * raw[i];
+            }
+            const rmsPct = Math.min(100, Math.round(Math.sqrt(sumSq / raw.length) * 380));
+            config.onMicLevel?.(rmsPct);
+
+            const resampled = downsampleFloat32(raw, micCtx.sampleRate, 16000);
+            const b64 = float32ToBase64Pcm16(resampled);
+            try {
+              geminiSession.sendRealtimeInput({
+                audio: {
+                  data: b64,
+                  mimeType: 'audio/pcm;rate=16000',
+                },
+              });
+            } catch {
+              // Ignore transient send error on closing socket
+            }
+          };
+          source.connect(processor);
+          processor.connect(micCtx.destination);
+        }
+      }
+
+      activeTrack = 'gemini-live';
+      config.onTrackChange?.('gemini-live', 'Gemini 3.8 Live (صوت ثنائي الاتجاه فوري)');
+      setPhase(isMuted ? 'muted' : 'listening');
+
+      // Send warm opening greeting turn from teacher
+      const openingHint = config.lesson
+        ? `Greet Hossam briefly in 1 warm English sentence and ask him a simple starter question about "${config.lesson.titleEn}".`
+        : 'Greet Hossam briefly in 1 warm English sentence and ask how he is feeling today.';
+      try {
+        session.sendClientContent({
+          turns: [{ role: 'user', parts: [{ text: openingHint }] }],
+          turnComplete: true,
+        });
+      } catch {
+        // Non-fatal
+      }
+
+      return true;
+    } catch {
+      disposeTrack1();
+      return false;
+    }
+  };
+
+  // -------------------------------------------------------------------------
+  // Track 2 Starter: Free For Everyone Hybrid VAD + Whisper/WebSpeech + /api/tts + Kokoro
+  // -------------------------------------------------------------------------
+
+  const disposeTrack2 = async () => {
+    if (rmsTimer !== null) {
+      clearInterval(rmsTimer);
+      rmsTimer = null;
+    }
+    try {
+      speechRec?.stop();
+    } catch {
+      // Ignore
+    }
+    speechRec = null;
+
+    if (micVadInstance) {
+      try {
+        await micVadInstance.destroy();
+      } catch {
+        // Ignore
+      }
+      micVadInstance = null;
+    }
+
+    if (rmsStream) {
+      rmsStream.getTracks().forEach((t) => t.stop());
+      rmsStream = null;
+    }
+    if (rmsCtx && rmsCtx.state !== 'closed') {
+      void rmsCtx.close().catch(() => {});
+    }
+    rmsCtx = null;
+  };
+
+  const startBrowserSpeechRecognitionCompanion = () => {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor || stopped) return;
+    try {
+      const rec = new Ctor() as unknown as NonNullable<typeof speechRec>;
+      rec.lang = config.state.settings.audio?.accent ?? 'en-US';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+
+      rec.onresult = (ev) => {
+        if (stopped || isMuted) return;
+        let interim = '';
+        let finalized = '';
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const item = ev.results[i];
+          const text = item?.[0]?.transcript?.trim() ?? '';
+          if (!text) continue;
+          if (item.isFinal) {
+            finalized += `${text} `;
+          } else {
+            interim += `${text} `;
+          }
+        }
+        const combined = `${finalized}${interim}`.trim();
+        if (combined) {
+          speechRecTranscriptBuffer = combined;
+          config.onLivePartialUserText?.(combined);
+          config.onHesitationChange?.(
+            detectLearnerHesitation(combined, config.dailyMood),
+          );
+          if (isAiAudioPlaying) {
+            interruptPlayback();
+          }
+        }
+      };
+
+      rec.onerror = () => {
+        // Non-fatal: RMS/MicVAD or text composer remain active
+      };
+
+      rec.onend = () => {
+        if (!stopped && !isMuted && activeTrack === 'hybrid-vad') {
+          try {
+            rec.start();
+          } catch {
+            // Browser may block auto-restart without gesture
+          }
+        }
+      };
+
+      speechRec = rec;
+      rec.start();
+    } catch {
+      speechRec = null;
+    }
+  };
+
+  const startWebAudioRmsFallback = async (existingStream?: MediaStream | null) => {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      config.onNotice?.(
+        'المايكروفون غير متاح في بيئة المتصفح الحالية — يمكنك كتابة جملتك بالأسفل وسيرد المعلم صوتياً فوراً.',
+      );
+      setPhase('listening');
+      return;
+    }
+
+    try {
+      const stream =
+        existingStream ??
+        (await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        }));
+      rmsStream = stream;
+      const ctx = createAudioContextSafe();
+      if (!ctx) {
+        setPhase('listening');
+        return;
+      }
+      rmsCtx = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      src.connect(analyser);
+      const buffer = new Uint8Array(analyser.fftSize);
+
+      let speakingNow = false;
+      let lastSpeechMs = 0;
+
+      rmsTimer = setInterval(() => {
+        if (stopped || isMuted) {
+          config.onMicLevel?.(0);
+          return;
+        }
+        analyser.getByteTimeDomainData(buffer);
+        let sumSq = 0;
+        for (let i = 0; i < buffer.length; i += 1) {
+          const norm = (buffer[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rmsPct = Math.min(100, Math.round(Math.sqrt(sumSq / buffer.length) * 380));
+        config.onMicLevel?.(rmsPct);
+
+        const now = Date.now();
+        if (rmsPct >= 14) {
+          lastSpeechMs = now;
+          if (!speakingNow) {
+            speakingNow = true;
+            if (isAiAudioPlaying) {
+              interruptPlayback();
+            }
+          }
+        } else if (speakingNow && now - lastSpeechMs > 1150) {
+          speakingNow = false;
+          const captured = speechRecTranscriptBuffer.trim();
+          speechRecTranscriptBuffer = '';
+          if (captured) {
+            void handleTrack2UserUtterance(captured);
+          }
+        }
+      }, 65);
+    } catch {
+      config.onNotice?.(
+        'لم يتم منح إذن المايكروفون — يمكنك استخدام خانة الكتابة السريعة أدناه مع سماع رد المعلم بالصوت الطبيعي.',
+      );
+    }
+  };
+
+  const startTrack2HybridVad = async () => {
+    if (stopped) return;
+    activeTrack = 'hybrid-vad';
+    config.onTrackChange?.(
+      'hybrid-vad',
+      config.useLocalKokoro
+        ? 'الوضع المجاني الهجين (Silero VAD + Kokoro المحلي)'
+        : 'الوضع المجاني الهجين (VAD + Whisper/Speech + Neural TTS)',
+    );
+    setPhase(isMuted ? 'muted' : 'listening');
+
+    startBrowserSpeechRecognitionCompanion();
+
+    // Try @ricky0123/vad-web Silero ONNX first; fall back cleanly to WebAudio RMS VAD if WASM/ONNX assets unavailable
+    let vadStarted = false;
+    if (
+      typeof window !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices?.getUserMedia)
+    ) {
+      try {
+        const vadMod = await import('@ricky0123/vad-web');
+        const vad = await vadMod.MicVAD.new({
+          model: 'v5',
+          startOnLoad: false,
+          baseAssetPath:
+            'https://cdn.jsdelivr.net/npm/@ricky0123/vad-web@0.0.31/dist/',
+          onnxWASMBasePath:
+            'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/',
+          getStream: () =>
+            navigator.mediaDevices.getUserMedia({
+              audio: {
+                channelCount: 1,
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              },
+            }),
+          onFrameProcessed: (probs) => {
+            if (stopped || isMuted) return;
+            const level = Math.min(100, Math.round((probs?.isSpeech ?? 0) * 95));
+            config.onMicLevel?.(level);
+          },
+          onSpeechStart: () => {
+            if (stopped || isMuted) return;
+            // True <50ms client Barge-In when user begins speaking
+            if (isAiAudioPlaying) {
+              interruptPlayback();
+            }
+          },
+          onSpeechEnd: (audio) => {
+            if (stopped || isMuted) return;
+            const captured = speechRecTranscriptBuffer.trim();
+            speechRecTranscriptBuffer = '';
+            void handleTrack2UserUtterance(captured, audio);
+          },
+        });
+
+        if (stopped) {
+          await vad.destroy();
+          return;
+        }
+        micVadInstance = vad;
+        await vad.start();
+        vadStarted = true;
+      } catch {
+        vadStarted = false;
+      }
+    }
+
+    if (!vadStarted && !stopped) {
+      await startWebAudioRmsFallback();
+    }
+
+    // Play warm opening line in Track 2 if transcript is empty
+    if (transcript.length === 0 && !stopped) {
+      const greetingEn = config.lesson
+        ? `Hi Hossam! I am ready for our live voice practice on ${config.lesson.titleEn}. Go ahead and say one sentence when you are ready!`
+        : 'Hi Hossam! I am listening. How is your English practice going today?';
+      const greetingTurn: LiveTranscriptTurn = {
+        id: `lv-greet-${Date.now()}`,
+        role: 'assistant',
+        textEn: greetingEn,
+        textAr: config.lesson
+          ? `مرحباً حسام! أنا أستمع لك الآن — جرّب نطق جملة بسيطة عن درس "${config.lesson.titleAr}".`
+          : 'مرحباً حسام! أنا أستمع لك الآن — تكلّم بحرية وسأرد عليك فوراً.',
+        timestamp: new Date().toISOString(),
+        providerLabel: 'Live Voice Coach',
+      };
+      upsertTurn(greetingTurn);
+      void speakSentencesStreaming(greetingEn);
+    }
+  };
+
+  return {
+    async start() {
+      if (stopped) return;
+      setPhase('connecting');
+      config.onNotice?.(null);
+
+      const startedGemini = await tryStartTrack1GeminiLive();
+      if (!startedGemini && !stopped) {
+        await startTrack2HybridVad();
+      }
+    },
+
+    async stop() {
+      if (stopped) return [...transcript];
+      stopped = true;
+      interruptPlayback();
+      disposeTrack1();
+      await disposeTrack2();
+      if (playbackCtx && playbackCtx.state !== 'closed') {
+        void playbackCtx.close().catch(() => {});
+      }
+      playbackCtx = null;
+      setPhase('idle');
+      return [...transcript];
+    },
+
+    toggleMute() {
+      const next = !isMuted;
+      this.setMuted(next);
+      return next;
+    },
+
+    setMuted(muted: boolean) {
+      isMuted = muted;
+      if (muted) {
+        config.onMicLevel?.(0);
+        if (micVadInstance) {
+          void micVadInstance.pause().catch(() => {});
+        }
+        try {
+          speechRec?.stop();
+        } catch {
+          // Ignore
+        }
+        if (!isAiAudioPlaying) setPhase('muted');
+      } else {
+        if (micVadInstance) {
+          void micVadInstance.start().catch(() => {});
+        }
+        if (activeTrack === 'hybrid-vad' && !speechRec) {
+          startBrowserSpeechRecognitionCompanion();
+        }
+        if (!isAiAudioPlaying) setPhase('listening');
+      }
+    },
+
+    interruptPlayback,
+
+    async sendTextTurn(text: string) {
+      const trimmed = text.trim();
+      if (!trimmed || stopped) return;
+      interruptPlayback();
+
+      if (activeTrack === 'gemini-live' && geminiSession) {
+        const turnId = `gl-text-${Date.now()}`;
+        upsertTurn({
+          id: turnId,
+          role: 'user',
+          textEn: trimmed,
+          timestamp: new Date().toISOString(),
+        });
+        try {
+          geminiSession.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: trimmed }] }],
+            turnComplete: true,
+          });
+          setPhase('thinking');
+          return;
+        } catch {
+          // Fall back to Track 2 unified chat handler if socket failed
+        }
+      }
+
+      await handleTrack2UserUtterance(trimmed);
+    },
+
+    getTranscript() {
+      return [...transcript];
+    },
+
+    getPhase() {
+      return phase;
+    },
+
+    getTrack() {
+      return activeTrack;
+    },
+  };
+}

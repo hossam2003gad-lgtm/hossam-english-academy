@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { HelpCircle, Languages, Lightbulb, Volume2 } from 'lucide-react';
-import { AudioSettings } from '@/types/coach';
+import type { AudioSettings } from '@/types/coach';
 import { speakEnglish } from '@/utils/audio';
 
-interface EnglishQuestionHeaderProps {
+export interface EnglishQuestionHeaderProps {
   questionEn: string;
   questionNumberLabel?: string;
   promptAr?: string;
@@ -14,15 +14,16 @@ interface EnglishQuestionHeaderProps {
   audio?: AudioSettings;
   resetKey?: string | number;
   compact?: boolean;
+  skillTag?: string;
   onToggleArabicHelp?: (open: boolean) => void;
 }
 
 /**
  * Displays every question strictly in English first (`dir="ltr"`), with three optional
  * on-demand helper controls:
- * 1) Read Question aloud (`🔊 قراءة السؤال`)
- * 2) English Explanation (`💡 شرح بالإنجليزية`)
- * 3) Arabic Explanation & Translation (`🌐 شرح بالعربي` — hidden by default)
+ * 1) Read Question aloud (`قراءة السؤال`)
+ * 2) English Explanation (`شرح بالإنجليزية`)
+ * 3) Arabic Explanation & Translation (`شرح بالعربي` — hidden by default)
  */
 export function EnglishQuestionHeader({
   questionEn,
@@ -35,6 +36,7 @@ export function EnglishQuestionHeader({
   audio,
   resetKey,
   compact = false,
+  skillTag,
   onToggleArabicHelp,
 }: EnglishQuestionHeaderProps) {
   const [showEnglishHint, setShowEnglishHint] = useState(false);
@@ -71,22 +73,29 @@ export function EnglishQuestionHeader({
       {/* English-Only Primary Question Frame */}
       <div
         dir="ltr"
-        className={`rounded-xl border border-border-strong/75 bg-surface-muted/55 text-start ${
-          compact ? 'px-3.5 py-2.5' : 'px-4 py-3.5'
+        className={`rounded-2xl border border-border-strong/75 bg-surface-muted/60 text-start ${
+          compact ? 'px-3.5 py-2.5' : 'px-4 py-3.5 sm:px-5 sm:py-4'
         }`}
       >
-        <p
-          className={`font-latin font-bold text-ink leading-relaxed ${
-            compact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'
-          }`}
-        >
-          {questionNumberLabel ? (
-            <span className="inline-flex items-center rounded-md border border-primary-border bg-primary-tint px-2 py-0.5 text-xs font-extrabold text-primary tabular-nums align-middle me-2">
-              {questionNumberLabel}
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <p
+            className={`font-latin font-bold text-ink leading-relaxed flex-1 min-w-0 ${
+              compact ? 'text-sm sm:text-base' : 'text-base sm:text-lg'
+            }`}
+          >
+            {questionNumberLabel ? (
+              <span className="inline-flex items-center rounded-lg border border-primary-border bg-primary-tint px-2 py-0.5 text-xs font-extrabold text-primary tabular-nums align-middle me-2">
+                {questionNumberLabel}
+              </span>
+            ) : null}
+            <bdi dir="ltr">{questionEn}</bdi>
+          </p>
+          {skillTag ? (
+            <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[11px] font-latin shrink-0">
+              <bdi dir="ltr">{skillTag}</bdi>
             </span>
           ) : null}
-          <bdi dir="ltr">{questionEn}</bdi>
-        </p>
+        </div>
       </div>
 
       {/* Aligned Helper Bar: Read Question + English Explanation + Arabic Help (Hidden by Default) */}
@@ -138,7 +147,7 @@ export function EnglishQuestionHeader({
       {showEnglishHint ? (
         <div
           dir="ltr"
-          className="rounded-xl border border-primary-border bg-primary-tint/30 p-3.5 flex items-start justify-between gap-3 text-xs sm:text-sm text-ink font-latin text-start leading-relaxed animate-accordion-down"
+          className="rounded-xl border border-primary-border bg-primary-tint/35 p-3.5 flex items-start justify-between gap-3 text-xs sm:text-sm text-ink font-latin text-start leading-relaxed animate-accordion-down"
         >
           <div className="space-y-1 min-w-0">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-primary">

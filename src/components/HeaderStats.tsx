@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  BookOpen,
+  Award,
   Bot,
-  Briefcase,
+  Brain,
   CalendarClock,
   CalendarDays,
   ChevronDown,
@@ -13,23 +13,23 @@ import {
   CloudOff,
   Compass,
   FastForward,
-  GraduationCap,
-  Headphones,
   Keyboard,
-  ListChecks,
   Lock,
-  PlaySquare,
+  Moon,
   RefreshCw,
+  Shield,
   SlidersHorizontal,
   Sparkles,
-  UserCheck,
+  Sun,
   Volume2,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import type {
+  DailyMood,
   LearnerProgressReport,
   LearningGoal,
+  StreakFreezeState,
   UserSettings,
 } from '@/types/coach';
 import { getAiProviderById } from '@/data/aiProviders';
@@ -43,15 +43,15 @@ import { startAppOnboardingTour } from '@/utils/guidedTour';
 
 export type ActiveTab =
   | 'today'
+  | 'typing'
+  | 'profile'
   | 'lessons'
   | 'studio'
   | 'quiz'
   | 'phonetics'
-  | 'typing'
   | 'work'
   | 'ai'
-  | 'timeline'
-  | 'profile';
+  | 'timeline';
 
 export type CloudSyncStatus = 'local' | 'ready' | 'syncing' | 'synced' | 'error';
 
@@ -73,7 +73,28 @@ export interface HeaderStatsProps {
   onChangeSimulatedDate: (isoDate: string) => void;
   onConfirmTomorrowStart: () => void;
   onRescheduleDelay: (mode: 'auto_overdue' | 'simulate_delay') => void;
+  /** v2 optional enhancements */
+  fsrsDueCount?: number;
+  streakDays?: number;
+  streakFreeze?: StreakFreezeState;
+  dailyMood?: DailyMood;
+  theme?: 'light' | 'dark';
+  onToggleTheme?: (nextTheme: 'light' | 'dark') => void;
+  onChangeDailyMood?: (mood: DailyMood) => void;
+  onOpenFsrsReview?: () => void;
+  onOpenLiveVoice?: () => void;
 }
+
+const THEME_STORAGE_KEY = 'hossam-english-theme';
+
+const MOOD_META: Record<
+  DailyMood,
+  { emoji: string; labelAr: string; nextMood: DailyMood }
+> = {
+  energized: { emoji: '💪', labelAr: 'نشيط', nextMood: 'steady' },
+  steady: { emoji: '🙂', labelAr: 'عادي', nextMood: 'tired' },
+  tired: { emoji: '😴', labelAr: 'تعبان', nextMood: 'energized' },
+};
 
 const QUICK_SIMULATION_DATES: Array<{
   iso: string;
@@ -88,24 +109,54 @@ const QUICK_SIMULATION_DATES: Array<{
 ];
 
 interface NavTabItem {
-  id: ActiveTab;
+  id: 'today' | 'typing' | 'profile';
   labelAr: string;
-  ltrBadge?: string;
   Icon: LucideIcon;
 }
 
-const NAV_TABS: NavTabItem[] = [
-  { id: 'today', labelAr: 'اليوم مع معلمك', Icon: Sparkles },
-  { id: 'lessons', labelAr: 'الدروس', Icon: BookOpen },
-  { id: 'studio', labelAr: 'الكتب والفيديو', Icon: PlaySquare },
-  { id: 'quiz', labelAr: 'الاختبارات', Icon: GraduationCap },
-  { id: 'phonetics', labelAr: 'مختبر الأصوات', Icon: Headphones },
-  { id: 'typing', labelAr: 'الكتابة السريعة', Icon: Keyboard },
-  { id: 'work', labelAr: 'شغلي والنسب', ltrBadge: '%', Icon: Briefcase },
-  { id: 'ai', labelAr: 'المعلم الذكي', ltrBadge: 'AI', Icon: Bot },
-  { id: 'timeline', labelAr: 'الخطة الكاملة', Icon: ListChecks },
-  { id: 'profile', labelAr: 'ملفي وساعاتي', Icon: UserCheck },
+const PRIMARY_NAV_TABS: NavTabItem[] = [
+  { id: 'today', labelAr: '١. حصتي الآن', Icon: Sparkles },
+  { id: 'typing', labelAr: '٢. الكيبورد السريع', Icon: Keyboard },
+  { id: 'profile', labelAr: '٣. تقدمي والامتحانات الشاملة', Icon: Award },
 ];
+
+function readInitialTheme(): 'light' | 'dark' {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'dark') return 'dark';
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark'
+        ? 'dark'
+        : 'light';
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'light';
+}
+
+function applyThemeToDocument(nextTheme: 'light' | 'dark') {
+  if (typeof document !== 'undefined') {
+    if (nextTheme === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', nextTheme === 'dark' ? '#0b1220' : '#1d4ed8');
+    }
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function HeaderStats({
   settings,
@@ -125,9 +176,37 @@ export function HeaderStats({
   onChangeSimulatedDate,
   onConfirmTomorrowStart,
   onRescheduleDelay,
+  fsrsDueCount = 0,
+  streakDays = 0,
+  streakFreeze,
+  dailyMood,
+  theme,
+  onToggleTheme,
+  onChangeDailyMood,
+  onOpenFsrsReview,
 }: HeaderStatsProps) {
   const [simulatorOpen, setSimulatorOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [internalTheme, setInternalTheme] = useState<'light' | 'dark'>(readInitialTheme);
+  const [internalMood, setInternalMood] = useState<DailyMood>(
+    dailyMood ?? settings.dailyMood ?? 'steady',
+  );
+
+  const resolvedTheme = theme ?? internalTheme;
+  const resolvedMood = dailyMood ?? settings.dailyMood ?? internalMood;
+  const moodMeta = MOOD_META[resolvedMood] ?? MOOD_META.steady;
+
+  useEffect(() => {
+    if (theme) {
+      applyThemeToDocument(theme);
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    if (dailyMood) {
+      setInternalMood(dailyMood);
+    }
+  }, [dailyMood]);
 
   const tabTrackRef = useRef<HTMLDivElement | null>(null);
   const toolsButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -146,7 +225,10 @@ export function HeaderStats({
       const activeBtn = track.querySelector<HTMLElement>(
         '[role="tab"][aria-selected="true"]',
       );
-      if (!activeBtn) return;
+      if (!activeBtn) {
+        setActivePillRect({ offsetFromRight: 0, width: 0, ready: false });
+        return;
+      }
       const trackRect = track.getBoundingClientRect();
       const btnRect = activeBtn.getBoundingClientRect();
       setActivePillRect({
@@ -250,9 +332,9 @@ export function HeaderStats({
   const displayName = settings.userName || settings.studentName || 'حسام';
   const cefrLevel = progressReport?.currentCefrLevel ?? 'A0';
   const cefrLabelAr = progressReport?.currentCefrLabelAr ?? 'A0 · التأسيس من الصفر';
-  const overallSuccessRatePct = progressReport?.overallSuccessRatePct ?? 0;
   const unlockedStepNumber = progressReport?.unlockedStepNumber ?? 1;
   const totalStepsCount = progressReport?.totalStepsCount ?? 12;
+  const availableFreezes = streakFreeze?.availableFreezes ?? 2;
   const voicePreference = settings.audio?.voicePreference ?? 'female';
   const neuralVoice = resolveNeuralFemaleVoice(
     settings.audio?.accent ?? 'en-US',
@@ -267,12 +349,25 @@ export function HeaderStats({
   const activeAiModel = settings.aiTutor?.model || activeAiProvider.defaultModel;
   const targetDate = settings.targetDate ?? settings.interviewDate ?? '2026-12-26';
 
+  const handleToggleThemeClick = () => {
+    const nextTheme: 'light' | 'dark' = resolvedTheme === 'dark' ? 'light' : 'dark';
+    setInternalTheme(nextTheme);
+    applyThemeToDocument(nextTheme);
+    onToggleTheme?.(nextTheme);
+  };
+
+  const handleCycleMoodClick = () => {
+    const nextMood = moodMeta.nextMood;
+    setInternalMood(nextMood);
+    onChangeDailyMood?.(nextMood);
+  };
+
   return (
     <header className="md:sticky md:top-0 z-30 border-b border-border-hairline bg-surface/95 backdrop-blur-md">
       <div className="studio-container py-2.5 space-y-2.5">
-        {/* Row 1: Calm 3-Zone Top Bar (Brand | Essential Progress & Controls + Tools Popover) */}
+        {/* Row 1: Calm 3-Zone Top Bar — Brand | Status Pills + Controls | Tools Popover */}
         <div className="relative flex flex-wrap items-center justify-between gap-2.5">
-          {/* Right (Start in RTL): Brand */}
+          {/* Zone 1 (Start in RTL): Brand */}
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
               <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -294,12 +389,13 @@ export function HeaderStats({
             </div>
           </div>
 
-          {/* Left (End in RTL): Essential Status Pills + Guided Tour + Tools Popover */}
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          {/* Zone 2 (Middle/End in RTL): Compact Status Pills + Theme + Tour */}
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             <div
               data-tour="header-status-pills"
-              className="flex flex-wrap items-center gap-2"
+              className="flex flex-wrap items-center gap-1.5 sm:gap-2"
             >
+              {/* CEFR + Step Pill */}
               <button
                 type="button"
                 onClick={() => onChangeTab('today')}
@@ -308,76 +404,104 @@ export function HeaderStats({
                     ? `${cefrLabelAr} — نظام القفل المتسلسل مفعّل`
                     : `${cefrLabelAr} — مسار ١٢ خطوة`
                 }
-                className="studio-btn min-h-[40px] sm:min-h-[38px] py-1 px-3 rounded-full text-xs font-bold bg-primary-tint text-primary border-primary-border tabular-nums hover:bg-primary-tint/80"
+                className="studio-btn min-h-[38px] py-1 px-2.5 sm:px-3 rounded-full text-xs font-bold bg-primary-tint text-primary border-primary-border tabular-nums"
               >
                 {strictStepLock ? (
                   <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 ) : null}
                 <span>
-                  <bdi dir="ltr">{cefrLevel}</bdi> · خطوة{' '}
+                  <bdi dir="ltr">{cefrLevel}</bdi> ·{' '}
                   <bdi dir="ltr">
                     {unlockedStepNumber}/{totalStepsCount}
                   </bdi>
                 </span>
               </button>
 
-              <span
-                title="نسبة النجاح الإجمالية ونقاط الخبرة"
-                className="studio-badge min-h-[36px] px-3 py-1 bg-success-tint text-success border-success-border tabular-nums text-xs"
-              >
-                <bdi dir="ltr">{overallSuccessRatePct}%</bdi> ·{' '}
-                <bdi dir="ltr">{metrics.xpPoints ?? 0} XP</bdi>
-              </span>
-
+              {/* FSRS Due Badge */}
               <button
                 type="button"
-                onClick={() => (onOpenCloudSetup ? onOpenCloudSetup() : onOpenSetup())}
-                aria-label={cloudStatusLabel}
-                title={
-                  isCloudConnected
-                    ? cloudUserEmail
-                      ? `مزامنة سحابية نشطة للحساب ${cloudUserEmail}`
-                      : 'المزامنة السحابية التلقائية نشطة على Supabase'
-                    : 'اضغط لربط حساب Supabase والمزامنة السحابية'
-                }
-                className={`studio-btn min-h-[40px] sm:min-h-[38px] py-1 px-2.5 sm:px-3 rounded-full text-xs font-bold ${
-                  isCloudConnected
-                    ? cloudSyncStatus === 'error'
-                      ? 'bg-warning-tint text-warning-hover border-warning-border'
-                      : 'bg-success-tint text-success border-success-border'
-                    : cloudSyncStatus === 'ready'
-                      ? 'bg-primary-tint text-primary border-primary-border'
-                      : 'bg-surface-muted text-ink-muted border-border-strong hover:border-primary hover:text-primary'
+                onClick={() => (onOpenFsrsReview ? onOpenFsrsReview() : onChangeTab('today'))}
+                title={`البطاقات المستحقة للمراجعة اليوم في نظام التكرار المتباعد FSRS: ${fsrsDueCount}`}
+                className={`studio-btn min-h-[38px] py-1 px-2.5 sm:px-3 rounded-full text-xs font-bold tabular-nums ${
+                  fsrsDueCount > 0
+                    ? 'bg-warning-tint text-warning-hover border-warning-border'
+                    : 'bg-surface-muted text-ink-muted border-border-strong'
                 }`}
               >
-                {isCloudConnected || cloudSyncStatus === 'ready' ? (
-                  <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <bdi dir="ltr">FSRS</bdi> · <bdi dir="ltr">{fsrsDueCount}</bdi>
+                </span>
+              </button>
+
+              {/* Streak Freeze Shield Badge */}
+              <span
+                title={`سلسلة المواظبة: ${streakDays} يوم · دروع حماية السلسلة المتاحة: ${availableFreezes}`}
+                className="studio-badge min-h-[36px] px-2.5 py-1 bg-success-tint text-success border-success-border tabular-nums text-xs"
+              >
+                <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <bdi dir="ltr">{streakDays}</bdi>ي · درع <bdi dir="ltr">{availableFreezes}</bdi>
+                </span>
+              </span>
+
+              {/* Daily Mood Quick Badge */}
+              <button
+                type="button"
+                onClick={handleCycleMoodClick}
+                aria-label={`طاقة اليوم الحالية: ${moodMeta.labelAr} — اضغط للتبديل`}
+                title="تغيير مزاج وطاقة اليوم بسرعة"
+                className="studio-btn min-h-[38px] py-1 px-2.5 rounded-full text-xs font-bold bg-surface-muted text-ink border-border-strong"
+              >
+                <span aria-hidden="true">{moodMeta.emoji}</span>
+                <span className="hidden sm:inline">{moodMeta.labelAr}</span>
+              </button>
+
+              {/* Light / Dark Focus Toggle */}
+              <button
+                type="button"
+                onClick={handleToggleThemeClick}
+                aria-pressed={resolvedTheme === 'dark'}
+                aria-label={
+                  resolvedTheme === 'dark'
+                    ? 'التبديل إلى الوضع النهاري'
+                    : 'التبديل إلى وضع التركيز الداكن'
+                }
+                title={resolvedTheme === 'dark' ? 'الوضع النهاري الهادئ' : 'وضع التركيز الليلي'}
+                className="studio-btn min-h-[38px] min-w-[38px] py-1 px-2.5 rounded-full text-xs font-bold"
+              >
+                {resolvedTheme === 'dark' ? (
+                  <Sun className="h-4 w-4 text-warning shrink-0" aria-hidden="true" />
                 ) : (
-                  <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <Moon className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                 )}
-                <span className="hidden xl:inline">{cloudStatusLabel}</span>
+                <span className="hidden xl:inline">
+                  {resolvedTheme === 'dark' ? 'نهاري' : 'داكن'}
+                </span>
               </button>
             </div>
 
+            {/* Guided Tour Replay */}
             <button
               type="button"
               data-tour="header-tour-launcher"
               aria-label="بدء جولة تعريفية تفاعلية للموقع"
               title="بدء جولة تعريفية تفاعلية للموقع"
               onClick={() => (onStartGuidedTour ?? startAppOnboardingTour)()}
-              className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint/70 text-primary hover:bg-primary-tint hover:border-primary whitespace-nowrap"
+              className="studio-btn min-h-[40px] py-1.5 px-2.5 sm:px-3 text-xs border-primary-border bg-primary-tint text-primary whitespace-nowrap"
             >
               <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>جولة إرشادية</span>
+              <span className="hidden sm:inline">جولة إرشادية</span>
             </button>
 
+            {/* Zone 3: الإعدادات والأدوات Popover */}
             <button
               ref={toolsButtonRef}
               type="button"
               aria-expanded={toolsMenuOpen}
               aria-haspopup="menu"
               onClick={() => setToolsMenuOpen((prev) => !prev)}
-              className={`studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3 text-xs whitespace-nowrap ${
+              className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs whitespace-nowrap ${
                 toolsMenuOpen || simulatorOpen
                   ? 'is-selected'
                   : hasOverdue
@@ -403,7 +527,7 @@ export function HeaderStats({
             </button>
           </div>
 
-          {/* Progressive Disclosure Popover for Secondary Controls */}
+          {/* Progressive Disclosure Popover for Tools & Settings */}
           {toolsMenuOpen ? (
             <div
               ref={toolsPopoverRef}
@@ -413,9 +537,25 @@ export function HeaderStats({
             >
               <div className="px-2.5 py-1.5 flex items-center justify-between border-b border-border-hairline">
                 <span className="text-xs font-extrabold text-ink">أدوات المعلم والإعدادات</span>
-                <span className="text-xs text-ink-muted tabular-nums">
-                  {cloudStatusLabel}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    if (onOpenCloudSetup) {
+                      onOpenCloudSetup();
+                    } else {
+                      onOpenSetup();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-ink-muted hover:text-primary cursor-pointer"
+                >
+                  {isCloudConnected || cloudSyncStatus === 'ready' ? (
+                    <Cloud className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                  ) : (
+                    <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{cloudStatusLabel}</span>
+                </button>
               </div>
 
               <button
@@ -461,13 +601,13 @@ export function HeaderStats({
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <Bot className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                   <span className="truncate">
-                    الموجّه:{' '}
+                    الموجّه والذكاء الاصطناعي:{' '}
                     <bdi dir="ltr" className="font-bold text-primary">
                       {activeAiProvider.nameEn}
                     </bdi>
                   </span>
                 </span>
-                <bdi dir="ltr" className="font-mono text-xs text-ink-muted truncate max-w-[9rem]">
+                <bdi dir="ltr" className="font-mono text-xs text-ink-muted truncate max-w-[7rem]">
                   {activeAiModel}
                 </bdi>
               </button>
@@ -484,7 +624,7 @@ export function HeaderStats({
                   simulatorOpen
                     ? 'bg-primary-tint text-primary'
                     : hasOverdue
-                      ? 'bg-warning-tint/60 text-warning-hover hover:bg-warning-tint'
+                      ? 'bg-warning-tint text-warning-hover hover:opacity-95'
                       : 'text-ink hover:bg-surface-muted'
                 }`}
               >
@@ -513,22 +653,22 @@ export function HeaderStats({
               >
                 <span className="inline-flex items-center gap-2">
                   <SlidersHorizontal className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-                  <span>الإعدادات والمصادر</span>
+                  <span>الإعدادات والكتب</span>
                 </span>
-                <span className="text-xs text-ink-muted">الساعات والمزامنة</span>
+                <span className="text-xs text-ink-muted">المفاتيح والمزامنة</span>
               </button>
             </div>
           ) : null}
         </div>
 
-        {/* Row 2: Scrollable Navigation Tabs with Morphing Sliding Pill */}
+        {/* Row 2: Calm 3-Tab Navigation with Morphing Sliding Pill */}
         <nav
           data-tour="header-nav-tabs"
           aria-label="أقسام المنصة الرئيسية"
           role="tablist"
           className="studio-scroll-strip rounded-xl bg-surface-muted px-1.5 border border-border-hairline"
         >
-          <div ref={tabTrackRef} className="relative flex items-center gap-1 min-w-max">
+          <div ref={tabTrackRef} className="relative flex items-center gap-1.5 min-w-max sm:w-full">
             {activePillRect.ready ? (
               <span
                 aria-hidden="true"
@@ -540,7 +680,7 @@ export function HeaderStats({
               />
             ) : null}
 
-            {NAV_TABS.map(({ id, labelAr, ltrBadge, Icon }) => {
+            {PRIMARY_NAV_TABS.map(({ id, labelAr, Icon }) => {
               const isSelected = activeTab === id;
               return (
                 <button
@@ -552,7 +692,7 @@ export function HeaderStats({
                     setToolsMenuOpen(false);
                     onChangeTab(id);
                   }}
-                  className={`relative z-10 studio-btn min-h-[44px] snap-start shrink-0 whitespace-nowrap gap-1.5 text-xs xl:text-[13px] py-2 px-2.5 border-transparent ${
+                  className={`relative z-10 studio-btn min-h-[44px] sm:flex-1 snap-start shrink-0 whitespace-nowrap gap-2 text-xs sm:text-sm py-2 px-4 border-transparent ${
                     isSelected
                       ? activePillRect.ready
                         ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
@@ -560,16 +700,8 @@ export function HeaderStats({
                       : 'studio-btn-ghost text-ink-muted hover:text-ink'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    {labelAr}
-                    {ltrBadge ? (
-                      <>
-                        {' '}
-                        <bdi dir="ltr">{ltrBadge}</bdi>
-                      </>
-                    ) : null}
-                  </span>
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{labelAr}</span>
                 </button>
               );
             })}
@@ -578,7 +710,7 @@ export function HeaderStats({
 
         {/* Always-Visible Slim Overdue Alert Strip (only when overdue exists) */}
         {hasOverdue && !simulatorOpen ? (
-          <div className="rounded-xl border border-warning-border bg-warning-tint/70 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="rounded-xl border border-warning-border bg-warning-tint px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-2 font-bold text-ink">
               <AlertTriangle className="h-4 w-4 text-warning shrink-0" aria-hidden="true" />
               <span>
@@ -602,8 +734,8 @@ export function HeaderStats({
           <div
             className={`rounded-2xl border p-4 space-y-3 transition-colors ${
               hasOverdue
-                ? 'border-warning-border bg-warning-tint/65'
-                : 'border-border-strong bg-surface-muted/85'
+                ? 'border-warning-border bg-warning-tint'
+                : 'border-border-strong bg-surface-muted'
             }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">

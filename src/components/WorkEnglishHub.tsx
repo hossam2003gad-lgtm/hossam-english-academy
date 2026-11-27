@@ -493,7 +493,7 @@ export function WorkEnglishHub({
                   onClick={() => handleMicPractice('pct-reader', pctBreakdown.spokenEn)}
                   className={`studio-btn py-1.5 px-3 text-xs ${
                     listeningId === 'pct-reader'
-                      ? 'bg-danger text-white border-danger'
+                      ? 'studio-btn-danger border-danger font-extrabold'
                       : ''
                   }`}
                 >
@@ -585,12 +585,20 @@ export function WorkEnglishHub({
                     }
                     className={`studio-btn py-1 px-2.5 text-[11px] ${
                       listeningId === `pct-ctx-${activePctContext.domain}`
-                        ? 'bg-danger text-white border-danger'
+                        ? 'studio-btn-danger border-danger font-extrabold'
                         : ''
                     }`}
                   >
-                    <Mic className="h-3 w-3 text-primary" aria-hidden="true" />
-                    <span>انطق الجملة</span>
+                    {listeningId === `pct-ctx-${activePctContext.domain}` ? (
+                      <MicOff className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <Mic className="h-3 w-3 text-primary" aria-hidden="true" />
+                    )}
+                    <span>
+                      {listeningId === `pct-ctx-${activePctContext.domain}`
+                        ? 'تحدث الآن...'
+                        : 'انطق الجملة'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -676,7 +684,7 @@ export function WorkEnglishHub({
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
             <div className="relative flex-1 md:w-64">
               <Search
-                className="h-4 w-4 text-ink-subtle absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none"
+                className="h-4 w-4 text-ink-muted absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -903,7 +911,7 @@ export function WorkEnglishHub({
                       <p className="text-[11px] font-semibold text-primary">
                         {item.phoneticAr}
                         {item.ipa ? (
-                          <span dir="ltr" className="text-ink-subtle font-latin ms-2">
+                          <span dir="ltr" className="text-ink-muted font-latin ms-2">
                             {item.ipa}
                           </span>
                         ) : null}
@@ -978,7 +986,7 @@ export function WorkEnglishHub({
                       type="button"
                       onClick={() => handleMicPractice(item.id, item.exampleEn)}
                       className={`studio-btn py-1 px-2.5 text-xs ${
-                        isListening ? 'bg-danger text-white border-danger' : ''
+                        isListening ? 'studio-btn-danger border-danger font-extrabold' : ''
                       }`}
                     >
                       {isListening ? (
@@ -1061,7 +1069,7 @@ export function WorkEnglishHub({
                     type="button"
                     onClick={() => handleMicPractice(tpl.id, tpl.templateEn)}
                     className={`studio-btn py-1 px-2.5 text-xs ${
-                      isListeningTpl ? 'bg-danger text-white border-danger' : ''
+                      isListeningTpl ? 'studio-btn-danger border-danger font-extrabold' : ''
                     }`}
                   >
                     {isListeningTpl ? (
@@ -1125,7 +1133,7 @@ export function WorkEnglishHub({
                   <span className="studio-badge bg-primary-tint text-primary border-primary-border">
                     {res.channel}
                   </span>
-                  <span className="text-ink-subtle tabular-nums">
+                  <span className="text-ink-muted tabular-nums">
                     <bdi dir="ltr">{res.estMinutes}m</bdi>
                   </span>
                 </div>

@@ -1,3 +1,11 @@
+import {
+  createEmptyCard,
+  fsrs,
+  Rating,
+  State,
+  type CardInput,
+  type Grade,
+} from 'ts-fsrs';
 import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
 import {
   CURRICULUM_RESOURCES,
@@ -25,15 +33,25 @@ import type {
   AiTutorSettings,
   AppState,
   AudioSettings,
+  CapstoneExamProgress,
   CefrLevel,
   CefrLevelStat,
+  DailyMood,
   DailySkillTrack,
   DaySummary,
   DelayRescheduleOptions,
   EpisodeRange,
+  FsrsCardKind,
+  FsrsCardRecord,
+  FsrsCardState,
+  LearnerMemoryProfile,
+  LearnerMoodEntry,
   LearnerProgressReport,
+  LearnerRecurringError,
   LearningGoal,
   LessonDraftProgress,
+  LessonStageGateState,
+  PeriodicCheckpointProgress,
   PersonalTeacherDailyPlan,
   PlaylistEpisode,
   PostVideoComprehensionRecord,
@@ -41,6 +59,7 @@ import type {
   QuizProgress,
   RescheduleLogEntry,
   RescheduleResult,
+  StreakFreezeState,
   StudyActivityBucket,
   StudyTask,
   StudyTelemetry,
@@ -52,7 +71,10 @@ import type {
   UserSettings,
   VideoResource,
   VideoTimeRange,
+  WeeklyGrowthReport,
 } from '@/types/coach';
+
+export { createEmptyCard, fsrs, Rating, State };
 
 export const SLOT_ORDER: TimeSlot[] = [
   'morning1',
@@ -300,9 +322,23 @@ export function normalizeUserSettings(
     partial?.targetDate ??
     partial?.interviewDate ??
     DEFAULT_USER_SETTINGS.targetDate;
+  const moaLiteEnabled =
+    typeof partial?.moaLiteEnabled === 'boolean'
+      ? partial.moaLiteEnabled
+      : typeof partial?.aiTutor?.moaLiteEnabled === 'boolean'
+        ? partial.aiTutor.moaLiteEnabled
+        : (DEFAULT_USER_SETTINGS.moaLiteEnabled ?? true);
+  const dailyMood: DailyMood =
+    partial?.dailyMood === 'energized' ||
+    partial?.dailyMood === 'steady' ||
+    partial?.dailyMood === 'tired'
+      ? partial.dailyMood
+      : (DEFAULT_USER_SETTINGS.dailyMood ?? 'steady');
+
   const aiTutor: AiTutorSettings = {
     ...DEFAULT_AI_TUTOR_SETTINGS,
     ...(partial?.aiTutor ?? {}),
+    moaLiteEnabled,
     apiKeys: {
       ...DEFAULT_AI_TUTOR_SETTINGS.apiKeys,
       ...(partial?.aiTutor?.apiKeys ?? {}),
@@ -331,6 +367,8 @@ export function normalizeUserSettings(
     masteryMode,
     targetDate,
     interviewDate: targetDate,
+    dailyMood,
+    moaLiteEnabled,
     ...(adaptiveNotesAr ? { adaptiveNotesAr } : {}),
     slotWeights: {
       morning1:
@@ -1438,7 +1476,7 @@ export function createInitialAppState(
   const settings = normalizeUserSettings(partialSettings);
   const tasks = generateSchedule(settings);
   return {
-    version: 5,
+    version: 6,
     settings,
     customResources: [],
     tasks,
@@ -1457,6 +1495,14 @@ export function createInitialAppState(
     adaptiveNotesAr: settings.adaptiveNotesAr ?? [],
     studyTelemetry: createEmptyStudyTelemetry(settings.currentDate),
     xpPoints: 0,
+    dailyMood: settings.dailyMood ?? 'steady',
+    moaLiteEnabled: settings.moaLiteEnabled ?? true,
+    streakFreeze: createDefaultStreakFreezeState(),
+    learnerMemory: createDefaultLearnerMemoryProfile(settings.userName, 'B1'),
+    fsrsCards: [],
+    lessonGates: {},
+    checkpointProgress: {},
+    capstoneExams: {},
     updatedAt: new Date().toISOString(),
   };
 }
@@ -1841,8 +1887,12 @@ export function updateSettingsAndRebalance(
   return {
     state: {
       ...state,
+      version: Math.max(state.version || 6, 6),
       settings: mergedSettings,
       masteryMode: mergedSettings.masteryMode ?? true,
+      dailyMood: mergedSettings.dailyMood ?? state.dailyMood ?? 'steady',
+      moaLiteEnabled:
+        mergedSettings.moaLiteEnabled ?? state.moaLiteEnabled ?? true,
       tasks: packed.placedTasks,
       watchedEpisodes: syncedWatchedEpisodes,
       watchedSegments: syncedWatchedSegments,
@@ -3326,7 +3376,7 @@ export function adaptScheduleToProgress(state: AppState): {
 
   const nextState: AppState = {
     ...state,
-    version: Math.max(state.version || 5, 5),
+    version: Math.max(state.version || 6, 6),
     settings: nextSettings,
     masteryMode: nextSettings.masteryMode ?? true,
     tasks: nextTasks,
@@ -3742,7 +3792,7 @@ export function applyAiBrainPlanChanges(
 
   const nextState: AppState = {
     ...state,
-    version: Math.max(state.version || 5, 5),
+    version: Math.max(state.version || 6, 6),
     settings: nextSettings,
     masteryMode: nextSettings.masteryMode ?? true,
     tasks: nextTasks,
@@ -4241,6 +4291,1122 @@ export function recordPostVideoComprehension(
       },
     },
     xpPoints: (state.xpPoints ?? 0) + earnedXp,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+// ===========================================================================
+// V2 FSRS Spaced Repetition, Learner Memory, Streak Freeze, Weekly Growth & Gates
+// ===========================================================================
+
+const DEFAULT_FSRS_SCHEDULER = fsrs({
+  enable_fuzz: false,
+  maximum_interval: 365,
+});
+
+function isIsoDateString(val: unknown): val is string {
+  return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim());
+}
+
+function parseDateSafe(input?: Date | string, fallback: Date = new Date()): Date {
+  if (input instanceof Date) {
+    return Number.isNaN(input.getTime()) ? fallback : input;
+  }
+  if (typeof input === 'string' && input.trim()) {
+    const parsed = new Date(input);
+    return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+  }
+  return fallback;
+}
+
+function clampPct(val: unknown, fallback = 0): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(val)));
+}
+
+export function normalizeDailyMood(raw: unknown): DailyMood {
+  if (raw === 'energized' || raw === 'steady' || raw === 'tired') {
+    return raw;
+  }
+  return 'steady';
+}
+
+export function createDefaultStreakFreezeState(): StreakFreezeState {
+  return {
+    availableFreezes: 2,
+    maxFreezes: 2,
+    frozenDates: [],
+  };
+}
+
+export function sanitizeStreakFreezeState(raw: unknown): StreakFreezeState {
+  const defaults = createDefaultStreakFreezeState();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const maxFreezes =
+    typeof obj.maxFreezes === 'number' && Number.isFinite(obj.maxFreezes)
+      ? Math.max(1, Math.min(7, Math.round(obj.maxFreezes)))
+      : defaults.maxFreezes;
+  const availableFreezes =
+    typeof obj.availableFreezes === 'number' && Number.isFinite(obj.availableFreezes)
+      ? Math.max(0, Math.min(maxFreezes, Math.round(obj.availableFreezes)))
+      : maxFreezes;
+  const frozenDates = Array.isArray(obj.frozenDates)
+    ? Array.from(
+        new Set(
+          obj.frozenDates
+            .filter(isIsoDateString)
+            .map((d) => d.trim()),
+        ),
+      ).sort()
+    : [];
+
+  return {
+    availableFreezes,
+    maxFreezes,
+    frozenDates,
+  };
+}
+
+export function createDefaultLearnerMemoryProfile(
+  learnerName: string = 'حسام',
+  cefrTarget: CefrLevel = 'B1',
+): LearnerMemoryProfile {
+  return {
+    learnerName: learnerName.trim() || 'حسام',
+    cefrTarget,
+    interests: [
+      'XAUUSD trading',
+      'FastAPI & React',
+      'LLMs & AI Agents',
+      'Linux & Docker',
+    ],
+    recurringErrors: [],
+    knownWordIds: [],
+    learningWordIds: [],
+    moodHistory: [],
+    lastCoachNoteAr: '',
+  };
+}
+
+export function sanitizeLearnerMemoryProfile(
+  raw: unknown,
+  fallbackName: string = 'حسام',
+): LearnerMemoryProfile {
+  const defaults = createDefaultLearnerMemoryProfile(fallbackName, 'B1');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const cefrTarget: CefrLevel =
+    obj.cefrTarget === 'A0' ||
+    obj.cefrTarget === 'A1' ||
+    obj.cefrTarget === 'A2' ||
+    obj.cefrTarget === 'B1'
+      ? obj.cefrTarget
+      : defaults.cefrTarget;
+
+  const interests = Array.isArray(obj.interests)
+    ? Array.from(
+        new Set(
+          obj.interests
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map((x) => x.trim()),
+        ),
+      )
+    : defaults.interests;
+
+  const recurringErrors: LearnerRecurringError[] = [];
+  if (Array.isArray(obj.recurringErrors)) {
+    const byTag = new Map<string, LearnerRecurringError>();
+    for (const item of obj.recurringErrors) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      const tag = typeof rec.tag === 'string' ? rec.tag.trim() : '';
+      if (!tag) continue;
+      byTag.set(tag, {
+        tag,
+        exampleEn: typeof rec.exampleEn === 'string' ? rec.exampleEn : '',
+        correctionEn: typeof rec.correctionEn === 'string' ? rec.correctionEn : '',
+        count:
+          typeof rec.count === 'number' && Number.isFinite(rec.count)
+            ? Math.max(1, Math.round(rec.count))
+            : 1,
+        lastSeenAt:
+          typeof rec.lastSeenAt === 'string'
+            ? rec.lastSeenAt
+            : new Date().toISOString(),
+      });
+    }
+    recurringErrors.push(...byTag.values());
+  }
+
+  const knownWordIds = Array.isArray(obj.knownWordIds)
+    ? Array.from(
+        new Set(
+          obj.knownWordIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0),
+        ),
+      )
+    : [];
+  const learningWordIds = Array.isArray(obj.learningWordIds)
+    ? Array.from(
+        new Set(
+          obj.learningWordIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0),
+        ),
+      )
+    : [];
+
+  const moodByDate = new Map<string, LearnerMoodEntry>();
+  if (Array.isArray(obj.moodHistory)) {
+    for (const item of obj.moodHistory) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      if (isIsoDateString(rec.date)) {
+        moodByDate.set(rec.date.trim(), {
+          date: rec.date.trim(),
+          mood: normalizeDailyMood(rec.mood),
+        });
+      }
+    }
+  }
+  const moodHistory = Array.from(moodByDate.values()).sort((a, b) =>
+    a.date.localeCompare(b.date),
+  );
+
+  return {
+    learnerName:
+      typeof obj.learnerName === 'string' && obj.learnerName.trim()
+        ? obj.learnerName.trim()
+        : defaults.learnerName,
+    cefrTarget,
+    interests: interests.length > 0 ? interests : defaults.interests,
+    recurringErrors,
+    knownWordIds,
+    learningWordIds,
+    moodHistory,
+    lastCoachNoteAr:
+      typeof obj.lastCoachNoteAr === 'string' ? obj.lastCoachNoteAr : '',
+  };
+}
+
+export interface CreateFsrsCardInput {
+  id: string;
+  frontEn: string;
+  backAr: string;
+  lessonId: string;
+  kind?: FsrsCardKind;
+  ipa?: string;
+  exampleEn?: string;
+  arabicContrastTip?: string;
+  now?: Date | string;
+}
+
+export function createFsrsCardRecord(input: CreateFsrsCardInput): FsrsCardRecord {
+  const nowDate = parseDateSafe(input.now);
+  const empty = createEmptyCard(nowDate);
+  return {
+    id: input.id.trim(),
+    frontEn: input.frontEn.trim(),
+    backAr: input.backAr.trim(),
+    lessonId: input.lessonId.trim(),
+    kind: input.kind ?? 'vocab',
+    ...(input.ipa ? { ipa: input.ipa.trim() } : {}),
+    ...(input.exampleEn ? { exampleEn: input.exampleEn.trim() } : {}),
+    ...(input.arabicContrastTip
+      ? { arabicContrastTip: input.arabicContrastTip.trim() }
+      : {}),
+    due: empty.due.toISOString(),
+    stability: empty.stability,
+    difficulty: empty.difficulty,
+    scheduled_days: empty.scheduled_days,
+    learning_steps: empty.learning_steps,
+    reps: empty.reps,
+    lapses: empty.lapses,
+    state: empty.state as FsrsCardState,
+    ...(empty.last_review ? { last_review: empty.last_review.toISOString() } : {}),
+  };
+}
+
+export function sanitizeFsrsCards(raw: unknown): FsrsCardRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, FsrsCardRecord>();
+  const nowIso = new Date().toISOString();
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+    const frontEn = typeof rec.frontEn === 'string' ? rec.frontEn.trim() : '';
+    if (!id || !frontEn) continue;
+
+    const kind: FsrsCardKind =
+      rec.kind === 'error' || rec.kind === 'chunk' ? rec.kind : 'vocab';
+    const rawState = rec.state;
+    const state: FsrsCardState =
+      rawState === 0 || rawState === 1 || rawState === 2 || rawState === 3
+        ? rawState
+        : 0;
+    const dueDate = parseDateSafe(
+      typeof rec.due === 'string' ? rec.due : undefined,
+      new Date(nowIso),
+    );
+    const lastReviewStr =
+      typeof rec.last_review === 'string' && !Number.isNaN(Date.parse(rec.last_review))
+        ? new Date(rec.last_review).toISOString()
+        : undefined;
+
+    byId.set(id, {
+      id,
+      frontEn,
+      backAr: typeof rec.backAr === 'string' ? rec.backAr : '',
+      lessonId: typeof rec.lessonId === 'string' ? rec.lessonId : 'lesson-1-alphabet-greetings',
+      kind,
+      ...(typeof rec.ipa === 'string' && rec.ipa.trim() ? { ipa: rec.ipa.trim() } : {}),
+      ...(typeof rec.exampleEn === 'string' && rec.exampleEn.trim()
+        ? { exampleEn: rec.exampleEn.trim() }
+        : {}),
+      ...(typeof rec.arabicContrastTip === 'string' && rec.arabicContrastTip.trim()
+        ? { arabicContrastTip: rec.arabicContrastTip.trim() }
+        : {}),
+      due: dueDate.toISOString(),
+      stability:
+        typeof rec.stability === 'number' && Number.isFinite(rec.stability)
+          ? Math.max(0, rec.stability)
+          : 0,
+      difficulty:
+        typeof rec.difficulty === 'number' && Number.isFinite(rec.difficulty)
+          ? Math.max(0, rec.difficulty)
+          : 0,
+      ...(typeof rec.elapsed_days === 'number' && Number.isFinite(rec.elapsed_days)
+        ? { elapsed_days: Math.max(0, rec.elapsed_days) }
+        : {}),
+      scheduled_days:
+        typeof rec.scheduled_days === 'number' && Number.isFinite(rec.scheduled_days)
+          ? Math.max(0, rec.scheduled_days)
+          : 0,
+      learning_steps:
+        typeof rec.learning_steps === 'number' && Number.isFinite(rec.learning_steps)
+          ? Math.max(0, Math.round(rec.learning_steps))
+          : 0,
+      reps:
+        typeof rec.reps === 'number' && Number.isFinite(rec.reps)
+          ? Math.max(0, Math.round(rec.reps))
+          : 0,
+      lapses:
+        typeof rec.lapses === 'number' && Number.isFinite(rec.lapses)
+          ? Math.max(0, Math.round(rec.lapses))
+          : 0,
+      state,
+      ...(lastReviewStr ? { last_review: lastReviewStr } : {}),
+    });
+  }
+
+  return Array.from(byId.values());
+}
+
+export function sanitizeLessonGates(
+  raw: unknown,
+): Record<string, LessonStageGateState> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, LessonStageGateState> = {};
+
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+    const lessonId =
+      typeof rec.lessonId === 'string' && rec.lessonId.trim()
+        ? (getLessonById(rec.lessonId)?.id ?? rec.lessonId.trim())
+        : (getLessonById(key)?.id ?? key);
+    result[lessonId] = {
+      lessonId,
+      videoWatchedPct: clampPct(rec.videoWatchedPct, 0),
+      videoCheckpointsPassed: Array.isArray(rec.videoCheckpointsPassed)
+        ? Array.from(
+            new Set(
+              rec.videoCheckpointsPassed.filter(
+                (x): x is string => typeof x === 'string' && x.trim().length > 0,
+              ),
+            ),
+          )
+        : [],
+      workbookStudied: Boolean(rec.workbookStudied),
+      discussionPassed: Boolean(rec.discussionPassed),
+      discussionTurns:
+        typeof rec.discussionTurns === 'number' && Number.isFinite(rec.discussionTurns)
+          ? Math.max(0, Math.round(rec.discussionTurns))
+          : 0,
+      quizPassed: Boolean(rec.quizPassed),
+      quizScorePct: clampPct(rec.quizScorePct, 0),
+      ...(typeof rec.updatedAt === 'string' ? { updatedAt: rec.updatedAt } : {}),
+    };
+  }
+
+  return result;
+}
+
+export function sanitizeCheckpointProgress(
+  raw: unknown,
+): Record<string, PeriodicCheckpointProgress> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, PeriodicCheckpointProgress> = {};
+
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+    const checkpointId =
+      typeof rec.checkpointId === 'string' && rec.checkpointId.trim()
+        ? rec.checkpointId.trim()
+        : key;
+    const rawOrder = rec.afterLessonOrder;
+    const afterLessonOrder: 3 | 6 | 9 | 12 =
+      rawOrder === 3 || rawOrder === 6 || rawOrder === 9 || rawOrder === 12
+        ? rawOrder
+        : 3;
+
+    result[checkpointId] = {
+      checkpointId,
+      afterLessonOrder,
+      passed: Boolean(rec.passed),
+      bestScorePct: clampPct(rec.bestScorePct, 0),
+      lastScorePct: clampPct(rec.lastScorePct, 0),
+      attemptsCount:
+        typeof rec.attemptsCount === 'number' && Number.isFinite(rec.attemptsCount)
+          ? Math.max(0, Math.round(rec.attemptsCount))
+          : 0,
+      ...(typeof rec.completedAt === 'string' ? { completedAt: rec.completedAt } : {}),
+      ...(Array.isArray(rec.wrongQuestionIds)
+        ? {
+            wrongQuestionIds: rec.wrongQuestionIds.filter(
+              (x): x is string => typeof x === 'string',
+            ),
+          }
+        : {}),
+    };
+  }
+
+  return result;
+}
+
+export function sanitizeCapstoneExams(
+  raw: unknown,
+): Record<string, CapstoneExamProgress> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, CapstoneExamProgress> = {};
+
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+    const examId =
+      typeof rec.examId === 'string' && rec.examId.trim() ? rec.examId.trim() : key;
+    const levelGroup: CapstoneExamProgress['levelGroup'] =
+      rec.levelGroup === 'A0' || rec.levelGroup === 'A1' || rec.levelGroup === 'A2-B1'
+        ? rec.levelGroup
+        : 'A0';
+    const rawSections =
+      rec.sectionScores && typeof rec.sectionScores === 'object' && !Array.isArray(rec.sectionScores)
+        ? (rec.sectionScores as Record<string, unknown>)
+        : {};
+
+    result[examId] = {
+      examId,
+      levelGroup,
+      passed: Boolean(rec.passed),
+      scorePct: clampPct(rec.scorePct, 0),
+      bestScorePct: clampPct(rec.bestScorePct, 0),
+      sectionScores: {
+        listeningPct: clampPct(rawSections.listeningPct, 0),
+        readingPct: clampPct(rawSections.readingPct, 0),
+        oralPct: clampPct(rawSections.oralPct, 0),
+        writtenPct: clampPct(rawSections.writtenPct, 0),
+      },
+      attemptsCount:
+        typeof rec.attemptsCount === 'number' && Number.isFinite(rec.attemptsCount)
+          ? Math.max(0, Math.round(rec.attemptsCount))
+          : 0,
+      ...(typeof rec.completedAt === 'string' ? { completedAt: rec.completedAt } : {}),
+      ...(typeof rec.feedbackAr === 'string' ? { feedbackAr: rec.feedbackAr } : {}),
+    };
+  }
+
+  return result;
+}
+
+/**
+ * Schedules the next spaced-repetition interval for an FSRS card using `ts-fsrs`.
+ */
+export function scheduleFsrsReview(
+  card: FsrsCardRecord,
+  rating: Rating | Grade | 1 | 2 | 3 | 4,
+  now: Date | string = new Date(),
+): FsrsCardRecord {
+  const reviewTime = parseDateSafe(now);
+  const safeGrade: Grade =
+    rating === Rating.Again ||
+    rating === Rating.Hard ||
+    rating === Rating.Good ||
+    rating === Rating.Easy
+      ? rating
+      : Rating.Good;
+
+  const validState: State =
+    card.state === State.New ||
+    card.state === State.Learning ||
+    card.state === State.Review ||
+    card.state === State.Relearning
+      ? card.state
+      : State.New;
+
+  const cardInput: CardInput = {
+    due: parseDateSafe(card.due, reviewTime),
+    stability: Number.isFinite(card.stability) ? Math.max(0, card.stability) : 0,
+    difficulty: Number.isFinite(card.difficulty) ? Math.max(0, card.difficulty) : 0,
+    scheduled_days: Number.isFinite(card.scheduled_days)
+      ? Math.max(0, card.scheduled_days)
+      : 0,
+    learning_steps: Number.isFinite(card.learning_steps)
+      ? Math.max(0, Math.round(card.learning_steps))
+      : 0,
+    reps: Number.isFinite(card.reps) ? Math.max(0, Math.round(card.reps)) : 0,
+    lapses: Number.isFinite(card.lapses) ? Math.max(0, Math.round(card.lapses)) : 0,
+    state: validState,
+    ...(card.last_review
+      ? { last_review: parseDateSafe(card.last_review, reviewTime) }
+      : {}),
+  };
+
+  const nextLog = DEFAULT_FSRS_SCHEDULER.next(cardInput, reviewTime, safeGrade);
+  const updated = nextLog.card;
+
+  return {
+    ...card,
+    due: updated.due.toISOString(),
+    stability: updated.stability,
+    difficulty: updated.difficulty,
+    scheduled_days: updated.scheduled_days,
+    learning_steps: updated.learning_steps,
+    reps: updated.reps,
+    lapses: updated.lapses,
+    state: updated.state as FsrsCardState,
+    last_review: updated.last_review
+      ? updated.last_review.toISOString()
+      : reviewTime.toISOString(),
+  };
+}
+
+/**
+ * Returns all FSRS cards due at or before `now`, ordered by earliest due timestamp first.
+ */
+export function getDueFsrsCards(
+  cards: FsrsCardRecord[],
+  now: Date | string = new Date(),
+): FsrsCardRecord[] {
+  const nowMs = parseDateSafe(now).getTime();
+  return cards
+    .filter((card) => {
+      const dueMs = Date.parse(card.due);
+      return !Number.isFinite(dueMs) || dueMs <= nowMs;
+    })
+    .sort((a, b) => {
+      const aDue = Date.parse(a.due);
+      const bDue = Date.parse(b.due);
+      const aTime = Number.isFinite(aDue) ? aDue : 0;
+      const bTime = Number.isFinite(bDue) ? bDue : 0;
+      if (aTime !== bTime) return aTime - bTime;
+      if (b.lapses !== a.lapses) return b.lapses - a.lapses;
+      return a.stability - b.stability;
+    });
+}
+
+export function upsertFsrsCardInState(
+  state: AppState,
+  input: CreateFsrsCardInput,
+): AppState {
+  const existing = state.fsrsCards ?? [];
+  const existingIdx = existing.findIndex(
+    (c) =>
+      c.id === input.id.trim() ||
+      c.frontEn.toLowerCase() === input.frontEn.trim().toLowerCase(),
+  );
+  if (existingIdx >= 0) {
+    return state;
+  }
+
+  const newCard = createFsrsCardRecord(input);
+  const memory = sanitizeLearnerMemoryProfile(
+    state.learnerMemory,
+    state.settings.userName,
+  );
+  const learningWordIds = memory.learningWordIds.includes(newCard.id)
+    ? memory.learningWordIds
+    : [...memory.learningWordIds, newCard.id];
+
+  return {
+    ...state,
+    fsrsCards: [...existing, newCard],
+    learnerMemory: {
+      ...memory,
+      learningWordIds,
+    },
+    xpPoints: (state.xpPoints ?? 0) + 5,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function reviewFsrsCardInState(
+  state: AppState,
+  cardId: string,
+  rating: Rating | Grade | 1 | 2 | 3 | 4,
+  now: Date | string = new Date(),
+): AppState {
+  const cards = state.fsrsCards ?? [];
+  const target = cards.find((c) => c.id === cardId);
+  if (!target) return state;
+
+  const nextCard = scheduleFsrsReview(target, rating, now);
+  const nextCards = cards.map((c) => (c.id === cardId ? nextCard : c));
+
+  const memory = sanitizeLearnerMemoryProfile(
+    state.learnerMemory,
+    state.settings.userName,
+  );
+  const isGraduated =
+    nextCard.state === State.Review && nextCard.stability >= 5 && rating >= Rating.Good;
+  const knownWordIds = isGraduated
+    ? Array.from(new Set([...memory.knownWordIds, cardId]))
+    : memory.knownWordIds;
+  const learningWordIds = isGraduated
+    ? memory.learningWordIds.filter((id) => id !== cardId)
+    : Array.from(new Set([...memory.learningWordIds, cardId]));
+
+  return {
+    ...state,
+    fsrsCards: nextCards,
+    learnerMemory: {
+      ...memory,
+      knownWordIds,
+      learningWordIds,
+    },
+    xpPoints: (state.xpPoints ?? 0) + (rating >= Rating.Good ? 6 : 2),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function resolveGenuineActiveDates(state: AppState): string[] {
+  const rawActiveDates = (state.studyTelemetry?.activeDates ?? []).filter(
+    isIsoDateString,
+  );
+  const byDatePositive = Object.entries(state.studyTelemetry?.byDateSeconds ?? {})
+    .filter(([, secs]) => typeof secs === 'number' && secs > 0)
+    .map(([d]) => d)
+    .filter(isIsoDateString);
+
+  const hasRealStudySignal =
+    (state.studyTelemetry?.totalActiveSeconds ?? 0) > 0 ||
+    byDatePositive.length > 0 ||
+    (state.completedLessonIds?.length ?? 0) > 0 ||
+    Object.keys(state.quizProgress).length > 0 ||
+    state.tasks.some((t) => t.status === 'completed') ||
+    rawActiveDates.length > 1 ||
+    (rawActiveDates.length === 1 && rawActiveDates[0] !== state.settings.currentDate);
+
+  if (!hasRealStudySignal) return [];
+  return Array.from(new Set([...rawActiveDates, ...byDatePositive])).sort();
+}
+
+export function getCurrentStreakDays(
+  state: AppState,
+  asOfDate?: string,
+): number {
+  const today = isIsoDateString(asOfDate)
+    ? asOfDate
+    : isIsoDateString(state.settings.currentDate)
+      ? state.settings.currentDate
+      : new Date().toISOString().slice(0, 10);
+  const activeDates = resolveGenuineActiveDates(state);
+  const freeze = sanitizeStreakFreezeState(state.streakFreeze);
+  const coveredSet = new Set([...activeDates, ...freeze.frozenDates]);
+
+  if (coveredSet.size === 0) return 0;
+
+  let cursor = coveredSet.has(today) ? today : addDays(today, -1);
+  if (!coveredSet.has(cursor)) return 0;
+
+  let streak = 0;
+  while (coveredSet.has(cursor)) {
+    streak += 1;
+    cursor = addDays(cursor, -1);
+  }
+  return streak;
+}
+
+/**
+ * Automatically consumes available Streak Freezes when the learner misses
+ * recent study day(s) without losing momentum, preserving weekly streaks safely.
+ */
+export function applyStreakFreezeIfNeeded(
+  state: AppState,
+  dateIso?: string,
+): {
+  state: AppState;
+  freezeApplied: boolean;
+  streakPreserved: boolean;
+  messageAr: string;
+} {
+  const today = isIsoDateString(dateIso)
+    ? dateIso
+    : isIsoDateString(state.settings.currentDate)
+      ? state.settings.currentDate
+      : new Date().toISOString().slice(0, 10);
+  const freeze = sanitizeStreakFreezeState(state.streakFreeze);
+  const activeDates = resolveGenuineActiveDates(state);
+
+  if (activeDates.length === 0) {
+    return {
+      state: { ...state, streakFreeze: freeze },
+      freezeApplied: false,
+      streakPreserved: false,
+      messageAr: 'لا توجد أيام مذاكرة مسجلة بعد لتفعيل تجميد السلسلة.',
+    };
+  }
+
+  const coveredBeforeToday = Array.from(
+    new Set([...activeDates, ...freeze.frozenDates]),
+  )
+    .filter((d) => d < today)
+    .sort();
+
+  if (coveredBeforeToday.length === 0) {
+    return {
+      state: { ...state, streakFreeze: freeze },
+      freezeApplied: false,
+      streakPreserved: activeDates.includes(today),
+      messageAr: 'ابدأ جلسة اليوم لبناء سلسلة مواظبتك.',
+    };
+  }
+
+  const lastCoveredBeforeToday = coveredBeforeToday[coveredBeforeToday.length - 1];
+  const gapDays = diffDays(lastCoveredBeforeToday, today) - 1;
+
+  if (gapDays <= 0) {
+    return {
+      state: { ...state, streakFreeze: freeze },
+      freezeApplied: false,
+      streakPreserved: true,
+      messageAr: 'سلسلتك محمية ومستمرة دون انقطاع.',
+    };
+  }
+
+  const missedDates = Array.from({ length: gapDays }, (_, idx) =>
+    addDays(lastCoveredBeforeToday, idx + 1),
+  );
+
+  if (freeze.availableFreezes >= missedDates.length) {
+    const nextFreeze: StreakFreezeState = {
+      availableFreezes: freeze.availableFreezes - missedDates.length,
+      maxFreezes: freeze.maxFreezes,
+      frozenDates: Array.from(
+        new Set([...freeze.frozenDates, ...missedDates]),
+      ).sort(),
+    };
+    return {
+      state: {
+        ...state,
+        streakFreeze: nextFreeze,
+        updatedAt: new Date().toISOString(),
+      },
+      freezeApplied: true,
+      streakPreserved: true,
+      messageAr: `تم استخدام ${
+        missedDates.length === 1
+          ? 'تجميد سلسلة واحد'
+          : `${missedDates.length} تجميدات`
+      } لحماية سلسلتك تلقائياً (${missedDates.join('، ')}).`,
+    };
+  }
+
+  return {
+    state: { ...state, streakFreeze: freeze },
+    freezeApplied: false,
+    streakPreserved: false,
+    messageAr:
+      'انتهى رصيد تجميد السلسلة أو طالت فترة الانقطاع — ابدأ سلسلة جديدة اليوم!',
+  };
+}
+
+/**
+ * Generates a weekly learner growth summary combining tracked minutes,
+ * completed lessons, best typing WPM, improved errors, and next focus priorities.
+ */
+export function generateWeeklyGrowthReport(
+  state: AppState,
+  weekStartIso?: string,
+): WeeklyGrowthReport {
+  const currentDate = isIsoDateString(state.settings.currentDate)
+    ? state.settings.currentDate
+    : new Date().toISOString().slice(0, 10);
+  const weekStart = isIsoDateString(weekStartIso)
+    ? weekStartIso
+    : isIsoDateString(state.settings.startDate) &&
+        state.settings.startDate <= currentDate &&
+        diffDays(state.settings.startDate, currentDate) < 7
+      ? state.settings.startDate
+      : addDays(currentDate, -6);
+  const weekEnd = addDays(weekStart, 6);
+
+  let weekSeconds = 0;
+  for (const [dateKey, secs] of Object.entries(
+    state.studyTelemetry?.byDateSeconds ?? {},
+  )) {
+    if (dateKey >= weekStart && dateKey <= weekEnd && Number.isFinite(secs)) {
+      weekSeconds += Math.max(0, secs);
+    }
+  }
+  const telemetryMinutes = Math.round(weekSeconds / 60);
+  const taskMinutes = state.tasks
+    .filter(
+      (t) =>
+        t.scheduledDate >= weekStart &&
+        t.scheduledDate <= weekEnd &&
+        (t.status === 'completed' || t.completedMinutes > 0),
+    )
+    .reduce(
+      (sum, t) =>
+        sum + (t.status === 'completed' ? t.estMinutes : t.completedMinutes),
+      0,
+    );
+  const totalMinutes = telemetryMinutes > 0 ? telemetryMinutes : taskMinutes;
+
+  const passedLessonIds = new Set<string>(state.completedLessonIds ?? []);
+  for (const [lessonId, verification] of Object.entries(
+    state.aiVerifiedLessons ?? {},
+  )) {
+    if (verification.passed) {
+      passedLessonIds.add(lessonId);
+    }
+  }
+  const lessonsCompleted = passedLessonIds.size;
+
+  const bestTypingWpm = Object.values(state.typingProgress ?? {}).reduce(
+    (best, item) => Math.max(best, item.bestWpm || 0),
+    0,
+  );
+
+  const improvedErrors: string[] = [];
+  for (const [drillId, score] of Object.entries(state.pronunciationScores ?? {})) {
+    if (typeof score === 'number' && score >= 75) {
+      const drill = PHONETIC_DRILLS.find((d) => d.id === drillId);
+      addUnique(
+        improvedErrors,
+        drill ? `${drill.contrastEn} (${score}%)` : `${drillId} (${score}%)`,
+      );
+    }
+  }
+  for (const [lessonId, verification] of Object.entries(
+    state.aiVerifiedLessons ?? {},
+  )) {
+    if (verification.passed) {
+      const lesson = getLessonById(lessonId);
+      if (lesson) {
+        addUnique(improvedErrors, `${lesson.ruleTitleAr} (${verification.scorePct}%)`);
+      }
+    }
+  }
+  for (const err of state.learnerMemory?.recurringErrors ?? []) {
+    if (err.count <= 1) {
+      addUnique(improvedErrors, err.tag);
+    }
+  }
+
+  const nextFocusPriorities: string[] = [];
+  const dueCards = getDueFsrsCards(state.fsrsCards ?? [], currentDate);
+  if (dueCards.length > 0) {
+    addUnique(
+      nextFocusPriorities,
+      `مراجعة ${dueCards.length} بطاقة ذاكرة مستحقة في نظام FSRS`,
+    );
+  }
+  const weakSpots = analyzeWeakSpots(state);
+  for (const weakArea of weakSpots.weakAreasAr.slice(0, 2)) {
+    addUnique(nextFocusPriorities, weakArea);
+  }
+  const memoryErrors = [...(state.learnerMemory?.recurringErrors ?? [])].sort(
+    (a, b) => b.count - a.count,
+  );
+  for (const err of memoryErrors.slice(0, 2)) {
+    if (err.count > 1) {
+      addUnique(
+        nextFocusPriorities,
+        `تثبيت القاعدة: ${err.tag} (${err.correctionEn || err.exampleEn})`,
+      );
+    }
+  }
+  const report = getLearnerProgressReport(state);
+  const nextLesson = INTERACTIVE_LESSONS.find(
+    (l) => l.orderIndex === report.unlockedStepNumber,
+  );
+  if (nextLesson && !passedLessonIds.has(nextLesson.id)) {
+    addUnique(nextFocusPriorities, `متابعة ${nextLesson.titleAr}`);
+  }
+
+  return {
+    weekStart,
+    totalMinutes,
+    lessonsCompleted,
+    bestTypingWpm,
+    improvedErrors: improvedErrors.slice(0, 5),
+    nextFocusPriorities: nextFocusPriorities.slice(0, 4),
+  };
+}
+
+function isLessonMasteredForGate(state: AppState, lessonId: string): boolean {
+  const isCompleted = (state.completedLessonIds ?? []).includes(lessonId);
+  const isAiPassed = Boolean(state.aiVerifiedLessons?.[lessonId]?.passed);
+  if (isCompleted && isAiPassed) return true;
+
+  const gate = state.lessonGates?.[lessonId];
+  return Boolean(gate?.discussionPassed && gate?.quizPassed);
+}
+
+/**
+ * Checks whether a cumulative Periodic Spiral Checkpoint (after Lessons 3, 6, 9, 12) is unlocked.
+ */
+export function isCheckpointUnlocked(
+  state: AppState,
+  afterLessonOrder: 3 | 6 | 9 | 12 | number,
+): boolean {
+  if (afterLessonOrder <= 0) return false;
+  if (state.strictStepLock === false) return true;
+
+  const requiredLessons = INTERACTIVE_LESSONS.filter(
+    (l) => l.orderIndex <= afterLessonOrder,
+  );
+  if (requiredLessons.length === 0) return false;
+
+  return requiredLessons.every((l) => isLessonMasteredForGate(state, l.id));
+}
+
+/**
+ * Checks whether a CEFR Level Capstone Exam (`A0`, `A1`, or `A2-B1`) is unlocked.
+ */
+export function isCapstoneUnlocked(
+  state: AppState,
+  levelGroup: 'A0' | 'A1' | 'A2-B1' | 'A2/B1',
+): boolean {
+  if (state.strictStepLock === false) return true;
+
+  const maxOrderByLevel: Record<'A0' | 'A1' | 'A2-B1' | 'A2/B1', number> = {
+    A0: 4,
+    A1: 7,
+    'A2-B1': 12,
+    'A2/B1': 12,
+  };
+  const maxOrder = maxOrderByLevel[levelGroup];
+  const requiredLessons = INTERACTIVE_LESSONS.filter(
+    (l) => l.orderIndex <= maxOrder,
+  );
+  if (requiredLessons.length === 0) return false;
+
+  return requiredLessons.every((l) => isLessonMasteredForGate(state, l.id));
+}
+
+export function setDailyMood(
+  state: AppState,
+  mood: DailyMood,
+  dateIso?: string,
+): AppState {
+  const safeMood = normalizeDailyMood(mood);
+  const targetDate = isIsoDateString(dateIso)
+    ? dateIso
+    : isIsoDateString(state.settings.currentDate)
+      ? state.settings.currentDate
+      : new Date().toISOString().slice(0, 10);
+  const memory = sanitizeLearnerMemoryProfile(
+    state.learnerMemory,
+    state.settings.userName,
+  );
+  const filteredMoods = memory.moodHistory.filter((m) => m.date !== targetDate);
+
+  return {
+    ...state,
+    dailyMood: safeMood,
+    settings: {
+      ...state.settings,
+      dailyMood: safeMood,
+    },
+    learnerMemory: {
+      ...memory,
+      moodHistory: [...filteredMoods, { date: targetDate, mood: safeMood }].sort(
+        (a, b) => a.date.localeCompare(b.date),
+      ),
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function updateLessonStageGate(
+  state: AppState,
+  lessonId: string,
+  patch: Partial<LessonStageGateState>,
+): AppState {
+  const canonicalId = getLessonById(lessonId)?.id ?? lessonId;
+  const prevMap = state.lessonGates ?? {};
+  const existing: LessonStageGateState = prevMap[canonicalId] ?? {
+    lessonId: canonicalId,
+    videoWatchedPct: 0,
+    videoCheckpointsPassed: [],
+    workbookStudied: false,
+    discussionPassed: false,
+    discussionTurns: 0,
+    quizPassed: false,
+    quizScorePct: 0,
+  };
+
+  const nextGate: LessonStageGateState = {
+    ...existing,
+    ...patch,
+    lessonId: canonicalId,
+    videoWatchedPct: Math.max(
+      existing.videoWatchedPct,
+      clampPct(patch.videoWatchedPct, existing.videoWatchedPct),
+    ),
+    videoCheckpointsPassed: Array.from(
+      new Set([
+        ...existing.videoCheckpointsPassed,
+        ...(patch.videoCheckpointsPassed ?? []),
+      ]),
+    ),
+    workbookStudied: Boolean(existing.workbookStudied || patch.workbookStudied),
+    discussionPassed: Boolean(existing.discussionPassed || patch.discussionPassed),
+    discussionTurns: Math.max(
+      existing.discussionTurns,
+      typeof patch.discussionTurns === 'number' && Number.isFinite(patch.discussionTurns)
+        ? Math.max(0, Math.round(patch.discussionTurns))
+        : existing.discussionTurns,
+    ),
+    quizPassed: Boolean(existing.quizPassed || patch.quizPassed),
+    quizScorePct: Math.max(
+      existing.quizScorePct,
+      clampPct(patch.quizScorePct, existing.quizScorePct),
+    ),
+    updatedAt: new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    lessonGates: {
+      ...prevMap,
+      [canonicalId]: nextGate,
+    },
+    updatedAt: nextGate.updatedAt!,
+  };
+}
+
+export function recordCheckpointProgress(
+  state: AppState,
+  progress: PeriodicCheckpointProgress,
+): AppState {
+  const prevMap = state.checkpointProgress ?? {};
+  const prev = prevMap[progress.checkpointId];
+  const newlyPassed = !prev?.passed && progress.passed;
+
+  const nextEntry: PeriodicCheckpointProgress = {
+    ...progress,
+    passed: Boolean(prev?.passed || progress.passed),
+    bestScorePct: Math.max(prev?.bestScorePct ?? 0, clampPct(progress.bestScorePct)),
+    lastScorePct: clampPct(progress.lastScorePct),
+    attemptsCount: Math.max((prev?.attemptsCount ?? 0) + 1, progress.attemptsCount),
+    completedAt: progress.completedAt ?? new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    checkpointProgress: {
+      ...prevMap,
+      [progress.checkpointId]: nextEntry,
+    },
+    xpPoints: (state.xpPoints ?? 0) + (newlyPassed ? 60 : 15),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function recordCapstoneExamProgress(
+  state: AppState,
+  progress: CapstoneExamProgress,
+): AppState {
+  const prevMap = state.capstoneExams ?? {};
+  const prev = prevMap[progress.examId];
+  const newlyPassed = !prev?.passed && progress.passed;
+
+  const nextEntry: CapstoneExamProgress = {
+    ...progress,
+    passed: Boolean(prev?.passed || progress.passed),
+    scorePct: clampPct(progress.scorePct),
+    bestScorePct: Math.max(prev?.bestScorePct ?? 0, clampPct(progress.bestScorePct)),
+    attemptsCount: Math.max((prev?.attemptsCount ?? 0) + 1, progress.attemptsCount),
+    completedAt: progress.completedAt ?? new Date().toISOString(),
+  };
+
+  return {
+    ...state,
+    capstoneExams: {
+      ...prevMap,
+      [progress.examId]: nextEntry,
+    },
+    xpPoints: (state.xpPoints ?? 0) + (newlyPassed ? 120 : 25),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function recordLearnerMemoryError(
+  state: AppState,
+  error: {
+    tag: string;
+    exampleEn: string;
+    correctionEn: string;
+    seenAt?: string;
+  },
+): AppState {
+  const cleanTag = error.tag.trim();
+  if (!cleanTag) return state;
+
+  const memory = sanitizeLearnerMemoryProfile(
+    state.learnerMemory,
+    state.settings.userName,
+  );
+  const existing = memory.recurringErrors.find((e) => e.tag === cleanTag);
+  const seenAt = error.seenAt ?? new Date().toISOString();
+
+  const updatedErrors = existing
+    ? memory.recurringErrors.map((e) =>
+        e.tag === cleanTag
+          ? {
+              ...e,
+              exampleEn: error.exampleEn || e.exampleEn,
+              correctionEn: error.correctionEn || e.correctionEn,
+              count: e.count + 1,
+              lastSeenAt: seenAt,
+            }
+          : e,
+      )
+    : [
+        ...memory.recurringErrors,
+        {
+          tag: cleanTag,
+          exampleEn: error.exampleEn,
+          correctionEn: error.correctionEn,
+          count: 1,
+          lastSeenAt: seenAt,
+        },
+      ];
+
+  return {
+    ...state,
+    learnerMemory: {
+      ...memory,
+      recurringErrors: updatedErrors,
+    },
     updatedAt: new Date().toISOString(),
   };
 }

@@ -364,10 +364,10 @@ export function ScheduleTimeline({
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0">
               <span
-                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
                   lastReschedule.compressionMode || lastReschedule.overCapacityWarning
-                    ? 'bg-warning text-primary-foreground'
-                    : 'bg-primary text-primary-foreground'
+                    ? 'bg-warning-tint text-warning-hover border-warning-border'
+                    : 'bg-primary text-primary-foreground border-primary'
                 }`}
               >
                 {lastReschedule.compressionMode || lastReschedule.overCapacityWarning ? (
@@ -388,7 +388,7 @@ export function ScheduleTimeline({
                     </span>
                   ) : null}
                   {lastReschedule.compressionMode ? (
-                    <span className="studio-badge bg-warning text-primary-foreground tabular-nums">
+                    <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums">
                       وضع الضغط الطارئ (تقليص {lastReschedule.trimmedTasksCount})
                     </span>
                   ) : null}

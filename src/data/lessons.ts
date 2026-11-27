@@ -1,6 +1,20 @@
 import type { InteractiveLesson, PhoneticDrill, VocabCard } from '@/types/coach';
 import { getWorkTermsAsVocabCards } from '@/data/workEnglish';
 import { LESSON_PEDAGOGICAL_GUIDES } from '@/data/lessonExplanations';
+import {
+  LESSON_VIDEO_BUNDLES,
+  getLessonVideoBundle,
+  type LessonVideoBundleItem,
+  type VideoCheckpointItem,
+} from '@/data/curriculum';
+
+export type { LessonVideoBundleItem, VideoCheckpointItem };
+export { getLessonVideoBundle };
+
+export interface InteractiveLessonV2 extends InteractiveLesson {
+  videoBundle: LessonVideoBundleItem[];
+  videoCheckpoints: VideoCheckpointItem[];
+}
 
 /**
  * Built-in Sequential Interactive English Curriculum for Hossam (Steps 1–12, A0 -> B1).
@@ -1390,9 +1404,619 @@ const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
   },
 ];
 
-export const INTERACTIVE_LESSONS: InteractiveLesson[] = RAW_INTERACTIVE_LESSONS.map(
+export const LESSON_VIDEO_CHECKPOINTS: Record<string, VideoCheckpointItem[]> = {
+  'lesson-1-alphabet-greetings': [
+    {
+      id: 'vc-l1-1',
+      videoIdOrIndex: '77IK9T45kiU',
+      timeSec: 110,
+      promptEn: 'Which five letters are the core English vowels?',
+      options: ['A, E, I, O, U', 'B, C, D, F, G', 'M, N, P, R, S'],
+      correctIndex: 0,
+      explanationEn: 'A, E, I, O, and U are the 5 core English vowels that shape word pronunciation.',
+      explanationAr: 'الحروف المتحركة الأساسية هي 5 حروف: A, E, I, O, U وتتحكم في فتح أو مد نطق الكلمات.',
+    },
+    {
+      id: 'vc-l1-2',
+      videoIdOrIndex: '77IK9T45kiU',
+      timeSec: 270,
+      promptEn: 'Which self-introduction sentence includes the required verb?',
+      options: ['My name Hossam.', 'My name is Hossam.', 'Name Hossam am.'],
+      correctIndex: 1,
+      explanationEn: 'Every English sentence needs a verb: use "is" in "My name is Hossam."',
+      explanationAr: 'لا بد من وضع الفعل المساعد is دائماً في جملة التعريف: My name is Hossam.',
+    },
+    {
+      id: 'vc-l1-3',
+      videoIdOrIndex: 'LnXUl2e2Np0',
+      timeSec: 150,
+      promptEn: 'How do you pronounce the English letter /p/ accurately?',
+      options: [
+        'Push a clear puff of air from closed lips with no throat vibration',
+        'Vibrate your throat exactly like /b/',
+        'Keep your mouth open silently',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Unvoiced /p/ uses a crisp burst of air from the lips, unlike voiced /b/.',
+      explanationAr: 'حرف P يخرج بنفخة هواء واضحة من الشفتين دون اهتزاز في الحنجرة، عكس B.',
+    },
+    {
+      id: 'vc-l1-4',
+      videoIdOrIndex: '804e5iDYzSc',
+      timeSec: 220,
+      promptEn: 'Why should beginners focus on letter sounds inside real words?',
+      options: [
+        'Because letter sounds let you read and pronounce unfamiliar words quickly',
+        'Because alphabet names never change inside words',
+        'Because vowels are always silent',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Learning phonics sounds helps you decode new words instead of guessing from letter names.',
+      explanationAr: 'تعلّم صوت الحرف داخل الكلمة يفتح لك القراءة السريعة لأي كلمة جديدة.',
+    },
+  ],
+  'lesson-2-numbers-polite': [
+    {
+      id: 'vc-l2-1',
+      videoIdOrIndex: 'pI3CrFMsduY',
+      timeSec: 145,
+      promptEn: 'How do native speakers separate 14 (fourteen) from 40 (forty)?',
+      options: [
+        'Stress the end of four-TEEN and the start of FOR-ty',
+        'Say both numbers with the exact same rhythm',
+        'Drop the first syllable completely',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Teen numbers (13-19) stress the second syllable (-TEEN); tens (30-90) stress the first syllable.',
+      explanationAr: 'أرقام 13–19 يُشدد فيها المقطع الأخير (-TEEN) أما العشرات مثل 40 فيُشدد أولها (FOR-ty).',
+    },
+    {
+      id: 'vc-l2-2',
+      videoIdOrIndex: 'VYeBYn970a8',
+      timeSec: 240,
+      promptEn: 'How do you read the percentage 2.5% aloud in English?',
+      options: ['Two five percent', 'Two point five percent', 'Five over two percent'],
+      correctIndex: 1,
+      explanationEn: 'Pronounce the decimal dot as "point" followed by each digit and "percent".',
+      explanationAr: 'النقطة العشرية تُقرأ دائماً point ثم الرقم ثم percent: two point five percent.',
+    },
+    {
+      id: 'vc-l2-3',
+      videoIdOrIndex: 'orWL34vG3tY',
+      timeSec: 195,
+      promptEn: 'When is "Excuse me" the best polite choice?',
+      options: [
+        'Before asking a question or getting someone’s attention politely',
+        'Only after dropping a glass',
+        'Only when ending a phone call',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Use "Excuse me" to politely get attention or start a request; use "Sorry" to apologize.',
+      explanationAr: 'نستخدم Excuse me للفت الانتباه بأدب قبل الطلب أو السؤال، أما Sorry فللاعتذار.',
+    },
+    {
+      id: 'vc-l2-4',
+      videoIdOrIndex: 'orWL34vG3tY',
+      timeSec: 360,
+      promptEn: 'Which sound should your tongue make at the start of "Thank you"?',
+      options: [
+        'Soft /θ/ with the tongue tip gently between the front teeth',
+        'A hard /s/ like "Sank you"',
+        'A hard /t/ like "Tank you"',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Place the tongue tip lightly between your teeth for the voiceless /θ/ sound in "Thank".',
+      explanationAr: 'أخرج طرف لسانك بلطف بين أسنانك الأمامية لنطق الثاء الصحيحة في Thank you.',
+    },
+  ],
+  'lesson-3-pronouns-to-be': [
+    {
+      id: 'vc-l3-1',
+      videoIdOrIndex: '2pRs3o-EDZs',
+      timeSec: 135,
+      promptEn: 'Which form of "to be" matches the pronouns You, We, and They?',
+      options: ['am', 'is', 'are'],
+      correctIndex: 2,
+      explanationEn: '"You", "We", and "They" always pair with "are" in the present tense.',
+      explanationAr: 'ضمائر الجمع بالإضافة إلى You تأخذ دائماً الفعل المساعد are.',
+    },
+    {
+      id: 'vc-l3-2',
+      videoIdOrIndex: 'q-UWTTeYd80',
+      timeSec: 210,
+      promptEn: 'Which sentence correctly avoids dropping the verb "to be"?',
+      options: [
+        'He happy and we students.',
+        'He is happy and we are students.',
+        'He are happy and we is students.',
+      ],
+      correctIndex: 1,
+      explanationEn: 'Singular "He" takes "is", and plural "we" takes "are". Never omit the verb in English.',
+      explanationAr: 'المفرد He يأخذ is والجمع we يأخذ are — لا نحذف فعل الكينونة في الجملة الإنجليزية أبداً.',
+    },
+    {
+      id: 'vc-l3-3',
+      videoIdOrIndex: '7v9_kF0lF9k',
+      timeSec: 115,
+      promptEn: 'How do you turn "You are ready." into a quick yes/no question?',
+      options: ['Do you are ready?', 'Are you ready?', 'You ready are?'],
+      correctIndex: 1,
+      explanationEn: 'Invert the subject and "to be": move "Are" before "you" without adding "Do".',
+      explanationAr: 'مع أفعال الكينونة نعكس الفاعل والفعل مباشرة: Are you ready? دون استخدام Do.',
+    },
+  ],
+  'lesson-4-articles-objects': [
+    {
+      id: 'vc-l4-1',
+      videoIdOrIndex: '26qCP6YLfiA',
+      timeSec: 165,
+      promptEn: 'Why do we say "an hour" instead of "a hour"?',
+      options: [
+        'Because the "h" is silent and the word starts with a vowel sound',
+        'Because "hour" is always plural',
+        'Because all time words take "an"',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Choose "a" vs "an" by the opening sound, not spelling: silent "h" gives an /aʊ/ vowel sound.',
+      explanationAr: 'العبرة بالصوت لا بالحرف المكتوب: حرف h في hour صامت وتبدأ الكلمة بصوت متحرك فتأخذ an.',
+    },
+    {
+      id: 'vc-l4-2',
+      videoIdOrIndex: 'GAh_afFjZmM',
+      timeSec: 190,
+      promptEn: 'Which phrase is grammatically correct for plural objects?',
+      options: ['I have a two pens.', 'I have two pens.', 'I have an pens.'],
+      correctIndex: 1,
+      explanationEn: 'Never put "a" or "an" before plural nouns — use "two pens" directly.',
+      explanationAr: 'أدوات النكرة a و an للمفرد فقط ولا تُستخدم مع الأسماء الجمع مطلقاً.',
+    },
+    {
+      id: 'vc-l4-3',
+      videoIdOrIndex: 'AaRhgWg2R4o',
+      timeSec: 250,
+      promptEn: 'When should we use "the" before a singular noun?',
+      options: [
+        'When both the speaker and listener know which specific item is meant',
+        'Before every plural word automatically',
+        'Only before someone’s first name',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Use "the" for a specific known item (e.g., "the phone on the table").',
+      explanationAr: 'نستخدم the عند الإشارة لشيء محدد ومعروف للطرفين مثل الهاتف على الطاولة.',
+    },
+  ],
+  'lesson-5-present-questions': [
+    {
+      id: 'vc-l5-1',
+      videoIdOrIndex: 'sxM4hWf9N88',
+      timeSec: 220,
+      promptEn: 'When should you begin a question with "Do you" instead of "Are you"?',
+      options: [
+        'When the question has an action verb like speak, live, or work',
+        'When asking about an adjective like ready or tired',
+        'When asking about someone’s location only',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Action verbs in Present Simple use Do/Does ("Do you speak English?"); adjectives/locations use Am/Is/Are.',
+      explanationAr: 'إذا كان في السؤال فعل حركة نستخدم Do / Does، أما الصفة أو الاسم أو المكان فنستخدم Am / Is / Are.',
+    },
+    {
+      id: 'vc-l5-2',
+      videoIdOrIndex: 'sxM4hWf9N88',
+      timeSec: 640,
+      promptEn: 'Which question is completely correct for a daily habit?',
+      options: [
+        'Are you practice English every day?',
+        'Do you practice English every day?',
+        'Does you practice English every day?',
+      ],
+      correctIndex: 1,
+      explanationEn: 'Use "Do you" + base verb "practice" for Present Simple questions with "you".',
+      explanationAr: 'مع الضمير you وفعل الحركة practice يكون السؤال الصحيح: Do you practice...?',
+    },
+    {
+      id: 'vc-l5-3',
+      videoIdOrIndex: '7vhocM2c54I',
+      timeSec: 320,
+      promptEn: 'What happens to the main verb after "Does she..." in a question?',
+      options: [
+        'It stays in its base form without -s (Does she study...?)',
+        'It must keep -s (Does she studies...?)',
+        'It changes to -ing',
+      ],
+      correctIndex: 0,
+      explanationEn: '"Does" already carries the third-person singular marker, so the main verb returns to base form.',
+      explanationAr: 'بوجود does أو doesn’t يعود الفعل الأساسي للمصدر بدون إضافة s.',
+    },
+    {
+      id: 'vc-l5-4',
+      videoIdOrIndex: 'WR2sB5w8uY0',
+      timeSec: 150,
+      promptEn: 'Which frequency adverb describes something you do about 80% of days?',
+      options: ['Never', 'Usually', 'Yesterday'],
+      correctIndex: 1,
+      explanationEn: '"Usually" expresses a regular habit or routine in Present Simple.',
+      explanationAr: 'كلمة usually تعبر عن العادة المتكررة في أغلب الأيام في زمن المضارع البسيط.',
+    },
+  ],
+  'lesson-6-prepositions-rescue': [
+    {
+      id: 'vc-l6-1',
+      videoIdOrIndex: 'Hl8cwcdRgDA',
+      timeSec: 145,
+      promptEn: 'Which preposition correctly completes: "The session starts ___ 9:00 AM ___ Monday"?',
+      options: ['in ... on', 'at ... on', 'on ... in'],
+      correctIndex: 1,
+      explanationEn: 'Use "at" for exact clock times (at 9:00 AM) and "on" for days of the week (on Monday).',
+      explanationAr: 'للساعات الدقيقة نستخدم at، وللأيام والتواريخ نستخدم on.',
+    },
+    {
+      id: 'vc-l6-2',
+      videoIdOrIndex: 'Hl8cwcdRgDA',
+      timeSec: 380,
+      promptEn: 'How do you fix the Arabic-to-English error "I am good in English"?',
+      options: [
+        'I am good at English.',
+        'I am good on English.',
+        'I am good for English.',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Always pair "good" with "at" for skills ("good at English") and "interested" with "in".',
+      explanationAr: 'الصفة good مع المهارات تأخذ حرف الجر at وليس in، بينما interested تأخذ in.',
+    },
+    {
+      id: 'vc-l6-3',
+      videoIdOrIndex: 'Q8gMUILX6xk',
+      timeSec: 260,
+      promptEn: 'Which sentence correctly pairs "for" vs "since"?',
+      options: [
+        'I have studied since two years.',
+        'I have studied for two years, since 2024.',
+        'I have studied at two years.',
+      ],
+      correctIndex: 1,
+      explanationEn: 'Use "for" with a duration (two years) and "since" with a starting point (2024).',
+      explanationAr: 'تأتي for للمدة المحسوبة (for two years) وتأتي since لنقطة البداية (since 2024).',
+    },
+    {
+      id: 'vc-l6-4',
+      videoIdOrIndex: 'N0hqwvMCvUk',
+      timeSec: 300,
+      promptEn: 'Which preposition belongs inside "in the morning / in Cairo"?',
+      options: ['in', 'on', 'at'],
+      correctIndex: 0,
+      explanationEn: 'Use "in" for cities, countries, months, and parts of the day (except "at night").',
+      explanationAr: 'نستخدم in للمدن والدول والشهور وفترات النهار (ما عدا at night).',
+    },
+  ],
+  'lesson-7-listening-family-city': [
+    {
+      id: 'vc-l7-1',
+      videoIdOrIndex: 'FoxJ1JzYnbs',
+      timeSec: 135,
+      promptEn: 'What is the smartest first habit when listening to fast English?',
+      options: [
+        'Listen for key nouns and verbs to catch the main idea before every tiny word',
+        'Stop the audio on every single unknown word immediately',
+        'Translate every preposition word-for-word in your head',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Capturing main content words first prevents panic and builds real-time listening comprehension.',
+      explanationAr: 'التقط الأسماء والأفعال المفتاحية أولاً لفهم الفكرة العامة دون التوقف عند كلمة فاتتك.',
+    },
+    {
+      id: 'vc-l7-2',
+      videoIdOrIndex: 'S_deJPyvtfo',
+      timeSec: 230,
+      promptEn: 'How do you fix "In my city have many nice parks"?',
+      options: [
+        'There are many nice parks in my city.',
+        'In my city has many nice parks.',
+        'There is many nice parks in my city.',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Use "There are + plural noun" (parks) to describe what exists in a neighborhood or city.',
+      explanationAr: 'لوصف ما يوجد في مكان نستخدم There are مع الجمع ولا نستخدم have الخاطئة.',
+    },
+    {
+      id: 'vc-l7-3',
+      videoIdOrIndex: 'KwDJnXt3ZVQ',
+      timeSec: 85,
+      promptEn: 'Why does the Schwa (/ə/) matter for understanding native speakers?',
+      options: [
+        'Unstressed words like "to", "a", and "of" weaken into a soft /ə/ sound in fast speech',
+        'It makes every syllable loud and slow',
+        'It only appears in capital letters',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Recognizing the unstressed Schwa sound helps you decode natural connected speech effortlessly.',
+      explanationAr: 'صوت Schwa المخفف يجعل الكلمات القصيرة تندمج في الحديث السريع؛ معرفته تحل صعوبة الاستماع.',
+    },
+  ],
+  'lesson-8-past-simple': [
+    {
+      id: 'vc-l8-1',
+      videoIdOrIndex: '7vmHRUfMCeY',
+      timeSec: 190,
+      promptEn: 'How do you fix "Yesterday I didn’t went outside"?',
+      options: [
+        "Yesterday I didn't go outside.",
+        "Yesterday I didn't gone outside.",
+        "Yesterday I wasn't went outside.",
+      ],
+      correctIndex: 0,
+      explanationEn: 'After "didn’t" (or "Did"), always return the main verb to its base form ("go").',
+      explanationAr: 'بعد didn’t أو Did يعود الفعل الأساسي دائماً إلى المصدر بدون تصريف ماضٍ (go وليس went).',
+    },
+    {
+      id: 'vc-l8-2',
+      videoIdOrIndex: 'oSNLR7zep_E',
+      timeSec: 215,
+      promptEn: 'Which trio shows the correct Past Simple irregular forms of go, see, and have?',
+      options: ['went / saw / had', 'goed / seed / haved', 'gone / seen / having'],
+      correctIndex: 0,
+      explanationEn: 'In affirmative Past Simple sentences, use V2 irregular forms: went, saw, had.',
+      explanationAr: 'التصريف الثاني الصحيح للأفعال الشاذة الثلاثة في الإثبات هو went / saw / had.',
+    },
+    {
+      id: 'vc-l8-3',
+      videoIdOrIndex: '7vmHRUfMCeY',
+      timeSec: 520,
+      promptEn: 'How is the "-ed" ending pronounced in "watched" and "practiced"?',
+      options: [
+        'Like a crisp /t/ without adding an extra syllable',
+        'Always like "-id" (watch-id)',
+        'Completely silent without any ending sound',
+      ],
+      correctIndex: 0,
+      explanationEn: 'After unvoiced consonants like /tʃ/ or /s/, "-ed" sounds like a light /t/.',
+      explanationAr: 'ننطق -ed كمقطع -id فقط بعد t و d؛ أما بعد الأصوات المهموسة مثل ch و s فتُنطق تاءً خفيفة /t/.',
+    },
+    {
+      id: 'vc-l8-4',
+      videoIdOrIndex: 'psI7E_J1zPo',
+      timeSec: 95,
+      promptEn: 'What happens to "was" and "were" in natural conversational storytelling?',
+      options: [
+        'They are usually unstressed and pronounced softly with a weak vowel',
+        'They are always shouted loudly',
+        'They disappear from every question',
+      ],
+      correctIndex: 0,
+      explanationEn: 'In connected speech, "was" and "were" take weak forms unless emphasized.',
+      explanationAr: 'في سرد القصص الطبيعي تُنطق was و were بشكل خفيف ومربوط ما لم ترد التوكيد عليها.',
+    },
+  ],
+  'lesson-9-daily-errands': [
+    {
+      id: 'vc-l9-1',
+      videoIdOrIndex: 'TrKt19UuJJc',
+      timeSec: 195,
+      promptEn: 'Which café order sounds polite and natural instead of "Give me coffee"?',
+      options: [
+        'Could I have an iced coffee to go, please?',
+        'Give me one coffee fast.',
+        'Coffee for me now.',
+      ],
+      correctIndex: 0,
+      explanationEn: '"Could I have..., please?" or "I would like..." is the polite everyday standard.',
+      explanationAr: 'استخدم Could I have..., please? أو I’d like... بدلاً من صيغة الأمر المباشر Give me.',
+    },
+    {
+      id: 'vc-l9-2',
+      videoIdOrIndex: 'LMUUEQd6YFM',
+      timeSec: 340,
+      promptEn: 'Which indirect question uses the correct word order?',
+      options: [
+        'Could you tell me where is the exit?',
+        'Could you tell me where the exit is?',
+        'Could you tell me the exit where is?',
+      ],
+      correctIndex: 1,
+      explanationEn: 'Inside an indirect polite question ("Could you tell me..."), place the verb "is" at the end.',
+      explanationAr: 'داخل السؤال المهذب غير المباشر (Could you tell me...) نضع الفاعل ثم الفعل في النهاية: where the exit is?',
+    },
+    {
+      id: 'vc-l9-3',
+      videoIdOrIndex: '3rXlFsd-yUA',
+      timeSec: 80,
+      promptEn: 'How do native speakers commonly link "Would you" in fast polite questions?',
+      options: [
+        'It blends smoothly into a /wʊdʒuː/ ("would-joo") sound',
+        'Each word is separated by a two-second pause',
+        'The "y" becomes a silent letter',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Assimilation turns /d/ + /j/ into a smooth /dʒ/ sound in "Would you like...?".',
+      explanationAr: 'يندمج صوت d مع y في الكلام السريع لتُسمع Would you بسلاسة قريبة من (وودجو).',
+    },
+  ],
+  'lesson-10-future-plans': [
+    {
+      id: 'vc-l10-1',
+      videoIdOrIndex: 'PRp7qezu02A',
+      timeSec: 150,
+      promptEn: 'Which sentence correctly expresses a plan you already arranged before speaking?',
+      options: [
+        'I am going to travel next month.',
+        'I will going to travel next month.',
+        'I going to travel next month.',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Use "am/is/are + going to" for pre-planned future goals, and never combine "will" with "going to".',
+      explanationAr: 'نستخدم am/is/are going to للخطة المرتبة مسبقاً، ولا نجمع will مع going to أبداً.',
+    },
+    {
+      id: 'vc-l10-2',
+      videoIdOrIndex: '9DPNNgWs28s',
+      timeSec: 230,
+      promptEn: 'When is "will" (I’ll) the most natural choice?',
+      options: [
+        'For an instant decision or promise made right at the moment of speaking',
+        'Only for events that happened yesterday',
+        'Never in spoken English',
+      ],
+      correctIndex: 0,
+      explanationEn: '"Will" / "I’ll" fits instant decisions, offers, and promises (e.g., "I’ll send the link right now").',
+      explanationAr: 'نستخدم will / I’ll للقرار اللحظي أثناء الكلام أو الوعد الفوري.',
+    },
+    {
+      id: 'vc-l10-3',
+      videoIdOrIndex: 'PRp7qezu02A',
+      timeSec: 410,
+      promptEn: 'Which verb form follows "I am looking forward to..."?',
+      options: [
+        'A noun or -ing form (e.g., "speaking fluently")',
+        'Always a past tense verb',
+        'Only "will" + verb',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Here "to" is a preposition, so follow it with a noun or verb-ing ("looking forward to speaking").',
+      explanationAr: 'حرف to في العبارة الثابتة look forward to يتبعه اسم أو فعل مضاف له -ing.',
+    },
+    {
+      id: 'vc-l10-4',
+      videoIdOrIndex: 'mV_CEIroJs8',
+      timeSec: 85,
+      promptEn: 'How does consonant-vowel linking make "start it on time" sound smoother?',
+      options: [
+        'The final /t/ connects directly into the vowel of "it" and "on"',
+        'You add extra pauses between every word',
+        'You pronounce only the first letter of each word',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Linking a word-final consonant to the next word’s vowel creates natural, fluent rhythm.',
+      explanationAr: 'ربط الساكن الأخير بأول متحرك في الكلمة التالية يعطيك سلاسة وإيقاع المتحدث الأصلي.',
+    },
+  ],
+  'lesson-11-opinions-connectors': [
+    {
+      id: 'vc-l11-1',
+      videoIdOrIndex: '5CiVaKCswRw',
+      timeSec: 131250,
+      promptEn: 'How do you fix the common contrast error "Although it was raining, but I went out"?',
+      options: [
+        'Although it was raining, I went out.',
+        'Although it was raining, however but I went out.',
+        'But although it was raining, I went out.',
+      ],
+      correctIndex: 0,
+      explanationEn: 'In English, never combine "Although" and "but" in the same sentence; one contrast connector is enough.',
+      explanationAr: 'لا نجمع although و but في نفس الجملة الإنجليزية أبداً — أداة تناقض واحدة تكفي.',
+    },
+    {
+      id: 'vc-l11-2',
+      videoIdOrIndex: '-XcALxwXJVY',
+      timeSec: 120,
+      promptEn: 'Which phrase smoothly introduces your personal viewpoint in a B1 discussion?',
+      options: ['In my opinion,', 'Yesterday ago,', 'Give me opinion,'],
+      correctIndex: 0,
+      explanationEn: '"In my opinion," signals a clear personal view before giving supporting reasons.',
+      explanationAr: 'عبارة In my opinion تقدم رأيك بوضوح واحترافية قبل ذكر السبب.',
+    },
+    {
+      id: 'vc-l11-3',
+      videoIdOrIndex: '-XcALxwXJVY',
+      timeSec: 250,
+      promptEn: 'Which connector adds a contrasting point at the start of a second clause or sentence?',
+      options: ['However,', 'Because', 'For example'],
+      correctIndex: 0,
+      explanationEn: '"However" introduces a contrasting point smoothly between two ideas.',
+      explanationAr: 'نستخدم However لإضافة فكرة مقابلة أو استدراكية ("ومع ذلك") بأسلوب B1 راقٍ.',
+    },
+    {
+      id: 'vc-l11-4',
+      videoIdOrIndex: 'VFA53-P4yPo',
+      timeSec: 215,
+      promptEn: 'What should you say calmly if a native speaker talks too fast?',
+      options: [
+        'Excuse me, could you say that again a bit more slowly, please?',
+        'Stop talking and walk away immediately',
+        'Switch languages without asking',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Politely asking someone to repeat or slow down keeps the conversation confident and natural.',
+      explanationAr: 'طلب التكرار أو الإبطاء بلباقة يحافظ على ثقتك ويستمر بالحوار بدون ارتباك.',
+    },
+  ],
+  'lesson-12-present-perfect-fluency': [
+    {
+      id: 'vc-l12-1',
+      videoIdOrIndex: '_eeFz69Z3JE',
+      timeSec: 145,
+      promptEn: 'When do we use Present Perfect ("have/has + V3") instead of Past Simple?',
+      options: [
+        'For life experiences or actions connected to now without a finished past timestamp',
+        'Whenever the sentence ends with "yesterday"',
+        'Only for future plans next year',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Present Perfect highlights experiences and current impact ("I have learned") when no finished past time is named.',
+      explanationAr: 'نستخدم المضارع التام للتجربة أو الإنجاز المرتبط بالحاضر دون تحديد وقت ماضٍ منتهٍ.',
+    },
+    {
+      id: 'vc-l12-2',
+      videoIdOrIndex: 'pULndA3TeWw',
+      timeSec: 250,
+      promptEn: 'Which correction fixes "I have watched that video yesterday"?',
+      options: [
+        'I watched that video yesterday.',
+        'I have watch that video yesterday.',
+        'I had watched yesterday tomorrow.',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Specific finished time words like "yesterday" or "last week" require Past Simple ("watched").',
+      explanationAr: 'ذكر وقت ماضٍ محدد مثل yesterday يجبرك على استخدام الماضي البسيط watched وليس have watched.',
+    },
+    {
+      id: 'vc-l12-3',
+      videoIdOrIndex: 'LdVSAmOZ2jg',
+      timeSec: 310,
+      promptEn: 'Which verb pairs naturally with "progress" in fluent English?',
+      options: ['make progress', 'take progress', 'do a progress'],
+      correctIndex: 0,
+      explanationEn: 'Always say "make progress" (e.g., "I have made great progress!"), never "take progress".',
+      explanationAr: 'التعبير الطبيعي المتلازم هو make progress وليس take progress.',
+    },
+    {
+      id: 'vc-l12-4',
+      videoIdOrIndex: 'CpKBwND4A1o',
+      timeSec: 240,
+      promptEn: 'How do you speak the career metric "+12.5%" clearly in a B1 update?',
+      options: [
+        'Plus twelve point five percent',
+        'Twelve comma five per hundred',
+        'Twelve dot fifty percents',
+      ],
+      correctIndex: 0,
+      explanationEn: 'Say "point" for decimals and keep "percent" singular.',
+      explanationAr: 'ننطق العلامة العشرية point وتبقى كلمة percent مفردة دائماً.',
+    },
+  ],
+};
+
+export function getLessonCheckpoints(lessonId: string): VideoCheckpointItem[] {
+  return LESSON_VIDEO_CHECKPOINTS[lessonId] ?? [];
+}
+
+export function resolveCheckpointVideoIndex(
+  lesson: Pick<InteractiveLessonV2, 'videoBundle'>,
+  checkpoint: VideoCheckpointItem,
+): number {
+  if (typeof checkpoint.videoIdOrIndex === 'number') {
+    return Math.max(0, Math.min(lesson.videoBundle.length - 1, checkpoint.videoIdOrIndex));
+  }
+  const idx = lesson.videoBundle.findIndex(
+    (item) => item.videoId === checkpoint.videoIdOrIndex || item.id === checkpoint.videoIdOrIndex,
+  );
+  return idx >= 0 ? idx : 0;
+}
+
+export const INTERACTIVE_LESSONS: InteractiveLessonV2[] = RAW_INTERACTIVE_LESSONS.map(
   (lesson) => {
     const guide = LESSON_PEDAGOGICAL_GUIDES[lesson.id];
+    const videoBundle = LESSON_VIDEO_BUNDLES[lesson.id] ?? [];
+    const videoCheckpoints = LESSON_VIDEO_CHECKPOINTS[lesson.id] ?? [];
     return guide
       ? {
           ...lesson,
@@ -1400,8 +2024,14 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = RAW_INTERACTIVE_LESSONS.
           simpleBreakdownAr: lesson.simpleBreakdownAr ?? guide.simpleBreakdownAr,
           pronunciationSecretAr:
             lesson.pronunciationSecretAr ?? guide.pronunciationSecretAr,
+          videoBundle,
+          videoCheckpoints,
         }
-      : lesson;
+      : {
+          ...lesson,
+          videoBundle,
+          videoCheckpoints,
+        };
   },
 );
 
@@ -1415,7 +2045,7 @@ const LEGACY_LESSON_ID_MAP: Record<string, string> = {
   'lesson-23-present-perfect-fluency': 'lesson-12-present-perfect-fluency',
 };
 
-export function getLessonById(lessonId: string): InteractiveLesson | undefined {
+export function getLessonById(lessonId: string): InteractiveLessonV2 | undefined {
   const exact = INTERACTIVE_LESSONS.find((l) => l.id === lessonId);
   if (exact) return exact;
   const mappedId = LEGACY_LESSON_ID_MAP[lessonId];
@@ -1424,11 +2054,11 @@ export function getLessonById(lessonId: string): InteractiveLesson | undefined {
     : undefined;
 }
 
-export function getLessonByOrderIndex(orderIndex: number): InteractiveLesson | undefined {
+export function getLessonByOrderIndex(orderIndex: number): InteractiveLessonV2 | undefined {
   return INTERACTIVE_LESSONS.find((l) => l.orderIndex === orderIndex);
 }
 
-export function getLessonForDay(dayNumber: number): InteractiveLesson {
+export function getLessonForDay(dayNumber: number): InteractiveLessonV2 {
   const exact = INTERACTIVE_LESSONS.find((l) => l.dayNumber === dayNumber);
   if (exact) return exact;
   const sorted = [...INTERACTIVE_LESSONS].sort((a, b) => a.dayNumber - b.dayNumber);

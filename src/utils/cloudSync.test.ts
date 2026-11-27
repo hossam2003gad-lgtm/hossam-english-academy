@@ -11,20 +11,28 @@ import {
 import {
   CLOUD_STATES_TABLE,
   getCurrentSession,
+  hydrateCloudState,
   onCloudAuthStateChange,
   pullCloudState,
   pushCloudState,
   reconcileStates,
+  redactSecretsInText,
+  sanitizeStateForCloud,
   signInWithEmail,
   signOutCloud,
   signUpWithEmail,
 } from '@/utils/cloudSync';
 import {
+  createFsrsCardRecord,
   createInitialAppState,
   markSegmentWatched,
+  recordCapstoneExamProgress,
+  recordCheckpointProgress,
   recordQuizResult,
+  setDailyMood,
   toggleEpisodeWatched,
   toggleTaskStatus,
+  updateLessonStageGate,
 } from '@/utils/scheduler';
 import type { StorageLike } from '@/utils/storage';
 
@@ -365,5 +373,148 @@ describe('reconcileStates smart merge', () => {
       groq: 'gsk_secret_local_only',
       gemini: 'AIza_secret_local_only',
     });
+  });
+
+  it('strictly strips apiKeys and redacts gsk_, AIza, sk-, and Bearer tokens across all synced fields', async () => {
+    const base = createInitialAppState();
+    const dirtyState = {
+      ...base,
+      settings: {
+        ...base.settings,
+        aiTutor: {
+          ...base.settings.aiTutor,
+          apiKeys: {
+            groq: 'gsk_1234567890abcdef',
+            deepseek: 'sk-deepseek9876543210',
+            gemini: 'AIzaSyFakeKey1234567890',
+          },
+        },
+      },
+      aiChatHistory: [
+        {
+          id: 'msg-leak-1',
+          role: 'user' as const,
+          content:
+            'Here are tokens gsk_secretLeak999 AIzaSyLeak888 sk-proj-Leak777 and Authorization: Bearer tok_leak_666',
+          createdAt: '2026-11-28T10:00:00Z',
+        },
+      ],
+      adaptiveNotesAr: ['Test note Bearer secret_bearer_token_123'],
+    };
+
+    expect(redactSecretsInText('gsk_abc12345 AIzaTest9999 sk-live9999 Bearer jwt_token_xyz')).toBe(
+      '[REDACTED] [REDACTED] [REDACTED] [REDACTED]',
+    );
+
+    const sanitized = sanitizeStateForCloud(dirtyState);
+    const serialized = JSON.stringify(sanitized);
+    expect(sanitized.settings.aiTutor.apiKeys).toEqual({});
+    expect(sanitized.aiChatHistory?.[0].content).toBe(
+      'Here are tokens [REDACTED] [REDACTED] [REDACTED] and Authorization: [REDACTED]',
+    );
+    expect(sanitized.aiChatHistory?.[0].content).not.toContain('gsk_');
+    expect(sanitized.aiChatHistory?.[0].content).not.toContain('AIza');
+    expect(sanitized.aiChatHistory?.[0].content).not.toContain('sk-');
+    expect(sanitized.aiChatHistory?.[0].content).not.toContain('Bearer ');
+    expect(serialized).not.toContain('gsk_');
+    expect(serialized).not.toContain('AIza');
+    expect(serialized).not.toContain('sk-deepseek');
+    expect(serialized).not.toContain('sk-proj-');
+    expect(serialized).not.toContain('Bearer ');
+    expect(serialized).toContain('[REDACTED]');
+
+    let uploadedPayload: Record<string, unknown> | null = null;
+    const singleMock = vi.fn().mockResolvedValue({
+      data: { updated_at: '2026-11-28T17:00:00Z' },
+      error: null,
+    });
+    const selectMock = vi.fn(() => ({ single: singleMock }));
+    const upsertMock = vi.fn((payload: Record<string, unknown>) => {
+      uploadedPayload = payload;
+      return { select: selectMock };
+    });
+    const mockClient = { from: vi.fn(() => ({ upsert: upsertMock })) } as unknown as SupabaseClient;
+
+    const pushRes = await pushCloudState('uid-sec', dirtyState, mockClient);
+    expect(pushRes.ok).toBe(true);
+    const uploadedJson = JSON.stringify(uploadedPayload);
+    expect(uploadedJson).not.toContain('gsk_');
+    expect(uploadedJson).not.toContain('AIza');
+    expect(uploadedJson).not.toContain('sk-deepseek');
+    expect(uploadedJson).not.toContain('sk-proj-');
+    expect(uploadedJson).not.toContain('Bearer ');
+  });
+
+  it('hydrates and reconciles v2 FSRS cards, lesson gates, checkpoints, capstone exams, and dailyMood cleanly', () => {
+    let local = createInitialAppState();
+    local = setDailyMood(local, 'energized', '2026-11-28');
+    local = updateLessonStageGate(local, 'lesson-1-alphabet-greetings', {
+      videoWatchedPct: 100,
+      videoCheckpointsPassed: ['cp-1'],
+      workbookStudied: true,
+    });
+    local = {
+      ...local,
+      fsrsCards: [
+        createFsrsCardRecord({
+          id: 'card-1',
+          frontEn: 'Liquidity',
+          backAr: 'السيولة',
+          lessonId: 'lesson-1-alphabet-greetings',
+          now: '2026-11-28T10:00:00Z',
+        }),
+      ],
+      updatedAt: '2026-11-28T14:00:00Z',
+    };
+
+    let cloud = createInitialAppState();
+    cloud = recordCheckpointProgress(cloud, {
+      checkpointId: 'checkpoint-1',
+      afterLessonOrder: 3,
+      passed: true,
+      bestScorePct: 88,
+      lastScorePct: 88,
+      attemptsCount: 1,
+    });
+    cloud = recordCapstoneExamProgress(cloud, {
+      examId: 'capstone-a0',
+      levelGroup: 'A0',
+      passed: true,
+      scorePct: 84,
+      bestScorePct: 84,
+      sectionScores: {
+        listeningPct: 85,
+        readingPct: 80,
+        oralPct: 86,
+        writtenPct: 85,
+      },
+      attemptsCount: 1,
+    });
+    cloud = {
+      ...cloud,
+      fsrsCards: [
+        createFsrsCardRecord({
+          id: 'card-2',
+          frontEn: 'Drawdown',
+          backAr: 'التراجع',
+          lessonId: 'lesson-2-numbers-polite',
+          now: '2026-11-28T09:00:00Z',
+        }),
+      ],
+      updatedAt: '2026-11-28T12:00:00Z',
+    };
+
+    const hydrated = hydrateCloudState(cloud)!;
+    expect(hydrated.version).toBe(6);
+    expect(hydrated.checkpointProgress?.['checkpoint-1']?.passed).toBe(true);
+    expect(hydrated.capstoneExams?.['capstone-a0']?.passed).toBe(true);
+
+    const reconciled = reconcileStates(local, hydrated, hydrated.updatedAt);
+    expect(reconciled.state.version).toBe(6);
+    expect(reconciled.state.dailyMood).toBe('energized');
+    expect(reconciled.state.fsrsCards?.map((c) => c.id).sort()).toEqual(['card-1', 'card-2']);
+    expect(reconciled.state.lessonGates?.['lesson-1-alphabet-greetings']?.workbookStudied).toBe(true);
+    expect(reconciled.state.checkpointProgress?.['checkpoint-1']?.bestScorePct).toBe(88);
+    expect(reconciled.state.capstoneExams?.['capstone-a0']?.bestScorePct).toBe(84);
   });
 });
