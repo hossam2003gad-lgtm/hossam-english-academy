@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
+  Compass,
   Eye,
   EyeOff,
   Hand,
@@ -30,6 +31,7 @@ import {
   AnimatedProgressBar,
   CountUpNumber,
 } from '@/components/MotionPrimitives';
+import { startTypingGuidedTour } from '@/utils/guidedTour';
 
 export interface TypingSpeedLabProps {
   audio: AudioSettings;
@@ -498,7 +500,16 @@ export function TypingSpeedLab({
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 shrink-0">
+          <div className="flex flex-col items-stretch lg:items-end gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => startTypingGuidedTour()}
+              className="studio-btn py-1.5 px-3 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40 self-start lg:self-end"
+            >
+              <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>جولة تعليم الكيبورد</span>
+            </button>
+            <div className="grid grid-cols-3 gap-2.5">
             <div className="rounded-xl border border-primary-border bg-primary-tint/30 px-3.5 py-2.5 text-center">
               <span className="block text-[10px] font-bold text-ink-muted">السرعة</span>
               <span className="text-lg sm:text-xl font-extrabold text-primary tabular-nums">
@@ -522,12 +533,14 @@ export function TypingSpeedLab({
               </span>
               <span className="block text-[10px] font-bold text-ink-subtle">حروف</span>
             </div>
+            </div>
           </div>
         </div>
       </section>
 
       {/* 1. Complete 10-Finger Ergonomics, Posture, Resting Position & Color-Coded Finger Map */}
       <section
+        data-tour="typing-ergonomics"
         aria-label="أساسيات الجلسة وموضع الأصابع وخريطة الحروف"
         className="studio-card p-5 space-y-4 border-primary-border/80 bg-primary-tint/15"
       >
@@ -645,6 +658,7 @@ export function TypingSpeedLab({
 
       {/* 2. Active Interactive Typing Arena + Color-Coded On-Screen QWERTY Keyboard */}
       <section
+        data-tour="typing-arena"
         aria-label="منصة التمرين الحي على الكيبورد"
         className={`studio-card p-5 sm:p-6 space-y-5 transition-colors ${
           mistakeFlash ? 'border-danger bg-danger-tint/15' : 'border-primary-border'
@@ -864,6 +878,7 @@ export function TypingSpeedLab({
         {/* Full Color-Coded On-Screen QWERTY Keyboard */}
         {showVisualKeyboard ? (
           <div
+            data-tour="typing-keyboard"
             dir="ltr"
             aria-label="لوحة المفاتيح الملوّنة على الشاشة لتوجيه الأصابع"
             className="rounded-2xl border border-border-hairline bg-surface-muted/75 p-3 sm:p-4 space-y-1.5 overflow-x-auto animate-accordion-down"

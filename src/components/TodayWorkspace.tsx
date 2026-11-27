@@ -14,6 +14,7 @@ import {
   Film,
   Flame,
   GraduationCap,
+  HelpCircle,
   Keyboard,
   Loader2,
   Lock,
@@ -50,6 +51,7 @@ import {
   getScheduleMetrics,
 } from '@/utils/scheduler';
 import { playFeedbackTone } from '@/utils/audio';
+import { startAppOnboardingTour } from '@/utils/guidedTour';
 
 export interface TodayWorkspaceProps {
   state: AppState;
@@ -199,7 +201,10 @@ export function TodayWorkspace({
   return (
     <div className="space-y-6">
       {/* 1. Calm Hero Card: One Clear Next Step + Today's Teacher Video & Book Assignment */}
-      <section className="studio-card p-5 sm:p-6 bg-surface space-y-5">
+      <section
+        data-tour="today-hero-card"
+        className="studio-card p-5 sm:p-6 bg-surface space-y-5"
+      >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
@@ -262,6 +267,15 @@ export function TodayWorkspace({
                   <span>ملفي وساعاتي</span>
                 </button>
               ) : null}
+              <button
+                type="button"
+                onClick={() => startAppOnboardingTour()}
+                aria-label="شرح الشاشة والجولة الإرشادية"
+                className="studio-btn studio-btn-ghost py-1.5 px-3 text-xs"
+              >
+                <HelpCircle className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>؟ شرح الشاشة</span>
+              </button>
             </div>
           </div>
         </div>
@@ -271,7 +285,10 @@ export function TodayWorkspace({
           const stage2Status = teacherPlan.stages[1]?.status ?? 'up_next';
           const step2Locked = stage2Status === 'up_next';
           return (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-border-hairline">
+            <div
+              data-tour="today-prescription-trio"
+              className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-border-hairline"
+            >
               <button
                 type="button"
                 onClick={() => onOpenLessonModal(activeUnlockedLesson, 1)}
@@ -338,6 +355,7 @@ export function TodayWorkspace({
 
       {/* 2. Personal Teacher 4-Strand Roadmap for Today's Single Session */}
       <section
+        data-tour="today-teacher-roadmap"
         aria-label="خطة معلمك الشخصي لحصة اليوم"
         className="studio-card p-5 space-y-4 border-primary-border/60 bg-primary-tint/10"
       >
@@ -569,6 +587,7 @@ export function TodayWorkspace({
 
         {onThinkAndModifyPlan ? (
           <section
+            data-tour="today-ai-brain"
             aria-label="العقل المفكر لتعديل الخطة بالذكاء الاصطناعي"
             className="studio-card p-5 border-primary-border/70 bg-primary-tint/15 space-y-3.5 lg:col-span-5"
           >

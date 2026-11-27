@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Compass,
   ExternalLink,
   Film,
   GraduationCap,
@@ -49,6 +50,7 @@ import {
   evaluatePostVideoUnderstandingWithAi,
   type PostVideoUnderstandingEvaluation,
 } from '@/utils/aiTutor';
+import { startMediaStudioGuidedTour } from '@/utils/guidedTour';
 
 export interface YouTubeStudioProps {
   /** Combined curriculum + custom resources; falls back to CURRICULUM_RESOURCES if omitted */
@@ -771,25 +773,35 @@ export function YouTubeStudio({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div data-tour="studio-library-tabs" className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setLibraryTab('videos')}
+                className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
+                  libraryTab === 'videos' ? 'studio-btn-primary' : ''
+                }`}
+              >
+                <Film className="h-4 w-4" aria-hidden="true" />
+                <span>استوديو الفيديو + اختبار الفهم</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLibraryTab('books')}
+                className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
+                  libraryTab === 'books' ? 'studio-btn-primary' : ''
+                }`}
+              >
+                <BookOpen className="h-4 w-4" aria-hidden="true" />
+                <span>الكتب والملفات المجانية ({FREE_ENGLISH_BOOKS_LIBRARY.length})</span>
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => setLibraryTab('videos')}
-              className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
-                libraryTab === 'videos' ? 'studio-btn-primary' : ''
-              }`}
+              onClick={() => startMediaStudioGuidedTour()}
+              className="studio-btn py-1.5 px-3 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
             >
-              <Film className="h-4 w-4" aria-hidden="true" />
-              <span>استوديو الفيديو + اختبار الفهم</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLibraryTab('books')}
-              className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
-                libraryTab === 'books' ? 'studio-btn-primary' : ''
-              }`}
-            >
-              <BookOpen className="h-4 w-4" aria-hidden="true" />
-              <span>الكتب والملفات المجانية ({FREE_ENGLISH_BOOKS_LIBRARY.length})</span>
+              <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>جولة الفيديوهات والكتب</span>
             </button>
             {onClose ? (
               <button
@@ -1144,7 +1156,10 @@ export function YouTubeStudio({
             </div>
 
             {/* Embedded YouTube Player */}
-            <div className="relative aspect-video w-full bg-slate-950">
+            <div
+              data-tour="studio-video-player"
+              className="relative aspect-video w-full bg-slate-950"
+            >
               <iframe
                 key={embedUrl}
                 src={embedUrl}
@@ -1232,7 +1247,10 @@ export function YouTubeStudio({
               </div>
 
               {/* Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟") inside Video Studio */}
-              <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 space-y-3">
+              <div
+                data-tour="studio-comprehension"
+                className="rounded-xl border border-primary-border/60 bg-surface p-3.5 space-y-3"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
                     <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />

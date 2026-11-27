@@ -11,6 +11,7 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Compass,
   FastForward,
   GraduationCap,
   Headphones,
@@ -36,6 +37,7 @@ import {
   resolveNeuralFemaleVoice,
 } from '@/utils/audio';
 import { formatArabicDate, type ScheduleMetrics } from '@/utils/scheduler';
+import { startAppOnboardingTour } from '@/utils/guidedTour';
 
 export type ActiveTab =
   | 'today'
@@ -61,6 +63,7 @@ export interface HeaderStatsProps {
   onOpenAiInfo?: () => void;
   onOpenSetup: () => void;
   onOpenCloudSetup?: () => void;
+  onStartGuidedTour?: () => void;
   cloudConnected?: boolean;
   cloudIsAnonymous?: boolean;
   cloudUserEmail?: string | null;
@@ -92,6 +95,7 @@ export function HeaderStats({
   onOpenAiInfo,
   onOpenSetup,
   onOpenCloudSetup,
+  onStartGuidedTour,
   cloudConnected,
   cloudIsAnonymous = false,
   cloudUserEmail,
@@ -226,92 +230,109 @@ export function HeaderStats({
 
           {/* Essential Compact Status Pills & Controls */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onChangeTab('today')}
-              title={
-                strictStepLock
-                  ? `${cefrLabelAr} — نظام القفل المتسلسل مفعّل`
-                  : `${cefrLabelAr} — مسار ١٢ خطوة`
-              }
-              className="studio-badge cursor-pointer bg-primary-tint text-primary border-primary-border tabular-nums hover:bg-primary-tint/80 transition-colors"
+            <div
+              data-tour="header-status-pills"
+              className="flex flex-wrap items-center gap-1.5"
             >
-              {strictStepLock ? (
-                <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
-              ) : null}
-              <span>
-                <bdi dir="ltr">{cefrLevel}</bdi> · خطوة{' '}
-                <bdi dir="ltr">
-                  {unlockedStepNumber}/{totalStepsCount}
-                </bdi>
+              <button
+                type="button"
+                onClick={() => onChangeTab('today')}
+                title={
+                  strictStepLock
+                    ? `${cefrLabelAr} — نظام القفل المتسلسل مفعّل`
+                    : `${cefrLabelAr} — مسار ١٢ خطوة`
+                }
+                className="studio-badge cursor-pointer bg-primary-tint text-primary border-primary-border tabular-nums hover:bg-primary-tint/80 transition-colors"
+              >
+                {strictStepLock ? (
+                  <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                ) : null}
+                <span>
+                  <bdi dir="ltr">{cefrLevel}</bdi> · خطوة{' '}
+                  <bdi dir="ltr">
+                    {unlockedStepNumber}/{totalStepsCount}
+                  </bdi>
+                </span>
+              </button>
+
+              <span
+                title="نسبة النجاح الإجمالية ونقاط الخبرة"
+                className="studio-badge bg-success-tint text-success border-success-border tabular-nums"
+              >
+                <bdi dir="ltr">{overallSuccessRatePct}%</bdi> ·{' '}
+                <bdi dir="ltr">{metrics.xpPoints ?? 0} XP</bdi>
               </span>
-            </button>
 
-            <span
-              title="نسبة النجاح الإجمالية ونقاط الخبرة"
-              className="studio-badge bg-success-tint text-success border-success-border tabular-nums"
-            >
-              <bdi dir="ltr">{overallSuccessRatePct}%</bdi> ·{' '}
-              <bdi dir="ltr">{metrics.xpPoints ?? 0} XP</bdi>
-            </span>
+              <button
+                type="button"
+                onClick={() => onChangeTab('phonetics')}
+                title={`صوت النطق النشط: ${voiceLabelAr}`}
+                className="hidden md:inline-flex studio-badge cursor-pointer bg-surface-muted text-ink border-border-hairline hover:border-primary hover:text-primary transition-colors"
+              >
+                <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                <span>
+                  {voicePreference === 'female' ? (
+                    <bdi dir="ltr">{neuralVoice.shortName}</bdi>
+                  ) : (
+                    'صوت تلقائي'
+                  )}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => onChangeTab('phonetics')}
-              title={`صوت النطق النشط: ${voiceLabelAr}`}
-              className="hidden md:inline-flex studio-badge cursor-pointer bg-surface-muted text-ink border-border-hairline hover:border-primary hover:text-primary transition-colors"
-            >
-              <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-              <span>
-                {voicePreference === 'female' ? (
-                  <bdi dir="ltr">{neuralVoice.shortName}</bdi>
+              <button
+                type="button"
+                onClick={() => (onOpenAiInfo ? onOpenAiInfo() : onChangeTab('ai'))}
+                title={`محرك المعلم الذكي النشط: ${activeAiProvider.nameEn} (${activeAiModel})`}
+                className="hidden lg:inline-flex studio-badge cursor-pointer bg-primary-tint/70 text-primary border-primary-border hover:bg-primary-tint transition-colors"
+              >
+                <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <bdi dir="ltr">{activeAiProvider.nameEn}</bdi> ·{' '}
+                  <bdi dir="ltr" className="font-mono text-[10px] opacity-90">
+                    {activeAiModel}
+                  </bdi>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => (onOpenCloudSetup ? onOpenCloudSetup() : onOpenSetup())}
+                title={
+                  isCloudConnected
+                    ? cloudUserEmail
+                      ? `مزامنة سحابية نشطة للحساب ${cloudUserEmail}`
+                      : 'المزامنة السحابية التلقائية نشطة على Supabase'
+                    : 'اضغط لربط حساب Supabase والمزامنة السحابية'
+                }
+                className={`studio-badge cursor-pointer transition-colors ${
+                  isCloudConnected
+                    ? cloudSyncStatus === 'error'
+                      ? 'bg-warning-tint text-warning-hover border-warning-border'
+                      : 'bg-success-tint text-success border-success-border'
+                    : cloudSyncStatus === 'ready'
+                      ? 'bg-primary-tint text-primary border-primary-border'
+                      : 'bg-surface-muted text-ink-muted border-border-strong hover:border-primary hover:text-primary'
+                }`}
+              >
+                {isCloudConnected || cloudSyncStatus === 'ready' ? (
+                  <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 ) : (
-                  'صوت تلقائي'
+                  <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 )}
-              </span>
-            </button>
+                <span>{cloudStatusLabel}</span>
+              </button>
+            </div>
 
             <button
               type="button"
-              onClick={() => (onOpenAiInfo ? onOpenAiInfo() : onChangeTab('ai'))}
-              title={`محرك المعلم الذكي النشط: ${activeAiProvider.nameEn} (${activeAiModel})`}
-              className="hidden lg:inline-flex studio-badge cursor-pointer bg-primary-tint/70 text-primary border-primary-border hover:bg-primary-tint transition-colors"
+              data-tour="header-tour-launcher"
+              aria-label="بدء جولة تعريفية تفاعلية للموقع"
+              title="بدء جولة تعريفية تفاعلية للموقع"
+              onClick={() => (onStartGuidedTour ?? startAppOnboardingTour)()}
+              className="studio-btn py-1 px-2.5 text-xs border-primary-border bg-primary-tint/70 text-primary hover:bg-primary-tint hover:border-primary"
             >
-              <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>
-                <bdi dir="ltr">{activeAiProvider.nameEn}</bdi> ·{' '}
-                <bdi dir="ltr" className="font-mono text-[10px] opacity-90">
-                  {activeAiModel}
-                </bdi>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => (onOpenCloudSetup ? onOpenCloudSetup() : onOpenSetup())}
-              title={
-                isCloudConnected
-                  ? cloudUserEmail
-                    ? `مزامنة سحابية نشطة للحساب ${cloudUserEmail}`
-                    : 'المزامنة السحابية التلقائية نشطة على Supabase'
-                  : 'اضغط لربط حساب Supabase والمزامنة السحابية'
-              }
-              className={`studio-badge cursor-pointer transition-colors ${
-                isCloudConnected
-                  ? cloudSyncStatus === 'error'
-                    ? 'bg-warning-tint text-warning-hover border-warning-border'
-                    : 'bg-success-tint text-success border-success-border'
-                  : cloudSyncStatus === 'ready'
-                    ? 'bg-primary-tint text-primary border-primary-border'
-                    : 'bg-surface-muted text-ink-muted border-border-strong hover:border-primary hover:text-primary'
-              }`}
-            >
-              {isCloudConnected || cloudSyncStatus === 'ready' ? (
-                <Cloud className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              ) : (
-                <CloudOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>{cloudStatusLabel}</span>
+              <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>جولة إرشادية</span>
             </button>
 
             <button
@@ -355,6 +376,7 @@ export function HeaderStats({
 
         {/* Single-Line Scrollable Navigation Tabs with Morphing Sliding Pill */}
         <nav
+          data-tour="header-nav-tabs"
           aria-label="أقسام المنصة الرئيسية"
           role="tablist"
           className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-xl bg-surface-muted p-1 border border-border-hairline"

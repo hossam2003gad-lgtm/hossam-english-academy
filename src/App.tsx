@@ -74,6 +74,10 @@ import {
 } from '@/utils/scheduler';
 import { thinkAndModifyScheduleWithAi } from '@/utils/aiTutor';
 import {
+  hasSeenGuidedTour,
+  startAppOnboardingTour,
+} from '@/utils/guidedTour';
+import {
   importBackupJson,
   loadAppState,
   resetAppState,
@@ -138,6 +142,25 @@ export function App() {
   useEffect(() => {
     saveAppState(state);
   }, [state]);
+
+  // Auto-launch app onboarding tour once on first visit to Today tab
+  useEffect(() => {
+    if (
+      activeTab !== 'today' ||
+      activeLessonModal ||
+      hasSeenGuidedTour('app_onboarding')
+    ) {
+      return;
+    }
+
+    const timerId = window.setTimeout(() => {
+      if (!hasSeenGuidedTour('app_onboarding')) {
+        startAppOnboardingTour();
+      }
+    }, 750);
+
+    return () => window.clearTimeout(timerId);
+  }, [activeTab, activeLessonModal]);
 
   // Automatic real-time study hours & minutes telemetry heartbeat (15s active ticks while visible)
   useEffect(() => {
@@ -845,6 +868,7 @@ export function App() {
         }}
         onOpenSetup={() => handleOpenSetup('general')}
         onOpenCloudSetup={() => handleOpenSetup('cloud')}
+        onStartGuidedTour={() => startAppOnboardingTour()}
         cloudConnected={Boolean(cloudUser)}
         cloudIsAnonymous={Boolean(cloudUser?.is_anonymous)}
         cloudUserEmail={cloudUser?.email ?? null}

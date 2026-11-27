@@ -167,7 +167,10 @@ export function LessonsDirectoryPage({
       ) : null}
 
       {/* Clean Calm Cards Grid (Max 3 clear lines per lesson + 1 open button) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div
+        data-tour="lessons-directory-grid"
+        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+      >
         {visibleLessons.map((lesson) => {
           const unlocked = isLessonUnlocked(effectiveState, lesson.orderIndex);
           const verified = verifiedMap[lesson.id];

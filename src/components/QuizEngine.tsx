@@ -6,6 +6,7 @@ import {
   Award,
   CheckCircle2,
   Clock,
+  Compass,
   GraduationCap,
   Lock,
   Pause,
@@ -32,6 +33,7 @@ import {
   speakEnglish,
 } from '@/utils/audio';
 import { EnglishQuestionHeader } from '@/components/EnglishQuestionHeader';
+import { startQuizGuidedTour } from '@/utils/guidedTour';
 
 export interface QuizEngineProps {
   quizzes?: Quiz[];
@@ -535,6 +537,14 @@ export function QuizEngine({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => startQuizGuidedTour()}
+              className="studio-btn py-1.5 px-3 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
+            >
+              <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>جولة شرح الاختبار</span>
+            </button>
             <span className="studio-badge bg-primary-tint/70 text-primary border-primary-border text-xs">
               <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
@@ -555,7 +565,12 @@ export function QuizEngine({
         </div>
 
         {/* Quiz Switcher Strip */}
-        <div className="flex gap-2.5 overflow-x-auto pb-1" role="tablist" aria-label="قائمة الاختبارات">
+        <div
+          data-tour="quiz-selector-strip"
+          className="flex gap-2.5 overflow-x-auto pb-1"
+          role="tablist"
+          aria-label="قائمة الاختبارات"
+        >
           {quizzes.map((q) => {
             const prog = quizProgress[q.id];
             const selected = q.id === activeQuiz.id;
@@ -646,7 +661,7 @@ export function QuizEngine({
         </div>
 
         {/* Question Step Pills + Progress Bar */}
-        <div className="space-y-2">
+        <div data-tour="quiz-step-pills" className="space-y-2">
           <div
             role="progressbar"
             aria-valuemin={0}
@@ -834,7 +849,10 @@ export function QuizEngine({
         </div>
       ) : (
         /* Active Question Card */
-        <div className="studio-card p-5 sm:p-6 space-y-5">
+        <div
+          data-tour="quiz-question-card"
+          className="studio-card p-5 sm:p-6 space-y-5"
+        >
           {/* Question Type & Meta */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -1414,7 +1432,10 @@ export function QuizEngine({
           ) : null}
 
           {/* Navigation Footer (RTL-aware Arrows — Strict Sequential Step Lock) */}
-          <div className="space-y-2 border-t border-border-hairline pt-4">
+          <div
+            data-tour="quiz-footer-nav"
+            className="space-y-2 border-t border-border-hairline pt-4"
+          >
             {!currentAttempt?.answered ? (
               <p className="text-[11px] font-semibold text-warning-hover flex items-center gap-1.5">
                 <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

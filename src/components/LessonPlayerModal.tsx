@@ -5,6 +5,7 @@ import {
   BookOpen,
   Bot,
   CheckCircle2,
+  Compass,
   ExternalLink,
   Film,
   GraduationCap,
@@ -54,6 +55,7 @@ import {
   type MicAudioMonitor,
 } from '@/utils/audio';
 import { EnglishQuestionHeader } from '@/components/EnglishQuestionHeader';
+import { hasSeenGuidedTour, startLessonStepTour } from '@/utils/guidedTour';
 
 export interface LessonPlayerModalProps {
   isOpen: boolean;
@@ -435,6 +437,27 @@ export function LessonPlayerModal({
       playFeedbackTone('step', audio.soundEffects);
     }
   }, [isOpen, lesson, step2Unlocked, step3Unlocked, step4Unlocked, audio.soundEffects]);
+
+  const lessonTourAutoLaunchedRef = useRef(false);
+  const currentLessonId = lesson?.id;
+  const currentLessonOrderIndex = lesson?.orderIndex;
+
+  useEffect(() => {
+    if (!isOpen || !currentLessonId || currentLessonOrderIndex === undefined) {
+      return;
+    }
+    if (lessonTourAutoLaunchedRef.current || hasSeenGuidedTour('lesson_workspace')) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (lessonTourAutoLaunchedRef.current || hasSeenGuidedTour('lesson_workspace')) {
+        return;
+      }
+      lessonTourAutoLaunchedRef.current = true;
+      startLessonStepTour(step, { lessonOrderIndex: currentLessonOrderIndex });
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, currentLessonId, currentLessonOrderIndex, step]);
 
   if (!isOpen || !lesson) return null;
 
@@ -1005,21 +1028,36 @@ export function LessonPlayerModal({
               </span>
             </div>
           </div>
-          {isModalMode ? (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleCloseModal}
-              aria-label="إغلاق نافذة الدرس"
-              className="studio-btn studio-btn-ghost p-2 rounded-xl shrink-0"
+              data-tour="lesson-tour-btn"
+              onClick={() => {
+                lessonTourAutoLaunchedRef.current = true;
+                startLessonStepTour(step, { lessonOrderIndex: lesson.orderIndex });
+              }}
+              className="studio-btn py-1.5 px-3 text-xs bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
             >
-              <X className="h-5 w-5" />
+              <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>جولة شرح هذه الخطوة</span>
             </button>
-          ) : null}
+            {isModalMode ? (
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                aria-label="إغلاق نافذة الدرس"
+                className="studio-btn studio-btn-ghost p-2 rounded-xl shrink-0"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            ) : null}
+          </div>
         </header>
 
         {/* 4-Step Locked Tabs */}
         <nav
           aria-label="خطوات الدرس التفاعلي"
+          data-tour="lesson-stepper-tabs"
           className="flex flex-wrap items-center gap-2 px-4 sm:px-5 py-3 border-b border-border-hairline bg-surface"
         >
           {(
@@ -1115,7 +1153,10 @@ export function LessonPlayerModal({
               </div>
 
               {/* Grammar / Skill Rule Box with Rich Beginner Breakdown */}
-              <div className="rounded-2xl border border-primary-border bg-primary-tint/35 p-4 sm:p-5 space-y-4">
+              <div
+                data-tour="lesson-step1-rule"
+                className="rounded-2xl border border-primary-border bg-primary-tint/35 p-4 sm:p-5 space-y-4"
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1 flex-1 min-w-0">
                     <span className="studio-badge bg-primary text-primary-foreground border-primary text-[10px]">
@@ -1218,6 +1259,8 @@ export function LessonPlayerModal({
                 </div>
               </div>
 
+              {/* Interactive Beginner A–Z Explorer + Vocab Flashcards */}
+              <div data-tour="lesson-step1-vocab" className="space-y-5">
               {/* Interactive Beginner A–Z Explorer embedded right inside Lesson 1 */}
               {lesson.orderIndex === 1 ? (
                 <details
@@ -1361,7 +1404,11 @@ export function LessonPlayerModal({
                   })}
                 </div>
               </div>
+              </div>
 
+              {/* Step 1 Interactive Exercises (Tap-Word Sentence Builder + Audio Match) */}
+              {lesson.tapBuilderTask || lesson.audioMatchTask ? (
+                <div data-tour="lesson-step1-exercises" className="space-y-5">
               {/* Duolingo-Style Tap-Word Sentence Builder */}
               {lesson.tapBuilderTask ? (
                 <section
@@ -1590,6 +1637,8 @@ export function LessonPlayerModal({
                   </div>
                 </section>
               ) : null}
+                </div>
+              ) : null}
 
               {step2Unlocked ? (
                 <div className="rounded-xl border border-success-border bg-success-tint/40 p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -1613,7 +1662,10 @@ export function LessonPlayerModal({
           {step === 2 ? (
             <div className="space-y-5">
               {/* 2A. Personal Teacher Video Prescription + Embedded Player */}
-              <div className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-5 space-y-4">
+              <div
+                data-tour="lesson-step2-video"
+                className="rounded-2xl border border-border-hairline bg-surface-muted/40 p-5 space-y-4"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
@@ -1702,7 +1754,10 @@ export function LessonPlayerModal({
               </div>
 
               {/* 2B. Teacher's Prescribed Reading File & Free Internet Book */}
-              <div className="rounded-2xl border border-primary-border/60 bg-primary-tint/15 p-5 space-y-3">
+              <div
+                data-tour="lesson-step2-book"
+                className="rounded-2xl border border-primary-border/60 bg-primary-tint/15 p-5 space-y-3"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-base font-extrabold text-ink flex items-center gap-2">
                     <BookOpen className="h-5 w-5 text-primary" aria-hidden="true" />
@@ -1784,7 +1839,10 @@ export function LessonPlayerModal({
               ) : null}
 
               {/* 2C. Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟" + خطة تتغير تلقائياً) */}
-              <div className="rounded-2xl border border-border-strong bg-surface p-5 space-y-4">
+              <div
+                data-tour="lesson-step2-quiz"
+                className="rounded-2xl border border-border-strong bg-surface p-5 space-y-4"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-base font-extrabold text-ink flex items-center gap-2">
@@ -2011,7 +2069,7 @@ export function LessonPlayerModal({
               ) : null}
 
               {/* Speaking Aloud Drills */}
-              <div className="space-y-3">
+              <div data-tour="lesson-step3-speaking" className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
                     <Mic className="h-5 w-5 text-primary" aria-hidden="true" />
@@ -2285,7 +2343,10 @@ export function LessonPlayerModal({
               </div>
 
               {/* Dictation Exercise */}
-              <div className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 space-y-3">
+              <div
+                data-tour="lesson-step3-dictation"
+                className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 space-y-3"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm sm:text-base font-extrabold text-ink">
                     ✍️ تحدي الإملاء السمعي لهذا الدرس
@@ -2481,7 +2542,10 @@ export function LessonPlayerModal({
           {/* ================= STEP 4: AI VERIFICATION GATE ================= */}
           {step === 4 ? (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-primary-border bg-primary-tint/30 p-5 space-y-3">
+              <div
+                data-tour="lesson-step4-aigate"
+                className="rounded-2xl border border-primary-border bg-primary-tint/30 p-5 space-y-3"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="studio-badge bg-primary text-primary-foreground border-primary">
                     <Bot className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2807,7 +2871,10 @@ export function LessonPlayerModal({
         </div>
 
         {/* Footer Navigation */}
-        <footer className="flex flex-wrap items-center justify-between gap-3 p-4 border-t border-border-hairline bg-surface-muted/40">
+        <footer
+          data-tour="lesson-step-footer"
+          className="flex flex-wrap items-center justify-between gap-3 p-4 border-t border-border-hairline bg-surface-muted/40"
+        >
           <button
             type="button"
             disabled={step === 1}
