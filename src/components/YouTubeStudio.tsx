@@ -695,7 +695,7 @@ export function YouTubeStudio({
 
   return (
     <section
-      aria-label="استوديو المشاهدة والتدريب التفاعلي"
+      aria-label="استوديو المشاهدة والتدريب التفاعلي لحسام"
       className="space-y-5"
     >
       {/* Top Bar: Resource Selector + Custom URL Quick Adder */}
@@ -710,7 +710,7 @@ export function YouTubeStudio({
                 استوديو المشاهدة الذكي (<bdi dir="ltr">YouTube Studio</bdi>)
               </h2>
               <p className="text-sm text-ink-muted">
-                شغّل دروس المقابلة أو مقاطعك الزمنية وقوائم التشغيل مع متابعة التقدم وإعادة الجدولة الفورية
+                شغّل دروس اللغة الإنجليزية أو مقاطعك الزمنية وقوائم التشغيل مع متابعة التقدم وإعادة الجدولة الفورية
               </p>
             </div>
           </div>
@@ -1524,11 +1524,11 @@ export function YouTubeStudio({
                 </div>
               ) : (
                 <div className="rounded-xl bg-surface-muted/60 border border-border-hairline p-3.5 space-y-2 text-xs sm:text-sm text-ink-muted">
-                  <p className="font-bold text-ink">نصيحة المشاهدة الفعّالة للمقابلة:</p>
+                  <p className="font-bold text-ink">نصيحة المشاهدة الفعّالة لتعلم الإنجليزية:</p>
                   <ul className="list-disc ps-5 space-y-1">
                     <li>شاهد المقطع مع تدوين ٣ جمل جاهزة بصوت مسموع (لا تكتفِ بالقراءة الصامتة).</li>
-                    <li>أوقف الفيديو بعد كل سؤال وحاول الإجابة خلال ٤٥ ثانية قبل سماع الإجابة النموذجية.</li>
-                    <li>بعد الانتهاء، اضغط «اختبرني على هذا الجزء» لترسيخ التراكيب والقواعد فوراً.</li>
+                    <li>أوقف الفيديو بعد كل جملة أو سؤال وحاول الرد بصوتك خلال ٣٠-٤٥ ثانية.</li>
+                    <li>بعد الانتهاء، اضغط «اختبرني على هذا الجزء» أو جرّب المعلم الذكي AI لتثبيت التراكيب فوراً.</li>
                   </ul>
                 </div>
               )}

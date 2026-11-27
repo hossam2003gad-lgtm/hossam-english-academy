@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Award,
+  Bot,
   CalendarClock,
   CalendarDays,
   CheckCircle2,
@@ -15,10 +16,12 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import type { InterviewType, UserSettings } from '@/types/coach';
+import type { LearningGoal, UserSettings } from '@/types/coach';
+import { getAiProviderById } from '@/data/aiProviders';
+import { LEARNING_GOAL_METADATA } from '@/data/curriculum';
 import { formatArabicDate, type ScheduleMetrics } from '@/utils/scheduler';
 
-export type ActiveTab = 'timeline' | 'studio' | 'quiz';
+export type ActiveTab = 'timeline' | 'studio' | 'quiz' | 'ai';
 
 export type CloudSyncStatus = 'local' | 'ready' | 'syncing' | 'synced' | 'error';
 
@@ -36,13 +39,6 @@ export interface HeaderStatsProps {
   onRescheduleDelay: (mode: 'auto_overdue' | 'simulate_delay') => void;
 }
 
-const INTERVIEW_TYPE_LABELS: Record<InterviewType, string> = {
-  job: 'مقابلة عمل',
-  visa: 'مقابلة سفارة / تأشيرة',
-  university: 'مقابلة دراسة / منحة',
-  general: 'مقابلة وتواصل عام',
-};
-
 const QUICK_SIMULATION_DATES: Array<{
   iso: string;
   labelAr: string;
@@ -52,7 +48,7 @@ const QUICK_SIMULATION_DATES: Array<{
   { iso: '2026-11-28', labelAr: 'تأكيد بدء الغد 28 نوفمبر', hintAr: 'انطلاق اليوم الأول' },
   { iso: '2026-11-29', labelAr: '٢٩ نوفمبر (محاكاة تأخير ي١)', hintAr: 'اختبار ترحيل اليوم الأول' },
   { iso: '2026-12-01', labelAr: '١ ديسمبر (منتصف الخطة)', hintAr: 'اختبار ضغط منتصف الأسبوع' },
-  { iso: '2026-12-04', labelAr: '٤ ديسمبر (وضع الطوارئ)', hintAr: 'اختبار الضغط قبل المقابلة بيوم' },
+  { iso: '2026-12-04', labelAr: '٤ ديسمبر (وضع الطوارئ)', hintAr: 'اختبار الضغط قبل ختام الأسبوع بيوم' },
 ];
 
 export function HeaderStats({
@@ -79,12 +75,23 @@ export function HeaderStats({
         ? 'متصل بـ Supabase · تعذرت المزامنة'
         : 'متصل بـ Supabase'
     : 'حفظ محلي';
+  const daysRemaining = metrics.daysRemaining ?? metrics.daysUntilInterview;
   const countdownText =
-    metrics.daysUntilInterview === 0
-      ? 'اليوم هو يوم المقابلة!'
-      : metrics.daysUntilInterview === 1
+    daysRemaining === 0
+      ? 'اليوم الختامي للأسبوع الأول!'
+      : daysRemaining === 1
         ? 'يوم واحد متبقٍ'
-        : `${metrics.daysUntilInterview} أيام متبقية`;
+        : `${daysRemaining} أيام متبقية`;
+
+  const resolvedGoal = (settings.learningGoal ??
+    settings.interviewType ??
+    'daily_fluency') as LearningGoal;
+  const goalLabel = `هدف: ${LEARNING_GOAL_METADATA[resolvedGoal]?.shortAr ?? 'تعلم الإنجليزية'}`;
+  const displayName = settings.userName || settings.studentName || 'حسام';
+  const currentLevel = settings.currentLevel || 'A2-B1';
+  const activeAiProvider = getAiProviderById(settings.aiTutor?.providerId ?? 'ovhcloud');
+  /** Resolved target date — use targetDate if available, fall back to interviewDate */
+  const targetDate = settings.targetDate ?? settings.interviewDate ?? '2026-12-05';
 
   return (
     <header className="border-b border-border-hairline bg-surface/95 backdrop-blur-sm">
@@ -98,17 +105,26 @@ export function HeaderStats({
               </span>
               <div className="min-w-0">
                 <h1 className="text-lg sm:text-xl font-extrabold text-ink leading-snug">
-                  استوديو الاستعداد لمقابلة الإنجليزية
+                  مرحباً {displayName} — خطتك لتعلم الإنجليزية
                 </h1>
               </div>
               <span className="studio-badge bg-primary-tint text-primary border-primary-border">
-                {INTERVIEW_TYPE_LABELS[settings.interviewType]}
+                {goalLabel}
               </span>
-              {settings.studentName ? (
-                <span className="studio-badge bg-surface-muted text-ink border-border-hairline">
-                  {settings.studentName}
+              <span className="studio-badge bg-surface-muted text-ink border-border-hairline">
+                <bdi dir="ltr">{currentLevel}</bdi>
+              </span>
+              <button
+                type="button"
+                onClick={() => onChangeTab('ai')}
+                title={`محرك المعلم الذكي النشط: ${activeAiProvider.nameEn}`}
+                className="studio-badge cursor-pointer bg-primary-tint/70 text-primary border-primary-border hover:bg-primary-tint transition-colors"
+              >
+                <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <bdi dir="ltr">{activeAiProvider.nameEn}</bdi> · مجاني
                 </span>
-              ) : null}
+              </button>
               <button
                 type="button"
                 onClick={() => (onOpenCloudSetup ? onOpenCloudSetup() : onOpenSetup())}
@@ -134,8 +150,8 @@ export function HeaderStats({
               </button>
             </div>
             <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-              خطة إنقاذ عملية للوصول إلى جاهزية <bdi dir="ltr">A2–B1</bdi> عبر دروس يوتيوب مختارة،
-              اختبارات تفاعلية، وجدول مرن يعيد ترتيب نفسه تلقائياً عند أي تأخير.
+              خطة حسام الشخصية للوصول إلى مستوى <bdi dir="ltr">A2–B1</bdi> عبر دروس يوتيوب
+              مختارة، اختبارات تفاعلية، ومعلم ذكاء اصطناعي مجاني يرد بالعربية والإنجليزية.
             </p>
           </div>
 
@@ -184,6 +200,19 @@ export function HeaderStats({
                 <GraduationCap className="h-4 w-4" aria-hidden="true" />
                 <span>الاختبارات التفاعلية</span>
               </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'ai'}
+                onClick={() => onChangeTab('ai')}
+                className={`studio-btn text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                  activeTab === 'ai' ? 'is-selected' : 'studio-btn-ghost'
+                }`}
+              >
+                <Bot className="h-4 w-4" aria-hidden="true" />
+                <span>المعلم الذكي <bdi dir="ltr">AI</bdi></span>
+              </button>
             </nav>
 
             <button
@@ -199,10 +228,10 @@ export function HeaderStats({
 
         {/* 4 KPI Summary Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* 1. Interview Countdown */}
+          {/* 1. Target Date Countdown */}
           <div className="studio-card p-3.5 sm:p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink-muted">العد التنازلي للمقابلة</span>
+              <span className="text-xs font-bold text-ink-muted">العد التنازلي للهدف</span>
               <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-primary-tint text-primary">
                 <CalendarClock className="h-4 w-4" aria-hidden="true" />
               </span>
@@ -212,10 +241,10 @@ export function HeaderStats({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-ink-muted">
               <span>
-                الموعد: <strong className="text-ink">{formatArabicDate(settings.interviewDate)}</strong>
+                التاريخ المستهدف: <strong className="text-ink">{formatArabicDate(targetDate)}</strong>
               </span>
               <bdi dir="ltr" className="font-semibold text-primary tabular-nums">
-                {settings.interviewDate}
+                {targetDate}
               </bdi>
             </div>
           </div>
@@ -241,7 +270,7 @@ export function HeaderStats({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={metrics.completionPct}
-              aria-label="نسبة إنجاز خطة الاستعداد"
+              aria-label="نسبة إنجاز خطة حسام التعليمية"
               className="h-2 w-full overflow-hidden rounded-full bg-surface-subtle"
             >
               <div
@@ -251,7 +280,7 @@ export function HeaderStats({
             </div>
             <p className="text-[11px] text-ink-subtle tabular-nums">
               أُنجز <strong className="text-ink">{completedHours}</strong> من أصل{' '}
-              <strong className="text-ink">{totalHours}</strong> ساعة تدريب
+              <strong className="text-ink">{totalHours}</strong> ساعة تعلم
             </p>
           </div>
 
@@ -299,8 +328,8 @@ export function HeaderStats({
             <div className="flex items-center justify-between gap-2 pt-1">
               <span className="text-[11px] text-ink-subtle">
                 {metrics.completedQuizzesCount === 0
-                  ? 'ابدأ أول اختبار بعد درس اليوم الأول'
-                  : 'استمر في إعادة الأسئلة الخاطئة لرفع التقييم'}
+                  ? 'ابدأ أول اختبار بعد درس اليوم الأول يا حسام'
+                  : 'أعد الأسئلة الخاطئة لرفع مستواك'}
               </span>
               <button
                 type="button"
@@ -400,7 +429,7 @@ export function HeaderStats({
                   className="studio-btn studio-btn-primary text-xs sm:text-sm shadow-sm"
                 >
                   <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                  <span>أعد جدولة المواعيد المتأخرة ({metrics.overdueTasks})</span>
+                  <span>أعد جدولة المتأخرة ({metrics.overdueTasks})</span>
                 </button>
               ) : null}
 

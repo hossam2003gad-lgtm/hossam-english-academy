@@ -92,7 +92,7 @@ describe('Initial schedule generation', () => {
     expect(summaries[6].date).toBe('2026-12-04');
     expect(summaries[6].dayNameAr).toBe('الجمعة');
 
-    // Every day uses all 4 slots and fits comfortably within 7 hours (420 min)
+    // Every day uses all 4 slots and fits comfortably within 7 hours (420 min, or <= 1.15x buffer)
     for (const day of summaries) {
       expect(day.totalMinutes).toBeGreaterThan(0);
       expect(day.totalMinutes).toBeLessThanOrEqual(420);
@@ -103,21 +103,24 @@ describe('Initial schedule generation', () => {
       expect(slots.has('evening2')).toBe(true);
     }
 
-    // Optional tracks (100h video, full 40-ep Murad, airport conversation) are excluded by default
+    expect(state.settings.userName).toBe('حسام');
+    expect(state.settings.learningGoal).toBe('daily_fluency');
+
+    // Recommended tracks are active; optional tracks (Sondos work-interview & full 40-ep Murad) are excluded by default
     const resourceIds = new Set(state.tasks.map((t) => t.resourceId));
-    expect(resourceIds.has('res-clinic-basics')).toBe(true);
-    expect(resourceIds.has('res-murad-highyield')).toBe(true);
     expect(resourceIds.has('res-zamerican-listening')).toBe(true);
-    expect(resourceIds.has('res-ahmad-yaghi-100h')).toBe(false);
+    expect(resourceIds.has('res-murad-highyield')).toBe(true);
+    expect(resourceIds.has('res-zamerican-conversation')).toBe(true);
+    expect(resourceIds.has('res-ahmad-yaghi-100h')).toBe(true);
+    expect(resourceIds.has('res-sondos-interview')).toBe(false);
     expect(resourceIds.has('res-murad-l2-full')).toBe(false);
-    expect(resourceIds.has('res-zamerican-conversation')).toBe(false);
   });
 
-  it('adapts proportionally when the user has fewer or more days before interviewDate', () => {
+  it('adapts proportionally when the user has fewer or more days before targetDate', () => {
     const shortTasks = generateSchedule({
       ...DEFAULT_USER_SETTINGS,
       startDate: '2026-12-02',
-      interviewDate: '2026-12-05',
+      targetDate: '2026-12-05',
     });
     const shortDates = new Set(shortTasks.map((t) => t.scheduledDate));
     expect(
@@ -129,7 +132,7 @@ describe('Initial schedule generation', () => {
     const longTasks = generateSchedule({
       ...DEFAULT_USER_SETTINGS,
       startDate: '2026-11-28',
-      interviewDate: '2026-12-08',
+      targetDate: '2026-12-08',
     });
     const longDates = new Set(longTasks.map((t) => t.scheduledDate));
     expect(longDates.has('2026-12-07')).toBe(true);
@@ -175,7 +178,13 @@ describe('Playlist episode limits & video timestamp ranges', () => {
       (t) => t.completedEpisodes,
     );
     expect(completedAfterShrink).toEqual([3, 4, 5]);
-    expect(shrunkSlices[0].status).toBe('completed');
+    expect(shrunkSlices[0].status).toBe('in_progress');
+
+    // Watch episode 6 as well -> first slice [3,4,5,6] becomes completed
+    state = toggleEpisodeWatched(state, 'res-murad-l2-full', 6, true);
+    expect(
+      state.tasks.filter((t) => t.resourceId === 'res-murad-l2-full')[0].status,
+    ).toBe('completed');
 
     // Expand up to 15 episodes (3..17)
     const expanded = updatePlaylistLimit(state, 'res-murad-l2-full', {
@@ -194,10 +203,10 @@ describe('Playlist episode limits & video timestamp ranges', () => {
     expect(expandedEps[0]).toBe(3);
     expect(expandedEps[expandedEps.length - 1]).toBe(17);
 
-    // Completed episodes [3, 4, 5] MUST remain preserved!
-    expect(state.watchedEpisodes['res-murad-l2-full']).toEqual([3, 4, 5]);
+    // Completed episodes [3, 4, 5, 6] MUST remain preserved!
+    expect(state.watchedEpisodes['res-murad-l2-full']).toEqual([3, 4, 5, 6]);
     expect(expandedSlices.flatMap((t) => t.completedEpisodes)).toEqual([
-      3, 4, 5,
+      3, 4, 5, 6,
     ]);
   });
 
@@ -370,8 +379,9 @@ describe('Smart Delay & Auto-Rescheduler', () => {
       expect(remainingIds.has(id)).toBe(true);
     }
 
-    // Optional tracks like the 100h video & airport conversation should have been trimmed first
-    expect(remainingIds.has('task-vid-res-ahmad-yaghi-100h')).toBe(false);
+    // Optional tracks (40-episode full Murad & Sondos optional interview) should have been trimmed first
+    expect(remainingIds.has('task-vid-res-sondos-interview')).toBe(false);
+    expect(remainingIds.has('task-slice-res-murad-l2-full-1')).toBe(false);
   });
 
   it('raises overCapacityWarning when even critical tasks exceed remaining dailyHours * 1.15', () => {
@@ -445,7 +455,7 @@ describe('Partial progress, quizzes, custom resources, and metrics', () => {
     expect(partialSlice.completedMinutes).toBeGreaterThan(0);
 
     state = recordQuizResult(state, {
-      quizId: 'quiz-day1-interview-foundations',
+      quizId: 'quiz-day1-foundations-pronunciation',
       completed: true,
       bestScorePct: 88,
       lastScorePct: 88,
@@ -455,7 +465,7 @@ describe('Partial progress, quizzes, custom resources, and metrics', () => {
     });
 
     const quizTask = state.tasks.find(
-      (t) => t.quizId === 'quiz-day1-interview-foundations' && t.kind === 'quiz',
+      (t) => t.quizId === 'quiz-day1-foundations-pronunciation' && t.kind === 'quiz',
     )!;
     expect(quizTask.status).toBe('completed');
 
@@ -545,12 +555,47 @@ describe('Storage & Backup JSON persistence', () => {
     expect(reset.tasks.every((t) => t.status === 'pending')).toBe(true);
   });
 
+  it('migrates legacy v1 stored state cleanly to v2 Hossam academy schema', () => {
+    const storage = createMemoryStorage();
+    const legacyPayload = {
+      version: 1,
+      settings: {
+        studentName: 'حسام',
+        interviewType: 'general',
+        interviewDate: '2026-12-06',
+        startDate: '2026-11-28',
+        currentDate: '2026-11-27',
+        dailyHours: 6,
+        activeTrackIds: ['res-clinic-basics', 'res-murad-highyield'],
+        playlistLimits: {},
+        videoTimeLimits: {},
+      },
+      customResources: [],
+      tasks: [],
+      watchedEpisodes: { 'res-murad-highyield': [3, 4] },
+      watchedSegments: {},
+      quizProgress: {},
+      rescheduleHistory: [],
+      updatedAt: '2026-11-27T10:00:00Z',
+    };
+    storage.setItem(STORAGE_KEY, JSON.stringify(legacyPayload));
+
+    const migrated = loadAppState(storage);
+    expect(migrated.version).toBe(2);
+    expect(migrated.settings.userName).toBe('حسام');
+    expect(migrated.settings.learningGoal).toBe('daily_fluency');
+    expect(migrated.settings.targetDate).toBe('2026-12-06');
+    expect(migrated.settings.aiTutor.providerId).toBe('ovhcloud');
+    expect(migrated.watchedEpisodes['res-murad-highyield']).toEqual([3, 4]);
+    expect(migrated.tasks.length).toBeGreaterThan(10);
+  });
+
   it('exports and imports backup JSON with validation', () => {
     const storage = createMemoryStorage();
     let state = createInitialAppState({ dailyHours: 6 });
     state = toggleEpisodeWatched(state, 'res-zamerican-listening', 2, true);
     state = recordQuizResult(state, {
-      quizId: 'quiz-day2-self-intro-strengths',
+      quizId: 'quiz-day2-tenses-sentence-building',
       completed: true,
       bestScorePct: 92,
       lastScorePct: 92,
@@ -568,7 +613,7 @@ describe('Storage & Backup JSON persistence', () => {
         2,
       ]);
       expect(
-        imported.state.quizProgress['quiz-day2-self-intro-strengths']
+        imported.state.quizProgress['quiz-day2-tenses-sentence-building']
           .bestScorePct,
       ).toBe(92);
     }

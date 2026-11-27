@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Award,
   BookOpen,
+  Bot,
   CalendarCheck2,
   Check,
   CheckCircle2,
@@ -55,6 +56,8 @@ export interface ScheduleTimelineProps {
   onDelayDay: (day: DaySummary) => void;
   onOpenSetup: (initialSection?: SetupSection) => void;
   onQuickOpenResource: (resourceId: string) => void;
+  /** Opens the AI Tutor chat, optionally pre-loading a lesson task as context */
+  onOpenAiTutor?: (task?: StudyTask) => void;
 }
 
 type TimelineFilter = 'all' | 'remaining' | 'delayed' | 'completed';
@@ -86,7 +89,7 @@ const PRIORITY_BADGE_MAP: Record<
   { labelAr: string; className: string }
 > = {
   critical: {
-    labelAr: 'حرج للمقابلة',
+    labelAr: 'أساسي للتقدم',
     className: 'bg-danger-tint text-danger border-danger-border',
   },
   high: {
@@ -149,6 +152,7 @@ export function ScheduleTimeline({
   onDelayDay,
   onOpenSetup,
   onQuickOpenResource,
+  onOpenAiTutor,
 }: ScheduleTimelineProps) {
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [showRationale, setShowRationale] = useState(false);
@@ -330,11 +334,11 @@ export function ScheduleTimeline({
           </div>
         ) : null}
 
-        {/* Quick 1-click access to User's 3 Planned Sources & Track Limit Controls */}
+        {/* Quick 1-click access to Hossam's 3 Planned Sources, AI Tutor & Track Limit Controls */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border-hairline">
           <span className="text-xs font-bold text-ink-muted flex items-center gap-1.5">
             <Layers className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>مصادرك المخططة (جاهزة للمعاينة أو التفعيل):</span>
+            <span>مصادر حسام الأساسية في الخطة (معاينة سريعة):</span>
           </span>
 
           <button
@@ -347,7 +351,7 @@ export function ScheduleTimeline({
 
           <button
             type="button"
-            onClick={() => onQuickOpenResource('res-murad-l2-full')}
+            onClick={() => onQuickOpenResource('res-murad-highyield')}
             className="studio-btn text-xs py-1 px-2.5"
           >
             <span>مراد المستوى ٢ (من ح ٣)</span>
@@ -360,6 +364,17 @@ export function ScheduleTimeline({
           >
             <span>محادثة <bdi dir="ltr">ZAmericanEnglish</bdi></span>
           </button>
+
+          {onOpenAiTutor ? (
+            <button
+              type="button"
+              onClick={() => onOpenAiTutor(undefined)}
+              className="studio-btn studio-btn-primary text-xs py-1 px-2.5"
+            >
+              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>محادثة المعلم الذكي <bdi dir="ltr">AI</bdi></span>
+            </button>
+          ) : null}
 
           <button
             type="button"
@@ -827,6 +842,18 @@ export function ScheduleTimeline({
                                         <span>تأخرت في هذه الجلسة</span>
                                       </button>
                                     ) : null}
+
+                                    {/* AI Tutor shortcut */}
+                                    {onOpenAiTutor ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenAiTutor(task)}
+                                        className="studio-btn studio-btn-ghost text-xs py-1.5 px-2.5 text-primary"
+                                      >
+                                        <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>تدرب مع المعلم <bdi dir="ltr">AI</bdi></span>
+                                      </button>
+                                    ) : null}
                                   </div>
                                 </div>
                               );
@@ -843,7 +870,7 @@ export function ScheduleTimeline({
         </div>
       )}
 
-      {/* Interview Day Milestone Card */}
+      {/* Study Target Milestone Card */}
       <section className="studio-card p-5 border-primary-border bg-primary-tint/50 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -852,22 +879,22 @@ export function ScheduleTimeline({
             </span>
             <div>
               <h3 className="text-base font-extrabold text-ink">
-                يوم المقابلة — {formatArabicDate(state.settings.interviewDate)}
+                يوم الهدف — {formatArabicDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-05')}
               </h3>
               <p className="text-xs text-ink-muted">
-                التاريخ المستهدف: <bdi dir="ltr">{state.settings.interviewDate}</bdi>
+                التاريخ المستهدف: <bdi dir="ltr">{state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-05'}</bdi>
               </p>
             </div>
           </div>
-          <span className="studio-badge bg-primary text-primary-foreground">جاهز بثقة</span>
+          <span className="studio-badge bg-primary text-primary-foreground">مستوى B1 يقترب</span>
         </div>
         <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-          تذكّر في يوم المقابلة: ابتسم بهدوء، خذ نفساً قبل كل إجابة، ركّز على الوضوح لا التعقيد، ولا
-          تتردد في استخدام عبارة{' '}
+          أنت تسير في الطريق الصحيح يا حسام! ركّز على الاستماع والمحادثة يومياً، ولا
+          تتردد في سؤال المعلم الذكي{' '}
           <bdi dir="ltr" className="font-semibold text-ink">
-            "Could you please rephrase that?"
+            AI
           </bdi>{' '}
-          عند الحاجة. بالتوفيق!
+          عن أي جملة أو قاعدة. استمر، الثبات هو المفتاح!
         </p>
       </section>
     </div>

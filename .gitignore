@@ -13,6 +13,7 @@ dist-ssr/
 # Deployment & local caches
 .vercel/
 .tmp/
+supabase/.temp/
 
 # Test reports & traces
 test-results/

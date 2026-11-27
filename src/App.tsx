@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import type {
+  AiChatMessage,
+  AiTutorSettings,
   AppState,
   DaySummary,
   EpisodeRange,
@@ -37,6 +39,7 @@ import {
   rescheduleOnDelay,
   toggleEpisodeWatched,
   toggleTaskStatus,
+  updateAiTutorSettings,
   updatePlaylistLimit,
   updateSettingsAndRebalance,
   updateVideoTimeLimit,
@@ -57,6 +60,7 @@ import { ScheduleTimeline } from '@/components/ScheduleTimeline';
 import { SetupModal, type SetupSection } from '@/components/SetupModal';
 import { YouTubeStudio } from '@/components/YouTubeStudio';
 import { QuizEngine } from '@/components/QuizEngine';
+import { AiTutorChat } from '@/components/AiTutorChat';
 
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
@@ -68,6 +72,9 @@ export function App() {
   const [activeQuizId, setActiveQuizId] = useState<string | undefined>(
     QUIZZES[0]?.id,
   );
+  const [aiLessonContext, setAiLessonContext] = useState<
+    StudyTask | VideoResource | null
+  >(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupSection, setSetupSection] = useState<SetupSection>('general');
   const [showRescheduleBanner, setShowRescheduleBanner] = useState(false);
@@ -354,6 +361,34 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // AI Tutor Handlers
+  const handleOpenAiTutor = (task?: StudyTask) => {
+    setAiLessonContext(task ?? null);
+    setActiveTab('ai');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAppendChatMessages = (messages: AiChatMessage[]) => {
+    if (messages.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      aiChatHistory: [...(prev.aiChatHistory ?? []), ...messages].slice(-100),
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleClearChatHistory = () => {
+    setState((prev) => ({
+      ...prev,
+      aiChatHistory: [],
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleUpdateAiSettings = (patch: Partial<AiTutorSettings>) => {
+    setState((prev) => updateAiTutorSettings(prev, patch));
+  };
+
   // YouTube Studio & Quiz Callbacks
   const handleUpdatePlaylistLimit = (
     resourceId: string,
@@ -448,6 +483,7 @@ export function App() {
     setStudioResourceId(undefined);
     setStudioTaskId(undefined);
     setActiveQuizId(QUIZZES[0]?.id);
+    setAiLessonContext(null);
     setShowRescheduleBanner(false);
   };
 
@@ -561,6 +597,7 @@ export function App() {
             onDelayDay={handleDelayDay}
             onOpenSetup={handleOpenSetup}
             onQuickOpenResource={handleQuickOpenResource}
+            onOpenAiTutor={handleOpenAiTutor}
           />
         ) : null}
 
@@ -603,6 +640,18 @@ export function App() {
             onSelectQuiz={(quizId) => setActiveQuizId(quizId)}
             onSaveQuizProgress={handleSaveQuizProgress}
             onCompleteLinkedTask={handleCompleteLinkedQuizTask}
+            onClose={() => setActiveTab('timeline')}
+          />
+        ) : null}
+
+        {activeTab === 'ai' ? (
+          <AiTutorChat
+            state={state}
+            activeLessonContext={aiLessonContext}
+            onClearLessonContext={() => setAiLessonContext(null)}
+            onAppendChatMessages={handleAppendChatMessages}
+            onClearChatHistory={handleClearChatHistory}
+            onUpdateAiSettings={handleUpdateAiSettings}
             onClose={() => setActiveTab('timeline')}
           />
         ) : null}

@@ -28,7 +28,8 @@ import {
 import type {
   AppState,
   EpisodeRange,
-  InterviewType,
+  EnglishLevel,
+  LearningGoal,
   ResourceCategory,
   RescheduleResult,
   TaskPriority,
@@ -39,6 +40,8 @@ import type {
 import {
   CURRICULUM_RESOURCES,
   DEFAULT_ACTIVE_TRACK_IDS,
+  ENGLISH_LEVEL_METADATA,
+  LEARNING_GOAL_METADATA,
   OPTIONAL_RESOURCES,
   RECOMMENDED_RESOURCES,
   getResourceById,
@@ -95,12 +98,16 @@ export interface SetupModalProps {
   onCloudPullNow?: () => Promise<{ ok: boolean; summaryAr?: string; errorAr?: string }>;
 }
 
-const INTERVIEW_TYPES: Array<{ id: InterviewType; labelAr: string; descAr: string }> = [
-  { id: 'job', labelAr: 'عمل', descAr: 'شركات وتوظيف' },
-  { id: 'visa', labelAr: 'سفارة', descAr: 'تأشيرة وسفر' },
-  { id: 'university', labelAr: 'دراسة', descAr: 'جامعات ومنح' },
-  { id: 'general', labelAr: 'عام', descAr: 'محادثة شاملة' },
+const LEARNING_GOAL_ORDER: LearningGoal[] = [
+  'daily_fluency',
+  'general_foundation',
+  'listening_speaking',
+  'work_career',
 ];
+
+const ENGLISH_LEVEL_ORDER: EnglishLevel[] = ['A1-A2', 'A2-B1', 'B1-B2'];
+
+const MURAD_HIGH_YIELD_EPISODES = [3, 4, 5, 6, 9, 10, 12, 14, 19, 20, 33];
 
 export function SetupModal({
   isOpen,
@@ -134,12 +141,19 @@ export function SetupModal({
 
   // General Settings Form State
   const [startDate, setStartDate] = useState(state.settings.startDate);
-  const [interviewDate, setInterviewDate] = useState(state.settings.interviewDate);
-  const [dailyHours, setDailyHours] = useState(state.settings.dailyHours);
-  const [interviewType, setInterviewType] = useState<InterviewType>(
-    state.settings.interviewType,
+  const [interviewDate, setInterviewDate] = useState(
+    state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-05',
   );
-  const [studentName, setStudentName] = useState(state.settings.studentName ?? '');
+  const [dailyHours, setDailyHours] = useState(state.settings.dailyHours);
+  const [learningGoal, setLearningGoal] = useState<LearningGoal>(
+    state.settings.learningGoal ?? (state.settings.interviewType as LearningGoal | undefined) ?? 'daily_fluency',
+  );
+  const [currentLevel, setCurrentLevel] = useState<EnglishLevel>(
+    state.settings.currentLevel ?? 'A2-B1',
+  );
+  const [studentName, setStudentName] = useState(
+    state.settings.userName || state.settings.studentName || 'حسام',
+  );
 
   // Murad L2 Limits State (Full & High-yield share PLWXso7v6nBWtKbyc1W7x-ZBDG10K1AdS1)
   const muradFullRange = state.settings.playlistLimits['res-murad-l2-full'] ?? {
@@ -152,10 +166,10 @@ export function SetupModal({
   const muradHighRange = state.settings.playlistLimits['res-murad-highyield'] ?? {
     startEpisode: 3,
     endEpisode: 33,
-    selectedEpisodes: [3, 6, 10, 12, 14, 19, 20, 33],
+    selectedEpisodes: MURAD_HIGH_YIELD_EPISODES,
   };
   const [muradSelectedEps, setMuradSelectedEps] = useState<number[]>(
-    muradHighRange.selectedEpisodes ?? [3, 6, 10, 12, 14, 19, 20, 33],
+    muradHighRange.selectedEpisodes ?? MURAD_HIGH_YIELD_EPISODES,
   );
 
   // ZAmericanEnglish Limits State
@@ -188,7 +202,7 @@ export function SetupModal({
   const [customUrl, setCustomUrl] = useState('');
   const [customTitleAr, setCustomTitleAr] = useState('');
   const [customChannel, setCustomChannel] = useState('');
-  const [customCategory, setCustomCategory] = useState<ResourceCategory>('interview');
+  const [customCategory, setCustomCategory] = useState<ResourceCategory>('conversation');
   const [customPriority, setCustomPriority] = useState<TaskPriority>('high');
   const [customMinutes, setCustomMinutes] = useState(25);
   const [customStartMin, setCustomStartMin] = useState(0);
@@ -236,10 +250,15 @@ export function SetupModal({
   useEffect(() => {
     if (!isOpen) return;
     setStartDate(state.settings.startDate);
-    setInterviewDate(state.settings.interviewDate);
+    setInterviewDate(state.settings.targetDate ?? state.settings.interviewDate ?? '2026-12-05');
     setDailyHours(state.settings.dailyHours);
-    setInterviewType(state.settings.interviewType);
-    setStudentName(state.settings.studentName ?? '');
+    setLearningGoal(
+      state.settings.learningGoal ??
+        (state.settings.interviewType as LearningGoal | undefined) ??
+        'daily_fluency',
+    );
+    setCurrentLevel(state.settings.currentLevel ?? 'A2-B1');
+    setStudentName(state.settings.userName || state.settings.studentName || 'حسام');
 
     const mf = state.settings.playlistLimits['res-murad-l2-full'];
     if (mf) {
@@ -289,10 +308,14 @@ export function SetupModal({
     e.preventDefault();
     const res = onApplySettings({
       startDate,
+      targetDate: interviewDate,
       interviewDate,
       dailyHours: Math.max(1, Math.min(14, Number(dailyHours) || 7)),
-      interviewType,
-      studentName: studentName.trim() || undefined,
+      learningGoal,
+      interviewType: learningGoal,
+      currentLevel,
+      userName: studentName.trim() || 'حسام',
+      studentName: studentName.trim() || 'حسام',
     });
     setFeedbackBanner({ type: 'success', textAr: res.rescheduleSummary });
   };
@@ -483,7 +506,7 @@ export function SetupModal({
       titleAr,
       channel,
       category: customCategory,
-      descriptionAr: 'فيديو يوتيوب مخصص أضيف لخطة الإعداد للمقابلة.',
+      descriptionAr: 'فيديو يوتيوب مخصص أضيف لخطة حسام لتعلم الإنجليزية.',
       youtubeUrl: parsedCustomUrl.canonicalUrl,
       videoId: parsedCustomUrl.videoId,
       estMinutes: computedMinutes,
@@ -513,7 +536,7 @@ export function SetupModal({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `english-interview-coach-backup-${state.settings.currentDate}.json`;
+    link.download = `hossam-english-academy-backup-${state.settings.currentDate}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -788,23 +811,62 @@ export function SetupModal({
           {/* SECTION 1: General Settings */}
           {section === 'general' ? (
             <form onSubmit={handleSaveGeneral} className="space-y-5">
+
+              {/* Personalization row: name + level */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="setup-student-name" className="block text-xs font-bold text-ink mb-1">
+                    اسمك (يظهر في الترحيب والإشعارات)
+                  </label>
+                  <input
+                    id="setup-student-name"
+                    type="text"
+                    placeholder="حسام"
+                    value={studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    className="studio-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="setup-level" className="block text-xs font-bold text-ink mb-1">
+                    مستواك الحالي في الإنجليزية
+                  </label>
+                  <select
+                    id="setup-level"
+                    value={currentLevel}
+                    onChange={(e) => setCurrentLevel(e.target.value as EnglishLevel)}
+                    className="studio-input text-sm"
+                  >
+                    {ENGLISH_LEVEL_ORDER.map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        {ENGLISH_LEVEL_METADATA[lvl].labelAr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Learning Goal */}
               <div className="space-y-2">
-                <span className="block text-sm font-extrabold text-ink">نوع المقابلة</span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {INTERVIEW_TYPES.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={interviewType === item.id}
-                      onClick={() => setInterviewType(item.id)}
-                      className={`studio-card studio-card-interactive p-3 text-start space-y-0.5 ${
-                        interviewType === item.id ? 'is-selected' : ''
-                      }`}
-                    >
-                      <div className="text-sm font-extrabold text-ink">{item.labelAr}</div>
-                      <div className="text-xs text-ink-muted">{item.descAr}</div>
-                    </button>
-                  ))}
+                <span className="block text-sm font-extrabold text-ink">هدف التعلم الرئيسي</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {LEARNING_GOAL_ORDER.map((goalId) => {
+                    const meta = LEARNING_GOAL_METADATA[goalId];
+                    return (
+                      <button
+                        key={goalId}
+                        type="button"
+                        aria-pressed={learningGoal === goalId}
+                        onClick={() => setLearningGoal(goalId)}
+                        className={`studio-card studio-card-interactive p-3 text-start space-y-0.5 ${
+                          learningGoal === goalId ? 'is-selected' : ''
+                        }`}
+                      >
+                        <div className="text-sm font-extrabold text-ink">{meta.shortAr}</div>
+                        <div className="text-xs text-ink-muted">{meta.descriptionAr}</div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -828,7 +890,7 @@ export function SetupModal({
                     htmlFor="setup-interview-date"
                     className="block text-xs font-bold text-ink mb-1"
                   >
-                    تاريخ المقابلة المستهدف
+                    التاريخ المستهدف (نهاية الخطة)
                   </label>
                   <input
                     id="setup-interview-date"
@@ -874,45 +936,28 @@ export function SetupModal({
                   </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="setup-student-name"
-                    className="block text-xs font-bold text-ink mb-1"
-                  >
-                    الاسم أو المسمى الوظيفي (اختياري)
-                  </label>
-                  <input
-                    id="setup-student-name"
-                    type="text"
-                    placeholder="مثال: أحمد · مهندس برمجيات"
-                    value={studentName}
-                    onChange={(e) => setStudentName(e.target.value)}
-                    className="studio-input"
-                  />
-                </div>
-              </div>
-
-              {/* 4-Slot Capacity Breakdown Preview */}
-              <div className="rounded-xl border border-border-hairline bg-surface p-3.5 space-y-2">
-                <span className="text-xs font-bold text-ink-muted block">
-                  توزيع الفترات اليومية الأربع بناءً على {dailyHours} ساعات:
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
-                  <div className="rounded-lg bg-surface-muted p-2">
-                    <span className="block font-bold text-primary">الصباح ١</span>
-                    <span className="text-ink-muted">{slotPreview.morning1} دقيقة</span>
-                  </div>
-                  <div className="rounded-lg bg-surface-muted p-2">
-                    <span className="block font-bold text-primary">الصباح ٢</span>
-                    <span className="text-ink-muted">{slotPreview.morning2} دقيقة</span>
-                  </div>
-                  <div className="rounded-lg bg-surface-muted p-2">
-                    <span className="block font-bold text-primary">المساء ١</span>
-                    <span className="text-ink-muted">{slotPreview.evening1} دقيقة</span>
-                  </div>
-                  <div className="rounded-lg bg-surface-muted p-2">
-                    <span className="block font-bold text-primary">المساء ٢</span>
-                    <span className="text-ink-muted">{slotPreview.evening2} دقيقة</span>
+                {/* 4-Slot Capacity Breakdown Preview */}
+                <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-1.5">
+                  <span className="text-[11px] font-bold text-ink-muted block">
+                    توزيع الفترات اليومية الأربع:
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5 text-xs tabular-nums">
+                    <div className="rounded-lg bg-surface-muted px-2 py-1">
+                      <span className="font-bold text-primary">الصباح ١</span>
+                      <span className="text-ink-muted"> {slotPreview.morning1} د</span>
+                    </div>
+                    <div className="rounded-lg bg-surface-muted px-2 py-1">
+                      <span className="font-bold text-primary">الصباح ٢</span>
+                      <span className="text-ink-muted"> {slotPreview.morning2} د</span>
+                    </div>
+                    <div className="rounded-lg bg-surface-muted px-2 py-1">
+                      <span className="font-bold text-primary">المساء ١</span>
+                      <span className="text-ink-muted"> {slotPreview.evening1} د</span>
+                    </div>
+                    <div className="rounded-lg bg-surface-muted px-2 py-1">
+                      <span className="font-bold text-primary">المساء ٢</span>
+                      <span className="text-ink-muted"> {slotPreview.evening2} د</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -920,7 +965,7 @@ export function SetupModal({
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <button type="submit" className="studio-btn studio-btn-primary text-sm">
                   <Check className="h-4 w-4" aria-hidden="true" />
-                  <span>حفظ الإعدادات وإعادة موازنة الجدول</span>
+                  <span>حفظ إعدادات حسام وإعادة موازنة الجدول</span>
                 </button>
               </div>
             </form>
@@ -931,9 +976,9 @@ export function SetupModal({
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-border bg-primary-tint/50 p-3.5">
                 <p className="text-xs sm:text-sm text-ink leading-relaxed">
-                  <strong>الخطة الذهبية الموصى بها</strong> مفعلة افتراضياً للتركيز على المقابلة، مع
-                  إمكانية ضبط حدود حلقات مراد و <bdi dir="ltr">ZAmericanEnglish</bdi> ومقاطع الـ ١٠٠
-                  ساعة أو تفعيل أي مسار إضافي هنا.
+                  <strong>الخطة الذهبية الموصى بها لحسام</strong> مفعلة افتراضياً لبناء الإنجليزية خطوة
+                  بخطوة، مع إمكانية ضبط حدود حلقات مراد و <bdi dir="ltr">ZAmericanEnglish</bdi> ومقاطع
+                  الـ ١٠٠ ساعة أو تفعيل أي مسار إضافي هنا.
                 </p>
                 <button
                   type="button"
@@ -972,7 +1017,7 @@ export function SetupModal({
                 <div className="rounded-xl bg-surface-muted/70 border border-border-hairline p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-ink">
-                      المسار الموصى به (الحلقات المنتقاة الأعلى تأثيراً للمقابلة):
+                      المسار الموصى به (أهم الحلقات المنتقاة لبناء المحادثة والقواعد):
                     </span>
                     <button
                       type="button"
@@ -986,7 +1031,7 @@ export function SetupModal({
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {[3, 6, 10, 12, 14, 19, 20, 33].map((epNum) => {
+                    {MURAD_HIGH_YIELD_EPISODES.map((epNum) => {
                       const selected = muradSelectedEps.includes(epNum);
                       return (
                         <button
@@ -1146,16 +1191,16 @@ export function SetupModal({
                   </div>
                 </div>
 
-                {/* Conversation Level 1 (Optional / Airport) */}
+                {/* Conversation Level 1 */}
                 <div className="rounded-xl bg-surface border border-border-hairline p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="text-xs font-bold text-ink block">
-                        كورس المحادثة المستوى الأول (اختياري — <bdi dir="ltr">PLp22-4PivYmKp2aC7PI7K0POsf812xLBN</bdi>)
+                        كورس المحادثة المستوى الأول (موصى به — <bdi dir="ltr">PLp22-4PivYmKp2aC7PI7K0POsf812xLBN</bdi>)
                       </span>
                       <span className="text-[11px] text-ink-muted">
                         ٩ حلقات تبدأ بمحادثة المطار (<bdi dir="ltr">82a1udwePtk</bdi>) — مثالية
-                        لمقابلات التأشيرة.
+                        للمحادثات اليومية والسفر.
                       </span>
                     </div>
                     <button
@@ -1383,7 +1428,7 @@ export function SetupModal({
                     <input
                       id="custom-yt-title"
                       type="text"
-                      placeholder="مثال: مراجعة عبارات المقابلة الشخصية"
+                      placeholder="مثال: درس محادثة يومية أو قاعدة مهمة"
                       value={customTitleAr}
                       onChange={(e) => setCustomTitleAr(e.target.value)}
                       className="studio-input text-sm"
@@ -1415,11 +1460,13 @@ export function SetupModal({
                       onChange={(e) => setCustomCategory(e.target.value as ResourceCategory)}
                       className="studio-input text-sm"
                     >
-                      <option value="interview">مقابلة</option>
+                      <option value="conversation">محادثة يومية</option>
+                      <option value="listening">استماع طبيعي</option>
+                      <option value="grammar">قواعد عملية</option>
                       <option value="shadowing">تظليل صوتي</option>
-                      <option value="conversation">محادثة</option>
-                      <option value="foundation">تأسيس وقواعد</option>
-                      <option value="mock">محاكاة كاملة</option>
+                      <option value="foundation">تأسيس ومفردات</option>
+                      <option value="practice_hub">تطبيق وممارسة</option>
+                      <option value="work_career">تواصل مهني</option>
                       <option value="custom">مخصص</option>
                     </select>
                   </div>
@@ -1433,7 +1480,7 @@ export function SetupModal({
                       onChange={(e) => setCustomPriority(e.target.value as TaskPriority)}
                       className="studio-input text-sm"
                     >
-                      <option value="critical">حرج للمقابلة</option>
+                      <option value="critical">أساسي للتقدم</option>
                       <option value="high">أولوية عالية</option>
                       <option value="normal">عادي / داعم</option>
                     </select>

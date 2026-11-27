@@ -1,0 +1,1128 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Send,
+  Settings2,
+  Sparkles,
+  Trash2,
+  Volume2,
+  VolumeX,
+  Wifi,
+  X,
+} from 'lucide-react';
+import type {
+  AiChatMessage,
+  AiProviderId,
+  AiTutorMode,
+  AiTutorSettings,
+  AppState,
+  StudyTask,
+  VideoResource,
+} from '@/types/coach';
+import {
+  AI_PROVIDERS,
+  AI_TUTOR_MODES,
+  DEFAULT_AI_TUTOR_SETTINGS,
+  GITHUB_FREE_LLM_REPOS,
+  getAiProviderById,
+} from '@/data/aiProviders';
+import { ENGLISH_LEVEL_METADATA, LEARNING_GOAL_METADATA } from '@/data/curriculum';
+import {
+  sendAiTutorMessage,
+  testAiProviderConnection,
+  type TestProviderConnectionResult,
+} from '@/utils/aiTutor';
+import { getScheduleMetrics } from '@/utils/scheduler';
+
+export interface AiTutorChatProps {
+  state: AppState;
+  activeLessonContext?: StudyTask | VideoResource | null;
+  onClearLessonContext?: () => void;
+  onAppendChatMessages: (messages: AiChatMessage[]) => void;
+  onClearChatHistory?: () => void;
+  onUpdateAiSettings: (patch: Partial<AiTutorSettings>) => void;
+  onClose?: () => void;
+}
+
+interface BrowserSpeechRecognitionAlternative {
+  transcript: string;
+}
+
+interface BrowserSpeechRecognitionResult {
+  0?: BrowserSpeechRecognitionAlternative;
+}
+
+interface BrowserSpeechRecognitionEvent {
+  results?: ArrayLike<BrowserSpeechRecognitionResult>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+interface StarterChip {
+  id: string;
+  mode: AiTutorMode;
+  enPrompt: string;
+  arLabel: string;
+}
+
+const STARTER_CHIPS: StarterChip[] = [
+  {
+    id: 'chip-intro',
+    mode: 'daily_chat',
+    enPrompt: 'Introduce yourself to me',
+    arLabel: 'عرّفني بنفسك وابدأ التعارف',
+  },
+  {
+    id: 'chip-correct',
+    mode: 'grammar_fix',
+    enPrompt: 'Correct: I am work here since two years',
+    arLabel: 'صحّح: I am work here since two years',
+  },
+  {
+    id: 'chip-quiz',
+    mode: 'lesson_quiz',
+    enPrompt: "Quiz me on today's lesson",
+    arLabel: 'اختبرني في درس اليوم',
+  },
+  {
+    id: 'chip-coffee',
+    mode: 'roleplay',
+    enPrompt: "Let's practice ordering coffee",
+    arLabel: 'تمثيل موقف: طلب قهوة',
+  },
+];
+
+function isArabicDominant(text: string): boolean {
+  const arabicMatches = text.match(/[\u0600-\u06FF]/g) ?? [];
+  const latinMatches = text.match(/[A-Za-z]/g) ?? [];
+  return arabicMatches.length >= latinMatches.length && arabicMatches.length > 0;
+}
+
+function hasLatinLetters(text: string): boolean {
+  return /[A-Za-z]{2,}/.test(text);
+}
+
+function extractEnglishForSpeech(content: string): { text: string; lang: string } {
+  const lines = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const englishLines = lines.filter((line) => {
+    const clean = line.replace(/[✅❌💡📊🎯📌☕✈️🤝]/g, '').trim();
+    if (!clean) return false;
+    const latin = (clean.match(/[A-Za-z]/g) ?? []).length;
+    const arabic = (clean.match(/[\u0600-\u06FF]/g) ?? []).length;
+    return latin > arabic && latin >= 4;
+  });
+
+  if (englishLines.length > 0) {
+    return {
+      text: englishLines
+        .join('. ')
+        .replace(/[✅❌💡📊🎯📌☕✈️🤝"]/g, '')
+        .trim(),
+      lang: 'en-US',
+    };
+  }
+
+  const quotedEnglish = content.match(/"([A-Za-z0-9\s,'’.!?-]+)"/g);
+  if (quotedEnglish && quotedEnglish.length > 0) {
+    return {
+      text: quotedEnglish.map((q) => q.replace(/"/g, '')).join('. '),
+      lang: 'en-US',
+    };
+  }
+
+  return {
+    text: content.replace(/[✅❌💡📊🎯📌☕✈️🤝]/g, '').trim(),
+    lang: isArabicDominant(content) ? 'ar-SA' : 'en-US',
+  };
+}
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+
+function formatMessageTime(iso: string): string {
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '';
+    return dt.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+export function AiTutorChat({
+  state,
+  activeLessonContext,
+  onClearLessonContext,
+  onAppendChatMessages,
+  onClearChatHistory,
+  onUpdateAiSettings,
+  onClose,
+}: AiTutorChatProps) {
+  const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const userName = state.settings.userName || 'حسام';
+  const activeProvider = useMemo(
+    () => getAiProviderById(aiSettings.providerId),
+    [aiSettings.providerId],
+  );
+  const metrics = useMemo(() => getScheduleMetrics(state), [state]);
+  const chatHistory = state.aiChatHistory ?? [];
+
+  const [mode, setMode] = useState<AiTutorMode>(aiSettings.defaultMode ?? 'daily_chat');
+  const [inputText, setInputText] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [showProvidersDrawer, setShowProvidersDrawer] = useState(false);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState<string>(
+    aiSettings.apiKeys?.[aiSettings.providerId] ?? '',
+  );
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [connectionResult, setConnectionResult] =
+    useState<TestProviderConnectionResult | null>(null);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [voiceNoticeAr, setVoiceNoticeAr] = useState<string | null>(null);
+  const [isListening, setIsListening] = useState(false);
+
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+
+  const speechSynthSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined';
+  const speechRecSupported = useMemo(() => getSpeechRecognitionCtor() !== null, []);
+
+  // Sync key draft when active provider changes
+  useEffect(() => {
+    setApiKeyDraft(aiSettings.apiKeys?.[aiSettings.providerId] ?? '');
+    setConnectionResult(null);
+  }, [aiSettings.providerId, aiSettings.apiKeys]);
+
+  // Sync mode if external defaultMode updates
+  useEffect(() => {
+    if (aiSettings.defaultMode) {
+      setMode(aiSettings.defaultMode);
+    }
+  }, [aiSettings.defaultMode]);
+
+  // Auto-scroll when messages arrive
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [chatHistory.length, isSending]);
+
+  // Cleanup speech synthesis & mic on unmount
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  const speakMessage = (msgId: string, content: string) => {
+    if (!speechSynthSupported) {
+      setVoiceNoticeAr('النطق الصوتي التلقائي غير متاح في هذا المتصفح.');
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    if (speakingMessageId === msgId) {
+      setSpeakingMessageId(null);
+      return;
+    }
+
+    const { text, lang } = extractEnglishForSpeech(content);
+    if (!text) return;
+
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = lang;
+      utterance.rate = 0.94;
+      utterance.onend = () => setSpeakingMessageId(null);
+      utterance.onerror = () => setSpeakingMessageId(null);
+      setSpeakingMessageId(msgId);
+      setVoiceNoticeAr(null);
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      setSpeakingMessageId(null);
+      setVoiceNoticeAr('تعذر تشغيل الصوت في المتصفح الحالي.');
+    }
+  };
+
+  const handleToggleMicrophone = () => {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceNoticeAr('إدخال المايكروفون (SpeechRecognition) غير مدعوم في هذا المتصفح.');
+      return;
+    }
+
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+
+    try {
+      const recognition = new Ctor();
+      recognition.lang = 'en-US';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+        if (transcript) {
+          setInputText((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+        }
+      };
+      recognition.onerror = () => {
+        setIsListening(false);
+        setVoiceNoticeAr('تعذر التقاط الصوت من المايكروفون — تأكد من منح الإذن.');
+      };
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+      recognitionRef.current = recognition;
+      setVoiceNoticeAr(null);
+      setIsListening(true);
+      recognition.start();
+    } catch {
+      setIsListening(false);
+      setVoiceNoticeAr('تعذر بدء المايكروفون.');
+    }
+  };
+
+  const handleModeChange = (nextMode: AiTutorMode) => {
+    setMode(nextMode);
+    onUpdateAiSettings({ defaultMode: nextMode });
+  };
+
+  const handleSendMessage = async (
+    overrideText?: string,
+    overrideMode?: AiTutorMode,
+  ) => {
+    const textToSend = (overrideText ?? inputText).trim();
+    const activeMode = overrideMode ?? mode;
+    if (!textToSend || isSending) return;
+
+    if (!overrideText) {
+      setInputText('');
+    }
+    if (overrideMode && overrideMode !== mode) {
+      handleModeChange(overrideMode);
+    }
+
+    const userMsg: AiChatMessage = {
+      id: `user-msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: 'user',
+      content: textToSend,
+      createdAt: new Date().toISOString(),
+      mode: activeMode,
+      lessonTagAr: activeLessonContext?.titleAr,
+    };
+
+    onAppendChatMessages([userMsg]);
+    setIsSending(true);
+    setVoiceNoticeAr(null);
+
+    try {
+      const result = await sendAiTutorMessage({
+        userMessage: textToSend,
+        state,
+        mode: activeMode,
+        history: [...chatHistory, userMsg],
+        lessonContext: activeLessonContext,
+      });
+
+      const enrichedAssistantMsg: AiChatMessage = result.fallbackNoticeAr
+        ? {
+            ...result.assistantMessage,
+            lessonTagAr: result.assistantMessage.lessonTagAr ?? result.fallbackNoticeAr,
+          }
+        : result.assistantMessage;
+
+      onAppendChatMessages([enrichedAssistantMsg]);
+
+      if (aiSettings.autoSpeak && speechSynthSupported) {
+        speakMessage(enrichedAssistantMsg.id, enrichedAssistantMsg.content);
+      }
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleSelectProvider = (providerId: AiProviderId) => {
+    const info = getAiProviderById(providerId);
+    setConnectionResult(null);
+    onUpdateAiSettings({
+      providerId,
+      model: info.defaultModel,
+    });
+  };
+
+  const handleSaveApiKey = (nextKey: string) => {
+    setApiKeyDraft(nextKey);
+    onUpdateAiSettings({
+      apiKeys: {
+        ...aiSettings.apiKeys,
+        [aiSettings.providerId]: nextKey.trim(),
+      },
+    });
+  };
+
+  const handleClearApiKey = () => {
+    setApiKeyDraft('');
+    setConnectionResult(null);
+    onUpdateAiSettings({
+      apiKeys: {
+        ...aiSettings.apiKeys,
+        [aiSettings.providerId]: '',
+      },
+    });
+  };
+
+  const handleTestConnection = async () => {
+    setTestingConnection(true);
+    setConnectionResult(null);
+    try {
+      const result = await testAiProviderConnection(
+        aiSettings.providerId,
+        aiSettings.model || activeProvider.defaultModel,
+        apiKeyDraft.trim() || aiSettings.apiKeys?.[aiSettings.providerId],
+      );
+      setConnectionResult(result);
+    } finally {
+      setTestingConnection(false);
+    }
+  };
+
+  const currentLevelLabel =
+    ENGLISH_LEVEL_METADATA[state.settings.currentLevel]?.labelAr ??
+    state.settings.currentLevel;
+  const currentGoalLabel =
+    LEARNING_GOAL_METADATA[state.settings.learningGoal]?.labelAr ??
+    state.settings.learningGoal;
+
+  return (
+    <section
+      aria-label="المعلم الذكي بالذكاء الاصطناعي لتدريب حسام"
+      className="space-y-5"
+    >
+      {/* Top Header & Context Summary */}
+      <div className="studio-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary border border-primary-border">
+              <Bot className="h-6 w-6" aria-hidden="true" />
+            </span>
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg sm:text-xl font-bold text-ink">
+                  المعلم الذكي — يتابع مع {userName}
+                </h2>
+                <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                  {activeProvider.nameAr}
+                </span>
+              </div>
+              <p className="text-sm text-ink-muted">
+                مدربك الشخصي للمحادثة، تصحيح الأخطاء، الاختبارات السريعة، وتمثيل المواقف عبر نماذج مجانية من GitHub أو المحرك المدمج
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowProvidersDrawer((prev) => !prev)}
+              aria-expanded={showProvidersDrawer}
+              className={`studio-btn text-xs sm:text-sm ${
+                showProvidersDrawer ? 'is-selected' : ''
+              }`}
+            >
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+              <span>إعدادات الموديلات ومفاتيح GitHub المجانية</span>
+              {showProvidersDrawer ? (
+                <ChevronUp className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            {onClose ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="studio-btn studio-btn-ghost text-sm"
+              >
+                العودة للجدول
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Live Student Context Badges */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="studio-badge bg-slate-tint text-slate-accent border-border-strong">
+            المستوى: {currentLevelLabel}
+          </span>
+          <span className="studio-badge bg-surface-muted text-ink border-border-hairline">
+            الهدف: {currentGoalLabel}
+          </span>
+          <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+            المهام المنجزة: {metrics.completedTasks} / {metrics.totalTasks} ({metrics.completionPct}%)
+          </span>
+          <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
+            الاختبارات: {metrics.completedQuizzesCount} / {metrics.totalQuizzesCount} · المتوسط{' '}
+            {metrics.averageQuizScorePct}%
+          </span>
+          <span className="studio-badge bg-surface-muted text-ink-subtle border-border-hairline">
+            الموديل النشط:{' '}
+            <bdi dir="ltr" className="font-bold text-ink">
+              {aiSettings.model || activeProvider.defaultModel}
+            </bdi>
+          </span>
+        </div>
+
+        {/* Active Lesson Context Handoff Banner */}
+        {activeLessonContext ? (
+          <div className="rounded-xl border border-primary-border bg-primary-tint/70 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-primary">
+              <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                الدرس المرتبط حالياً للتدريب: {activeLessonContext.titleAr}
+                {activeLessonContext.titleEn ? (
+                  <>
+                    {' '}
+                    (<bdi dir="ltr">{activeLessonContext.titleEn}</bdi>)
+                  </>
+                ) : null}
+              </span>
+            </div>
+            {onClearLessonContext ? (
+              <button
+                type="button"
+                onClick={onClearLessonContext}
+                className="studio-btn studio-btn-ghost text-xs py-1 px-2.5"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>إلغاء ربط الدرس</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Collapsible Free GitHub LLM Providers & API Keys Drawer */}
+        {showProvidersDrawer ? (
+          <div
+            aria-label="إعدادات الموديلات ومفاتيح GitHub المجانية"
+            className="rounded-2xl border border-border-strong bg-surface-muted/60 p-4 sm:p-5 space-y-5"
+          >
+            {/* GitHub Verified Directories Banner */}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2 text-sm font-bold text-ink">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  className="h-4 w-4 text-primary shrink-0"
+                  aria-hidden="true"
+                >
+                  <path d="M12 0.5C5.37 0.5 0 5.87 0 12.5c0 5.31 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58 0-.29-.01-1.05-.02-2.06-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.21.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6.01 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.49 5.92.43.37.81 1.1.81 2.22 0 1.6-.01 2.89-.01 3.28 0 .32.22.7.82.58A12.01 12.01 0 0 0 24 12.5C24 5.87 18.63 0.5 12 0.5Z" />
+                </svg>
+                <span>أدلة GitHub الموثوقة لمفاتيح API والموديلات المجانية (بدون بطاقة بنكية):</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {GITHUB_FREE_LLM_REPOS.map((repo) => (
+                  <a
+                    key={repo.id}
+                    href={repo.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="studio-card studio-card-interactive p-3.5 flex items-start justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-sm font-bold text-primary">
+                        <bdi dir="ltr">{repo.name}</bdi>
+                      </p>
+                      <p className="text-xs text-ink-muted leading-relaxed">
+                        {repo.summaryAr}
+                      </p>
+                    </div>
+                    <ExternalLink className="h-4 w-4 shrink-0 text-primary mt-0.5" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            </div>
+
+            {/* Provider Selector Grid */}
+            <div className="space-y-2.5">
+              <h3 className="text-sm font-bold text-ink">اختر مزود الذكاء الاصطناعي:</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {AI_PROVIDERS.map((prov) => {
+                  const selected = prov.id === aiSettings.providerId;
+                  const hasSavedKey = Boolean(aiSettings.apiKeys?.[prov.id]?.trim());
+                  return (
+                    <button
+                      key={prov.id}
+                      type="button"
+                      onClick={() => handleSelectProvider(prov.id)}
+                      aria-pressed={selected}
+                      className={`studio-card studio-card-interactive p-3 text-start flex flex-col justify-between gap-2 ${
+                        selected ? 'is-selected' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-1.5">
+                        <span className="text-xs font-bold text-ink leading-snug">
+                          {prov.nameAr}
+                        </span>
+                        {hasSavedKey ? (
+                          <CheckCircle2
+                            className="h-4 w-4 shrink-0 text-success"
+                            aria-label="مفتاح محفوظ"
+                          />
+                        ) : null}
+                      </div>
+                      <div className="space-y-1">
+                        <span
+                          className={`studio-badge text-[11px] ${
+                            !prov.requiresKey
+                              ? 'bg-primary-tint text-primary border-primary-border'
+                              : 'bg-surface-muted text-ink-muted border-border-hairline'
+                          }`}
+                        >
+                          {prov.badgeAr}
+                        </span>
+                        <p className="text-[11px] text-ink-subtle line-clamp-2">
+                          {prov.rateLimitAr}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Active Provider Configuration Panel */}
+            <div className="studio-card p-4 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm sm:text-base font-bold text-ink">
+                      {activeProvider.nameAr}
+                    </h4>
+                    <span className="studio-badge bg-slate-tint text-slate-accent border-border-strong">
+                      <bdi dir="ltr">{activeProvider.nameEn}</bdi>
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-ink-muted">
+                    {activeProvider.descriptionAr}
+                  </p>
+                  <p className="text-xs text-ink-subtle">{activeProvider.signupNoteAr}</p>
+                </div>
+
+                {activeProvider.getKeyUrl ? (
+                  <a
+                    href={activeProvider.getKeyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="studio-btn studio-btn-primary text-xs shrink-0"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>احصل على مفتاح مجاني</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-end">
+                {/* Model Picker */}
+                <div>
+                  <label
+                    htmlFor="ai-model-select"
+                    className="block text-xs font-bold text-ink-muted mb-1"
+                  >
+                    الموديل المستخدم
+                  </label>
+                  <select
+                    id="ai-model-select"
+                    value={aiSettings.model || activeProvider.defaultModel}
+                    onChange={(e) => onUpdateAiSettings({ model: e.target.value })}
+                    className="studio-input text-sm"
+                  >
+                    {activeProvider.availableModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.labelAr} ({m.id})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* API Key Input (shown for key-required providers and optional-token llm7) */}
+                {activeProvider.id !== 'local' && activeProvider.id !== 'ovhcloud' ? (
+                  <div>
+                    <label
+                      htmlFor="ai-provider-key-input"
+                      className="block text-xs font-bold text-ink-muted mb-1"
+                    >
+                      {activeProvider.requiresKey
+                        ? 'مفتاح API المجاني (يُحفظ محلياً في متصفحك فقط)'
+                        : 'توكن مجاني اختياري (اختياري — يعمل بدونه عبر البروكسي)'}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="ai-provider-key-input"
+                        type={showApiKey ? 'text' : 'password'}
+                        dir="ltr"
+                        value={apiKeyDraft}
+                        onChange={(e) => handleSaveApiKey(e.target.value)}
+                        placeholder={`Paste ${activeProvider.nameEn} free API key...`}
+                        className="studio-input text-sm font-latin text-start flex-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey((prev) => !prev)}
+                        aria-label={showApiKey ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
+                        className="studio-btn p-2.5 shrink-0"
+                      >
+                        {showApiKey ? (
+                          <EyeOff className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                      {apiKeyDraft ? (
+                        <button
+                          type="button"
+                          onClick={handleClearApiKey}
+                          aria-label="مسح المفتاح"
+                          className="studio-btn studio-btn-ghost p-2.5 shrink-0 text-danger"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-primary-border bg-primary-tint/50 px-3.5 py-2.5 text-xs text-primary font-semibold">
+                    هذا الخيار يعمل تلقائياً بدون الحاجة لإدخال أي مفتاح API!
+                  </div>
+                )}
+              </div>
+
+              {/* Test Connection + Auto-Speak + Clear Chat */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-hairline pt-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={testingConnection}
+                    data-loading={testingConnection ? 'true' : undefined}
+                    onClick={handleTestConnection}
+                    className="studio-btn studio-btn-primary text-xs sm:text-sm"
+                  >
+                    <Wifi className="h-4 w-4" aria-hidden="true" />
+                    <span>{testingConnection ? 'جارٍ اختبار الاتصال...' : 'اختبار الاتصال'}</span>
+                  </button>
+
+                  <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(aiSettings.autoSpeak)}
+                      onChange={(e) =>
+                        onUpdateAiSettings({ autoSpeak: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-primary rounded"
+                    />
+                    <span>نطق ردود المعلم بالإنجليزية تلقائياً</span>
+                  </label>
+                </div>
+
+                {onClearChatHistory && chatHistory.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={onClearChatHistory}
+                    className="studio-btn studio-btn-ghost text-xs text-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>مسح سجل المحادثة</span>
+                  </button>
+                ) : null}
+              </div>
+
+              {connectionResult ? (
+                <div
+                  role="status"
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm ${
+                    connectionResult.ok
+                      ? 'border-success-border bg-success-tint/60 text-success'
+                      : 'border-warning-border bg-warning-tint text-warning-hover'
+                  }`}
+                >
+                  {connectionResult.ok ? (
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        تم الاتصال بنجاح بـ <bdi dir="ltr">{connectionResult.model}</bdi>!
+                      </p>
+                      {connectionResult.replyPreview ? (
+                        <p dir="ltr" className="font-latin text-start text-ink">
+                          <bdi dir="ltr">{connectionResult.replyPreview}</bdi>
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="font-semibold">{connectionResult.errorAr}</p>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Practice Modes + Quick Starter Chips */}
+      <div className="studio-card p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="أوضاع التدريب مع المعلم الذكي">
+            {AI_TUTOR_MODES.map((m) => {
+              const selected = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => handleModeChange(m.id)}
+                  className={`studio-btn text-xs sm:text-sm py-1.5 px-3.5 ${
+                    selected ? 'is-selected' : ''
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{m.labelAr}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onUpdateAiSettings({ autoSpeak: !aiSettings.autoSpeak })}
+            aria-pressed={Boolean(aiSettings.autoSpeak)}
+            className="studio-btn studio-btn-ghost text-xs py-1.5 px-3"
+          >
+            {aiSettings.autoSpeak ? (
+              <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
+            ) : (
+              <VolumeX className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{aiSettings.autoSpeak ? 'النطق التلقائي مفعّل' : 'تفعيل النطق التلقائي'}</span>
+          </button>
+        </div>
+
+        {/* Quick Starter Chips */}
+        <div className="space-y-1.5">
+          <span className="text-xs font-bold text-ink-subtle block">
+            اقتراحات بداية سريعة (اضغط للإرسال الفوري):
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {activeLessonContext ? (
+              <button
+                type="button"
+                disabled={isSending}
+                onClick={() =>
+                  handleSendMessage(
+                    `Let's practice my current lesson: "${activeLessonContext.titleEn || activeLessonContext.titleAr}". Please give me 2 simple phrases and ask me one question.`,
+                    'daily_chat',
+                  )
+                }
+                className="studio-btn studio-btn-primary text-xs py-1.5 px-3"
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>تدرّب على هذا الدرس معي الآن</span>
+              </button>
+            ) : null}
+
+            {STARTER_CHIPS.map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                disabled={isSending}
+                onClick={() => handleSendMessage(chip.enPrompt, chip.mode)}
+                className="studio-btn text-xs py-1.5 px-3 flex items-center gap-2"
+              >
+                <span>{chip.arLabel}</span>
+                <span className="text-ink-subtle hidden sm:inline">·</span>
+                <bdi dir="ltr" className="font-latin text-primary hidden sm:inline">
+                  {chip.enPrompt}
+                </bdi>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Chat Conversation Window */}
+      <div className="studio-card overflow-hidden flex flex-col">
+        <div
+          role="log"
+          aria-live="polite"
+          aria-label="سجل المحادثة مع المعلم الذكي"
+          className="p-4 sm:p-5 space-y-4 max-h-[32rem] min-h-[18rem] overflow-y-auto bg-canvas/50"
+        >
+          {chatHistory.length === 0 ? (
+            <div className="rounded-2xl border border-primary-border bg-surface p-5 space-y-3">
+              <div className="flex items-center gap-2.5 text-primary font-bold">
+                <MessageSquare className="h-5 w-5" aria-hidden="true" />
+                <span>أهلاً بك يا {userName}! معلمك الذكي جاهز للبدء.</span>
+              </div>
+              <p className="text-sm text-ink-muted leading-relaxed">
+                اكتب أي جملة بالإنجليزية (أو اسأل بالعربي)، وسأساعدك في تحسينها وتصحيحها والتحدث معك حسب خطتك اليومية ومستواك ({state.settings.currentLevel}).
+              </p>
+              <div dir="ltr" className="rounded-xl bg-surface-muted/80 border border-border-hairline p-3 text-sm font-latin text-ink text-start">
+                <bdi dir="ltr">
+                  Hi {userName}! Ready to practice? Tell me how your day is going or share one sentence in English!
+                </bdi>
+              </div>
+            </div>
+          ) : (
+            chatHistory.map((msg) => {
+              const isUser = msg.role === 'user';
+              const isSpeaking = speakingMessageId === msg.id;
+              const lines = msg.content.split(/\r?\n/);
+
+              return (
+                <article
+                  key={msg.id}
+                  className={`flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
+                >
+                  <div
+                    className={`w-full max-w-3xl rounded-2xl p-4 space-y-2.5 shadow-sm border ${
+                      isUser
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-surface text-ink border-border-hairline'
+                    }`}
+                  >
+                    {/* Message Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`font-bold ${
+                            isUser ? 'text-primary-foreground' : 'text-primary'
+                          }`}
+                        >
+                          {isUser ? userName : 'المعلم الذكي AI'}
+                        </span>
+                        {!isUser && msg.providerId ? (
+                          <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[10px]">
+                            <bdi dir="ltr">
+                              {msg.providerId === 'local'
+                                ? 'Offline Coach'
+                                : `${msg.providerId}${msg.model ? ` · ${msg.model}` : ''}`}
+                            </bdi>
+                          </span>
+                        ) : null}
+                        {msg.usedFallback ? (
+                          <span className="studio-badge bg-warning-tint text-warning border-warning-border text-[10px]">
+                            بديل ذكي تلقائي
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {!isUser ? (
+                          <button
+                            type="button"
+                            onClick={() => speakMessage(msg.id, msg.content)}
+                            aria-pressed={isSpeaking}
+                            className={`studio-btn py-1 px-2.5 text-xs ${
+                              isSpeaking ? 'is-selected' : ''
+                            }`}
+                          >
+                            <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{isSpeaking ? 'إيقاف الصوت' : 'استمع للنطق 🔊'}</span>
+                          </button>
+                        ) : null}
+                        <span
+                          className={`tabular-nums ${
+                            isUser ? 'text-primary-foreground/80' : 'text-ink-subtle'
+                          }`}
+                        >
+                          {formatMessageTime(msg.createdAt)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Message Content with smart per-line RTL/LTR isolation */}
+                    <div className="space-y-1.5 text-sm sm:text-base leading-relaxed">
+                      {lines.map((line, i) => {
+                        const trimmedLine = line.trim();
+                        if (!trimmedLine) {
+                          return <div key={i} className="h-1" aria-hidden="true" />;
+                        }
+                        const arabicLine = isArabicDominant(trimmedLine);
+                        const latinLine = !arabicLine && hasLatinLetters(trimmedLine);
+                        return (
+                          <p
+                            key={i}
+                            dir={latinLine ? 'ltr' : arabicLine ? 'rtl' : 'auto'}
+                            className={`break-words ${
+                              latinLine ? 'font-latin text-start' : 'text-start'
+                            }`}
+                          >
+                            {latinLine ? (
+                              <bdi dir="ltr">{trimmedLine}</bdi>
+                            ) : (
+                              trimmedLine
+                            )}
+                          </p>
+                        );
+                      })}
+                    </div>
+
+                    {!isUser && msg.usedFallback && msg.lessonTagAr ? (
+                      <p className="text-[11px] text-ink-subtle border-t border-border-hairline pt-2">
+                        {msg.lessonTagAr}
+                      </p>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })
+          )}
+
+          {isSending ? (
+            <div className="flex items-end flex-col">
+              <div
+                role="status"
+                className="rounded-2xl border border-primary-border bg-primary-tint/50 px-4 py-3 text-sm font-semibold text-primary flex items-center gap-2"
+              >
+                <Sparkles className="h-4 w-4 animate-pulse" aria-hidden="true" />
+                <span>المعلم الذكي يراجع رسالتك ويكتب الرد...</span>
+              </div>
+            </div>
+          ) : null}
+
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Voice / Browser Notice */}
+        {voiceNoticeAr ? (
+          <div
+            role="status"
+            className="border-t border-warning-border bg-warning-tint px-4 py-2 text-xs font-semibold text-warning-hover"
+          >
+            {voiceNoticeAr}
+          </div>
+        ) : null}
+
+        {/* Composer Bar */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleSendMessage();
+          }}
+          className="border-t border-border-hairline bg-surface p-3.5 sm:p-4 space-y-2.5"
+        >
+          <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-end">
+            <div className="flex-1">
+              <label htmlFor="ai-tutor-composer" className="sr-only">
+                اكتب رسالتك أو جملتك بالإنجليزية للمعلم الذكي
+              </label>
+              <textarea
+                id="ai-tutor-composer"
+                dir="auto"
+                rows={2}
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSendMessage();
+                  }
+                }}
+                placeholder="اكتب جملتك بالإنجليزية للتصحيح أو الدردشة (مثل: Hi, I am Hossam...) أو اسأل بالعربي..."
+                className="studio-input text-sm sm:text-base resize-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleToggleMicrophone}
+                aria-pressed={isListening}
+                aria-label={
+                  speechRecSupported
+                    ? isListening
+                      ? 'إيقاف التسجيل الصوتي'
+                      : 'تحدث بالإنجليزية بالمايكروفون'
+                    : 'المايكروفون غير مدعوم في هذا المتصفح'
+                }
+                title={
+                  speechRecSupported
+                    ? 'تحدث بالإنجليزية'
+                    : 'التعرف الصوتي غير مدعوم في هذا المتصفح'
+                }
+                disabled={!speechRecSupported && !isListening}
+                className={`studio-btn px-3 py-2.5 ${
+                  isListening ? 'studio-btn-danger' : ''
+                }`}
+              >
+                {isListening ? (
+                  <MicOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Mic className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span className="text-xs sm:hidden">
+                  {isListening ? 'إيقاف' : 'تحدث'}
+                </span>
+              </button>
+
+              <button
+                type="submit"
+                disabled={!inputText.trim() || isSending}
+                data-loading={isSending ? 'true' : undefined}
+                className="studio-btn studio-btn-primary px-4 py-2.5 flex-1 sm:flex-initial"
+              >
+                <Send className="h-4 w-4 rtl-flip" aria-hidden="true" />
+                <span>إرسال</span>
+              </button>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-ink-subtle">
+            اضغط <bdi dir="ltr">Enter</bdi> للإرسال أو <bdi dir="ltr">Shift + Enter</bdi> لسطر جديد. جميع المحادثات تُحفظ في متصفحك وتدعم التبديل التلقائي للمحرك المدمج عند عدم توفر اتصال سحابي.
+          </p>
+        </form>
+      </div>
+    </section>
+  );
+}
+
+export default AiTutorChat;

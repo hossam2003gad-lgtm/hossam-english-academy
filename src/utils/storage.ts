@@ -1,9 +1,16 @@
+import { DEFAULT_ACTIVE_TRACK_IDS, CURRICULUM_RESOURCES } from '@/data/curriculum';
+import { QUIZZES } from '@/data/quizzes';
 import {
   createInitialAppState,
   generateSchedule,
   normalizeUserSettings,
 } from '@/utils/scheduler';
-import type { AppState, StudyTask, VideoResource } from '@/types/coach';
+import type {
+  AiChatMessage,
+  AppState,
+  StudyTask,
+  VideoResource,
+} from '@/types/coach';
 
 export const STORAGE_KEY = 'english-interview-coach:app-state:v1';
 
@@ -46,13 +53,35 @@ function hydrateAppState(raw: unknown): AppState | null {
   const rawSettings = isPlainObject(raw.settings) ? raw.settings : undefined;
   if (!rawSettings) return null;
 
-  const settings = normalizeUserSettings(
-    rawSettings as Partial<AppState['settings']>,
-  );
-
+  const rawVersion = typeof raw.version === 'number' ? raw.version : 1;
   const customResources: VideoResource[] = Array.isArray(raw.customResources)
     ? (raw.customResources as VideoResource[])
     : [];
+
+  // Migrate v1 activeTrackIds cleanly when upgrading from interview-coach v1 -> Hossam v2
+  const knownIds = new Set([
+    ...CURRICULUM_RESOURCES.map((r) => r.id),
+    ...customResources.map((r) => r.id),
+  ]);
+  const rawActiveTracks = Array.isArray(rawSettings.activeTrackIds)
+    ? (rawSettings.activeTrackIds as string[])
+    : null;
+  const migratedActiveTracks =
+    rawVersion < 2
+      ? Array.from(
+          new Set([
+            ...DEFAULT_ACTIVE_TRACK_IDS,
+            ...(rawActiveTracks?.filter((id) => knownIds.has(id)) ?? []),
+          ]),
+        )
+      : rawActiveTracks?.filter((id) => knownIds.has(id));
+
+  const settings = normalizeUserSettings({
+    ...(rawSettings as Partial<AppState['settings']>),
+    ...(migratedActiveTracks && migratedActiveTracks.length > 0
+      ? { activeTrackIds: migratedActiveTracks }
+      : {}),
+  });
 
   const watchedEpisodes: Record<string, number[]> = isPlainObject(
     raw.watchedEpisodes,
@@ -66,9 +95,16 @@ function hydrateAppState(raw: unknown): AppState | null {
     ? (raw.watchedSegments as Record<string, string[]>)
     : {};
 
-  const quizProgress: AppState['quizProgress'] = isPlainObject(raw.quizProgress)
+  const validQuizIds = new Set(QUIZZES.map((q) => q.id));
+  const rawQuizProgress = isPlainObject(raw.quizProgress)
     ? (raw.quizProgress as AppState['quizProgress'])
     : {};
+  const quizProgress: AppState['quizProgress'] = {};
+  for (const [qid, qp] of Object.entries(rawQuizProgress)) {
+    if (validQuizIds.has(qid) || rawVersion >= 2) {
+      quizProgress[qid] = qp;
+    }
+  }
 
   const rescheduleHistory: AppState['rescheduleHistory'] = Array.isArray(
     raw.rescheduleHistory,
@@ -76,17 +112,28 @@ function hydrateAppState(raw: unknown): AppState | null {
     ? (raw.rescheduleHistory as AppState['rescheduleHistory'])
     : [];
 
-  const tasks: StudyTask[] = Array.isArray(raw.tasks)
+  const aiChatHistory: AiChatMessage[] = Array.isArray(raw.aiChatHistory)
+    ? (raw.aiChatHistory as AiChatMessage[])
+    : [];
+
+  const rawTasks = Array.isArray(raw.tasks)
     ? (raw.tasks as StudyTask[])
-    : generateSchedule(settings, {
-        customResources,
-        watchedEpisodes,
-        watchedSegments,
-        quizProgress,
-      });
+    : undefined;
+
+  // On v1 -> v2 upgrade, rebuild schedule cleanly while preserving completed tasks/episodes/segments
+  const tasks: StudyTask[] =
+    rawTasks && rawVersion >= 2
+      ? rawTasks
+      : generateSchedule(settings, {
+          customResources,
+          watchedEpisodes,
+          watchedSegments,
+          existingTasks: rawTasks,
+          quizProgress,
+        });
 
   return {
-    version: typeof raw.version === 'number' ? raw.version : 1,
+    version: 2,
     settings,
     customResources,
     tasks,
@@ -97,6 +144,7 @@ function hydrateAppState(raw: unknown): AppState | null {
     lastReschedule: isPlainObject(raw.lastReschedule)
       ? (raw.lastReschedule as unknown as AppState['lastReschedule'])
       : rescheduleHistory[0],
+    aiChatHistory,
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt

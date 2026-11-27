@@ -1,3 +1,4 @@
+import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
 import {
   CURRICULUM_RESOURCES,
   DEFAULT_PLAYLIST_LIMITS,
@@ -9,10 +10,12 @@ import {
 } from '@/data/curriculum';
 import { QUIZZES } from '@/data/quizzes';
 import type {
+  AiTutorSettings,
   AppState,
   DaySummary,
   DelayRescheduleOptions,
   EpisodeRange,
+  LearningGoal,
   PlaylistEpisode,
   Quiz,
   QuizProgress,
@@ -73,7 +76,7 @@ const KIND_ORDER: Record<StudyTask['kind'], number> = {
 };
 
 const OVER_CAPACITY_FACTOR = 1.15;
-const PLAYLIST_SLICE_TARGET_MINUTES = 65;
+const PLAYLIST_SLICE_TARGET_MINUTES = 75;
 
 interface CandidateTask {
   task: StudyTask;
@@ -93,6 +96,8 @@ export interface ScheduleMetrics {
   totalMinutes: number;
   completedMinutes: number;
   completionPct: number;
+  daysRemaining: number;
+  /** Legacy alias kept synced with daysRemaining */
   daysUntilInterview: number;
   averageQuizScorePct: number;
   completedQuizzesCount: number;
@@ -232,12 +237,61 @@ export function getSlotCapacities(
 // Settings & Completion Harvesting Helpers
 // ===========================================================================
 
+const LEGACY_GOAL_MAP: Record<string, LearningGoal> = {
+  job: 'work_career',
+  visa: 'listening_speaking',
+  university: 'general_foundation',
+  general: 'daily_fluency',
+  daily_fluency: 'daily_fluency',
+  general_foundation: 'general_foundation',
+  listening_speaking: 'listening_speaking',
+  work_career: 'work_career',
+};
+
+function resolveLearningGoal(
+  goal?: string,
+  legacyInterviewType?: string,
+): LearningGoal {
+  if (goal && LEGACY_GOAL_MAP[goal]) return LEGACY_GOAL_MAP[goal];
+  if (legacyInterviewType && LEGACY_GOAL_MAP[legacyInterviewType]) {
+    return LEGACY_GOAL_MAP[legacyInterviewType];
+  }
+  return DEFAULT_USER_SETTINGS.learningGoal;
+}
+
 export function normalizeUserSettings(
   partial?: Partial<UserSettings>,
 ): UserSettings {
+  const userName =
+    (partial?.userName ?? partial?.studentName ?? DEFAULT_USER_SETTINGS.userName).trim() ||
+    DEFAULT_USER_SETTINGS.userName;
+  const learningGoal = resolveLearningGoal(
+    partial?.learningGoal,
+    partial?.interviewType,
+  );
+  const targetDate =
+    partial?.targetDate ??
+    partial?.interviewDate ??
+    DEFAULT_USER_SETTINGS.targetDate;
+  const aiTutor: AiTutorSettings = {
+    ...DEFAULT_AI_TUTOR_SETTINGS,
+    ...(partial?.aiTutor ?? {}),
+    apiKeys: {
+      ...DEFAULT_AI_TUTOR_SETTINGS.apiKeys,
+      ...(partial?.aiTutor?.apiKeys ?? {}),
+    },
+  };
+
   return {
     ...DEFAULT_USER_SETTINGS,
     ...partial,
+    userName,
+    studentName: userName,
+    currentLevel: partial?.currentLevel ?? DEFAULT_USER_SETTINGS.currentLevel,
+    learningGoal,
+    interviewType: learningGoal,
+    targetDate,
+    interviewDate: targetDate,
     slotWeights: {
       morning1:
         partial?.slotWeights?.morning1 ??
@@ -267,6 +321,7 @@ export function normalizeUserSettings(
       ...DEFAULT_VIDEO_TIME_LIMITS,
       ...(partial?.videoTimeLimits ?? {}),
     },
+    aiTutor,
   };
 }
 
@@ -922,7 +977,7 @@ function compressCandidatesIfNeeded(
           currentTotal -= getRemainingTaskMinutes(item.task);
           trimmedTasksCount += 1;
           detailsAr.push(
-            `تم استبعاد "${item.task.titleAr}" للحفاظ على الوقت الحرج قبل المقابلة.`,
+            `تم استبعاد "${item.task.titleAr}" للحفاظ على الأولويات الأساسية في خطتك.`,
           );
         } else {
           trimmedSlices.push(item);
@@ -1254,7 +1309,7 @@ export function generateSchedule(
   },
 ): StudyTask[] {
   const normalized = normalizeUserSettings(settings);
-  const studyDates = getStudyDates(normalized.startDate, normalized.interviewDate);
+  const studyDates = getStudyDates(normalized.startDate, normalized.targetDate);
   const customResources = options?.customResources ?? [];
   const allResources = getAllAvailableResources(customResources);
   const resourcesById = new Map(allResources.map((r) => [r.id, r]));
@@ -1288,7 +1343,7 @@ export function createInitialAppState(
   const settings = normalizeUserSettings(partialSettings);
   const tasks = generateSchedule(settings);
   return {
-    version: 1,
+    version: 2,
     settings,
     customResources: [],
     tasks,
@@ -1296,6 +1351,7 @@ export function createInitialAppState(
     watchedSegments: {},
     quizProgress: {},
     rescheduleHistory: [],
+    aiChatHistory: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -1309,7 +1365,7 @@ export function rescheduleOnDelay(
     ...(options.currentDate ? { currentDate: options.currentDate } : {}),
   });
   const effectiveCurrentDate = settings.currentDate;
-  const studyDates = getStudyDates(settings.startDate, settings.interviewDate);
+  const studyDates = getStudyDates(settings.startDate, settings.targetDate);
   const lastStudyDate = studyDates[studyDates.length - 1];
 
   const mode =
@@ -1489,12 +1545,12 @@ export function rescheduleOnDelay(
     }
     if (shiftedTasksCount > 0) {
       parts.push(
-        `تمت إعادة جدولة ${shiftedTasksCount} مهمة بنجاح عبر الأيام المتبقية قبل المقابلة (${formatArabicDate(settings.interviewDate)}).`,
+        `تمت إعادة جدولة ${shiftedTasksCount} مهمة بنجاح عبر الأيام المتبقية حتى (${formatArabicDate(settings.targetDate)}).`,
       );
     }
     if (packed.compressionMode) {
       parts.push(
-        `تم تفعيل وضع الضغط الطارئ: تم الاحتفاظ بجميع مهام المقابلة الحرجة والاختبارات، وتقليص/إلغاء ${packed.trimmedTasksCount} مهمة اختيارية أو فرعية لتتناسب مع الساعات المتبقية (${settings.dailyHours} ساعات/يوم بحد أقصى ${Math.round(settings.dailyHours * OVER_CAPACITY_FACTOR * 10) / 10} ساعة).`,
+        `تم تفعيل وضع الضغط الطارئ: تم الاحتفاظ بجميع الدروس الأساسية والاختبارات، وتقليص/إلغاء ${packed.trimmedTasksCount} مهمة اختيارية أو فرعية لتتناسب مع الساعات المتبقية (${settings.dailyHours} ساعات/يوم بحد أقصى ${Math.round(settings.dailyHours * OVER_CAPACITY_FACTOR * 10) / 10} ساعة).`,
       );
     } else {
       parts.push(
@@ -1548,6 +1604,18 @@ export function updateSettingsAndRebalance(
   const mergedSettings = normalizeUserSettings({
     ...state.settings,
     ...nextSettingsPatch,
+    targetDate:
+      nextSettingsPatch.targetDate ??
+      nextSettingsPatch.interviewDate ??
+      state.settings.targetDate,
+    learningGoal:
+      nextSettingsPatch.learningGoal ??
+      nextSettingsPatch.interviewType ??
+      state.settings.learningGoal,
+    userName:
+      nextSettingsPatch.userName ??
+      nextSettingsPatch.studentName ??
+      state.settings.userName,
     slotWeights: {
       morning1:
         nextSettingsPatch.slotWeights?.morning1 ??
@@ -1574,6 +1642,14 @@ export function updateSettingsAndRebalance(
       ...state.settings.videoTimeLimits,
       ...(nextSettingsPatch.videoTimeLimits ?? {}),
     },
+    aiTutor: {
+      ...state.settings.aiTutor,
+      ...(nextSettingsPatch.aiTutor ?? {}),
+      apiKeys: {
+        ...(state.settings.aiTutor?.apiKeys ?? {}),
+        ...(nextSettingsPatch.aiTutor?.apiKeys ?? {}),
+      },
+    },
   });
 
   const harvested = harvestCompletionState(
@@ -1591,7 +1667,7 @@ export function updateSettingsAndRebalance(
 
   const studyDates = getStudyDates(
     mergedSettings.startDate,
-    mergedSettings.interviewDate,
+    mergedSettings.targetDate,
   );
   const allResources = getAllAvailableResources(state.customResources);
   const resourcesById = new Map(allResources.map((r) => [r.id, r]));
@@ -2063,6 +2139,28 @@ export function removeCustomResource(
   );
 }
 
+export function updateAiTutorSettings(
+  state: AppState,
+  patch: Partial<AiTutorSettings>,
+): AppState {
+  const nextSettings = normalizeUserSettings({
+    ...state.settings,
+    aiTutor: {
+      ...state.settings.aiTutor,
+      ...patch,
+      apiKeys: {
+        ...(state.settings.aiTutor?.apiKeys ?? {}),
+        ...(patch.apiKeys ?? {}),
+      },
+    },
+  });
+  return {
+    ...state,
+    settings: nextSettings,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 // ===========================================================================
 // Read Projections & Dashboard Analytics
 // ===========================================================================
@@ -2070,7 +2168,7 @@ export function removeCustomResource(
 export function getDaySummaries(state: AppState): DaySummary[] {
   const studyDates = getStudyDates(
     state.settings.startDate,
-    state.settings.interviewDate,
+    state.settings.targetDate,
   );
   const currentDate = state.settings.currentDate;
   const tasksByDate = new Map<string, StudyTask[]>();
@@ -2146,9 +2244,9 @@ export function getScheduleMetrics(state: AppState): ScheduleMetrics {
         ? Math.round((completedTasks / totalTasks) * 100)
         : 0;
 
-  const daysUntilInterview = Math.max(
+  const daysRemaining = Math.max(
     0,
-    diffDays(currentDate, state.settings.interviewDate),
+    diffDays(currentDate, state.settings.targetDate),
   );
 
   const quizEntries = Object.values(state.quizProgress);
@@ -2171,7 +2269,8 @@ export function getScheduleMetrics(state: AppState): ScheduleMetrics {
     totalMinutes,
     completedMinutes,
     completionPct,
-    daysUntilInterview,
+    daysRemaining,
+    daysUntilInterview: daysRemaining,
     averageQuizScorePct,
     completedQuizzesCount: completedQuizzes.length,
     totalQuizzesCount: QUIZZES.length,

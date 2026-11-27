@@ -241,10 +241,10 @@ describe('reconcileStates smart merge', () => {
       updatedAt: '2026-11-28T18:00:00Z', // newer timestamp on fresh device
     };
 
-    let olderCloud = createInitialAppState({ studentName: 'عمر' });
+    let olderCloud = createInitialAppState({ userName: 'عمر' });
     olderCloud = toggleEpisodeWatched(olderCloud, 'res-murad-highyield', 3, true);
     olderCloud = recordQuizResult(olderCloud, {
-      quizId: 'quiz-day1-interview-foundations',
+      quizId: 'quiz-day1-foundations-pronunciation',
       completed: true,
       bestScorePct: 90,
       lastScorePct: 90,
@@ -259,10 +259,10 @@ describe('reconcileStates smart merge', () => {
 
     const reconciled = reconcileStates(freshLocal, olderCloud, olderCloud.updatedAt);
     expect(reconciled.winner).toBe('cloud');
-    expect(reconciled.state.settings.studentName).toBe('عمر');
+    expect(reconciled.state.settings.userName).toBe('عمر');
     expect(reconciled.state.watchedEpisodes['res-murad-highyield']).toContain(3);
     expect(
-      reconciled.state.quizProgress['quiz-day1-interview-foundations']?.bestScorePct,
+      reconciled.state.quizProgress['quiz-day1-foundations-pronunciation']?.bestScorePct,
     ).toBe(90);
   });
 
@@ -271,7 +271,7 @@ describe('reconcileStates smart merge', () => {
     localState = toggleEpisodeWatched(localState, 'res-murad-highyield', 3, true);
     localState = markSegmentWatched(localState, 'res-ahmad-yaghi-100h', 'ay-speaking-a1', true);
     localState = recordQuizResult(localState, {
-      quizId: 'quiz-day1-interview-foundations',
+      quizId: 'quiz-day1-foundations-pronunciation',
       completed: true,
       bestScorePct: 78,
       lastScorePct: 78,
@@ -284,7 +284,7 @@ describe('reconcileStates smart merge', () => {
     let cloudState = createInitialAppState({ dailyHours: 7 });
     cloudState = toggleEpisodeWatched(cloudState, 'res-murad-highyield', 6, true);
     cloudState = recordQuizResult(cloudState, {
-      quizId: 'quiz-day1-interview-foundations',
+      quizId: 'quiz-day1-foundations-pronunciation',
       completed: true,
       bestScorePct: 95,
       lastScorePct: 95,
@@ -299,13 +299,13 @@ describe('reconcileStates smart merge', () => {
     expect(result.state.watchedEpisodes['res-murad-highyield']).toEqual([3, 6]);
     expect(result.state.watchedSegments['res-ahmad-yaghi-100h']).toContain('ay-speaking-a1');
     expect(
-      result.state.quizProgress['quiz-day1-interview-foundations'].bestScorePct,
+      result.state.quizProgress['quiz-day1-foundations-pronunciation'].bestScorePct,
     ).toBe(95);
     expect(
       result.state.tasks.find(
         (t) =>
           t.kind === 'quiz' &&
-          t.quizId === 'quiz-day1-interview-foundations',
+          t.quizId === 'quiz-day1-foundations-pronunciation',
       )?.status,
     ).toBe('completed');
 

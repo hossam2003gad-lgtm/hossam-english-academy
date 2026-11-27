@@ -188,12 +188,14 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if (Object.keys(state.quizProgress).length > 0) return true;
   if (state.customResources.length > 0) return true;
   if (state.rescheduleHistory.length > 0) return true;
+  if ((state.aiChatHistory?.length ?? 0) > 0) return true;
   if (
     state.settings.dailyHours !== DEFAULT_USER_SETTINGS.dailyHours ||
-    state.settings.interviewDate !== DEFAULT_USER_SETTINGS.interviewDate ||
+    state.settings.targetDate !== DEFAULT_USER_SETTINGS.targetDate ||
     state.settings.startDate !== DEFAULT_USER_SETTINGS.startDate ||
-    state.settings.interviewType !== DEFAULT_USER_SETTINGS.interviewType ||
-    Boolean(state.settings.studentName)
+    state.settings.learningGoal !== DEFAULT_USER_SETTINGS.learningGoal ||
+    state.settings.currentLevel !== DEFAULT_USER_SETTINGS.currentLevel ||
+    state.settings.userName !== DEFAULT_USER_SETTINGS.userName
   ) {
     return true;
   }
@@ -606,8 +608,8 @@ export async function pushCloudState(
         {
           user_id: userId,
           state,
-          interview_type: state.settings.interviewType,
-          interview_date: state.settings.interviewDate,
+          interview_type: state.settings.learningGoal ?? state.settings.interviewType,
+          interview_date: state.settings.targetDate ?? state.settings.interviewDate,
           updated_at: payloadUpdatedAt,
         },
         { onConflict: 'user_id' },

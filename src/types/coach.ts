@@ -1,10 +1,19 @@
 /**
- * Shared TypeScript contracts for the English Interview Coach application.
- * Used across curriculum data, adaptive scheduler, storage, YouTube studio,
- * interactive quiz engine, and timeline UI components.
+ * Shared TypeScript contracts for Hossam's English Learning Academy & AI Coach.
+ * Used across curriculum data, free GitHub AI providers, adaptive scheduler,
+ * storage, YouTube studio, interactive quiz engine, AI tutor chat, and timeline UI.
  */
 
-export type InterviewType = 'job' | 'visa' | 'university' | 'general';
+export type LearningGoal =
+  | 'daily_fluency'
+  | 'general_foundation'
+  | 'listening_speaking'
+  | 'work_career';
+
+/** Legacy alias preserved for smooth migration across components and utils */
+export type InterviewType = LearningGoal;
+
+export type EnglishLevel = 'A1-A2' | 'A2-B1' | 'B1-B2';
 
 export type TimeSlot = 'morning1' | 'morning2' | 'evening1' | 'evening2';
 
@@ -17,12 +26,80 @@ export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'delayed';
 export type ResourceCategory =
   | 'foundation'
   | 'conversation'
-  | 'interview'
+  | 'listening'
+  | 'grammar'
   | 'shadowing'
+  | 'practice_hub'
+  | 'work_career'
+  | 'interview'
   | 'mock'
   | 'custom';
 
 export type TrackTier = 'recommended' | 'optional' | 'custom';
+
+export type AiProviderId =
+  | 'ovhcloud'
+  | 'kilo'
+  | 'llm7'
+  | 'groq'
+  | 'gemini'
+  | 'openrouter'
+  | 'runcrate'
+  | 'local';
+
+export type AiTutorMode =
+  | 'daily_chat'
+  | 'grammar_fix'
+  | 'lesson_quiz'
+  | 'roleplay';
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  createdAt: string;
+  providerId?: AiProviderId;
+  model?: string;
+  mode?: AiTutorMode;
+  usedFallback?: boolean;
+  lessonTagAr?: string;
+}
+
+export interface AiTutorSettings {
+  providerId: AiProviderId;
+  model: string;
+  /** User-supplied free API keys stored locally in browser storage only */
+  apiKeys: Partial<Record<AiProviderId, string>>;
+  autoSpeak: boolean;
+  defaultMode: AiTutorMode;
+  preferredReplyLanguage?: 'bilingual' | 'english_simple';
+}
+
+export interface AiModelOption {
+  id: string;
+  labelAr: string;
+  contextWindow?: string;
+  notesAr?: string;
+}
+
+export interface AiProviderInfo {
+  id: AiProviderId;
+  nameAr: string;
+  nameEn: string;
+  badgeAr: string;
+  descriptionAr: string;
+  requiresKey: boolean;
+  supportsBrowserCors: boolean;
+  baseUrl: string;
+  chatEndpoint: string;
+  defaultModel: string;
+  availableModels: AiModelOption[];
+  rateLimitAr: string;
+  getKeyUrl?: string;
+  docsUrl: string;
+  signupNoteAr: string;
+  isLocalFallback?: boolean;
+}
 
 export interface PlaylistEpisode {
   /** 1-based episode number within the playlist */
@@ -40,7 +117,7 @@ export interface EpisodeRange {
   startEpisode: number;
   /** 1-based inclusive end episode */
   endEpisode: number;
-  /** Optional curated/custom non-contiguous subset of 1-based episode indices (e.g. [3, 11, 13, 14]) */
+  /** Optional curated/custom non-contiguous subset of 1-based episode indices (e.g. [3, 6, 10, 12, 14]) */
   selectedEpisodes?: number[];
 }
 
@@ -91,7 +168,7 @@ export interface VideoResource {
   defaultRange?: EpisodeRange;
   /** Curated high-yield episode numbers for quick selection */
   recommendedEpisodes?: number[];
-  /** Whether this resource belongs to the primary interview track or optional/custom tracks */
+  /** Whether this resource belongs to the primary recommended track or optional/custom tracks */
   track?: TrackTier;
   /** Clear Arabic note explaining why this resource is prioritized or kept optional */
   whyRecommendedAr?: string;
@@ -99,7 +176,9 @@ export interface VideoResource {
   dayHint?: number;
   slotHint?: TimeSlot;
   priority: TaskPriority;
-  interviewTypes?: InterviewType[];
+  learningGoals?: LearningGoal[];
+  /** Legacy alias kept optional for smooth compatibility */
+  interviewTypes?: LearningGoal[];
   linkedQuizId?: string;
   isCustom?: boolean;
   tags?: string[];
@@ -151,6 +230,9 @@ export interface InterviewPromptQuestion extends BaseQuestion {
   sampleKeywords?: string[];
 }
 
+/** Semantic alias for general speaking/writing prompts */
+export type SpeakingPromptQuestion = InterviewPromptQuestion;
+
 export type QuizQuestion =
   | McqQuestion
   | FixQuestion
@@ -180,20 +262,31 @@ export interface QuizProgress {
   attemptsCount: number;
   lastAttemptAt: string;
   wrongQuestionIds: string[];
-  /** Self-check readiness scores (1-5) keyed by interview_prompt question ID */
+  /** Self-check readiness scores (1-5) keyed by speaking/prompt question ID */
   selfRatings?: Record<string, number>;
   /** Saved user written/practiced responses keyed by question ID */
   savedResponses?: Record<string, string>;
 }
 
 export interface UserSettings {
+  /** Personalized learner name, default 'حسام' */
+  userName: string;
+  /** Legacy optional alias synced with userName */
+  studentName?: string;
+  /** Current CEFR level estimate */
+  currentLevel: EnglishLevel;
+  /** Primary learning goal */
+  learningGoal: LearningGoal;
+  /** Target completion date ISO YYYY-MM-DD, default '2026-12-05' */
+  targetDate: string;
+  /** Legacy alias synced with learningGoal */
+  interviewType?: LearningGoal;
+  /** Legacy alias synced with targetDate */
+  interviewDate?: string;
   /** ISO date YYYY-MM-DD, default '2026-11-28' */
   startDate: string;
-  /** ISO date YYYY-MM-DD, default '2026-12-05' */
-  interviewDate: string;
   /** Active or simulated current date YYYY-MM-DD, default '2026-11-27' */
   currentDate: string;
-  interviewType: InterviewType;
   /** Target free study hours per day, default 7 */
   dailyHours: number;
   /** Optional custom minute targets per daily slot */
@@ -204,7 +297,8 @@ export interface UserSettings {
   playlistLimits: Record<string, EpisodeRange>;
   /** Per-video timestamp limits keyed by VideoResource.id */
   videoTimeLimits: Record<string, VideoTimeRange>;
-  studentName?: string;
+  /** AI English Tutor preferences */
+  aiTutor: AiTutorSettings;
 }
 
 export interface StudyTask {
@@ -290,5 +384,7 @@ export interface AppState {
   quizProgress: Record<string, QuizProgress>;
   rescheduleHistory: RescheduleLogEntry[];
   lastReschedule?: RescheduleLogEntry;
+  /** Persistent AI Tutor conversation history for Hossam */
+  aiChatHistory?: AiChatMessage[];
   updatedAt: string;
 }

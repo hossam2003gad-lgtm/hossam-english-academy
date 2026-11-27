@@ -492,7 +492,7 @@ export function QuizEngine({
   const wrongQuestionsInRun = activeQuestions.filter((q) => !attempts[q.id]?.isCorrect);
 
   return (
-    <section aria-label="محرك الاختبارات التفاعلي للمقابلة" className="space-y-5">
+    <section aria-label="اختبارات حسام التفاعلية في اللغة الإنجليزية" className="space-y-5">
       {/* Top Quiz Selector & Header */}
       <div className="studio-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -502,10 +502,10 @@ export function QuizEngine({
             </span>
             <div>
               <h2 className="text-lg font-bold text-ink">
-                الاختبار التفاعلي وتثبيت الإجابات
+                اختبارات حسام التفاعلية وتثبيت الإنجليزية
               </h2>
               <p className="text-sm text-ink-muted">
-                أسئلة اختيار من متعدد، تصحيح الأخطاء، ملء الفراغات، ومحاكاة الإجابة الشفهية مع تقييم فوري
+                أسئلة اختيار من متعدد، تصحيح الأخطاء، ملء الفراغات، وتدريب التحدث والكتابة مع شرح عربي فوري
               </p>
             </div>
           </div>
@@ -786,7 +786,7 @@ export function QuizEngine({
                     ? 'صحح الخطأ'
                     : currentQuestion.type === 'fill'
                       ? 'أكمل الفراغات'
-                      : 'سؤال مقابلة عملي'}
+                      : 'سؤال تحدث وكتابة عملي'}
               </span>
               {currentQuestion.skillTag ? (
                 <span className="studio-badge bg-surface-muted text-ink-subtle border-border-hairline">
@@ -1125,7 +1125,7 @@ export function QuizEngine({
                   rows={4}
                   value={draftText}
                   onChange={(e) => setDraftText(e.target.value)}
-                  placeholder="Write your English interview answer here..."
+                  placeholder="Write your English answer here..."
                   className="studio-input text-sm sm:text-base font-latin text-start"
                 />
 
@@ -1230,7 +1230,7 @@ export function QuizEngine({
                         { score: 2, label: '٢ · مقبول' },
                         { score: 3, label: '٣ · جيد' },
                         { score: 4, label: '٤ · واثق' },
-                        { score: 5, label: '٥ · جاهز للمقابلة' },
+                        { score: 5, label: '٥ · متقن وجاهز!' },
                       ].map((lvl) => (
                         <button
                           key={lvl.score}
