@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react';
 import {
+  AnimatedProgressBar,
+  BeginnerGuideBox,
+  CountUpNumber,
+} from '@/components/MotionPrimitives';
+import {
   Bot,
   Briefcase,
   CheckCircle2,
@@ -362,6 +367,45 @@ export function WorkEnglishHub({
             </button>
           </div>
         </div>
+
+        <div className="space-y-2 pt-1">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-ink">تقدمك في مصطلحات الشغل والنسب:</span>
+            <span className="font-extrabold text-primary tabular-nums">
+              <CountUpNumber
+                value={Math.round((workMasteredCount / Math.max(1, WORK_TERM_ITEMS.length)) * 100)}
+              />
+              % (<bdi dir="ltr">{workMasteredCount}/{WORK_TERM_ITEMS.length}</bdi>)
+            </span>
+          </div>
+          <AnimatedProgressBar
+            valuePct={(workMasteredCount / Math.max(1, WORK_TERM_ITEMS.length)) * 100}
+            label="تقدم مصطلحات الشغل"
+            heightClass="h-2"
+          />
+        </div>
+
+        <BeginnerGuideBox
+          titleAr="كيف تستفيد من قسم الشغل والنسب % بسهولة؟"
+          subtitleAr="نطق الأرقام والنسب + أمثلة تداول و AI وبرمجة وشبكات بالصوت"
+          stepsAr={[
+            {
+              titleAr: '١. حاسبة قراءة النسب المئوية %',
+              descAr:
+                'أدخل أي نسبة مثل 0.25% أو 12.5% أو 99.9% وشاهد واسمع كيف تُقرأ في التداول والبرمجة والسيرفرات.',
+            },
+            {
+              titleAr: '٢. تصفح مصطلحات مجالك فقط',
+              descAr:
+                'اختر التداول أو AI أو البرمجة أو الشبكات مع النطق العربي وتنبيه الأخطاء الشائعة.',
+            },
+            {
+              titleAr: '٣. اختبر نطقك واكسب نقاطاً',
+              descAr:
+                'اضغط «تدرب سريع» أو جرّب المايك على جملة عمل ثم خض اختبار النسب لرفع نسبتك.',
+            },
+          ]}
+        />
       </section>
 
       {/* Section 1: Interactive Percentage & Metric Reader */}

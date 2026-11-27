@@ -1,7 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
+import {
+  AnimatedProgressBar,
+  BeginnerGuideBox,
+  CountUpNumber,
+} from '@/components/MotionPrimitives';
 import {
   ArrowLeft,
   Award,
+  BookOpen,
   Bot,
   Brain,
   Briefcase,
@@ -14,9 +20,12 @@ import {
   Flame,
   GraduationCap,
   Headphones,
+  Keyboard,
   ListChecks,
   Loader2,
   Lock,
+  MessageSquare,
+  PenTool,
   Play,
   RefreshCw,
   ShieldCheck,
@@ -36,6 +45,7 @@ import type {
   AudioSettings,
   AudioSpeed,
   CefrLevel,
+  DailySkillTrack,
   InteractiveLesson,
   LearnerProgressReport,
   StudyTask,
@@ -55,6 +65,7 @@ import {
   getLessonForDay,
 } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
+import { TYPING_LESSONS } from '@/data/typingLessons';
 import {
   NEURAL_FEMALE_VOICES,
   getSelectedVoiceLabelAr,
@@ -64,6 +75,7 @@ import {
 } from '@/utils/audio';
 import {
   analyzeWeakSpots,
+  classifyTaskSkillTrack,
   formatArabicDate,
   getArabicDayName,
   getDaySummaries,
@@ -89,6 +101,7 @@ export interface TodayWorkspaceProps {
   onOpenAiWithContext: (context: StudyTask | VideoResource | null) => void;
   onOpenPronunciationLab: () => void;
   onOpenWorkHub?: () => void;
+  onOpenTypingLab?: () => void;
   onOpenTimeline: () => void;
   onToggleTaskStatus: (taskId: string) => void;
   onDelayTask: (taskId: string, reasonAr?: string) => void;
@@ -110,6 +123,28 @@ const CEFR_SHORT_LABELS: Record<CefrLevel, string> = {
   B1: 'طلاقة متوسطة',
 };
 
+const SKILL_TRACK_BADGE: Record<
+  DailySkillTrack,
+  { labelAr: string; badgeClass: string }
+> = {
+  grammar: {
+    labelAr: '📖 قواعد',
+    badgeClass: 'bg-primary-tint text-primary border-primary-border',
+  },
+  expression: {
+    labelAr: '💬 تعبير ومفردات',
+    badgeClass: 'bg-warning-tint text-warning-hover border-warning-border',
+  },
+  conversation: {
+    labelAr: '🎙️ محادثة ونطق',
+    badgeClass: 'bg-success-tint text-success border-success-border',
+  },
+  writing: {
+    labelAr: '✍️ كتابة وكيبورد',
+    badgeClass: 'bg-slate-tint text-slate-accent border-border-strong',
+  },
+};
+
 export function TodayWorkspace({
   state,
   aiVerifiedLessons,
@@ -127,6 +162,7 @@ export function TodayWorkspace({
   onOpenAiWithContext,
   onOpenPronunciationLab,
   onOpenWorkHub,
+  onOpenTypingLab,
   onOpenTimeline,
   onToggleTaskStatus,
   onDelayTask,
@@ -150,6 +186,10 @@ export function TodayWorkspace({
   const [brainRequestInput, setBrainRequestInput] = useState('');
   const [isBrainThinking, setIsBrainThinking] = useState(false);
   const [brainActionErrorAr, setBrainActionErrorAr] = useState<string | null>(null);
+  const [taskTrackFilter, setTaskTrackFilter] = useState<
+    'all' | DailySkillTrack
+  >('all');
+  const [showVoiceAndPaceTools, setShowVoiceAndPaceTools] = useState(false);
   const [pathStageFilter, setPathStageFilter] = useState<
     'active_stage' | 'all' | CefrLevel
   >('active_stage');
@@ -266,10 +306,28 @@ export function TodayWorkspace({
     );
   };
 
+  const typingPassedCount = useMemo(
+    () =>
+      TYPING_LESSONS.filter((l) => state.typingProgress?.[l.id]?.passed).length,
+    [state.typingProgress],
+  );
+  const bestTypingWpm = useMemo(() => {
+    const vals = Object.values(state.typingProgress ?? {}).map((r) => r.bestWpm);
+    return vals.length > 0 ? Math.max(...vals) : 0;
+  }, [state.typingProgress]);
+
+  const filteredTodayTasks = useMemo(
+    () =>
+      taskTrackFilter === 'all'
+        ? todayTasks
+        : todayTasks.filter((t) => classifyTaskSkillTrack(t) === taskTrackFilter),
+    [todayTasks, taskTrackFilter],
+  );
+
   return (
     <div className="space-y-6">
-      {/* 1. Personal Hero & Active Step CTA */}
-      <section className="studio-card p-5 sm:p-6 bg-surface">
+      {/* 1. Personal Hero & Active Step CTA + Quick Beginner Guide */}
+      <section className="studio-card p-5 sm:p-6 bg-surface space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2.5 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
@@ -294,7 +352,7 @@ export function TodayWorkspace({
               <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums">
                 <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
-                  <bdi dir="ltr">{report.xpPoints}</bdi> XP
+                  <CountUpNumber value={report.xpPoints} /> XP
                 </span>
               </span>
             </div>
@@ -329,8 +387,18 @@ export function TodayWorkspace({
                 className="studio-btn py-2 px-3 text-xs"
               >
                 <Headphones className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>مختبر الأصوات والحروف</span>
+                <span>مختبر الأصوات</span>
               </button>
+              {onOpenTypingLab ? (
+                <button
+                  type="button"
+                  onClick={onOpenTypingLab}
+                  className="studio-btn py-2 px-3 text-xs"
+                >
+                  <Keyboard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>الكتابة السريعة ⌨️</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() =>
@@ -339,11 +407,33 @@ export function TodayWorkspace({
                 className="studio-btn py-2 px-3 text-xs"
               >
                 <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>تحدث مع AI الآن</span>
+                <span>تحدث مع AI</span>
               </button>
             </div>
           </div>
         </div>
+
+        <BeginnerGuideBox
+          titleAr="دليل البداية السريعة — كيف تتعلّم كل يوم في ٣ خطوات سهلة؟"
+          subtitleAr="ابدأ من الدرس الحالي، قسّم يومك بين ٤ مهارات، ودع العقل المفكر يرتّب خطتك"
+          stepsAr={[
+            {
+              titleAr: '١. افتح خطوتك الحالية (A0 ← B1)',
+              descAr:
+                'داخل كل درس ٤ مراحل مقفلة بالترتيب: الشرح المبسّط والكلمات ← الفيديو ← النطق والإملاء ← اختبار AI لفتح الدرس التالي.',
+            },
+            {
+              titleAr: '٢. نوّع يومك بين ٤ أقسام تفاعلية',
+              descAr:
+                'استخدم بطاقات القواعد، التعبير والنسب %، المحادثة بالمايك، وقسم الكتابة السريعة بالكيبورد أدناه.',
+            },
+            {
+              titleAr: '٣. عدّل الخطة بذكاء مع AI',
+              descAr:
+                'في أي لحظة اضغط زر العقل المفكر AI ليحلّل درجاتك ويرتّب مهامك حسب وقتك ومستواك الفعلي.',
+            },
+          ]}
+        />
       </section>
 
       {/* 2. خريطة تقدمك ومستواك الآن (CEFR Level & Success Rate Map) */}
@@ -372,7 +462,10 @@ export function TodayWorkspace({
 
         {/* 4 Summary KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-primary-border bg-primary-tint/35 p-3.5 space-y-1">
+          <div
+            style={{ '--stagger': 0 } as CSSProperties}
+            className="rounded-xl border border-primary-border bg-primary-tint/35 p-3.5 space-y-1 studio-card-lift animate-card-enter"
+          >
             <p className="text-[11px] font-semibold text-ink-muted">المستوى الحالي</p>
             <p className="text-lg sm:text-xl font-extrabold text-primary tabular-nums">
               <bdi dir="ltr">{report.currentCefrLevel}</bdi>
@@ -382,12 +475,15 @@ export function TodayWorkspace({
             </p>
           </div>
 
-          <div className="rounded-xl border border-success-border bg-success-tint/35 p-3.5 space-y-1">
+          <div
+            style={{ '--stagger': 1 } as CSSProperties}
+            className="rounded-xl border border-success-border bg-success-tint/35 p-3.5 space-y-1 studio-card-lift animate-card-enter"
+          >
             <p className="text-[11px] font-semibold text-ink-muted">
               نسبة نجاحي وتقدمي
             </p>
             <p className="text-lg sm:text-xl font-extrabold text-success tabular-nums">
-              <bdi dir="ltr">{report.overallSuccessRatePct}%</bdi>
+              <bdi dir="ltr"><CountUpNumber value={report.overallSuccessRatePct} />%</bdi>
             </p>
             <p className="text-[11px] text-ink-muted tabular-nums">
               متوسط AI: <bdi dir="ltr">{report.averageAiVerificationScorePct}%</bdi> · اختبارات:{' '}
@@ -395,26 +491,32 @@ export function TodayWorkspace({
             </p>
           </div>
 
-          <div className="rounded-xl border border-warning-border bg-warning-tint/35 p-3.5 space-y-1">
+          <div
+            style={{ '--stagger': 2 } as CSSProperties}
+            className="rounded-xl border border-warning-border bg-warning-tint/35 p-3.5 space-y-1 studio-card-lift animate-card-enter"
+          >
             <p className="text-[11px] font-semibold text-ink-muted">نقاط الخبرة XP</p>
             <p className="text-lg sm:text-xl font-extrabold text-warning-hover tabular-nums">
-              <bdi dir="ltr">{report.xpPoints}</bdi> XP
+              <bdi dir="ltr"><CountUpNumber value={report.xpPoints} /></bdi> XP
             </p>
             <p className="text-[11px] text-ink-muted tabular-nums">
               الكلمات المتقنة: <bdi dir="ltr">{metrics.masteredVocabCount}</bdi>
             </p>
           </div>
 
-          <div className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3.5 space-y-1">
+          <div
+            style={{ '--stagger': 3 } as CSSProperties}
+            className="rounded-xl border border-border-hairline bg-surface-muted/60 p-3.5 space-y-1 studio-card-lift animate-card-enter"
+          >
             <p className="text-[11px] font-semibold text-ink-muted">
               الخطوات الموثقة وإنجاز الخطة
             </p>
             <p className="text-lg sm:text-xl font-extrabold text-ink tabular-nums">
               <bdi dir="ltr">
-                {report.verifiedStepsCount} / {report.totalStepsCount}
+                <CountUpNumber value={report.verifiedStepsCount} /> / {report.totalStepsCount}
               </bdi>
               <span className="text-xs font-bold text-primary ms-2">
-                (<bdi dir="ltr">{metrics.completionPct}%</bdi>)
+                (<bdi dir="ltr"><CountUpNumber value={metrics.completionPct} />%</bdi>)
               </span>
             </p>
             <p className="text-[11px] text-ink-muted tabular-nums">
@@ -445,7 +547,7 @@ export function TodayWorkspace({
 
         {/* 4 Compact CEFR Level Mastery Bars (A0, A1, A2, B1) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-          {report.cefrBreakdown.map((stat) => {
+          {report.cefrBreakdown.map((stat, idx) => {
             const isStageFocused =
               focusedPathStage === 'all' || focusedPathStage === stat.level;
             return (
@@ -453,7 +555,8 @@ export function TodayWorkspace({
                 key={stat.level}
                 type="button"
                 onClick={() => setPathStageFilter(stat.level)}
-                className={`rounded-xl border p-3 space-y-2 text-start transition-colors cursor-pointer ${
+                style={{ '--stagger': idx } as CSSProperties}
+                className={`rounded-xl border p-3 space-y-2 text-start transition-colors cursor-pointer studio-card-lift animate-card-enter ${
                   isStageFocused
                     ? 'border-primary-border bg-primary-tint/20'
                     : 'border-border-hairline bg-surface-muted/40 hover:border-primary/50'
@@ -475,19 +578,11 @@ export function TodayWorkspace({
                   </span>
                 </div>
 
-                <div
-                  role="progressbar"
-                  aria-label={`تقدم مستوى ${stat.level}`}
-                  aria-valuenow={stat.completionPct}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden"
-                >
-                  <div
-                    className="h-full rounded-full bg-primary transition-all duration-300"
-                    style={{ width: `${Math.min(100, Math.max(0, stat.completionPct))}%` }}
-                  />
-                </div>
+                <AnimatedProgressBar
+                  valuePct={stat.completionPct}
+                  label={`تقدم مستوى ${stat.level}`}
+                  heightClass="h-2"
+                />
 
                 <p className="text-[11px] text-ink-muted tabular-nums">
                   منجز:{' '}
@@ -499,6 +594,190 @@ export function TodayWorkspace({
               </button>
             );
           })}
+        </div>
+      </section>
+
+      {/* 2.2 تقسيم الدروس اليومية إلى ٤ أقسام تفاعلية: قواعد / تعبير / محادثة / كتابة وكيبورد */}
+      <section
+        aria-label="أقسام الدروس اليومية الأربعة"
+        className="studio-card p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-primary" aria-hidden="true" />
+              <span>أقسام دروسك اليومية الأربعة (تعلّم متكامل وتفاعلي)</span>
+            </h3>
+            <p className="text-xs text-ink-muted">
+              مقسّمة بوضوح بين القواعد، التعبير، المحادثة، والكتابة + دروس الكتابة السريعة بالكيبورد الإنجليزي.
+            </p>
+          </div>
+          <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
+            <bdi dir="ltr">4</bdi> مهارات يومية
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* 1. القواعد */}
+          <article
+            style={{ '--stagger': 0 } as CSSProperties}
+            className="rounded-2xl border border-primary-border bg-primary-tint/20 p-4 flex flex-col justify-between gap-3 studio-card-lift animate-card-enter"
+          >
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="studio-badge bg-primary text-primary-foreground border-primary text-[10px]">
+                  <BookOpen className="h-3 w-3" aria-hidden="true" />
+                  <span>١. قسم القواعد</span>
+                </span>
+                <span className="text-[11px] font-bold text-primary tabular-nums">
+                  خطوة <bdi dir="ltr">{activeUnlockedLesson.orderIndex}</bdi>
+                </span>
+              </div>
+              <h4 className="text-sm font-extrabold text-ink leading-snug">
+                {activeUnlockedLesson.ruleTitleAr}
+              </h4>
+              <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
+                {activeUnlockedLesson.whyItMattersAr ?? activeUnlockedLesson.goalAr}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenLessonModal(activeUnlockedLesson)}
+              className="studio-btn studio-btn-primary py-1.5 px-3 text-xs w-full"
+            >
+              <span>درس القواعد والتدريب</span>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </article>
+
+          {/* 2. التعبير والمفردات */}
+          <article
+            style={{ '--stagger': 1 } as CSSProperties}
+            className="rounded-2xl border border-warning-border/80 bg-warning-tint/25 p-4 flex flex-col justify-between gap-3 studio-card-lift animate-card-enter"
+          >
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border text-[10px]">
+                  <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                  <span>٢. قسم التعبير</span>
+                </span>
+                <span className="text-[11px] font-bold text-warning-hover tabular-nums">
+                  <bdi dir="ltr">{metrics.masteredVocabCount}</bdi> عبارة
+                </span>
+              </div>
+              <h4 className="text-sm font-extrabold text-ink leading-snug">
+                المفردات اليومية وقوالب الشغل والنسب <bdi dir="ltr">%</bdi>
+              </h4>
+              <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
+                تراكيب طبيعية للمواقف اليومية مع النسب ومصطلحات التداول والذكاء الاصطناعي والبرمجة.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onOpenLessonModal(activeUnlockedLesson)}
+                className="studio-btn py-1.5 px-2.5 text-xs flex-1"
+              >
+                كلمات اليوم
+              </button>
+              {onOpenWorkHub ? (
+                <button
+                  type="button"
+                  onClick={onOpenWorkHub}
+                  className="studio-btn py-1.5 px-2.5 text-xs flex-1"
+                >
+                  شغلي <bdi dir="ltr">%</bdi>
+                </button>
+              ) : null}
+            </div>
+          </article>
+
+          {/* 3. المحادثة والاستماع */}
+          <article
+            style={{ '--stagger': 2 } as CSSProperties}
+            className="rounded-2xl border border-success-border bg-success-tint/25 p-4 flex flex-col justify-between gap-3 studio-card-lift animate-card-enter"
+          >
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="studio-badge bg-success-tint text-success border-success-border text-[10px]">
+                  <Headphones className="h-3 w-3" aria-hidden="true" />
+                  <span>٣. قسم المحادثة</span>
+                </span>
+                <span className="text-[11px] font-bold text-success tabular-nums">
+                  <bdi dir="ltr">{report.averagePronunciationScorePct}%</bdi> نطق
+                </span>
+              </div>
+              <h4 className="text-sm font-extrabold text-ink leading-snug">
+                التحدث بالمايك وحوار المعلمة الأنثى الحي
+              </h4>
+              <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
+                اسمع النطق الطبيعي بصوت Ava وسجّل صوتك لتشخيص الأخطاء مع حوارات AI الذكية.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onOpenPronunciationLab}
+                className="studio-btn py-1.5 px-2.5 text-xs flex-1"
+              >
+                النطق والمايك
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAiWithContext(todayTasks[0] ?? linkedResource ?? null)}
+                className="studio-btn py-1.5 px-2.5 text-xs flex-1"
+              >
+                حوار AI
+              </button>
+            </div>
+          </article>
+
+          {/* 4. الكتابة والكيبورد السريع */}
+          <article
+            style={{ '--stagger': 3 } as CSSProperties}
+            className="rounded-2xl border border-border-strong bg-slate-tint/60 p-4 flex flex-col justify-between gap-3 studio-card-lift animate-card-enter"
+          >
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="studio-badge bg-surface text-ink border-border-strong text-[10px]">
+                  <PenTool className="h-3 w-3 text-primary" aria-hidden="true" />
+                  <span>٤. الكتابة والكيبورد</span>
+                </span>
+                <span className="text-[11px] font-bold text-primary tabular-nums">
+                  {bestTypingWpm > 0 ? (
+                    <bdi dir="ltr">{bestTypingWpm} WPM</bdi>
+                  ) : (
+                    <bdi dir="ltr">{typingPassedCount}/{TYPING_LESSONS.length}</bdi>
+                  )}
+                </span>
+              </div>
+              <h4 className="text-sm font-extrabold text-ink leading-snug">
+                الكتابة السريعة بالـ 10 أصابع + الإملاء السمعي
+              </h4>
+              <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
+                دروس كيبورد تفاعلية من صف الارتكاز F &amp; J حتى كتابة النسب وأوامر الكود بدون النظر.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {onOpenTypingLab ? (
+                <button
+                  type="button"
+                  onClick={onOpenTypingLab}
+                  className="studio-btn studio-btn-primary py-1.5 px-2.5 text-xs flex-1"
+                >
+                  <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>الكيبورد السريع</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => onOpenLessonModal(activeUnlockedLesson)}
+                className="studio-btn py-1.5 px-2.5 text-xs"
+              >
+                إملاء الدرس
+              </button>
+            </div>
+          </article>
         </div>
       </section>
 
@@ -1170,7 +1449,7 @@ export function TodayWorkspace({
                             isCompleted
                               ? 'bg-success text-white border-success'
                               : isActiveNext
-                                ? 'bg-primary text-primary-foreground border-primary ring-4 ring-primary/20'
+                                ? 'bg-primary text-primary-foreground border-primary ring-4 ring-primary/20 animate-soft-beacon'
                                 : isFreeBrowse
                                   ? 'bg-warning-tint text-warning border-warning-border'
                                   : 'bg-surface-muted text-ink-subtle border-border-strong'
@@ -1293,246 +1572,282 @@ export function TodayWorkspace({
         </div>
       </section>
 
-      {/* 4. Female Voice Studio Quick Bar + Pace Switcher + Quick Vocab Review */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Female Voice Studio Quick Selector */}
-        <section className="studio-card p-5 lg:col-span-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-ink flex items-center gap-2">
-              <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>استوديو صوت المعلمة (أنثى واضحة)</span>
-            </h3>
-            <span className="studio-badge bg-success-tint text-success border-success-border text-[10px]">
-              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-              <span>صوت فتاة مفعّل</span>
+      {/* 4. Compact Female Voice & Pace Quick Strip + Expandable Studio Tools */}
+      <section className="studio-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs">
+              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>صوت المعلمة: <bdi dir="ltr">{activeNeuralVoice.shortName}</bdi></span>
             </span>
+            <span className="studio-badge bg-surface-muted text-ink border-border-hairline text-xs tabular-nums">
+              الوتيرة: {activePace === 'light' ? 'خفيفة' : activePace === 'balanced' ? 'متوازنة' : 'مكثفة'} (<bdi dir="ltr">{state.settings.dailyHours}</bdi> س/يوم)
+            </span>
+            {nextVocabToReview ? (
+              <span className="hidden md:inline-flex studio-badge bg-surface text-ink-muted border-border-hairline text-xs">
+                كلمة اليوم: <bdi dir="ltr" className="font-latin font-bold text-ink">{nextVocabToReview.wordEn}</bdi> ({nextVocabToReview.meaningAr})
+              </span>
+            ) : null}
           </div>
 
-          <p className="text-xs text-ink-muted leading-relaxed">
-            الصوت النشط الآن:{' '}
-            <strong className="text-ink">{selectedVoiceLabelAr}</strong> —{' '}
-            {activeNeuralVoice.descriptionAr}
-          </p>
-
-          <div className="space-y-1.5">
-            <span className="text-[11px] font-bold text-ink-muted block">
-              اختر صوت المعلمة البشري المريح (Neural Studio):
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {NEURAL_FEMALE_VOICES.map((voice) => {
-                const selected = activeNeuralVoice.id === voice.id;
-                return (
-                  <button
-                    key={voice.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() =>
-                      onUpdateAudioSettings({
-                        accent: voice.accent,
-                        voicePreference: 'female',
-                        preferredNeuralVoiceId: voice.id,
-                      })
-                    }
-                    className={`studio-btn py-1 px-2.5 text-[11px] ${
-                      selected ? 'is-selected' : ''
-                    }`}
-                  >
-                    <bdi dir="ltr">{voice.shortName}</bdi>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {([0.7, 0.95, 1.15] as AudioSpeed[]).map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  onClick={() => onUpdateAudioSettings({ rate: spd })}
-                  aria-pressed={audio.rate === spd}
-                  className={`studio-btn py-1 px-2.5 text-xs tabular-nums ${
-                    audio.rate === spd ? 'is-selected' : ''
-                  }`}
-                >
-                  <bdi dir="ltr">{spd}x</bdi>
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  speakEnglish('Hello Hossam! Let us practice English step by step.', {
-                    accent: audio.accent,
-                    rate: audio.rate,
-                    voicePreference,
-                    preferredVoiceName: audio.preferredVoiceName,
-                    preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
-                  })
-                }
-                className="studio-btn py-1 px-2.5 text-xs"
-              >
-                <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                <span>تجربة الصوت</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateAudioSettings({ soundEffects: !audio.soundEffects })
-                }
-                aria-pressed={audio.soundEffects}
-                className={`studio-btn py-1 px-2 text-[11px] ${
-                  audio.soundEffects ? 'is-selected' : ''
-                }`}
-              >
-                {audio.soundEffects ? 'المؤثرات: مفعّلة 🔔' : 'المؤثرات: صامت'}
-              </button>
-            </div>
-          </div>
-
-          <div className="pt-1 border-t border-border-hairline flex items-center justify-between gap-2">
-            <span className="text-xs text-ink-muted">
-              تريد اختيار صوت فتاة محدد من جهازك؟
-            </span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onOpenPronunciationLab}
-              className="studio-btn studio-btn-ghost py-1 px-2.5 text-xs text-primary"
+              onClick={() =>
+                speakEnglish('Hello Hossam! Let us practice English step by step.', {
+                  accent: audio.accent,
+                  rate: audio.rate,
+                  voicePreference,
+                  preferredVoiceName: audio.preferredVoiceName,
+                  preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
+                })
+              }
+              className="studio-btn py-1.5 px-3 text-xs"
             >
-              <span>اختيار من مختبر الأصوات</span>
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>تجربة الصوت</span>
+            </button>
+            <button
+              type="button"
+              aria-expanded={showVoiceAndPaceTools}
+              onClick={() => setShowVoiceAndPaceTools((prev) => !prev)}
+              className="studio-btn py-1.5 px-3 text-xs"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>{showVoiceAndPaceTools ? 'إخفاء إعدادات الصوت والوتيرة' : 'تغيير الصوت والوتيرة والمفردات'}</span>
+              {showVoiceAndPaceTools ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </button>
           </div>
-        </section>
+        </div>
 
-        {/* Pace Selector + Smart Vocab Card */}
-        <section className="studio-card p-5 lg:col-span-7 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-ink flex items-center gap-2">
-              <SlidersHorizontal className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>وتيرة الجدول المناسبة ليومك</span>
-            </h3>
-            <span className="text-xs text-ink-muted tabular-nums">
-              السعة الحالية: <bdi dir="ltr">{state.settings.dailyHours}</bdi> س/يوم ·{' '}
-              <bdi dir="ltr">{daySummaries.length}</bdi> يوم
-            </span>
-          </div>
+        {showVoiceAndPaceTools ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2 border-t border-border-hairline animate-accordion-down">
+            {/* Female Voice Studio Quick Selector */}
+            <div className="rounded-2xl border border-border-hairline bg-surface-muted/35 p-4 lg:col-span-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-ink flex items-center gap-2">
+                  <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <span>استوديو صوت المعلمة (أنثى واضحة)</span>
+                </h3>
+                <span className="studio-badge bg-success-tint text-success border-success-border text-[10px]">
+                  <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                  <span>صوت فتاة مفعّل</span>
+                </span>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {(['light', 'balanced', 'intensive'] as const).map((presetKey) => {
-              const preset = PACE_PRESETS[presetKey];
-              const isSelected = activePace === presetKey;
-              return (
+              <p className="text-xs text-ink-muted leading-relaxed">
+                الصوت النشط الآن:{' '}
+                <strong className="text-ink">{selectedVoiceLabelAr}</strong> —{' '}
+                {activeNeuralVoice.descriptionAr}
+              </p>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-ink-muted block">
+                  اختر صوت المعلمة البشري المريح (Neural Studio):
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {NEURAL_FEMALE_VOICES.map((voice) => {
+                    const selected = activeNeuralVoice.id === voice.id;
+                    return (
+                      <button
+                        key={voice.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          onUpdateAudioSettings({
+                            accent: voice.accent,
+                            voicePreference: 'female',
+                            preferredNeuralVoiceId: voice.id,
+                          })
+                        }
+                        className={`studio-btn py-1 px-2.5 text-[11px] ${
+                          selected ? 'is-selected' : ''
+                        }`}
+                      >
+                        <bdi dir="ltr">{voice.shortName}</bdi>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {([0.7, 0.95, 1.15] as AudioSpeed[]).map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => onUpdateAudioSettings({ rate: spd })}
+                      aria-pressed={audio.rate === spd}
+                      className={`studio-btn py-1 px-2.5 text-xs tabular-nums ${
+                        audio.rate === spd ? 'is-selected' : ''
+                      }`}
+                    >
+                      <bdi dir="ltr">{spd}x</bdi>
+                    </button>
+                  ))}
+                </div>
+
                 <button
-                  key={presetKey}
                   type="button"
-                  onClick={() => onApplyPacePreset(presetKey)}
-                  aria-pressed={isSelected}
-                  className={`studio-card-interactive p-3.5 text-start space-y-1 ${
-                    isSelected ? 'is-selected' : ''
+                  onClick={() =>
+                    onUpdateAudioSettings({ soundEffects: !audio.soundEffects })
+                  }
+                  aria-pressed={audio.soundEffects}
+                  className={`studio-btn py-1 px-2 text-[11px] ${
+                    audio.soundEffects ? 'is-selected' : ''
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="text-xs font-extrabold text-ink">
-                      {presetKey === 'light'
-                        ? 'خفيف ومريح'
-                        : presetKey === 'balanced'
-                          ? 'متوازن (موصى به)'
-                          : 'مكثف سريع'}
-                    </span>
-                    <Zap
-                      className={`h-3.5 w-3.5 ${
-                        isSelected ? 'text-primary' : 'text-ink-subtle'
-                      }`}
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <p className="text-[11px] text-primary font-semibold tabular-nums">
-                    <bdi dir="ltr">
-                      {preset.daysCount} يوم · {preset.dailyHours} س/يوم
-                    </bdi>
-                  </p>
-                  <p className="text-[11px] text-ink-muted leading-snug">
-                    {preset.subtitleAr}
-                  </p>
+                  {audio.soundEffects ? 'المؤثرات: مفعّلة 🔔' : 'المؤثرات: صامت'}
                 </button>
-              );
-            })}
-          </div>
-
-          {/* Smart Word of Today Card */}
-          {nextVocabToReview ? (
-            <div className="rounded-xl border border-primary-border bg-primary-tint/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="studio-badge bg-primary text-primary-foreground border-primary text-[10px]">
-                    <Sparkles className="h-3 w-3" aria-hidden="true" />
-                    <span>مراجعة سريعة بالصوت</span>
-                  </span>
-                  <span className="text-xs text-ink-muted tabular-nums">
-                    متبقي للمراجعة: <bdi dir="ltr">{unmasteredVocabCount}</bdi> عبارة
-                  </span>
-                </div>
-                <p className="text-base font-extrabold text-ink font-latin text-start">
-                  <bdi dir="ltr">{nextVocabToReview.wordEn}</bdi>{' '}
-                  <span className="text-xs font-normal text-primary ms-2">
-                    ({nextVocabToReview.phoneticAr})
-                  </span>
-                </p>
-                <p className="text-xs text-ink-muted">
-                  {nextVocabToReview.meaningAr} —{' '}
-                  <bdi dir="ltr" className="font-latin text-ink">
-                    {nextVocabToReview.exampleEn}
-                  </bdi>
-                </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+
+              <div className="pt-1 border-t border-border-hairline flex items-center justify-between gap-2">
+                <span className="text-xs text-ink-muted">
+                  تريد اختيار صوت فتاة محدد من جهازك؟
+                </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    speakEnglish(
-                      `${nextVocabToReview.wordEn}. ${nextVocabToReview.exampleEn}`,
-                      {
-                        accent: audio.accent,
-                        rate: 0.7,
-                        voicePreference,
-                        preferredVoiceName: audio.preferredVoiceName,
-                        preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
-                      },
-                    );
-                  }}
-                  className="studio-btn py-2 px-3 text-xs"
+                  onClick={onOpenPronunciationLab}
+                  className="studio-btn studio-btn-ghost py-1 px-2.5 text-xs text-primary"
                 >
-                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>بطيء 0.7x</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    speakEnglish(
-                      `${nextVocabToReview.wordEn}. ${nextVocabToReview.exampleEn}`,
-                      {
-                        accent: audio.accent,
-                        rate: audio.rate,
-                        voicePreference,
-                        preferredVoiceName: audio.preferredVoiceName,
-                        preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
-                      },
-                    );
-                  }}
-                  className="studio-btn studio-btn-primary py-2 px-3 text-xs"
-                >
-                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>اسمع</span>
+                  <span>اختيار من مختبر الأصوات</span>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               </div>
             </div>
-          ) : null}
-        </section>
-      </div>
+
+            {/* Pace Selector + Smart Vocab Card */}
+            <div className="rounded-2xl border border-border-hairline bg-surface-muted/35 p-4 lg:col-span-7 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-ink flex items-center gap-2">
+                  <SlidersHorizontal className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <span>وتيرة الجدول المناسبة ليومك</span>
+                </h3>
+                <span className="text-xs text-ink-muted tabular-nums">
+                  السعة الحالية: <bdi dir="ltr">{state.settings.dailyHours}</bdi> س/يوم ·{' '}
+                  <bdi dir="ltr">{daySummaries.length}</bdi> يوم
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {(['light', 'balanced', 'intensive'] as const).map((presetKey) => {
+                  const preset = PACE_PRESETS[presetKey];
+                  const isSelected = activePace === presetKey;
+                  return (
+                    <button
+                      key={presetKey}
+                      type="button"
+                      onClick={() => onApplyPacePreset(presetKey)}
+                      aria-pressed={isSelected}
+                      className={`studio-card-interactive p-3.5 text-start space-y-1 ${
+                        isSelected ? 'is-selected' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-extrabold text-ink">
+                          {presetKey === 'light'
+                            ? 'خفيف ومريح'
+                            : presetKey === 'balanced'
+                              ? 'متوازن (موصى به)'
+                              : 'مكثف سريع'}
+                        </span>
+                        <Zap
+                          className={`h-3.5 w-3.5 ${
+                            isSelected ? 'text-primary' : 'text-ink-subtle'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <p className="text-[11px] text-primary font-semibold tabular-nums">
+                        <bdi dir="ltr">
+                          {preset.daysCount} يوم · {preset.dailyHours} س/يوم
+                        </bdi>
+                      </p>
+                      <p className="text-[11px] text-ink-muted leading-snug">
+                        {preset.subtitleAr}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Smart Word of Today Card */}
+              {nextVocabToReview ? (
+                <div className="rounded-xl border border-primary-border bg-primary-tint/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="studio-badge bg-primary text-primary-foreground border-primary text-[10px]">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        <span>مراجعة سريعة بالصوت</span>
+                      </span>
+                      <span className="text-xs text-ink-muted tabular-nums">
+                        متبقي للمراجعة: <bdi dir="ltr">{unmasteredVocabCount}</bdi> عبارة
+                      </span>
+                    </div>
+                    <p className="text-base font-extrabold text-ink font-latin text-start">
+                      <bdi dir="ltr">{nextVocabToReview.wordEn}</bdi>{' '}
+                      <span className="text-xs font-normal text-primary ms-2">
+                        ({nextVocabToReview.phoneticAr})
+                      </span>
+                    </p>
+                    <p className="text-xs text-ink-muted">
+                      {nextVocabToReview.meaningAr} —{' '}
+                      <bdi dir="ltr" className="font-latin text-ink">
+                        {nextVocabToReview.exampleEn}
+                      </bdi>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        speakEnglish(
+                          `${nextVocabToReview.wordEn}. ${nextVocabToReview.exampleEn}`,
+                          {
+                            accent: audio.accent,
+                            rate: 0.7,
+                            voicePreference,
+                            preferredVoiceName: audio.preferredVoiceName,
+                            preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
+                          },
+                        );
+                      }}
+                      className="studio-btn py-2 px-3 text-xs"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>بطيء 0.7x</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        speakEnglish(
+                          `${nextVocabToReview.wordEn}. ${nextVocabToReview.exampleEn}`,
+                          {
+                            accent: audio.accent,
+                            rate: audio.rate,
+                            voicePreference,
+                            preferredVoiceName: audio.preferredVoiceName,
+                            preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
+                          },
+                        );
+                      }}
+                      className="studio-btn studio-btn-primary py-2 px-3 text-xs"
+                    >
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>اسمع</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </section>
 
       {/* 4.5 Work English & Percentages Quick Launch */}
       {onOpenWorkHub ? (
@@ -1584,7 +1899,7 @@ export function TodayWorkspace({
         </section>
       ) : null}
 
-      {/* 5. Today's Scheduled Tasks Checklist */}
+      {/* 5. Today's Scheduled Tasks Checklist + 4-Skill Filter */}
       <section id="today-scheduled-tasks" className="studio-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1621,11 +1936,66 @@ export function TodayWorkspace({
           </div>
         </div>
 
+        {/* 4-Skill Track Filter Strip */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-pressed={taskTrackFilter === 'all'}
+            onClick={() => setTaskTrackFilter('all')}
+            className={`studio-btn py-1 px-3 text-xs ${
+              taskTrackFilter === 'all' ? 'is-selected' : ''
+            }`}
+          >
+            كل الأقسام (<bdi dir="ltr">{todayTasks.length}</bdi>)
+          </button>
+          {(['grammar', 'expression', 'conversation', 'writing'] as const).map(
+            (trackKey) => {
+              const count = todayTasks.filter(
+                (t) => classifyTaskSkillTrack(t) === trackKey,
+              ).length;
+              const meta = SKILL_TRACK_BADGE[trackKey];
+              return (
+                <button
+                  key={trackKey}
+                  type="button"
+                  aria-pressed={taskTrackFilter === trackKey}
+                  onClick={() => setTaskTrackFilter(trackKey)}
+                  className={`studio-btn py-1 px-3 text-xs ${
+                    taskTrackFilter === trackKey ? 'is-selected' : ''
+                  }`}
+                >
+                  <span>{meta.labelAr}</span>
+                  <span className="opacity-75 tabular-nums">
+                    (<bdi dir="ltr">{count}</bdi>)
+                  </span>
+                </button>
+              );
+            },
+          )}
+        </div>
+
         <div className="space-y-3">
-          {todayTasks.map((task) => {
+          {filteredTodayTasks.length === 0 ? (
+            <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-4 text-center space-y-2">
+              <p className="text-xs sm:text-sm font-bold text-ink">
+                لا توجد مهام مجدولة تحت هذا القسم لليوم — يمكنك استعراض كل المهام أو فتح الدرس التفاعلي أعلاه.
+              </p>
+              <button
+                type="button"
+                onClick={() => setTaskTrackFilter('all')}
+                className="studio-btn py-1 px-3 text-xs"
+              >
+                عرض كل مهام اليوم
+              </button>
+            </div>
+          ) : null}
+
+          {filteredTodayTasks.map((task, idx) => {
             const isCompleted = task.status === 'completed';
             const isAiBrainTask = task.id.startsWith('task-ai-');
             const isAdaptiveTask = task.id.startsWith('task-adaptive-');
+            const skillTrack = classifyTaskSkillTrack(task);
+            const trackMeta = SKILL_TRACK_BADGE[skillTrack];
             const slotInfo = SLOT_METADATA[task.slot];
             const res = task.resourceId
               ? getResourceById(task.resourceId, state.customResources)
@@ -1634,7 +2004,8 @@ export function TodayWorkspace({
             return (
               <article
                 key={task.id}
-                className={`rounded-2xl border p-4 transition-colors ${
+                style={{ '--stagger': idx } as CSSProperties}
+                className={`rounded-2xl border p-4 transition-colors studio-card-lift animate-card-enter ${
                   isCompleted
                     ? 'border-success-border bg-success-tint/30'
                     : isAiBrainTask || isAdaptiveTask
@@ -1647,6 +2018,9 @@ export function TodayWorkspace({
                     <div className="flex flex-wrap items-center gap-2 text-[11px]">
                       <span className="studio-badge bg-surface text-ink border-border-hairline">
                         {slotInfo.labelAr}
+                      </span>
+                      <span className={`studio-badge ${trackMeta.badgeClass}`}>
+                        {trackMeta.labelAr}
                       </span>
                       {isAiBrainTask ? (
                         <span className="studio-badge bg-primary text-primary-foreground border-primary">

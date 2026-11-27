@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -13,6 +13,7 @@ import {
   FastForward,
   GraduationCap,
   Headphones,
+  Keyboard,
   ListChecks,
   Lock,
   PlaySquare,
@@ -39,6 +40,7 @@ export type ActiveTab =
   | 'work'
   | 'timeline'
   | 'phonetics'
+  | 'typing'
   | 'studio'
   | 'quiz'
   | 'ai';
@@ -95,6 +97,55 @@ export function HeaderStats({
   onRescheduleDelay,
 }: HeaderStatsProps) {
   const [simulatorOpen, setSimulatorOpen] = useState(false);
+  const tabTrackRef = useRef<HTMLDivElement | null>(null);
+  const [activePillRect, setActivePillRect] = useState<{
+    offsetFromRight: number;
+    width: number;
+    ready: boolean;
+  }>({ offsetFromRight: 0, width: 0, ready: false });
+
+  useLayoutEffect(() => {
+    const updatePill = () => {
+      const track = tabTrackRef.current;
+      if (!track) return;
+      const activeBtn = track.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"]',
+      );
+      if (!activeBtn) return;
+      const trackRect = track.getBoundingClientRect();
+      const btnRect = activeBtn.getBoundingClientRect();
+      setActivePillRect({
+        offsetFromRight: Math.max(0, trackRect.right - btnRect.right),
+        width: btnRect.width,
+        ready: btnRect.width > 0,
+      });
+    };
+
+    updatePill();
+    const ro =
+      typeof ResizeObserver !== 'undefined' && tabTrackRef.current
+        ? new ResizeObserver(() => updatePill())
+        : null;
+    if (ro && tabTrackRef.current) {
+      ro.observe(tabTrackRef.current);
+    }
+    window.addEventListener('resize', updatePill);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updatePill);
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    const activeBtn = tabTrackRef.current?.querySelector<HTMLElement>(
+      '[role="tab"][aria-selected="true"]',
+    );
+    activeBtn?.scrollIntoView?.({
+      behavior: 'smooth',
+      inline: 'nearest',
+      block: 'nearest',
+    });
+  }, [activeTab]);
 
   const hasOverdue = metrics.overdueTasks > 0;
   const isCloudConnected = cloudConnected ?? Boolean(cloudUserEmail);
@@ -298,106 +349,164 @@ export function HeaderStats({
           </div>
         </div>
 
-        {/* Single-Line Scrollable Navigation Tabs */}
+        {/* Single-Line Scrollable Navigation Tabs with Morphing Sliding Pill */}
         <nav
           aria-label="أقسام المنصة الرئيسية"
           role="tablist"
-          className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-xl bg-surface-muted p-1 border border-border-hairline"
+          className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-xl bg-surface-muted p-1 border border-border-hairline"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'today'}
-            onClick={() => onChangeTab('today')}
-            className={`studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-              activeTab === 'today' ? 'is-selected' : 'studio-btn-ghost'
-            }`}
-          >
-            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>اليوم مع معلمك</span>
-          </button>
+          <div ref={tabTrackRef} className="relative flex items-center gap-1 min-w-max">
+            {activePillRect.ready ? (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 bottom-0 start-0 rounded-[var(--radius-md)] bg-primary-tint border border-primary shadow-[inset_0_0_0_1px_var(--primary)] transition-[transform,width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                style={{
+                  width: `${activePillRect.width}px`,
+                  transform: `translate3d(-${activePillRect.offsetFromRight}px, 0, 0)`,
+                }}
+              />
+            ) : null}
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'timeline'}
-            onClick={() => onChangeTab('timeline')}
-            className={`studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-              activeTab === 'timeline' ? 'is-selected' : 'studio-btn-ghost'
-            }`}
-          >
-            <ListChecks className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>الخطة الكاملة</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'today'}
+              onClick={() => onChangeTab('today')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'today'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>اليوم مع معلمك</span>
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'phonetics'}
-            onClick={() => onChangeTab('phonetics')}
-            className={`studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-              activeTab === 'phonetics' ? 'is-selected' : 'studio-btn-ghost'
-            }`}
-          >
-            <Headphones className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>مختبر الأصوات</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'timeline'}
+              onClick={() => onChangeTab('timeline')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'timeline'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <ListChecks className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>الخطة الكاملة</span>
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'work'}
-            onClick={() => onChangeTab('work')}
-            className={`studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-              activeTab === 'work' ? 'is-selected' : 'studio-btn-ghost'
-            }`}
-          >
-            <Briefcase className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              شغلي والنسب <bdi dir="ltr">%</bdi>
-            </span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'phonetics'}
+              onClick={() => onChangeTab('phonetics')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'phonetics'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <Headphones className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>مختبر الأصوات</span>
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'studio'}
-            onClick={() => onChangeTab('studio')}
-            className={`studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-              activeTab === 'studio' ? 'is-selected' : 'studio-btn-ghost'
-            }`}
-          >
-            <PlaySquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>استوديو الفيديو</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'typing'}
+              onClick={() => onChangeTab('typing')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'typing'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <Keyboard className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>الكتابة السريعة</span>
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'quiz'}
-            onClick={() => onChangeTab('quiz')}
-            className={`studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-              activeTab === 'quiz' ? 'is-selected' : 'studio-btn-ghost'
-            }`}
-          >
-            <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>الاختبارات</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'work'}
+              onClick={() => onChangeTab('work')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'work'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <Briefcase className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                شغلي والنسب <bdi dir="ltr">%</bdi>
+              </span>
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'ai'}
-            onClick={() => onChangeTab('ai')}
-            className={`studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
-              activeTab === 'ai' ? 'is-selected' : 'studio-btn-ghost'
-            }`}
-          >
-            <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              المعلم الذكي <bdi dir="ltr">AI</bdi>
-            </span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'studio'}
+              onClick={() => onChangeTab('studio')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'studio'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <PlaySquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>استوديو الفيديو</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'quiz'}
+              onClick={() => onChangeTab('quiz')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'quiz'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>الاختبارات</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'ai'}
+              onClick={() => onChangeTab('ai')}
+              className={`relative z-10 studio-btn shrink-0 whitespace-nowrap text-xs sm:text-sm py-1.5 px-3 border-transparent ${
+                activeTab === 'ai'
+                  ? activePillRect.ready
+                    ? '!bg-transparent !border-transparent !shadow-none text-primary font-extrabold'
+                    : 'is-selected'
+                  : 'studio-btn-ghost'
+              }`}
+            >
+              <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                المعلم الذكي <bdi dir="ltr">AI</bdi>
+              </span>
+            </button>
+          </div>
         </nav>
 
         {/* Always-Visible Slim Overdue Alert Strip (only when overdue exists) */}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BeginnerGuideBox } from '@/components/MotionPrimitives';
 import {
   Bot,
   CheckCircle2,
@@ -532,6 +533,28 @@ export function PronunciationLab({
             ))}
           </div>
         </div>
+
+        <BeginnerGuideBox
+          titleAr="كيف تتدرّب هنا لتحسين نطقك في ٣ خطوات واضحة؟"
+          subtitleAr="استمع ← سجّل بصوتك ← اقرأ التشخيص العربي الدقيق"
+          stepsAr={[
+            {
+              titleAr: '١. اختر صوت المعلمة واستمع',
+              descAr:
+                'اختر صوتاً مثل Ava أو Sonia، ثم استمع للعبارة بسرعة عادية أو بطيئة 0.7x.',
+            },
+            {
+              titleAr: '٢. اضغط المايك وسجّل صوتك',
+              descAr:
+                'راقب شريط الإشارة الأخضر للتأكد من التقاط المايك لصوتك، ثم اسمع تسجيلك وقارنه بالمعلمة.',
+            },
+            {
+              titleAr: '٣. اقرأ تشخيص الخطأ بالعربي',
+              descAr:
+                'يحدد لك النظام أين أخطأت حرفياً (/p/ vs /b/، /v/ vs /f/، أو th) ويعطيك الطريقة الصحيحة.',
+            },
+          ]}
+        />
 
         {/* Natural Neural Female Voice Studio Picker + Browser Fallback */}
         <div className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 space-y-3">

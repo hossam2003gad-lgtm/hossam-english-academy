@@ -257,6 +257,29 @@ export function hydrateCloudState(
         (x): x is string => typeof x === 'string' && x.trim().length > 0,
       )
     : (settings.adaptiveNotesAr ?? []);
+  const typingProgress: AppState['typingProgress'] = {};
+  if (isPlainObject(raw.typingProgress)) {
+    for (const [key, val] of Object.entries(raw.typingProgress)) {
+      if (
+        isPlainObject(val) &&
+        typeof val.bestWpm === 'number' &&
+        typeof val.bestAccuracyPct === 'number'
+      ) {
+        typingProgress[key] = {
+          lessonId: key,
+          bestWpm: Math.max(0, Math.round(val.bestWpm)),
+          bestAccuracyPct: Math.max(0, Math.min(100, Math.round(val.bestAccuracyPct))),
+          attempts:
+            typeof val.attempts === 'number' ? Math.max(1, Math.round(val.attempts)) : 1,
+          passed: Boolean(val.passed),
+          completedAt:
+            typeof val.completedAt === 'string'
+              ? val.completedAt
+              : new Date().toISOString(),
+        };
+      }
+    }
+  }
 
   return {
     version: Math.max(rawVersion, 5),
@@ -281,6 +304,7 @@ export function hydrateCloudState(
     lastAdaptiveUpdate,
     lastAiBrainDecision,
     adaptiveNotesAr,
+    typingProgress,
     xpPoints,
     updatedAt:
       typeof raw.updatedAt === 'string'
@@ -1181,6 +1205,10 @@ export function reconcileStates(
     lastAdaptiveUpdate: mergedAdaptiveUpdate,
     lastAiBrainDecision: mergedAiBrainDecision,
     adaptiveNotesAr: mergedAdaptiveNotesAr,
+    typingProgress: {
+      ...(secondary.typingProgress ?? {}),
+      ...(primary.typingProgress ?? {}),
+    },
     xpPoints: mergedXpPoints,
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),
   };

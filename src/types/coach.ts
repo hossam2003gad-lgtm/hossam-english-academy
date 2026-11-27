@@ -205,6 +205,9 @@ export interface InteractiveLesson {
   goalAr: string;
   ruleTitleAr: string;
   ruleExplanationAr: string;
+  whyItMattersAr?: string;
+  simpleBreakdownAr?: string[];
+  pronunciationSecretAr?: string;
   commonMistakeEn: string;
   correctFormEn: string;
   vocabCards: VocabCard[];
@@ -619,6 +622,17 @@ export interface LessonDraftProgress {
   updatedAt: string;
 }
 
+export type DailySkillTrack = 'grammar' | 'expression' | 'conversation' | 'writing';
+
+export interface TypingLessonResult {
+  lessonId: string;
+  bestWpm: number;
+  bestAccuracyPct: number;
+  attempts: number;
+  passed: boolean;
+  completedAt: string;
+}
+
 export interface AppState {
   version: number;
   settings: UserSettings;
@@ -653,6 +667,8 @@ export interface AppState {
   lastAiBrainDecision?: AiBrainPlanDecision;
   /** Personalized adaptive Arabic coaching notes */
   adaptiveNotesAr?: string[];
+  /** Best speed & accuracy records for English Touch Typing lessons */
+  typingProgress?: Record<string, TypingLessonResult>;
   /** Gamified personal XP points */
   xpPoints?: number;
   updatedAt: string;

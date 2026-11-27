@@ -26,6 +26,7 @@ import type {
   AudioSettings,
   CefrLevel,
   CefrLevelStat,
+  DailySkillTrack,
   DaySummary,
   DelayRescheduleOptions,
   EpisodeRange,
@@ -41,6 +42,7 @@ import type {
   TaskPriority,
   TaskStatus,
   TimeSlot,
+  TypingLessonResult,
   UserSettings,
   VideoResource,
   VideoTimeRange,
@@ -3746,4 +3748,92 @@ export function applyAiBrainPlanChanges(
   };
 
   return { state: nextState, analysis };
+}
+
+export function classifyTaskSkillTrack(task: StudyTask): DailySkillTrack {
+  const haystack = `${task.titleAr} ${task.titleEn ?? ''} ${task.descriptionAr} ${task.resourceId ?? ''}`.toLowerCase();
+
+  if (
+    haystack.includes('grammar') ||
+    haystack.includes('قواعد') ||
+    haystack.includes('preposition') ||
+    haystack.includes('tenses') ||
+    haystack.includes('حروف الجر')
+  ) {
+    return 'grammar';
+  }
+  if (
+    haystack.includes('writing') ||
+    haystack.includes('dictation') ||
+    haystack.includes('typing') ||
+    haystack.includes('إملاء') ||
+    haystack.includes('كتابة') ||
+    haystack.includes('كيبورد')
+  ) {
+    return 'writing';
+  }
+  if (
+    haystack.includes('vocab') ||
+    haystack.includes('percentage') ||
+    haystack.includes('نسب') ||
+    haystack.includes('تعبير') ||
+    haystack.includes('مصطلحات') ||
+    haystack.includes('xauusd') ||
+    haystack.includes('trading') ||
+    haystack.includes('ai') ||
+    haystack.includes('networking')
+  ) {
+    return 'expression';
+  }
+  if (
+    task.kind === 'practice' ||
+    haystack.includes('speak') ||
+    haystack.includes('listen') ||
+    haystack.includes('phonetics') ||
+    haystack.includes('shadow') ||
+    haystack.includes('نطق') ||
+    haystack.includes('استماع') ||
+    haystack.includes('محادثة') ||
+    haystack.includes('أصوات')
+  ) {
+    return 'conversation';
+  }
+  if (task.kind === 'quiz') {
+    return 'grammar';
+  }
+  return 'expression';
+}
+
+export function recordTypingResult(
+  state: AppState,
+  lessonId: string,
+  wpm: number,
+  accuracyPct: number,
+): AppState {
+  const cleanWpm = Math.max(0, Math.round(wpm));
+  const cleanAcc = Math.max(0, Math.min(100, Math.round(accuracyPct)));
+  const passed = cleanAcc >= 85 && cleanWpm >= 10;
+
+  const prevMap = state.typingProgress ?? {};
+  const prev = prevMap[lessonId];
+  const nextEntry: TypingLessonResult = {
+    lessonId,
+    bestWpm: Math.max(prev?.bestWpm ?? 0, cleanWpm),
+    bestAccuracyPct: Math.max(prev?.bestAccuracyPct ?? 0, cleanAcc),
+    attempts: (prev?.attempts ?? 0) + 1,
+    passed: Boolean(prev?.passed) || passed,
+    completedAt: new Date().toISOString(),
+  };
+
+  const earnedXp = !prev?.passed && nextEntry.passed ? 25 : 8;
+
+  return {
+    ...state,
+    typingProgress: {
+      ...prevMap,
+      [lessonId]: nextEntry,
+    },
+    xpPoints: (state.xpPoints ?? 0) + earnedXp,
+    updatedAt: new Date().toISOString(),
+  };
 }

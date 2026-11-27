@@ -1,5 +1,6 @@
 import type { InteractiveLesson, PhoneticDrill, VocabCard } from '@/types/coach';
 import { getWorkTermsAsVocabCards } from '@/data/workEnglish';
+import { LESSON_PEDAGOGICAL_GUIDES } from '@/data/lessonExplanations';
 
 /**
  * Built-in Sequential Interactive English Curriculum for Hossam (Steps 1–12, A0 -> B1).
@@ -128,7 +129,7 @@ export const PHONETIC_DRILLS: PhoneticDrill[] = [
   },
 ];
 
-export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
+const RAW_INTERACTIVE_LESSONS: InteractiveLesson[] = [
   // =========================================================================
   // LEVEL A0 (Steps 1-4): Starting Strictly From Zero
   // =========================================================================
@@ -1340,6 +1341,21 @@ export const INTERACTIVE_LESSONS: InteractiveLesson[] = [
     linkedQuizId: 'quiz-present-perfect-fluency',
   },
 ];
+
+export const INTERACTIVE_LESSONS: InteractiveLesson[] = RAW_INTERACTIVE_LESSONS.map(
+  (lesson) => {
+    const guide = LESSON_PEDAGOGICAL_GUIDES[lesson.id];
+    return guide
+      ? {
+          ...lesson,
+          whyItMattersAr: lesson.whyItMattersAr ?? guide.whyItMattersAr,
+          simpleBreakdownAr: lesson.simpleBreakdownAr ?? guide.simpleBreakdownAr,
+          pronunciationSecretAr:
+            lesson.pronunciationSecretAr ?? guide.pronunciationSecretAr,
+        }
+      : lesson;
+  },
+);
 
 const LEGACY_LESSON_ID_MAP: Record<string, string> = {
   'lesson-1-sounds-intro': 'lesson-1-alphabet-greetings',

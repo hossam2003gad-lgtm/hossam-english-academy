@@ -387,6 +387,49 @@ let activeAudioPlayer: HTMLAudioElement | null = null;
 let activeSpeechGeneration = 0;
 let activeFetchController: AbortController | null = null;
 
+export interface SpeechPlaybackState {
+  isSpeaking: boolean;
+  isLoading: boolean;
+  textPreview: string;
+  voiceLabel: string;
+}
+
+let currentSpeechState: SpeechPlaybackState = {
+  isSpeaking: false,
+  isLoading: false,
+  textPreview: '',
+  voiceLabel: 'Ava Natural 🇺🇸',
+};
+
+const speechListeners = new Set<(state: SpeechPlaybackState) => void>();
+
+function notifySpeechState(patch: Partial<SpeechPlaybackState>): void {
+  currentSpeechState = {
+    ...currentSpeechState,
+    ...patch,
+  };
+  for (const listener of speechListeners) {
+    try {
+      listener(currentSpeechState);
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function getSpeechPlaybackState(): SpeechPlaybackState {
+  return currentSpeechState;
+}
+
+export function subscribeSpeechPlayback(
+  listener: (state: SpeechPlaybackState) => void,
+): () => void {
+  speechListeners.add(listener);
+  return () => {
+    speechListeners.delete(listener);
+  };
+}
+
 function setCachedNeuralBlobUrl(cacheKey: string, blobUrl: string): void {
   if (neuralBlobUrlCache.has(cacheKey)) {
     neuralBlobUrlCache.delete(cacheKey);
@@ -435,6 +478,7 @@ function stopActiveAudioPlayback(): void {
 
 export function stopSpeaking(): void {
   stopActiveAudioPlayback();
+  notifySpeechState({ isSpeaking: false, isLoading: false });
   if (!isSpeechSynthesisSupported()) return;
   try {
     window.speechSynthesis.cancel();
@@ -445,6 +489,7 @@ export function stopSpeaking(): void {
 
 function speakWithWebSpeech(clean: string, options: SpeakOptions): boolean {
   if (!isSpeechSynthesisSupported()) {
+    notifySpeechState({ isSpeaking: false, isLoading: false });
     options.onError?.();
     return false;
   }
@@ -472,13 +517,29 @@ function speakWithWebSpeech(clean: string, options: SpeakOptions): boolean {
     // Apply gentle warm pitch (1.06) when voice lacks an explicit female name so it never sounds deep male
     utterance.pitch = voice && hasExplicitFemaleName(voice) ? 1.0 : 1.06;
 
-    utterance.onstart = () => options.onStart?.();
-    utterance.onend = () => options.onEnd?.();
-    utterance.onerror = () => options.onError?.();
+    const preview = clean.slice(0, 72);
+    utterance.onstart = () => {
+      notifySpeechState({
+        isSpeaking: true,
+        isLoading: false,
+        textPreview: preview,
+        voiceLabel: voice?.name || 'Female Voice',
+      });
+      options.onStart?.();
+    };
+    utterance.onend = () => {
+      notifySpeechState({ isSpeaking: false, isLoading: false });
+      options.onEnd?.();
+    };
+    utterance.onerror = () => {
+      notifySpeechState({ isSpeaking: false, isLoading: false });
+      options.onError?.();
+    };
 
     window.speechSynthesis.speak(utterance);
     return true;
   } catch {
+    notifySpeechState({ isSpeaking: false, isLoading: false });
     options.onError?.();
     return false;
   }
@@ -521,6 +582,12 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
     options.preferredNeuralVoiceId,
   );
   const cacheKey = `${neuralVoice.id}|${clean}`;
+  notifySpeechState({
+    isSpeaking: false,
+    isLoading: true,
+    textPreview: clean.slice(0, 72),
+    voiceLabel: neuralVoice.shortName,
+  });
 
   const playFromBlobUrl = (blobUrl: string) => {
     if (generation !== activeSpeechGeneration) return;
@@ -530,6 +597,12 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
       activeAudioPlayer = player;
       player.onplay = () => {
         if (generation === activeSpeechGeneration) {
+          notifySpeechState({
+            isSpeaking: true,
+            isLoading: false,
+            textPreview: clean.slice(0, 72),
+            voiceLabel: neuralVoice.shortName,
+          });
           options.onStart?.();
         }
       };
@@ -538,6 +611,7 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
           activeAudioPlayer = null;
         }
         if (generation === activeSpeechGeneration) {
+          notifySpeechState({ isSpeaking: false, isLoading: false });
           options.onEnd?.();
         }
       };

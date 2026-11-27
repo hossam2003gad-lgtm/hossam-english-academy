@@ -52,6 +52,7 @@ import {
   recordAiLessonVerification,
   recordPronunciationScore,
   recordQuizResult,
+  recordTypingResult,
   removeCustomResource,
   rescheduleOnDelay,
   saveLessonDraft,
@@ -88,6 +89,8 @@ import { YouTubeStudio } from '@/components/YouTubeStudio';
 import { QuizEngine } from '@/components/QuizEngine';
 import { AiTutorChat } from '@/components/AiTutorChat';
 import { WorkEnglishHub } from '@/components/WorkEnglishHub';
+import { TypingSpeedLab } from '@/components/TypingSpeedLab';
+import { SpeakingVoiceBar } from '@/components/MotionPrimitives';
 
 export function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
@@ -496,6 +499,14 @@ export function App() {
     setState((prev) => recordPronunciationScore(prev, drillId, scorePct));
   };
 
+  const handleRecordTypingResult = (
+    lessonId: string,
+    wpm: number,
+    accuracyPct: number,
+  ) => {
+    setState((prev) => recordTypingResult(prev, lessonId, wpm, accuracyPct));
+  };
+
   const handleUpdateAudioSettings = (patch: Partial<AudioSettings>) => {
     setState((prev) => updateAudioSettings(prev, patch));
   };
@@ -769,6 +780,7 @@ export function App() {
       />
 
       <main className="studio-container flex-1 py-5 sm:py-6">
+        <div key={activeTab} className="animate-tab-enter">
         {activeTab === 'today' ? (
           <TodayWorkspace
             state={state}
@@ -796,6 +808,10 @@ export function App() {
             }}
             onOpenWorkHub={() => {
               setActiveTab('work');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenTypingLab={() => {
+              setActiveTab('typing');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onOpenTimeline={() => {
@@ -835,6 +851,21 @@ export function App() {
             onUpdateAudioSettings={handleUpdateAudioSettings}
             onToggleVocabMastered={handleToggleVocabMastered}
             onRecordPronunciationScore={handleRecordPronunciationScore}
+          />
+        ) : null}
+
+        {activeTab === 'typing' ? (
+          <TypingSpeedLab
+            audio={
+              state.settings.audio ?? {
+                accent: 'en-US',
+                rate: 0.95,
+                soundEffects: true,
+                voicePreference: 'female',
+              }
+            }
+            typingProgress={state.typingProgress ?? {}}
+            onRecordTypingResult={handleRecordTypingResult}
           />
         ) : null}
 
@@ -924,6 +955,7 @@ export function App() {
             onClose={() => setActiveTab('today')}
           />
         ) : null}
+        </div>
       </main>
 
       <LessonPlayerModal
@@ -991,6 +1023,8 @@ export function App() {
         onCloudPushNow={handleCloudPushNow}
         onCloudPullNow={handleCloudPullNow}
       />
+
+      <SpeakingVoiceBar />
     </div>
   );
 }
