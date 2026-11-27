@@ -1,26 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Hand,
+  HelpCircle,
   Keyboard,
   RotateCcw,
   Sparkles,
   Volume2,
   Zap,
-  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import type { AudioSettings, TypingLessonResult } from '@/types/coach';
 import {
+  FINGER_ZONES,
   KEYBOARD_ROWS,
+  TYPING_ERGONOMICS_RULES,
   TYPING_LESSONS,
   calculateTypingMetrics,
   getFingerGuideForChar,
+  type FingerZoneId,
   type TypingLessonCategory,
 } from '@/data/typingLessons';
 import { playFeedbackTone, speakEnglish } from '@/utils/audio';
 import {
   AnimatedProgressBar,
-  BeginnerGuideBox,
   CountUpNumber,
 } from '@/components/MotionPrimitives';
 
@@ -41,6 +48,231 @@ const CATEGORY_LABELS: Record<TypingLessonCategory | 'all', string> = {
   work_numbers: 'النسب % والتداول و AI والكود',
 };
 
+const FINGER_ZONE_BY_ID = Object.fromEntries(
+  FINGER_ZONES.map((z) => [z.id, z]),
+) as Record<FingerZoneId, (typeof FINGER_ZONES)[number]>;
+
+function HandsDiagramSvg({
+  highlightedFingerId,
+  onSelectFinger,
+}: {
+  highlightedFingerId: FingerZoneId | null;
+  onSelectFinger: (id: FingerZoneId) => void;
+}) {
+  const fingerFill = (id: FingerZoneId, defaultHex: string) =>
+    highlightedFingerId === id ? defaultHex : `${defaultHex}33`;
+  const fingerStroke = (id: FingerZoneId, defaultHex: string) =>
+    highlightedFingerId === id ? '#16201d' : defaultHex;
+
+  return (
+    <div
+      dir="ltr"
+      aria-label="رسم توضيحي لموضع الأصابع العشرة على لوحة المفاتيح"
+      className="rounded-2xl border border-border-hairline bg-surface p-3 sm:p-4 flex flex-col items-center gap-2"
+    >
+      <div className="flex flex-wrap items-center justify-between w-full gap-2 text-[11px] text-ink-muted">
+        <span className="font-bold text-ink">
+          اضغط على أي إصبع لمعرفة حروفه على الكيبورد 👇
+        </span>
+        <span className="font-latin font-semibold text-primary">
+          Home Row: A S D F  —  J K L ;
+        </span>
+      </div>
+
+      <svg
+        viewBox="0 0 640 190"
+        className="w-full max-w-2xl h-auto select-none"
+        role="img"
+        aria-label="موضع اليدين اليسرى واليمنى على الكيبورد"
+      >
+        {/* Left Hand Base */}
+        <path
+          d="M 85 110 C 85 95, 195 95, 205 115 L 200 170 C 185 182, 105 182, 92 168 Z"
+          fill="#f3efe6"
+          stroke="#cfc5b4"
+          strokeWidth="2"
+        />
+        {/* Left Pinky (A) */}
+        <g onClick={() => onSelectFinger('l_pinky')} className="cursor-pointer">
+          <rect
+            x="82"
+            y="45"
+            width="24"
+            height="68"
+            rx="12"
+            fill={fingerFill('l_pinky', '#e11d48')}
+            stroke={fingerStroke('l_pinky', '#e11d48')}
+            strokeWidth={highlightedFingerId === 'l_pinky' ? 2.5 : 1.5}
+          />
+          <text x="94" y="66" textAnchor="middle" fontSize="11" fontWeight="800" fill="#16201d">A</text>
+        </g>
+        {/* Left Ring (S) */}
+        <g onClick={() => onSelectFinger('l_ring')} className="cursor-pointer">
+          <rect
+            x="112"
+            y="24"
+            width="25"
+            height="86"
+            rx="12"
+            fill={fingerFill('l_ring', '#d97706')}
+            stroke={fingerStroke('l_ring', '#d97706')}
+            strokeWidth={highlightedFingerId === 'l_ring' ? 2.5 : 1.5}
+          />
+          <text x="124.5" y="47" textAnchor="middle" fontSize="11" fontWeight="800" fill="#16201d">S</text>
+        </g>
+        {/* Left Middle (D) */}
+        <g onClick={() => onSelectFinger('l_middle')} className="cursor-pointer">
+          <rect
+            x="143"
+            y="14"
+            width="26"
+            height="94"
+            rx="13"
+            fill={fingerFill('l_middle', '#65a30d')}
+            stroke={fingerStroke('l_middle', '#65a30d')}
+            strokeWidth={highlightedFingerId === 'l_middle' ? 2.5 : 1.5}
+          />
+          <text x="156" y="38" textAnchor="middle" fontSize="11" fontWeight="800" fill="#16201d">D</text>
+        </g>
+        {/* Left Index (F + bump) */}
+        <g onClick={() => onSelectFinger('l_index')} className="cursor-pointer">
+          <rect
+            x="175"
+            y="26"
+            width="26"
+            height="84"
+            rx="13"
+            fill={fingerFill('l_index', '#0e5a47')}
+            stroke={fingerStroke('l_index', '#0e5a47')}
+            strokeWidth={highlightedFingerId === 'l_index' ? 2.5 : 1.5}
+          />
+          <text
+            x="188"
+            y="49"
+            textAnchor="middle"
+            fontSize="12"
+            fontWeight="800"
+            fill={highlightedFingerId === 'l_index' ? '#ffffff' : '#16201d'}
+          >
+            F
+          </text>
+          <line x1="181" y1="54" x2="195" y2="54" stroke="#0e5a47" strokeWidth="2.5" />
+        </g>
+        {/* Left Thumb (Space) */}
+        <g onClick={() => onSelectFinger('thumbs')} className="cursor-pointer">
+          <rect
+            x="212"
+            y="112"
+            width="52"
+            height="24"
+            rx="12"
+            transform="rotate(-14 238 124)"
+            fill={fingerFill('thumbs', '#475569')}
+            stroke={fingerStroke('thumbs', '#475569')}
+            strokeWidth={highlightedFingerId === 'thumbs' ? 2.5 : 1.5}
+          />
+          <text x="238" y="128" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#16201d">Space</text>
+        </g>
+        <text x="148" y="152" textAnchor="middle" fontSize="11" fontWeight="700" fill="#4a5853">Left Hand</text>
+
+        {/* Space Center Indicator */}
+        <rect x="275" y="152" width="90" height="20" rx="6" fill="#e7f3ef" stroke="#9fd0c2" strokeWidth="1.5" />
+        <text x="320" y="166" textAnchor="middle" fontSize="10" fontWeight="700" fill="#0e5a47">SPACEBAR</text>
+
+        {/* Right Hand Base */}
+        <path
+          d="M 435 115 C 445 95, 555 95, 555 110 L 548 168 C 535 182, 455 182, 440 170 Z"
+          fill="#f3efe6"
+          stroke="#cfc5b4"
+          strokeWidth="2"
+        />
+        {/* Right Thumb (Space) */}
+        <g onClick={() => onSelectFinger('thumbs')} className="cursor-pointer">
+          <rect
+            x="376"
+            y="112"
+            width="52"
+            height="24"
+            rx="12"
+            transform="rotate(14 402 124)"
+            fill={fingerFill('thumbs', '#475569')}
+            stroke={fingerStroke('thumbs', '#475569')}
+            strokeWidth={highlightedFingerId === 'thumbs' ? 2.5 : 1.5}
+          />
+          <text x="402" y="128" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#16201d">Space</text>
+        </g>
+        {/* Right Index (J + bump) */}
+        <g onClick={() => onSelectFinger('r_index')} className="cursor-pointer">
+          <rect
+            x="439"
+            y="26"
+            width="26"
+            height="84"
+            rx="13"
+            fill={fingerFill('r_index', '#0d9488')}
+            stroke={fingerStroke('r_index', '#0d9488')}
+            strokeWidth={highlightedFingerId === 'r_index' ? 2.5 : 1.5}
+          />
+          <text
+            x="452"
+            y="49"
+            textAnchor="middle"
+            fontSize="12"
+            fontWeight="800"
+            fill={highlightedFingerId === 'r_index' ? '#ffffff' : '#16201d'}
+          >
+            J
+          </text>
+          <line x1="445" y1="54" x2="459" y2="54" stroke="#0d9488" strokeWidth="2.5" />
+        </g>
+        {/* Right Middle (K) */}
+        <g onClick={() => onSelectFinger('r_middle')} className="cursor-pointer">
+          <rect
+            x="471"
+            y="14"
+            width="26"
+            height="94"
+            rx="13"
+            fill={fingerFill('r_middle', '#0284c7')}
+            stroke={fingerStroke('r_middle', '#0284c7')}
+            strokeWidth={highlightedFingerId === 'r_middle' ? 2.5 : 1.5}
+          />
+          <text x="484" y="38" textAnchor="middle" fontSize="11" fontWeight="800" fill="#16201d">K</text>
+        </g>
+        {/* Right Ring (L) */}
+        <g onClick={() => onSelectFinger('r_ring')} className="cursor-pointer">
+          <rect
+            x="503"
+            y="24"
+            width="25"
+            height="86"
+            rx="12"
+            fill={fingerFill('r_ring', '#4f46e5')}
+            stroke={fingerStroke('r_ring', '#4f46e5')}
+            strokeWidth={highlightedFingerId === 'r_ring' ? 2.5 : 1.5}
+          />
+          <text x="515.5" y="47" textAnchor="middle" fontSize="11" fontWeight="800" fill="#16201d">L</text>
+        </g>
+        {/* Right Pinky (;) */}
+        <g onClick={() => onSelectFinger('r_pinky')} className="cursor-pointer">
+          <rect
+            x="534"
+            y="45"
+            width="24"
+            height="68"
+            rx="12"
+            fill={fingerFill('r_pinky', '#9333ea')}
+            stroke={fingerStroke('r_pinky', '#9333ea')}
+            strokeWidth={highlightedFingerId === 'r_pinky' ? 2.5 : 1.5}
+          />
+          <text x="546" y="66" textAnchor="middle" fontSize="12" fontWeight="800" fill="#16201d">;</text>
+        </g>
+        <text x="492" y="152" textAnchor="middle" fontSize="11" fontWeight="700" fill="#4a5853">Right Hand</text>
+      </svg>
+    </div>
+  );
+}
+
 export function TypingSpeedLab({
   audio,
   typingProgress,
@@ -60,6 +292,9 @@ export function TypingSpeedLab({
   const [mistakeFlash, setMistakeFlash] = useState(false);
   const [promptCompleted, setPromptCompleted] = useState(false);
   const [recordedCurrentPrompt, setRecordedCurrentPrompt] = useState(false);
+  const [showFundamentals, setShowFundamentals] = useState(true);
+  const [showVisualKeyboard, setShowVisualKeyboard] = useState(true);
+  const [inspectedFingerId, setInspectedFingerId] = useState<FingerZoneId | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -86,7 +321,6 @@ export function TypingSpeedLab({
   const activePrompt = activeLesson.prompts[safePromptIndex];
   const targetText = activePrompt.textEn;
 
-  // Live timer tick while typing
   useEffect(() => {
     if (!startedAtMs || promptCompleted) return;
     const interval = setInterval(() => {
@@ -142,9 +376,11 @@ export function TypingSpeedLab({
     [nextExpectedChar, typedText.length, targetText.length],
   );
 
+  const activeFingerHighlight: FingerZoneId | null =
+    inspectedFingerId ?? (promptCompleted ? null : fingerGuide?.fingerId ?? null);
+
   const completedCount = useMemo(
-    () =>
-      TYPING_LESSONS.filter((l) => typingProgress[l.id]?.passed).length,
+    () => TYPING_LESSONS.filter((l) => typingProgress[l.id]?.passed).length,
     [typingProgress],
   );
   const overallBestWpm = useMemo(() => {
@@ -154,6 +390,7 @@ export function TypingSpeedLab({
 
   const handleTypingChange = (rawNext: string) => {
     if (promptCompleted) return;
+    setInspectedFingerId(null);
 
     const currentStart = startedAtMs ?? Date.now();
     if (!startedAtMs) {
@@ -161,7 +398,6 @@ export function TypingSpeedLab({
     }
     setNowMs(Date.now());
 
-    // Enforce prefix-locked typing so learners cannot drift out of sync
     if (rawNext.length < typedText.length) {
       setTypedText(rawNext);
       return;
@@ -237,7 +473,7 @@ export function TypingSpeedLab({
             <div className="flex flex-wrap items-center gap-2">
               <span className="studio-badge bg-primary text-primary-foreground border-primary">
                 <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>تدريب الكتابة السريعة (<bdi dir="ltr">10-Finger Typing</bdi>)</span>
+                <span>أكاديمية الكتابة السريعة بالـ ١٠ أصابع</span>
               </span>
               <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
                 مُنجز:{' '}
@@ -248,17 +484,17 @@ export function TypingSpeedLab({
               </span>
               {overallBestWpm > 0 ? (
                 <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border tabular-nums">
-                  أعلى سرعة:{' '}
-                  <bdi dir="ltr">{overallBestWpm} WPM</bdi>
+                  أعلى سرعة: <bdi dir="ltr">{overallBestWpm} WPM</bdi>
                 </span>
               ) : null}
             </div>
             <h2 className="text-xl sm:text-2xl font-extrabold text-ink">
-              تعلّم الكتابة السريعة على الكيبورد بالإنجليزية بدون النظر للأزرار
+              أساسيات الكتابة بالإنجليزية بالـ ١٠ أصابع + لوحة مفاتيح ملوّنة على الشاشة
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-              تدرّب خطوة بخطوة بدءاً من <strong className="text-ink">صف الارتكاز F &amp; J</strong>{' '}
-              وصولاً إلى كتابة الجمل اليومية والنسب المئوية (<bdi dir="ltr">0.5%, 12.5%, 99.9%</bdi>) وأوامر التداول والبرمجة بسرعة ودقة.
+              تعلّم أولاً <strong className="text-ink">الجلسة الصحيحة ورفع المعصم</strong>{' '}
+              وموضع الارتكاز (<bdi dir="ltr">A S D F</bdi> و <bdi dir="ltr">J K L ;</bdi>)
+              وخريطة ألوان كل إصبع، ثم تدرّب مباشرة على الكيبورد المرئي المضيء حتى تكتب بالإنجليزية دون النظر للأزرار.
             </p>
           </div>
 
@@ -277,118 +513,137 @@ export function TypingSpeedLab({
               <span className="text-lg sm:text-xl font-extrabold text-success tabular-nums">
                 <CountUpNumber value={metrics.accuracyPct} />%
               </span>
-              <span className="block text-[10px] font-bold text-ink-subtle">
-                صحيح
-              </span>
+              <span className="block text-[10px] font-bold text-ink-subtle">صحيح</span>
             </div>
             <div className="rounded-xl border border-border-hairline bg-surface-muted/50 px-3.5 py-2.5 text-center">
               <span className="block text-[10px] font-bold text-ink-muted">أخطاء</span>
               <span className="text-lg sm:text-xl font-extrabold text-ink tabular-nums">
                 {errorCount}
               </span>
-              <span className="block text-[10px] font-bold text-ink-subtle">
-                حروف
-              </span>
+              <span className="block text-[10px] font-bold text-ink-subtle">حروف</span>
             </div>
           </div>
         </div>
-
-        <BeginnerGuideBox
-          titleAr="كيف تتعلم الكتابة السريعة بالطريقة الصحيحة (٣ قواعد ذهبية)؟"
-          subtitleAr="دليل الأصابع العشرة والارتكاز الصحيح بدون تعب"
-          stepsAr={[
-            {
-              titleAr: 'ضع سبابتيك على F و J',
-              descAr:
-                'تحسس النتوء الصغير تحت F (اليسرى) و J (اليمنى) — هذان هما نقطة العودة لأصابعك دائماً.',
-            },
-            {
-              titleAr: 'تابع الكيبورد المضيء هنا',
-              descAr:
-                'الأزرار المضيئة بالأسفل تخبرك أي حرف وأي إصبع تستخدم الآن حتى تحفظ أماكن الحروف بذاكرة يدك.',
-            },
-            {
-              titleAr: 'الدقة أولاً ثم السرعة',
-              descAr:
-                'لا تستعجل؛ حافظ على دقة أعلى من 90% وستقفز سرعتك من 15 إلى 40+ كلمة/دقيقة تلقائياً.',
-            },
-          ]}
-        />
       </section>
 
-      {/* Category Filter + Sequential Typing Lessons Grid */}
-      <section className="studio-card p-5 space-y-4">
+      {/* 1. Complete 10-Finger Ergonomics, Posture, Resting Position & Color-Coded Finger Map */}
+      <section
+        aria-label="أساسيات الجلسة وموضع الأصابع وخريطة الحروف"
+        className="studio-card p-5 space-y-4 border-primary-border/80 bg-primary-tint/15"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
-            <span>اختر درس الكتابة التدريجي:</span>
-          </h3>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              ['all', 'keyboard_basics', 'daily_english', 'work_numbers'] as const
-            ).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                aria-pressed={categoryFilter === cat}
-                onClick={() => setCategoryFilter(cat)}
-                className={`studio-btn py-1 px-2.5 text-xs ${
-                  categoryFilter === cat ? 'is-selected' : ''
-                }`}
-              >
-                {CATEGORY_LABELS[cat]}
-              </button>
-            ))}
+          <div className="space-y-0.5">
+            <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
+              <HelpCircle className="h-5 w-5 text-primary" aria-hidden="true" />
+              <span>أساسيات الكتابة الصحيحة: الجلسة + موضع اليدين + حروف كل إصبع</span>
+            </h3>
+            <p className="text-xs text-ink-muted">
+              مرجع بصري وتفاعلي كامل: كل لون يمثل إصبعاً واحداً ومسؤوليته على لوحة المفاتيح بالأسفل.
+            </p>
           </div>
+          <button
+            type="button"
+            aria-expanded={showFundamentals}
+            onClick={() => setShowFundamentals((prev) => !prev)}
+            className="studio-btn py-1.5 px-3 text-xs"
+          >
+            <span>{showFundamentals ? 'طوي دليل الأساسيات' : 'فتح دليل الأساسيات'}</span>
+            {showFundamentals ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredLessons.map((lesson, idx) => {
-            const isSelected = lesson.id === activeLesson.id;
-            const saved = typingProgress[lesson.id];
-            return (
-              <button
-                key={lesson.id}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={() => resetCurrentExercise(lesson.id, 0)}
-                style={{ '--stagger': idx } as React.CSSProperties}
-                className={`studio-card studio-card-interactive studio-card-lift animate-card-enter p-3.5 text-start space-y-2 ${
-                  isSelected
-                    ? 'is-selected'
-                    : saved?.passed
-                      ? 'border-success-border bg-success-tint/20'
-                      : ''
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[10px] font-latin">
-                    <bdi dir="ltr">{lesson.focusKeysEn}</bdi>
-                  </span>
-                  {saved?.passed ? (
-                    <span className="studio-badge bg-success text-white border-success text-[10px] tabular-nums">
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                      <bdi dir="ltr">{saved.bestWpm} WPM</bdi>
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-bold text-ink-muted tabular-nums">
-                      هدف <bdi dir="ltr">{lesson.targetWpm}+ WPM</bdi>
-                    </span>
-                  )}
+        {showFundamentals ? (
+          <div className="space-y-4 animate-accordion-down">
+            {/* Ergonomics & Posture 4 Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {TYPING_ERGONOMICS_RULES.map((rule, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-xl border border-border-hairline bg-surface p-3.5 space-y-1 studio-card-lift"
+                >
+                  <p className="text-xs font-extrabold text-primary">{rule.titleAr}</p>
+                  <p className="text-xs text-ink-muted leading-relaxed">{rule.descAr}</p>
                 </div>
-                <h4 className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
-                  {lesson.titleAr}
-                </h4>
-                <p className="text-[11px] text-ink-muted leading-snug">
-                  {lesson.subtitleAr}
-                </p>
-              </button>
-            );
-          })}
-        </div>
+              ))}
+            </div>
+
+            {/* Interactive SVG 2-Hands Resting Diagram */}
+            <HandsDiagramSvg
+              highlightedFingerId={activeFingerHighlight}
+              onSelectFinger={(id) =>
+                setInspectedFingerId((prev) => (prev === id ? null : id))
+              }
+            />
+
+            {/* Interactive Color-Coded Finger-to-Keys Reference Grid */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-extrabold text-ink">
+                  كل إصبع وما يضغطه من حروف (اضغط على أي بطاقة لتلوين مفاتيحها على الكيبورد بالأسفل):
+                </span>
+                {inspectedFingerId ? (
+                  <button
+                    type="button"
+                    onClick={() => setInspectedFingerId(null)}
+                    className="studio-btn py-0.5 px-2.5 text-[11px]"
+                  >
+                    إلغاء تحديد الإصبع
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {FINGER_ZONES.map((zone) => {
+                  const selected = activeFingerHighlight === zone.id;
+                  return (
+                    <button
+                      key={zone.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setInspectedFingerId((prev) => (prev === zone.id ? null : zone.id))
+                      }
+                      className={`rounded-xl border p-2.5 text-start flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                        selected
+                          ? `${zone.chipClass} ring-2 ring-ink/30 shadow-sm`
+                          : 'border-border-hairline bg-surface hover:border-primary/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5 rounded-full shrink-0 border border-black/15"
+                          style={{ backgroundColor: zone.accentHex }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-ink truncate">
+                            {zone.handAr} · {zone.fingerNameAr}
+                          </p>
+                          <p className="text-[11px] text-ink-muted">
+                            موضع الارتكاز: <bdi dir="ltr" className="font-mono font-bold text-ink">{zone.homeKeyEn}</bdi>
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        dir="ltr"
+                        className={`shrink-0 rounded-lg border px-2 py-1 text-[11px] font-mono font-bold ${zone.keyBgClass}`}
+                      >
+                        {zone.keysSummaryEn}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
       </section>
 
-      {/* Active Interactive Typing Arena + Live Finger Coach + QWERTY Visual Keyboard */}
+      {/* 2. Active Interactive Typing Arena + Color-Coded On-Screen QWERTY Keyboard */}
       <section
         aria-label="منصة التمرين الحي على الكيبورد"
         className={`studio-card p-5 sm:p-6 space-y-5 transition-colors ${
@@ -399,20 +654,24 @@ export function TypingSpeedLab({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
+                {activeLesson.titleAr}
+              </span>
+              <span className="studio-badge bg-surface-muted text-ink border-border-hairline text-[11px] tabular-nums">
                 تمرين{' '}
                 <bdi dir="ltr">
                   {safePromptIndex + 1} / {activeLesson.prompts.length}
                 </bdi>
-              </span>
-              <span className="text-xs font-bold text-ink-muted">
-                {activeLesson.handGuideAr}
               </span>
             </div>
             <p className="text-xs sm:text-sm font-bold text-ink">
               المعنى بالعربية: {activePrompt.meaningAr}
               {activeSaved ? (
                 <span className="text-[11px] font-semibold text-primary ms-2 tabular-nums">
-                  (أفضل رقم مسجل: <bdi dir="ltr">{activeSaved.bestWpm} WPM · {activeSaved.bestAccuracyPct}%</bdi>)
+                  (أفضل رقم مسجل:{' '}
+                  <bdi dir="ltr">
+                    {activeSaved.bestWpm} WPM · {activeSaved.bestAccuracyPct}%
+                  </bdi>
+                  )
                 </span>
               ) : null}
             </p>
@@ -434,6 +693,19 @@ export function TypingSpeedLab({
             >
               <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
               <span>اسمع الجملة بالصوت</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={!showVisualKeyboard}
+              onClick={() => setShowVisualKeyboard((prev) => !prev)}
+              className="studio-btn py-1.5 px-3 text-xs"
+            >
+              {showVisualKeyboard ? (
+                <EyeOff className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              )}
+              <span>{showVisualKeyboard ? 'إخفاء الكيبورد (اختبار الحفظ)' : 'إظهار الكيبورد الملوّن'}</span>
             </button>
             <button
               type="button"
@@ -478,7 +750,7 @@ export function TypingSpeedLab({
           })}
         </div>
 
-        {/* Accessible Input Field (Works seamlessly on desktop physical keyboard & mobile) */}
+        {/* Accessible Input Field */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
           <input
             ref={inputRef}
@@ -490,7 +762,7 @@ export function TypingSpeedLab({
             spellCheck={false}
             value={typedText}
             onChange={(e) => handleTypingChange(e.target.value)}
-            placeholder="اضغط هنا وابدأ الكتابة بالإنجليزية مباشرة..."
+            placeholder="اضغط هنا وابدأ الكتابة بالإنجليزية مباشرة (أو اضغط أي حرف)..."
             aria-label="مربع الكتابة السريعة بالإنجليزية"
             className="studio-input font-mono text-base sm:text-lg"
           />
@@ -589,80 +861,156 @@ export function TypingSpeedLab({
           </div>
         ) : null}
 
-        {/* Interactive Visual QWERTY Keyboard with Target Key & Home Bumps Highlighted */}
-        <div
-          dir="ltr"
-          aria-label="لوحة المفاتيح المرئية لتوجيه الأصابع"
-          className="rounded-2xl border border-border-hairline bg-surface-muted/70 p-3 sm:p-4 space-y-1.5 overflow-x-auto"
-        >
-          {KEYBOARD_ROWS.map((row, rowIdx) => (
-            <div key={rowIdx} className="flex items-center justify-center gap-1 sm:gap-1.5 min-w-max">
-              {rowIdx === 3 && (
-                <span
-                  className={`inline-flex items-center justify-center h-9 sm:h-10 px-2.5 rounded-lg border text-[11px] font-bold font-latin transition-colors ${
-                    fingerGuide?.requiresShift && fingerGuide.handAr === 'اليد اليمنى'
-                      ? 'bg-warning text-white border-warning shadow-sm'
-                      : 'bg-surface text-ink-muted border-border-strong'
-                  }`}
-                >
-                  Shift
-                </span>
-              )}
+        {/* Full Color-Coded On-Screen QWERTY Keyboard */}
+        {showVisualKeyboard ? (
+          <div
+            dir="ltr"
+            aria-label="لوحة المفاتيح الملوّنة على الشاشة لتوجيه الأصابع"
+            className="rounded-2xl border border-border-hairline bg-surface-muted/75 p-3 sm:p-4 space-y-1.5 overflow-x-auto animate-accordion-down"
+          >
+            {KEYBOARD_ROWS.map((row, rowIdx) => (
+              <div
+                key={rowIdx}
+                className="flex items-center justify-center gap-1 sm:gap-1.5 min-w-max"
+              >
+                {row.map((keyItem) => {
+                  const zoneMeta = FINGER_ZONE_BY_ID[keyItem.fingerId];
+                  const isShiftNeeded =
+                    !promptCompleted &&
+                    fingerGuide?.requiresShift &&
+                    ((keyItem.key === 'R-Shift' &&
+                      fingerGuide.handAr === 'اليد اليسرى') ||
+                      (keyItem.key === 'L-Shift' &&
+                        fingerGuide.handAr === 'اليد اليمنى'));
+                  const isTargetKey =
+                    !promptCompleted &&
+                    !keyItem.isDecorative &&
+                    fingerGuide?.baseKey === keyItem.key;
+                  const isFingerHighlighted =
+                    !isTargetKey &&
+                    !isShiftNeeded &&
+                    activeFingerHighlight === keyItem.fingerId;
 
-              {row.map((keyItem) => {
-                const isTarget =
-                  !promptCompleted &&
-                  fingerGuide?.baseKey === keyItem.key;
-                return (
-                  <div
-                    key={keyItem.key}
-                    className={`relative flex flex-col items-center justify-center h-9 sm:h-11 rounded-lg border font-latin text-xs sm:text-sm font-bold transition-all ${
-                      keyItem.widthClass ?? 'w-8 sm:w-11'
-                    } ${
-                      isTarget
-                        ? 'bg-primary text-primary-foreground border-primary shadow-md scale-105 animate-soft-beacon'
-                        : keyItem.isHomeBump
-                          ? 'bg-primary-tint/50 text-ink border-primary-border'
-                          : keyItem.hand === 'left'
-                            ? 'bg-surface text-ink border-border-strong'
-                            : keyItem.hand === 'right'
-                              ? 'bg-slate-tint/70 text-ink border-border-strong'
-                              : 'bg-surface text-ink-muted border-border-strong'
-                    }`}
-                  >
-                    {keyItem.shiftLabel ? (
-                      <span className="text-[8px] opacity-65 leading-none">
-                        {keyItem.shiftLabel}
+                  return (
+                    <div
+                      key={keyItem.key}
+                      title={`${zoneMeta.handAr} — ${zoneMeta.fingerNameAr}`}
+                      className={`relative flex flex-col items-center justify-center h-9 sm:h-11 rounded-lg border font-latin text-xs sm:text-sm font-bold transition-all ${
+                        keyItem.widthClass ?? 'w-8 sm:w-10'
+                      } ${
+                        isTargetKey
+                          ? 'bg-primary text-primary-foreground border-primary shadow-md scale-110 z-10 animate-soft-beacon'
+                          : isShiftNeeded
+                            ? 'bg-warning text-white border-warning shadow-sm scale-105'
+                            : isFingerHighlighted
+                              ? `${zoneMeta.chipClass} ring-2 ring-ink/35 scale-[1.03]`
+                              : keyItem.isDecorative
+                                ? 'bg-surface text-ink-muted border-border-strong'
+                                : zoneMeta.keyBgClass
+                      }`}
+                    >
+                      {keyItem.shiftLabel ? (
+                        <span className="text-[8px] opacity-70 leading-none">
+                          {keyItem.shiftLabel}
+                        </span>
+                      ) : null}
+                      <span className="leading-none">
+                        {keyItem.key === 'SPACE'
+                          ? 'Space (المسافة)'
+                          : keyItem.key === 'L-Shift' || keyItem.key === 'R-Shift'
+                            ? 'Shift'
+                            : keyItem.key}
                       </span>
-                    ) : null}
-                    <span className="leading-none">
-                      {keyItem.key === 'SPACE' ? 'Space (المسافة)' : keyItem.key}
-                    </span>
-                    {keyItem.isHomeBump ? (
-                      <span
-                        aria-hidden="true"
-                        className={`mt-0.5 h-0.5 w-3 rounded-full ${
-                          isTarget ? 'bg-primary-foreground' : 'bg-primary'
-                        }`}
-                      />
-                    ) : null}
-                  </div>
-                );
-              })}
+                      {keyItem.isHomeBump ? (
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 h-0.5 w-3.5 rounded-full ${
+                            isTargetKey ? 'bg-primary-foreground' : 'bg-ink'
+                          }`}
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-border-strong bg-surface-muted/40 p-3 text-center text-xs text-ink-muted">
+            وضع الحفظ الكامل مفعّل — الكيبورد المرئي مخفي لاختبار كتابتك بدون النظر.
+          </div>
+        )}
+      </section>
 
-              {rowIdx === 3 && (
-                <span
-                  className={`inline-flex items-center justify-center h-9 sm:h-10 px-2.5 rounded-lg border text-[11px] font-bold font-latin transition-colors ${
-                    fingerGuide?.requiresShift && fingerGuide.handAr === 'اليد اليسرى'
-                      ? 'bg-warning text-white border-warning shadow-sm'
-                      : 'bg-surface text-ink-muted border-border-strong'
-                  }`}
-                >
-                  Shift
-                </span>
-              )}
-            </div>
-          ))}
+      {/* 3. Progressive Curriculum Selector */}
+      <section className="studio-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-extrabold text-ink flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
+            <span>منهج دروس الكتابة التدرجي (من صف الارتكاز ← للشغل):</span>
+          </h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              ['all', 'keyboard_basics', 'daily_english', 'work_numbers'] as const
+            ).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                aria-pressed={categoryFilter === cat}
+                onClick={() => setCategoryFilter(cat)}
+                className={`studio-btn py-1 px-2.5 text-xs ${
+                  categoryFilter === cat ? 'is-selected' : ''
+                }`}
+              >
+                {CATEGORY_LABELS[cat]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {filteredLessons.map((lesson, idx) => {
+            const isSelected = lesson.id === activeLesson.id;
+            const saved = typingProgress[lesson.id];
+            return (
+              <button
+                key={lesson.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => resetCurrentExercise(lesson.id, 0)}
+                style={{ '--stagger': idx } as CSSProperties}
+                className={`studio-card studio-card-interactive studio-card-lift animate-card-enter p-3.5 text-start space-y-2 ${
+                  isSelected
+                    ? 'is-selected'
+                    : saved?.passed
+                      ? 'border-success-border bg-success-tint/20'
+                      : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[10px] font-latin">
+                    <bdi dir="ltr">{lesson.focusKeysEn}</bdi>
+                  </span>
+                  {saved?.passed ? (
+                    <span className="studio-badge bg-success text-white border-success text-[10px] tabular-nums">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <bdi dir="ltr">{saved.bestWpm} WPM</bdi>
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-bold text-ink-muted tabular-nums">
+                      هدف <bdi dir="ltr">{lesson.targetWpm}+ WPM</bdi>
+                    </span>
+                  )}
+                </div>
+                <h4 className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                  {lesson.titleAr}
+                </h4>
+                <p className="text-[11px] text-ink-muted leading-snug">
+                  {lesson.subtitleAr}
+                </p>
+              </button>
+            );
+          })}
         </div>
       </section>
     </div>

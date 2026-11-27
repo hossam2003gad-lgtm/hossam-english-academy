@@ -31,6 +31,7 @@ import type {
 import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
 import { getResourceById } from '@/data/curriculum';
 import { ALPHABET_LETTERS, getLessonByOrderIndex } from '@/data/lessons';
+import { getFingerGuideForChar } from '@/data/typingLessons';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
 import {
   diagnoseSpokenWithAi,
@@ -51,6 +52,7 @@ import {
 export interface LessonPlayerModalProps {
   isOpen: boolean;
   lesson: InteractiveLesson | null;
+  initialStep?: LessonStep;
   state?: AppState;
   customResources?: VideoResource[];
   audio: AudioSettings;
@@ -81,6 +83,7 @@ type LessonStep = 1 | 2 | 3 | 4;
 export function LessonPlayerModal({
   isOpen,
   lesson,
+  initialStep: requestedInitialStep,
   state,
   customResources = [],
   audio,
@@ -210,7 +213,7 @@ export function LessonPlayerModal({
       canReview ||
       (canStep3 && initPracticed.length > 0 && initDictationSolved);
 
-    let initialStep: LessonStep = savedDraft?.lastStep ?? 1;
+    let initialStep: LessonStep = requestedInitialStep ?? savedDraft?.lastStep ?? 1;
     if (initialStep === 4 && !canStep4) initialStep = canStep3 ? 3 : canStep2 ? 2 : 1;
     if (initialStep === 3 && !canStep3) initialStep = canStep2 ? 2 : 1;
     if (initialStep === 2 && !canStep2) initialStep = 1;
@@ -1986,6 +1989,28 @@ export function LessonPlayerModal({
                     تحقق من الإملاء
                   </button>
                 </div>
+
+                {dictationChecked !== true &&
+                dictationInput.length < lesson.dictationSentenceEn.length ? (
+                  (() => {
+                    const nextDictChar =
+                      lesson.dictationSentenceEn[dictationInput.length];
+                    const guide = nextDictChar
+                      ? getFingerGuideForChar(nextDictChar)
+                      : null;
+                    return guide ? (
+                      <div className="rounded-xl border border-primary-border/60 bg-surface px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                        <span>
+                          ⌨️ تلميح الكيبورد بالإصبع الصحيح: الحرف التالي{' '}
+                          <bdi dir="ltr" className="font-mono font-bold text-primary">
+                            [{guide.requiresShift ? `Shift + ${guide.baseKey}` : guide.charLabel === ' ' ? 'Space' : guide.charLabel}]
+                          </bdi>{' '}
+                          ← <strong className="text-ink">{guide.handAr} · {guide.fingerAr}</strong>
+                        </span>
+                      </div>
+                    ) : null;
+                  })()
+                ) : null}
 
                 {dictationChecked !== null ? (
                   <div

@@ -624,6 +624,48 @@ export interface LessonDraftProgress {
 
 export type DailySkillTrack = 'grammar' | 'expression' | 'conversation' | 'writing';
 
+export type TeacherStrandId =
+  | 'form_grammar_lexis'
+  | 'input_listening'
+  | 'output_speaking'
+  | 'fluency_writing_typing';
+
+export interface TeacherSessionStage {
+  id: TeacherStrandId;
+  order: 1 | 2 | 3 | 4;
+  nationStrandEn: string;
+  weightPct: number;
+  titleAr: string;
+  teacherNoteAr: string;
+  estMinutes: number;
+  status: 'done' | 'active' | 'up_next';
+  actionKind:
+    | 'lesson_step1'
+    | 'lesson_step2'
+    | 'lesson_step3'
+    | 'lesson_gate'
+    | 'typing_lab';
+  targetLessonId: string;
+  targetTypingLessonId?: string;
+}
+
+export interface PersonalTeacherDailyPlan {
+  cefrLevel: CefrLevel;
+  activeLessonId: string;
+  activeLessonOrder: number;
+  activeLessonTitleAr: string;
+  teacherGreetingAr: string;
+  teacherWhyTodayAr: string;
+  totalMinutes: number;
+  completedStagesCount: number;
+  nextActiveStageId: TeacherStrandId;
+  methodologySummaryAr: string;
+  recommendedTypingLessonId: string;
+  recommendedTypingTitleAr: string;
+  workTermSpotAr: string;
+  stages: TeacherSessionStage[];
+}
+
 export interface TypingLessonResult {
   lessonId: string;
   bestWpm: number;

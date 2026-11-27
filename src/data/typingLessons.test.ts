@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FINGER_ZONES,
+  KEYBOARD_ROWS,
+  TYPING_ERGONOMICS_RULES,
   TYPING_LESSONS,
   calculateTypingMetrics,
   getFingerGuideForChar,
 } from '@/data/typingLessons';
 import { INTERACTIVE_LESSONS } from '@/data/lessons';
 import {
+  buildPersonalTeacherDailyPlan,
   classifyTaskSkillTrack,
   createInitialAppState,
   recordTypingResult,
@@ -97,5 +101,50 @@ describe('typingLessons & 4-track daily classification', () => {
     const afterSecond = recordTypingResult(afterFirst, 'typing-1-home-row', 26, 95);
     expect(afterSecond.typingProgress?.['typing-1-home-row']?.bestWpm).toBe(26);
     expect(afterSecond.typingProgress?.['typing-1-home-row']?.attempts).toBe(2);
+  });
+
+  it('provides full ergonomics posture rules, 9 finger-color zones, and home-bump QWERTY mapping', () => {
+    expect(TYPING_ERGONOMICS_RULES.length).toBe(4);
+    expect(FINGER_ZONES.length).toBe(9);
+    const homeRow = KEYBOARD_ROWS[2];
+    const bumps = homeRow.filter((k) => k.isHomeBump).map((k) => k.key);
+    expect(bumps).toEqual(['F', 'J']);
+    expect(
+      KEYBOARD_ROWS.flat().every((k) => FINGER_ZONES.some((z) => z.id === k.fingerId)),
+    ).toBe(true);
+  });
+
+  it('automatically designs a 4-strand balanced Personal Teacher daily plan and advances stages from drafts', () => {
+    const base = createInitialAppState();
+    const plan0 = buildPersonalTeacherDailyPlan(base);
+    expect(plan0.stages.length).toBe(4);
+    expect(plan0.stages.reduce((s, x) => s + x.weightPct, 0)).toBe(100);
+    expect(plan0.completedStagesCount).toBe(0);
+    expect(plan0.stages[0].status).toBe('active');
+    expect(plan0.stages[1].status).toBe('up_next');
+
+    const withStep1And2Draft = {
+      ...base,
+      lessonDrafts: {
+        [plan0.activeLessonId]: {
+          heardVocabIds: ['v-d1-1'],
+          tapSolved: true,
+          audioMatchSolved: true,
+          videoTakeawaysConfirmed: true,
+          practicedPhraseIndices: [],
+          dictationInput: '',
+          dictationSolved: false,
+          aiAnswerInput: '',
+          lastStep: 3 as const,
+          updatedAt: '2026-11-28T10:00:00Z',
+        },
+      },
+    };
+    const planAfter = buildPersonalTeacherDailyPlan(withStep1And2Draft);
+    expect(planAfter.completedStagesCount).toBe(2);
+    expect(planAfter.stages[0].status).toBe('done');
+    expect(planAfter.stages[1].status).toBe('done');
+    expect(planAfter.stages[2].status).toBe('active');
+    expect(planAfter.nextActiveStageId).toBe('output_speaking');
   });
 });

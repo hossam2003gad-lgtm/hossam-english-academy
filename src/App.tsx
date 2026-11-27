@@ -97,6 +97,9 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('today');
   const [activeLessonModal, setActiveLessonModal] =
     useState<InteractiveLesson | null>(null);
+  const [activeLessonInitialStep, setActiveLessonInitialStep] = useState<
+    1 | 2 | 3 | 4 | undefined
+  >(undefined);
   const [studioResourceId, setStudioResourceId] = useState<string | undefined>(
     undefined,
   );
@@ -793,7 +796,10 @@ export function App() {
             onAdaptScheduleToProgress={handleAdaptScheduleToProgress}
             onThinkAndModifyPlan={handleThinkAndModifyPlan}
             onToggleStrictStepLock={handleToggleStrictStepLock}
-            onOpenLessonModal={(lesson) => setActiveLessonModal(lesson)}
+            onOpenLessonModal={(lesson, step) => {
+              setActiveLessonInitialStep(step);
+              setActiveLessonModal(lesson);
+            }}
             onOpenTaskInStudio={(resId, task) => {
               setStudioResourceId(resId);
               setStudioTaskId(task.id);
@@ -961,6 +967,7 @@ export function App() {
       <LessonPlayerModal
         isOpen={Boolean(activeLessonModal)}
         lesson={activeLessonModal}
+        initialStep={activeLessonInitialStep}
         state={state}
         customResources={state.customResources}
         audio={
@@ -986,11 +993,17 @@ export function App() {
         onRecordPronunciationScore={handleRecordPronunciationScore}
         onRecordAiVerification={handleRecordAiVerification}
         onToggleStrictStepLock={handleToggleStrictStepLock}
-        onOpenNextLesson={(nextLesson) => setActiveLessonModal(nextLesson)}
+        onOpenNextLesson={(nextLesson) => {
+          setActiveLessonInitialStep(undefined);
+          setActiveLessonModal(nextLesson);
+        }}
         onOpenResourceVideo={handleQuickOpenResource}
         onOpenAiWithLesson={handleOpenAiWithLesson}
         onOpenQuiz={handleOpenQuizTask}
-        onClose={() => setActiveLessonModal(null)}
+        onClose={() => {
+          setActiveLessonInitialStep(undefined);
+          setActiveLessonModal(null);
+        }}
       />
 
       <SetupModal

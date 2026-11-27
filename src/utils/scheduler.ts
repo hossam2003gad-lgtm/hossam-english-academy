@@ -15,6 +15,7 @@ import {
   getLessonForDay,
 } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
+import { TYPING_LESSONS } from '@/data/typingLessons';
 import { WORK_TERM_ITEMS } from '@/data/workEnglish';
 import type {
   AdaptivePlanAnalysis,
@@ -33,6 +34,7 @@ import type {
   LearnerProgressReport,
   LearningGoal,
   LessonDraftProgress,
+  PersonalTeacherDailyPlan,
   PlaylistEpisode,
   Quiz,
   QuizProgress,
@@ -41,6 +43,7 @@ import type {
   StudyTask,
   TaskPriority,
   TaskStatus,
+  TeacherSessionStage,
   TimeSlot,
   TypingLessonResult,
   UserSettings,
@@ -3835,5 +3838,131 @@ export function recordTypingResult(
     },
     xpPoints: (state.xpPoints ?? 0) + earnedXp,
     updatedAt: new Date().toISOString(),
+  };
+}
+
+export function buildPersonalTeacherDailyPlan(
+  state: AppState,
+): PersonalTeacherDailyPlan {
+  const userName = state.settings.userName || 'حسام';
+  const report = getLearnerProgressReport(state);
+  const weak = analyzeWeakSpots(state);
+
+  const activeLesson =
+    INTERACTIVE_LESSONS.find((l) => l.orderIndex === report.unlockedStepNumber) ??
+    INTERACTIVE_LESSONS[0];
+  const draft = state.lessonDrafts?.[activeLesson.id];
+  const isLessonPassed = Boolean(
+    state.aiVerifiedLessons?.[activeLesson.id]?.passed ||
+      state.completedLessonIds?.includes(activeLesson.id),
+  );
+
+  const recommendedTyping =
+    TYPING_LESSONS.find((item) => !state.typingProgress?.[item.id]?.passed) ??
+    TYPING_LESSONS[0];
+
+  const workTerm =
+    WORK_TERM_ITEMS.find(
+      (item) => !(state.masteredVocabIds ?? []).includes(`work-${item.id}`),
+    ) ?? WORK_TERM_ITEMS[0];
+
+  const stage1Done =
+    isLessonPassed || Boolean(draft && draft.tapSolved && draft.audioMatchSolved);
+  const stage2Done = isLessonPassed || Boolean(draft?.videoTakeawaysConfirmed);
+  const stage3Done =
+    isLessonPassed ||
+    Boolean(
+      draft && draft.practicedPhraseIndices.length > 0 && draft.dictationSolved,
+    );
+  const stage4Done = isLessonPassed;
+
+  const doneFlags = [stage1Done, stage2Done, stage3Done, stage4Done] as const;
+  const firstPendingIdx = doneFlags.findIndex((d) => !d);
+  const activeIdx = firstPendingIdx === -1 ? 3 : firstPendingIdx;
+
+  const statusFor = (idx: 0 | 1 | 2 | 3): TeacherSessionStage['status'] => {
+    if (doneFlags[idx]) return 'done';
+    if (idx === activeIdx) return 'active';
+    return 'up_next';
+  };
+
+  const rawWeakHint =
+    weak.weakAreasAr.length > 0
+      ? `وسأراجع معك أولاً نقطة لاحظتها في أدائك: ${weak.weakAreasAr[0]}`
+      : 'مسارك متوازن جداً وسنبني مباشرة على خطوتك الحالية.';
+
+  const stages: TeacherSessionStage[] = [
+    {
+      id: 'form_grammar_lexis',
+      order: 1,
+      nationStrandEn: 'Language-Focused Learning (25%)',
+      weightPct: 25,
+      titleAr: '١. الشرح المبسّط، القاعدة، والمفردات بالصوت',
+      teacherNoteAr: `أشرح لك قاعدة «${activeLesson.ruleTitleAr}» في ٣ نقاط سهلة مع ${activeLesson.vocabCards.length} مفردات وتمرين ترتيب جملة.`,
+      estMinutes: 10,
+      status: statusFor(0),
+      actionKind: 'lesson_step1',
+      targetLessonId: activeLesson.id,
+    },
+    {
+      id: 'input_listening',
+      order: 2,
+      nationStrandEn: 'Meaning-Focused Input (25%)',
+      weightPct: 25,
+      titleAr: '٢. الاستماع والفيديو المرجعي المصفّى',
+      teacherNoteAr:
+        'تسمع اللغة الإنجليزية بسياقها الحقيقي من الفيديو المخصص لمستواك مع أهم ٣ خلاصات مركزة.',
+      estMinutes: 8,
+      status: statusFor(1),
+      actionKind: 'lesson_step2',
+      targetLessonId: activeLesson.id,
+    },
+    {
+      id: 'output_speaking',
+      order: 3,
+      nationStrandEn: 'Meaning-Focused Output (25%)',
+      weightPct: 25,
+      titleAr: '٣. التحدث بالمايك + تشخيص مخارج الحروف',
+      teacherNoteAr:
+        'تنطق الجمل بصوتك أمام المايك وأخبرك أين تقع أخطاء اللفظ بالعربي، ثم تثبّتها بالإملاء.',
+      estMinutes: 9,
+      status: statusFor(2),
+      actionKind: 'lesson_step3',
+      targetLessonId: activeLesson.id,
+    },
+    {
+      id: 'fluency_writing_typing',
+      order: 4,
+      nationStrandEn: 'Fluency Development & AI Gate (25%)',
+      weightPct: 25,
+      titleAr: '٤. اختبار المعلم بالـ AI + تدريب الكيبورد السريع',
+      teacherNoteAr: `تثبت سرعة الكتابة بالكيبورد (${recommendedTyping.titleAr}) وتجتاز تقييم المعلم الذكي لفتح الخطوة التالية.`,
+      estMinutes: 8,
+      status: statusFor(3),
+      actionKind: isLessonPassed ? 'typing_lab' : 'lesson_gate',
+      targetLessonId: activeLesson.id,
+      targetTypingLessonId: recommendedTyping.id,
+    },
+  ];
+
+  const completedStagesCount = stages.filter((s) => s.status === 'done').length;
+  const totalMinutes = stages.reduce((sum, s) => sum + s.estMinutes, 0);
+
+  return {
+    cefrLevel: report.currentCefrLevel,
+    activeLessonId: activeLesson.id,
+    activeLessonOrder: activeLesson.orderIndex,
+    activeLessonTitleAr: activeLesson.titleAr,
+    teacherGreetingAr: `أهلاً ${userName}، أنا معلمك الشخصي. لقد رتّبتُ لك حصة اليوم بالكامل خطوة بخطوة فلا تحتاج لتقسيم الدروس بنفسك:`,
+    teacherWhyTodayAr: `${rawWeakHint} وبعد إنهاء الخطوة سنعزز سرعة يديك في «${recommendedTyping.titleAr}» ومصطلح الشغل «${workTerm.termEn}».`,
+    totalMinutes,
+    completedStagesCount,
+    nextActiveStageId: stages[activeIdx].id,
+    methodologySummaryAr:
+      'تقسيم علمي تلقائي (منهج Paul Nation للأربعة مسارات + تسلسل ESA/PPP للكبار + التكرار المتباعد): ٢٥٪ فهم قواعد ومفردات ← ٢٥٪ استماع وفهم ← ٢٥٪ تحدث وممارسة ← ٢٥٪ طلاقة كتابة وكيبورد وتحقق المعلم.',
+    recommendedTypingLessonId: recommendedTyping.id,
+    recommendedTypingTitleAr: recommendedTyping.titleAr,
+    workTermSpotAr: `${workTerm.termEn} (${workTerm.meaningAr})`,
+    stages,
   };
 }

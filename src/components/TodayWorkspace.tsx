@@ -7,7 +7,6 @@ import {
 import {
   ArrowLeft,
   Award,
-  BookOpen,
   Bot,
   Brain,
   Briefcase,
@@ -24,8 +23,6 @@ import {
   ListChecks,
   Loader2,
   Lock,
-  MessageSquare,
-  PenTool,
   Play,
   RefreshCw,
   ShieldCheck,
@@ -65,7 +62,6 @@ import {
   getLessonForDay,
 } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
-import { TYPING_LESSONS } from '@/data/typingLessons';
 import {
   NEURAL_FEMALE_VOICES,
   getSelectedVoiceLabelAr,
@@ -75,6 +71,7 @@ import {
 } from '@/utils/audio';
 import {
   analyzeWeakSpots,
+  buildPersonalTeacherDailyPlan,
   classifyTaskSkillTrack,
   formatArabicDate,
   getArabicDayName,
@@ -95,7 +92,10 @@ export interface TodayWorkspaceProps {
   onAdaptScheduleToProgress?: () => AdaptivePlanAnalysis;
   onThinkAndModifyPlan?: (userRequestAr?: string) => Promise<AiBrainPlanDecision>;
   onToggleStrictStepLock?: (enabled?: boolean) => void;
-  onOpenLessonModal: (lesson: InteractiveLesson) => void;
+  onOpenLessonModal: (
+    lesson: InteractiveLesson,
+    initialStep?: 1 | 2 | 3 | 4,
+  ) => void;
   onOpenTaskInStudio: (resourceId: string, task: StudyTask) => void;
   onOpenQuiz: (quizId: string) => void;
   onOpenAiWithContext: (context: StudyTask | VideoResource | null) => void;
@@ -186,10 +186,8 @@ export function TodayWorkspace({
   const [brainRequestInput, setBrainRequestInput] = useState('');
   const [isBrainThinking, setIsBrainThinking] = useState(false);
   const [brainActionErrorAr, setBrainActionErrorAr] = useState<string | null>(null);
-  const [taskTrackFilter, setTaskTrackFilter] = useState<
-    'all' | DailySkillTrack
-  >('all');
   const [showVoiceAndPaceTools, setShowVoiceAndPaceTools] = useState(false);
+  const [showTeacherMethodology, setShowTeacherMethodology] = useState(false);
   const [pathStageFilter, setPathStageFilter] = useState<
     'active_stage' | 'all' | CefrLevel
   >('active_stage');
@@ -201,6 +199,11 @@ export function TodayWorkspace({
       strictStepLock: strictStepLock ?? state.strictStepLock ?? true,
     }),
     [state, aiVerifiedLessons, strictStepLock],
+  );
+
+  const teacherPlan = useMemo(
+    () => buildPersonalTeacherDailyPlan(effectiveState),
+    [effectiveState],
   );
 
   const isStrictLock = effectiveState.strictStepLock ?? true;
@@ -306,23 +309,32 @@ export function TodayWorkspace({
     );
   };
 
-  const typingPassedCount = useMemo(
-    () =>
-      TYPING_LESSONS.filter((l) => state.typingProgress?.[l.id]?.passed).length,
-    [state.typingProgress],
-  );
-  const bestTypingWpm = useMemo(() => {
-    const vals = Object.values(state.typingProgress ?? {}).map((r) => r.bestWpm);
-    return vals.length > 0 ? Math.max(...vals) : 0;
-  }, [state.typingProgress]);
+  const activeTeacherStage =
+    teacherPlan.stages.find((s) => s.status === 'active') ??
+    teacherPlan.stages[0];
 
-  const filteredTodayTasks = useMemo(
-    () =>
-      taskTrackFilter === 'all'
-        ? todayTasks
-        : todayTasks.filter((t) => classifyTaskSkillTrack(t) === taskTrackFilter),
-    [todayTasks, taskTrackFilter],
-  );
+  const handleLaunchTeacherStage = (
+    stageAction:
+      | 'lesson_step1'
+      | 'lesson_step2'
+      | 'lesson_step3'
+      | 'lesson_gate'
+      | 'typing_lab',
+  ) => {
+    if (stageAction === 'typing_lab' && onOpenTypingLab) {
+      onOpenTypingLab();
+      return;
+    }
+    const stepNum: 1 | 2 | 3 | 4 =
+      stageAction === 'lesson_step2'
+        ? 2
+        : stageAction === 'lesson_step3'
+          ? 3
+          : stageAction === 'lesson_gate'
+            ? 4
+            : 1;
+    onOpenLessonModal(activeUnlockedLesson, stepNum);
+  };
 
   return (
     <div className="space-y-6">
@@ -597,187 +609,162 @@ export function TodayWorkspace({
         </div>
       </section>
 
-      {/* 2.2 تقسيم الدروس اليومية إلى ٤ أقسام تفاعلية: قواعد / تعبير / محادثة / كتابة وكيبورد */}
+      {/* 2.2 خطة معلمك الشخصي لحصة اليوم — مُرتّبة علمياً وتلقائياً بدون أي حيرة */}
       <section
-        aria-label="أقسام الدروس اليومية الأربعة"
-        className="studio-card p-5 space-y-4"
+        aria-label="خطة معلمك الشخصي لحصة اليوم"
+        className="studio-card p-5 sm:p-6 space-y-4 border-primary-border bg-primary-tint/15"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-0.5">
-            <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-primary" aria-hidden="true" />
-              <span>أقسام دروسك اليومية الأربعة (تعلّم متكامل وتفاعلي)</span>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
+                <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>معلمك الشخصي يقود الحصة</span>
+              </span>
+              <span className="studio-badge bg-surface text-ink border-border-hairline text-[11px] tabular-nums">
+                مُنجز اليوم:{' '}
+                <bdi dir="ltr">
+                  {teacherPlan.completedStagesCount} / {teacherPlan.stages.length}
+                </bdi>{' '}
+                مراحل · <bdi dir="ltr">~{teacherPlan.totalMinutes}</bdi> دقيقة
+              </span>
+            </div>
+
+            <h3 className="text-base sm:text-lg font-extrabold text-ink">
+              حصة اليوم المُصمّمة لك تلقائياً: {teacherPlan.activeLessonTitleAr}
             </h3>
-            <p className="text-xs text-ink-muted">
-              مقسّمة بوضوح بين القواعد، التعبير، المحادثة، والكتابة + دروس الكتابة السريعة بالكيبورد الإنجليزي.
+            <p className="text-xs sm:text-sm text-ink leading-relaxed">
+              {teacherPlan.teacherGreetingAr}{' '}
+              <span className="text-ink-muted">{teacherPlan.teacherWhyTodayAr}</span>
             </p>
           </div>
-          <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
-            <bdi dir="ltr">4</bdi> مهارات يومية
-          </span>
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* 1. القواعد */}
-          <article
-            style={{ '--stagger': 0 } as CSSProperties}
-            className="rounded-2xl border border-primary-border bg-primary-tint/20 p-4 flex flex-col justify-between gap-3 studio-card-lift animate-card-enter"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="studio-badge bg-primary text-primary-foreground border-primary text-[10px]">
-                  <BookOpen className="h-3 w-3" aria-hidden="true" />
-                  <span>١. قسم القواعد</span>
-                </span>
-                <span className="text-[11px] font-bold text-primary tabular-nums">
-                  خطوة <bdi dir="ltr">{activeUnlockedLesson.orderIndex}</bdi>
-                </span>
-              </div>
-              <h4 className="text-sm font-extrabold text-ink leading-snug">
-                {activeUnlockedLesson.ruleTitleAr}
-              </h4>
-              <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
-                {activeUnlockedLesson.whyItMattersAr ?? activeUnlockedLesson.goalAr}
-              </p>
-            </div>
+          <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => onOpenLessonModal(activeUnlockedLesson)}
-              className="studio-btn studio-btn-primary py-1.5 px-3 text-xs w-full"
+              onClick={() => handleLaunchTeacherStage(activeTeacherStage.actionKind)}
+              className="studio-btn studio-btn-primary py-2.5 px-5 text-xs sm:text-sm shadow-sm"
             >
-              <span>درس القواعد والتدريب</span>
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <Play className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {teacherPlan.completedStagesCount >= teacherPlan.stages.length
+                  ? `متابعة الكيبورد السريع (${teacherPlan.recommendedTypingTitleAr})`
+                  : `أكمل مع معلمك: ${activeTeacherStage.titleAr.replace(/^[\d١٢٣٤]+\.\s*/, '')}`}
+              </span>
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
-          </article>
 
-          {/* 2. التعبير والمفردات */}
-          <article
-            style={{ '--stagger': 1 } as CSSProperties}
-            className="rounded-2xl border border-warning-border/80 bg-warning-tint/25 p-4 flex flex-col justify-between gap-3 studio-card-lift animate-card-enter"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border text-[10px]">
-                  <MessageSquare className="h-3 w-3" aria-hidden="true" />
-                  <span>٢. قسم التعبير</span>
-                </span>
-                <span className="text-[11px] font-bold text-warning-hover tabular-nums">
-                  <bdi dir="ltr">{metrics.masteredVocabCount}</bdi> عبارة
-                </span>
-              </div>
-              <h4 className="text-sm font-extrabold text-ink leading-snug">
-                المفردات اليومية وقوالب الشغل والنسب <bdi dir="ltr">%</bdi>
-              </h4>
-              <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
-                تراكيب طبيعية للمواقف اليومية مع النسب ومصطلحات التداول والذكاء الاصطناعي والبرمجة.
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onOpenLessonModal(activeUnlockedLesson)}
-                className="studio-btn py-1.5 px-2.5 text-xs flex-1"
+            <button
+              type="button"
+              aria-expanded={showTeacherMethodology}
+              onClick={() => setShowTeacherMethodology((prev) => !prev)}
+              className="studio-btn studio-btn-ghost py-1 px-2.5 text-[11px] text-primary"
+            >
+              <span>
+                {showTeacherMethodology
+                  ? 'إخفاء الأساس العلمي لتقسيم معلمك'
+                  : 'كيف يقسّم معلمك الحصة علمياً (بدون تدخل منك)؟'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {showTeacherMethodology ? (
+          <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 text-xs text-ink leading-relaxed animate-accordion-down">
+            <strong className="text-primary">الأساس العلمي لتوزيع الحصة التلقائي: </strong>
+            {teacherPlan.methodologySummaryAr}
+          </div>
+        ) : null}
+
+        <AnimatedProgressBar
+          valuePct={
+            (teacherPlan.completedStagesCount /
+              Math.max(1, teacherPlan.stages.length)) *
+            100
+          }
+          label="تقدمك في حصة اليوم مع معلمك"
+          heightClass="h-2"
+        />
+
+        {/* 4 Guided Sequential Strands Inside Today's Single Session */}
+        <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {teacherPlan.stages.map((stage, idx) => {
+            const isDone = stage.status === 'done';
+            const isActive = stage.status === 'active';
+            return (
+              <li
+                key={stage.id}
+                style={{ '--stagger': idx } as CSSProperties}
+                className="animate-card-enter"
               >
-                كلمات اليوم
-              </button>
-              {onOpenWorkHub ? (
                 <button
                   type="button"
-                  onClick={onOpenWorkHub}
-                  className="studio-btn py-1.5 px-2.5 text-xs flex-1"
+                  onClick={() => handleLaunchTeacherStage(stage.actionKind)}
+                  className={`w-full h-full rounded-2xl border p-4 text-start flex flex-col justify-between gap-2.5 transition-all cursor-pointer studio-card-lift ${
+                    isDone
+                      ? 'border-success-border bg-success-tint/30'
+                      : isActive
+                        ? 'border-primary bg-surface ring-2 ring-primary/25 shadow-sm'
+                        : 'border-border-hairline bg-surface-muted/45 hover:border-primary/40'
+                  }`}
                 >
-                  شغلي <bdi dir="ltr">%</bdi>
-                </button>
-              ) : null}
-            </div>
-          </article>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span
+                        className={`studio-badge ${
+                          isDone
+                            ? 'bg-success text-white border-success'
+                            : isActive
+                              ? 'bg-primary text-primary-foreground border-primary'
+                              : 'bg-surface text-ink-muted border-border-hairline'
+                        }`}
+                      >
+                        {isDone ? '✓ مُنجز' : isActive ? '▶ دورك الآن' : 'المرحلة التالية'}
+                      </span>
+                      <span className="text-[11px] font-bold text-ink-muted tabular-nums">
+                        <bdi dir="ltr">{stage.estMinutes}</bdi> د ·{' '}
+                        <bdi dir="ltr">{stage.weightPct}%</bdi>
+                      </span>
+                    </div>
 
-          {/* 3. المحادثة والاستماع */}
-          <article
-            style={{ '--stagger': 2 } as CSSProperties}
-            className="rounded-2xl border border-success-border bg-success-tint/25 p-4 flex flex-col justify-between gap-3 studio-card-lift animate-card-enter"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="studio-badge bg-success-tint text-success border-success-border text-[10px]">
-                  <Headphones className="h-3 w-3" aria-hidden="true" />
-                  <span>٣. قسم المحادثة</span>
-                </span>
-                <span className="text-[11px] font-bold text-success tabular-nums">
-                  <bdi dir="ltr">{report.averagePronunciationScorePct}%</bdi> نطق
-                </span>
-              </div>
-              <h4 className="text-sm font-extrabold text-ink leading-snug">
-                التحدث بالمايك وحوار المعلمة الأنثى الحي
-              </h4>
-              <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
-                اسمع النطق الطبيعي بصوت Ava وسجّل صوتك لتشخيص الأخطاء مع حوارات AI الذكية.
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onOpenPronunciationLab}
-                className="studio-btn py-1.5 px-2.5 text-xs flex-1"
-              >
-                النطق والمايك
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenAiWithContext(todayTasks[0] ?? linkedResource ?? null)}
-                className="studio-btn py-1.5 px-2.5 text-xs flex-1"
-              >
-                حوار AI
-              </button>
-            </div>
-          </article>
+                    <h4 className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                      {stage.titleAr}
+                    </h4>
+                    <p className="text-[11px] text-ink-muted leading-relaxed">
+                      {stage.teacherNoteAr}
+                    </p>
+                  </div>
 
-          {/* 4. الكتابة والكيبورد السريع */}
-          <article
-            style={{ '--stagger': 3 } as CSSProperties}
-            className="rounded-2xl border border-border-strong bg-slate-tint/60 p-4 flex flex-col justify-between gap-3 studio-card-lift animate-card-enter"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="studio-badge bg-surface text-ink border-border-strong text-[10px]">
-                  <PenTool className="h-3 w-3 text-primary" aria-hidden="true" />
-                  <span>٤. الكتابة والكيبورد</span>
-                </span>
-                <span className="text-[11px] font-bold text-primary tabular-nums">
-                  {bestTypingWpm > 0 ? (
-                    <bdi dir="ltr">{bestTypingWpm} WPM</bdi>
-                  ) : (
-                    <bdi dir="ltr">{typingPassedCount}/{TYPING_LESSONS.length}</bdi>
-                  )}
-                </span>
-              </div>
-              <h4 className="text-sm font-extrabold text-ink leading-snug">
-                الكتابة السريعة بالـ 10 أصابع + الإملاء السمعي
-              </h4>
-              <p className="text-xs text-ink-muted leading-relaxed line-clamp-2">
-                دروس كيبورد تفاعلية من صف الارتكاز F &amp; J حتى كتابة النسب وأوامر الكود بدون النظر.
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {onOpenTypingLab ? (
-                <button
-                  type="button"
-                  onClick={onOpenTypingLab}
-                  className="studio-btn studio-btn-primary py-1.5 px-2.5 text-xs flex-1"
-                >
-                  <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>الكيبورد السريع</span>
+                  <span className="text-[11px] font-bold text-primary inline-flex items-center gap-1">
+                    <span>
+                      {isDone
+                        ? 'مراجعة سريعة'
+                        : isActive
+                          ? 'ابدأ مع معلمك الآن'
+                          : 'افتح المرحلة'}
+                    </span>
+                    <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                  </span>
                 </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => onOpenLessonModal(activeUnlockedLesson)}
-                className="studio-btn py-1.5 px-2.5 text-xs"
-              >
-                إملاء الدرس
-              </button>
-            </div>
-          </article>
+              </li>
+            );
+          })}
+        </ol>
+
+        <div className="rounded-xl border border-border-hairline bg-surface/85 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-ink-muted">
+            📌 ضمن نفس خطة المعلم اليوم: كتابة سريعة (<strong className="text-ink">{teacherPlan.recommendedTypingTitleAr}</strong>) ومصطلح عمل (<bdi dir="ltr" className="font-bold text-primary">{teacherPlan.workTermSpotAr}</bdi>).
+          </span>
+          {onOpenTypingLab ? (
+            <button
+              type="button"
+              onClick={onOpenTypingLab}
+              className="studio-btn py-1 px-3 text-[11px]"
+            >
+              <Keyboard className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>افتح أساسيات الكيبورد ١٠ أصابع</span>
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -1936,61 +1923,8 @@ export function TodayWorkspace({
           </div>
         </div>
 
-        {/* 4-Skill Track Filter Strip */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-pressed={taskTrackFilter === 'all'}
-            onClick={() => setTaskTrackFilter('all')}
-            className={`studio-btn py-1 px-3 text-xs ${
-              taskTrackFilter === 'all' ? 'is-selected' : ''
-            }`}
-          >
-            كل الأقسام (<bdi dir="ltr">{todayTasks.length}</bdi>)
-          </button>
-          {(['grammar', 'expression', 'conversation', 'writing'] as const).map(
-            (trackKey) => {
-              const count = todayTasks.filter(
-                (t) => classifyTaskSkillTrack(t) === trackKey,
-              ).length;
-              const meta = SKILL_TRACK_BADGE[trackKey];
-              return (
-                <button
-                  key={trackKey}
-                  type="button"
-                  aria-pressed={taskTrackFilter === trackKey}
-                  onClick={() => setTaskTrackFilter(trackKey)}
-                  className={`studio-btn py-1 px-3 text-xs ${
-                    taskTrackFilter === trackKey ? 'is-selected' : ''
-                  }`}
-                >
-                  <span>{meta.labelAr}</span>
-                  <span className="opacity-75 tabular-nums">
-                    (<bdi dir="ltr">{count}</bdi>)
-                  </span>
-                </button>
-              );
-            },
-          )}
-        </div>
-
         <div className="space-y-3">
-          {filteredTodayTasks.length === 0 ? (
-            <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-4 text-center space-y-2">
-              <p className="text-xs sm:text-sm font-bold text-ink">
-                لا توجد مهام مجدولة تحت هذا القسم لليوم — يمكنك استعراض كل المهام أو فتح الدرس التفاعلي أعلاه.
-              </p>
-              <button
-                type="button"
-                onClick={() => setTaskTrackFilter('all')}
-                className="studio-btn py-1 px-3 text-xs"
-              >
-                عرض كل مهام اليوم
-              </button>
-            </div>
-          ) : null}
-
-          {filteredTodayTasks.map((task, idx) => {
+          {todayTasks.map((task, idx) => {
             const isCompleted = task.status === 'completed';
             const isAiBrainTask = task.id.startsWith('task-ai-');
             const isAdaptiveTask = task.id.startsWith('task-adaptive-');
