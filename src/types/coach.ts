@@ -894,6 +894,9 @@ export type ActivityEventKind =
   | 'ai_tutor_turn'
   | 'plan_evolved'
   | 'teacher_directive'
+  | 'teacher_chat'
+  | 'teacher_resource'
+  | 'lesson_swapped'
   | 'tab_visit';
 
 export interface ActivityEvent {
@@ -1138,6 +1141,40 @@ export interface TeacherMonitorConfig {
   lastTeacherSeenAt?: string;
 }
 
+export interface StudentPresenceStatus {
+  isOnline: boolean;
+  lastSeenAt: string;
+  currentTabAr: string;
+  currentLessonTitleAr?: string;
+  sessionMinutesToday?: number;
+}
+
+export interface TeacherStudentChatMessage {
+  id: string;
+  senderRole: 'teacher' | 'student';
+  senderName: string;
+  text: string;
+  attachmentTitle?: string;
+  attachmentUrl?: string;
+  createdAt: string;
+}
+
+export interface TeacherAttachedResource {
+  id: string;
+  titleAr: string;
+  kind: 'youtube' | 'pdf_file' | 'article_link' | 'audio_note';
+  url?: string;
+  fileDataUrl?: string;
+  fileName?: string;
+  notesAr?: string;
+  addedByTeacherName: string;
+  aiPlacedDayNumber: number;
+  aiTargetLessonId: string;
+  aiTargetCefr: CefrLevel;
+  aiPlacementReasonAr: string;
+  createdAt: string;
+}
+
 export interface VoiceSessionMetrics {
   turnsCount: number;
   durationSec: number;
@@ -1209,5 +1246,11 @@ export interface AppState {
   teacherMonitor?: TeacherMonitorConfig;
   /** Directives & custom priorities sent by the supervising teacher */
   teacherDirectives?: TeacherDirective[];
+  /** Real-time online/active presence heartbeat for student supervision */
+  studentPresence?: StudentPresenceStatus;
+  /** Two-way Teacher <-> Student direct chat messages */
+  teacherChatMessages?: TeacherStudentChatMessage[];
+  /** Teacher-added files, YouTube videos & links placed into the plan by AI */
+  teacherResources?: TeacherAttachedResource[];
   updatedAt: string;
 }

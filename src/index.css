@@ -449,7 +449,8 @@
   }
 
   .studio-btn-primary.is-selected,
-  .studio-btn-primary[aria-pressed="true"] {
+  .studio-btn-primary[aria-pressed="true"],
+  .studio-btn-primary[aria-selected="true"] {
     background-color: var(--primary-active);
     border-color: var(--primary-accent);
     color: var(--primary-foreground);
@@ -1124,4 +1125,601 @@
   border: 1px dashed var(--border-strong);
   cursor: not-allowed;
   pointer-events: none;
+}
+
+/* ==========================================================================
+   Animated 3D Bee Teacher AI Avatar (Volumetric CSS 3D + Specular Lighting)
+   ========================================================================== */
+
+@keyframes beeHoverBob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotateX(4deg) rotateY(-6deg) rotateZ(-2deg);
+  }
+  25% {
+    transform: translate3d(2px, -7px, 4px) rotateX(8deg) rotateY(5deg) rotateZ(2deg);
+  }
+  50% {
+    transform: translate3d(0, -10px, 6px) rotateX(2deg) rotateY(8deg) rotateZ(1deg);
+  }
+  75% {
+    transform: translate3d(-2px, -5px, 2px) rotateX(-3deg) rotateY(-4deg) rotateZ(-3deg);
+  }
+}
+
+@keyframes beeShadowPulse {
+  0%,
+  100% {
+    transform: translate3d(-50%, 0, 0) scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(-50%, 0, 0) scale(0.8);
+    opacity: 0.24;
+  }
+}
+
+@keyframes beeWingLeftFlutter {
+  0%,
+  100% {
+    transform: rotateY(22deg) rotateZ(-26deg) rotateX(18deg) scaleY(1);
+  }
+  50% {
+    transform: rotateY(62deg) rotateZ(-48deg) rotateX(42deg) scaleY(0.86);
+  }
+}
+
+@keyframes beeWingRightFlutter {
+  0%,
+  100% {
+    transform: rotateY(-22deg) rotateZ(26deg) rotateX(18deg) scaleY(1);
+  }
+  50% {
+    transform: rotateY(-62deg) rotateZ(48deg) rotateX(42deg) scaleY(0.86);
+  }
+}
+
+@keyframes beeAntennaBobLeft {
+  0%,
+  100% {
+    transform: rotate(-18deg) translateZ(14px);
+  }
+  50% {
+    transform: rotate(-10deg) translate3d(0, -2px, 16px);
+  }
+}
+
+@keyframes beeAntennaBobRight {
+  0%,
+  100% {
+    transform: rotate(18deg) translateZ(14px);
+  }
+  50% {
+    transform: rotate(10deg) translate3d(0, -2px, 16px);
+  }
+}
+
+@keyframes beeEyeBlink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes beeMouthSpeak {
+  0%,
+  100% {
+    transform: translateX(-50%) scaleY(0.55) scaleX(0.92);
+  }
+  35% {
+    transform: translateX(-50%) scaleY(1.25) scaleX(1.06);
+  }
+  65% {
+    transform: translateX(-50%) scaleY(0.8) scaleX(0.98);
+  }
+}
+
+@keyframes beeVoiceRingPulse {
+  0% {
+    transform: scale(0.84);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes beeWandFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 26px) rotate(-12deg);
+  }
+  50% {
+    transform: translate3d(1px, -3px, 29px) rotate(-4deg);
+  }
+}
+
+.bee-3d-stage {
+  position: relative;
+  width: 88px;
+  height: 92px;
+  perspective: 900px;
+  perspective-origin: 50% 45%;
+  transform-style: preserve-3d;
+  user-select: none;
+}
+
+.bee-3d-rig {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  animation: beeHoverBob 3.4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.bee-3d-rig[data-dragging="true"] {
+  animation-play-state: paused;
+  transform: translate3d(0, -8px, 12px) rotateX(10deg) scale(1.06);
+}
+
+.bee-3d-rig[data-hovered="true"] {
+  filter: drop-shadow(0 8px 18px rgba(245, 158, 11, 0.34));
+}
+
+.bee-3d-shadow {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 56px;
+  height: 12px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(15, 23, 42, 0.36) 0%,
+    rgba(245, 158, 11, 0.14) 55%,
+    transparent 75%
+  );
+  filter: blur(2.5px);
+  animation: beeShadowPulse 3.4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  pointer-events: none;
+}
+
+.bee-3d-voice-halo {
+  position: absolute;
+  inset: 8px;
+  border-radius: 9999px;
+  border: 2px solid rgba(245, 158, 11, 0.58);
+  box-shadow: 0 0 18px rgba(59, 130, 246, 0.32);
+  pointer-events: none;
+  animation: beeVoiceRingPulse 1.35s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.bee-3d-voice-halo-secondary {
+  animation-delay: 0.45s;
+  border-color: rgba(59, 130, 246, 0.48);
+}
+
+.bee-3d-wings {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  width: 82px;
+  height: 38px;
+  transform: translate3d(-50%, 0, -10px);
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+
+.bee-3d-wing {
+  position: absolute;
+  top: 2px;
+  width: 34px;
+  height: 22px;
+  border-radius: 78% 28% 68% 36% / 64% 48% 52% 40%;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(191, 219, 254, 0.72) 48%,
+    rgba(224, 231, 255, 0.5) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    inset 0 2px 6px rgba(255, 255, 255, 0.92),
+    inset 0 -3px 6px rgba(59, 130, 246, 0.24),
+    0 3px 10px rgba(37, 99, 235, 0.16);
+  backdrop-filter: blur(2px);
+}
+
+.bee-3d-wing::after {
+  content: "";
+  position: absolute;
+  inset: 4px 6px;
+  border-radius: inherit;
+  border-top: 1px solid rgba(147, 197, 253, 0.65);
+  border-right: 1px solid rgba(255, 255, 255, 0.6);
+  opacity: 0.75;
+}
+
+.bee-3d-wing-left {
+  left: 4px;
+  transform-origin: 92% 72%;
+  animation: beeWingLeftFlutter 0.2s ease-in-out infinite;
+}
+
+.bee-3d-wing-right {
+  right: 4px;
+  border-radius: 28% 78% 36% 68% / 48% 64% 40% 52%;
+  transform-origin: 8% 72%;
+  animation: beeWingRightFlutter 0.2s ease-in-out infinite;
+}
+
+.bee-3d-wing-hind-left {
+  top: 12px;
+  left: 11px;
+  width: 24px;
+  height: 16px;
+  opacity: 0.78;
+  transform-origin: 90% 60%;
+  animation: beeWingLeftFlutter 0.2s ease-in-out 0.04s infinite;
+}
+
+.bee-3d-wing-hind-right {
+  top: 12px;
+  right: 11px;
+  width: 24px;
+  height: 16px;
+  opacity: 0.78;
+  border-radius: 28% 78% 36% 68% / 48% 64% 40% 52%;
+  transform-origin: 10% 60%;
+  animation: beeWingRightFlutter 0.2s ease-in-out 0.04s infinite;
+}
+
+.bee-3d-rig[data-speaking="true"] .bee-3d-wing {
+  animation-duration: 0.13s;
+}
+
+.bee-3d-abdomen {
+  position: absolute;
+  left: 50%;
+  top: 32px;
+  width: 44px;
+  height: 44px;
+  transform: translate3d(-50%, 0, 6px);
+  border-radius: 48% 48% 52% 52% / 44% 44% 58% 58%;
+  background: radial-gradient(
+    circle at 32% 28%,
+    #fef08a 0%,
+    #fbbf24 34%,
+    #d97706 72%,
+    #78350f 100%
+  );
+  box-shadow:
+    inset -6px -8px 14px rgba(120, 53, 15, 0.55),
+    inset 4px 5px 10px rgba(255, 251, 235, 0.75),
+    0 8px 16px rgba(15, 23, 42, 0.22);
+  overflow: hidden;
+}
+
+.bee-3d-stripe {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  height: 8px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    #1c130d 0%,
+    #3f291c 32%,
+    #1a120c 72%,
+    #0c0806 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(253, 224, 71, 0.2),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.bee-3d-stripe-1 {
+  top: 13px;
+}
+
+.bee-3d-stripe-2 {
+  top: 26px;
+}
+
+.bee-3d-stinger {
+  position: absolute;
+  left: 50%;
+  top: 73px;
+  width: 9px;
+  height: 9px;
+  transform: translate3d(-50%, 0, 3px) rotate(45deg);
+  border-radius: 2px 50% 50% 50%;
+  background: linear-gradient(135deg, #291d16 0%, #0f172a 100%);
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.25);
+}
+
+.bee-3d-thorax {
+  position: absolute;
+  left: 50%;
+  top: 26px;
+  width: 36px;
+  height: 22px;
+  transform: translate3d(-50%, 0, 12px);
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 36% 26%,
+    #fde68a 0%,
+    #f59e0b 52%,
+    #92400e 100%
+  );
+  box-shadow:
+    inset 0 3px 6px rgba(255, 255, 255, 0.55),
+    0 3px 8px rgba(120, 53, 15, 0.3);
+}
+
+.bee-3d-collar {
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  width: 24px;
+  height: 9px;
+  transform: translate3d(-50%, 0, 3px);
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #1e3a8a 100%);
+  border: 1px solid rgba(253, 224, 71, 0.72);
+  box-shadow: 0 2px 4px rgba(15, 23, 42, 0.25);
+}
+
+.bee-3d-head {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  width: 46px;
+  height: 40px;
+  transform: translate3d(-50%, 0, 20px);
+  transform-style: preserve-3d;
+  border-radius: 50% 50% 46% 46%;
+  background: radial-gradient(
+    circle at 34% 26%,
+    #fef9c3 0%,
+    #fcd34d 38%,
+    #f59e0b 78%,
+    #b45309 100%
+  );
+  box-shadow:
+    inset -5px -6px 10px rgba(146, 64, 14, 0.45),
+    inset 4px 4px 9px rgba(255, 255, 255, 0.72),
+    0 6px 12px rgba(15, 23, 42, 0.22);
+}
+
+.bee-3d-antenna {
+  position: absolute;
+  top: -11px;
+  width: 2.5px;
+  height: 14px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #92400e 0%, #291c14 100%);
+  transform-origin: bottom center;
+}
+
+.bee-3d-antenna::after {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 35%, #fef08a 0%, #f59e0b 65%, #b45309 100%);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.75);
+}
+
+.bee-3d-antenna-left {
+  left: 12px;
+  animation: beeAntennaBobLeft 2.2s ease-in-out infinite;
+}
+
+.bee-3d-antenna-right {
+  right: 12px;
+  animation: beeAntennaBobRight 2.2s ease-in-out infinite;
+}
+
+.bee-3d-eyes {
+  position: absolute;
+  top: 11px;
+  left: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transform: translateZ(3px);
+}
+
+.bee-3d-eye {
+  position: relative;
+  width: 13px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 45%, #ffffff 68%, #e2e8f0 100%);
+  border: 1px solid rgba(15, 23, 42, 0.25);
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+  animation: beeEyeBlink 4.6s ease-in-out infinite;
+}
+
+.bee-3d-pupil {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7.5px;
+  height: 8.5px;
+  margin-top: -4.25px;
+  margin-left: -3.75px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #3b82f6 0%, #1e293b 48%, #020617 100%);
+  box-shadow: 0 0 4px rgba(59, 130, 246, 0.55);
+  transform: translate3d(var(--pupil-x, 0px), var(--pupil-y, 0px), 1px);
+  transition: transform 80ms linear;
+}
+
+.bee-3d-pupil::after {
+  content: "";
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 9999px;
+  background: #ffffff;
+}
+
+.bee-3d-glasses {
+  position: absolute;
+  top: 9px;
+  left: 4px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transform: translateZ(6px);
+  pointer-events: none;
+}
+
+.bee-3d-lens {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 2px solid #1e3a8a;
+  background: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(191, 219, 254, 0.12) 48%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.28),
+    inset 0 0 0 0.75px rgba(253, 224, 71, 0.55);
+}
+
+.bee-3d-glasses-bridge {
+  width: 6px;
+  height: 2px;
+  border-radius: 9999px;
+  background: #1e3a8a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+}
+
+.bee-3d-cheek {
+  position: absolute;
+  top: 24px;
+  width: 7px;
+  height: 4.5px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(244, 63, 94, 0.48) 0%, transparent 72%);
+  transform: translateZ(3px);
+}
+
+.bee-3d-cheek-left {
+  left: 5px;
+}
+
+.bee-3d-cheek-right {
+  right: 5px;
+}
+
+.bee-3d-mouth {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  width: 12px;
+  height: 6px;
+  transform: translateX(-50%) translateZ(4px);
+  border-bottom: 2.2px solid #451a03;
+  border-radius: 0 0 9999px 9999px;
+  transition: all 150ms ease;
+}
+
+.bee-3d-mouth[data-speaking="true"] {
+  width: 11px;
+  height: 8px;
+  border: 1.5px solid #451a03;
+  border-radius: 45% 45% 55% 55%;
+  background: radial-gradient(circle at 50% 65%, #fb7185 0%, #881337 100%);
+  animation: beeMouthSpeak 280ms ease-in-out infinite;
+}
+
+.bee-3d-prop {
+  position: absolute;
+  right: 3px;
+  top: 40px;
+  width: 20px;
+  height: 22px;
+  transform: translate3d(0, 0, 26px) rotate(-12deg);
+  animation: beeWandFloat 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.bee-3d-book {
+  position: relative;
+  width: 18px;
+  height: 15px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 60%, #1e3a8a 100%);
+  border: 1px solid #fde047;
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.3);
+}
+
+.bee-3d-book::after {
+  content: "";
+  position: absolute;
+  inset: 2px 3px;
+  border-radius: 1.5px;
+  background: linear-gradient(
+    90deg,
+    #fffbeb 0%,
+    #fef3c7 45%,
+    #cbd5e1 50%,
+    #fffbeb 55%,
+    #fef3c7 100%
+  );
+}
+
+.bee-glass-drawer {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-modal);
+}
+
+[data-theme="dark"] .bee-glass-drawer {
+  background: color-mix(in srgb, var(--surface) 94%, #020617);
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+.bee-greeting-bubble {
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  box-shadow: var(--shadow-card-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bee-3d-rig,
+  .bee-3d-shadow,
+  .bee-3d-wing,
+  .bee-3d-antenna,
+  .bee-3d-eye,
+  .bee-3d-voice-halo,
+  .bee-3d-prop,
+  .bee-3d-mouth[data-speaking="true"] {
+    animation: none !important;
+  }
 }

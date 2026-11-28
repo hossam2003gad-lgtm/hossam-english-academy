@@ -56,6 +56,7 @@ import type {
   FsrsCardKind,
   FsrsCardRecord,
   FsrsCardState,
+  InteractiveLesson,
   LearnerMemoryProfile,
   LearnerMoodEntry,
   LearnerProgressReport,
@@ -79,9 +80,12 @@ import type {
   StudyTelemetry,
   TaskPriority,
   TaskStatus,
+  StudentPresenceStatus,
+  TeacherAttachedResource,
   TeacherDirective,
   TeacherMonitorConfig,
   TeacherSessionStage,
+  TeacherStudentChatMessage,
   VideoWatchRecord,
   TimeSlot,
   TypingLessonResult,
@@ -4511,6 +4515,9 @@ const VALID_ACTIVITY_KINDS: ReadonlySet<ActivityEventKind> = new Set([
   'ai_tutor_turn',
   'plan_evolved',
   'teacher_directive',
+  'teacher_chat',
+  'teacher_resource',
+  'lesson_swapped',
   'tab_visit',
 ]);
 
@@ -8417,4 +8424,651 @@ export function rebalancePlanMicroCadence(state: AppState): AppState {
   });
 
   return nextState;
+}
+
+// ===========================================================================
+// V8 Student Live Presence, Teacher <-> Student Chat, AI Resource Contracts
+// & Student Lesson-Swap by Natural Preference
+// ===========================================================================
+
+const VALID_CEFR_SET: ReadonlySet<CefrLevel> = new Set([
+  'A0',
+  'A1',
+  'A2',
+  'B1',
+  'B2',
+  'C1',
+]);
+
+const VALID_TEACHER_RESOURCE_KINDS: ReadonlySet<TeacherAttachedResource['kind']> =
+  new Set(['youtube', 'pdf_file', 'article_link', 'audio_note']);
+
+export function sanitizeStudentPresence(
+  raw: unknown,
+): StudentPresenceStatus | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const hasAnySignal =
+    typeof obj.isOnline === 'boolean' ||
+    typeof obj.lastSeenAt === 'string' ||
+    typeof obj.currentTabAr === 'string';
+  if (!hasAnySignal) return undefined;
+
+  const rawLastSeen =
+    typeof obj.lastSeenAt === 'string' && obj.lastSeenAt.trim()
+      ? obj.lastSeenAt.trim()
+      : '';
+  const lastSeenAt =
+    rawLastSeen && Number.isFinite(Date.parse(rawLastSeen))
+      ? rawLastSeen
+      : new Date().toISOString();
+
+  const currentTabAr =
+    typeof obj.currentTabAr === 'string' && obj.currentTabAr.trim()
+      ? obj.currentTabAr.trim()
+      : 'اليوم الدراسي';
+
+  const currentLessonTitleAr =
+    typeof obj.currentLessonTitleAr === 'string' && obj.currentLessonTitleAr.trim()
+      ? obj.currentLessonTitleAr.trim()
+      : undefined;
+
+  const sessionMinutesToday =
+    typeof obj.sessionMinutesToday === 'number' &&
+    Number.isFinite(obj.sessionMinutesToday)
+      ? Math.max(0, Math.round(obj.sessionMinutesToday))
+      : undefined;
+
+  return {
+    isOnline: Boolean(obj.isOnline),
+    lastSeenAt,
+    currentTabAr,
+    ...(currentLessonTitleAr ? { currentLessonTitleAr } : {}),
+    ...(sessionMinutesToday !== undefined ? { sessionMinutesToday } : {}),
+  };
+}
+
+export function mergeStudentPresence(
+  primary?: StudentPresenceStatus,
+  secondary?: StudentPresenceStatus,
+): StudentPresenceStatus | undefined {
+  const p = sanitizeStudentPresence(primary);
+  const s = sanitizeStudentPresence(secondary);
+  if (!p && !s) return undefined;
+  if (p && !s) return p;
+  if (!p && s) return s;
+
+  const pTs = Date.parse(p!.lastSeenAt || '') || 0;
+  const sTs = Date.parse(s!.lastSeenAt || '') || 0;
+  return pTs >= sTs ? p! : s!;
+}
+
+export function sanitizeTeacherChatMessages(
+  raw: unknown,
+): TeacherStudentChatMessage[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, TeacherStudentChatMessage>();
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const text = typeof obj.text === 'string' ? obj.text.trim() : '';
+    if (!id || !text) continue;
+
+    const senderRole: TeacherStudentChatMessage['senderRole'] =
+      obj.senderRole === 'teacher' ? 'teacher' : 'student';
+    const senderName =
+      typeof obj.senderName === 'string' && obj.senderName.trim()
+        ? obj.senderName.trim()
+        : senderRole === 'teacher'
+          ? 'المعلم المشرف'
+          : 'حسام';
+    const attachmentTitle =
+      typeof obj.attachmentTitle === 'string' && obj.attachmentTitle.trim()
+        ? obj.attachmentTitle.trim()
+        : undefined;
+    const attachmentUrl =
+      typeof obj.attachmentUrl === 'string' && obj.attachmentUrl.trim()
+        ? obj.attachmentUrl.trim()
+        : undefined;
+    const createdAt =
+      typeof obj.createdAt === 'string' &&
+      obj.createdAt.trim() &&
+      Number.isFinite(Date.parse(obj.createdAt.trim()))
+        ? obj.createdAt.trim()
+        : new Date().toISOString();
+
+    const normalized: TeacherStudentChatMessage = {
+      id,
+      senderRole,
+      senderName,
+      text,
+      ...(attachmentTitle ? { attachmentTitle } : {}),
+      ...(attachmentUrl ? { attachmentUrl } : {}),
+      createdAt,
+    };
+
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, normalized);
+    } else {
+      const prevTs = Date.parse(existing.createdAt) || 0;
+      const nextTs = Date.parse(normalized.createdAt) || 0;
+      if (nextTs >= prevTs) {
+        byId.set(id, normalized);
+      }
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0))
+    .slice(-100);
+}
+
+export function mergeTeacherChatMessages(
+  primary?: TeacherStudentChatMessage[],
+  secondary?: TeacherStudentChatMessage[],
+): TeacherStudentChatMessage[] {
+  return sanitizeTeacherChatMessages([
+    ...(secondary ?? []),
+    ...(primary ?? []),
+  ]);
+}
+
+export function sanitizeTeacherAttachedResources(
+  raw: unknown,
+): TeacherAttachedResource[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, TeacherAttachedResource>();
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const titleAr = typeof obj.titleAr === 'string' ? obj.titleAr.trim() : '';
+    if (!id || !titleAr) continue;
+
+    const kind: TeacherAttachedResource['kind'] =
+      typeof obj.kind === 'string' &&
+      VALID_TEACHER_RESOURCE_KINDS.has(
+        obj.kind as TeacherAttachedResource['kind'],
+      )
+        ? (obj.kind as TeacherAttachedResource['kind'])
+        : 'article_link';
+
+    const rawLessonId =
+      typeof obj.aiTargetLessonId === 'string' && obj.aiTargetLessonId.trim()
+        ? obj.aiTargetLessonId.trim()
+        : INTERACTIVE_LESSONS[0].id;
+    const resolvedLesson = getLessonById(rawLessonId) ?? INTERACTIVE_LESSONS[0];
+
+    const aiTargetCefr: CefrLevel =
+      typeof obj.aiTargetCefr === 'string' &&
+      VALID_CEFR_SET.has(obj.aiTargetCefr as CefrLevel)
+        ? (obj.aiTargetCefr as CefrLevel)
+        : resolvedLesson.cefrLevel;
+
+    const aiPlacedDayNumber =
+      typeof obj.aiPlacedDayNumber === 'number' &&
+      Number.isFinite(obj.aiPlacedDayNumber)
+        ? Math.max(1, Math.round(obj.aiPlacedDayNumber))
+        : resolvedLesson.dayNumber;
+
+    const createdAt =
+      typeof obj.createdAt === 'string' &&
+      obj.createdAt.trim() &&
+      Number.isFinite(Date.parse(obj.createdAt.trim()))
+        ? obj.createdAt.trim()
+        : new Date().toISOString();
+
+    const normalized: TeacherAttachedResource = {
+      id,
+      titleAr,
+      kind,
+      ...(typeof obj.url === 'string' && obj.url.trim()
+        ? { url: obj.url.trim() }
+        : {}),
+      ...(typeof obj.fileDataUrl === 'string' && obj.fileDataUrl.trim()
+        ? { fileDataUrl: obj.fileDataUrl.trim() }
+        : {}),
+      ...(typeof obj.fileName === 'string' && obj.fileName.trim()
+        ? { fileName: obj.fileName.trim() }
+        : {}),
+      ...(typeof obj.notesAr === 'string' && obj.notesAr.trim()
+        ? { notesAr: obj.notesAr.trim() }
+        : {}),
+      addedByTeacherName:
+        typeof obj.addedByTeacherName === 'string' && obj.addedByTeacherName.trim()
+          ? obj.addedByTeacherName.trim()
+          : 'المعلم المشرف',
+      aiPlacedDayNumber,
+      aiTargetLessonId: resolvedLesson.id,
+      aiTargetCefr,
+      aiPlacementReasonAr:
+        typeof obj.aiPlacementReasonAr === 'string' && obj.aiPlacementReasonAr.trim()
+          ? obj.aiPlacementReasonAr.trim()
+          : `موضوع مناسب لدرس ${resolvedLesson.titleAr} في اليوم ${aiPlacedDayNumber}.`,
+      createdAt,
+    };
+
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, normalized);
+    } else {
+      const prevTs = Date.parse(existing.createdAt) || 0;
+      const nextTs = Date.parse(normalized.createdAt) || 0;
+      if (nextTs >= prevTs) {
+        byId.set(id, normalized);
+      }
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+    .slice(0, 60);
+}
+
+export function mergeTeacherResources(
+  primary?: TeacherAttachedResource[],
+  secondary?: TeacherAttachedResource[],
+): TeacherAttachedResource[] {
+  return sanitizeTeacherAttachedResources([
+    ...(secondary ?? []),
+    ...(primary ?? []),
+  ]);
+}
+
+export function updateStudentPresenceState(
+  state: AppState,
+  patch: Partial<StudentPresenceStatus>,
+): AppState {
+  const prev = sanitizeStudentPresence(state.studentPresence);
+  const nowIso =
+    typeof patch.lastSeenAt === 'string' &&
+    patch.lastSeenAt.trim() &&
+    Number.isFinite(Date.parse(patch.lastSeenAt.trim()))
+      ? patch.lastSeenAt.trim()
+      : new Date().toISOString();
+
+  const todayKey = state.settings.currentDate || nowIso.slice(0, 10);
+  const todaySeconds =
+    state.studyTelemetry?.byDateSeconds?.[todayKey] ??
+    state.studyTelemetry?.byDateSeconds?.[nowIso.slice(0, 10)] ??
+    0;
+  const computedTodayMinutes = Math.max(0, Math.round(todaySeconds / 60));
+
+  const sessionMinutesToday =
+    typeof patch.sessionMinutesToday === 'number' &&
+    Number.isFinite(patch.sessionMinutesToday)
+      ? Math.max(0, Math.round(patch.sessionMinutesToday))
+      : computedTodayMinutes > 0
+        ? computedTodayMinutes
+        : prev?.sessionMinutesToday ?? 0;
+
+  const currentTabAr =
+    typeof patch.currentTabAr === 'string' && patch.currentTabAr.trim()
+      ? patch.currentTabAr.trim()
+      : prev?.currentTabAr ?? 'اليوم الدراسي';
+
+  let currentLessonTitleAr = prev?.currentLessonTitleAr;
+  if ('currentLessonTitleAr' in patch) {
+    currentLessonTitleAr =
+      typeof patch.currentLessonTitleAr === 'string' &&
+      patch.currentLessonTitleAr.trim()
+        ? patch.currentLessonTitleAr.trim()
+        : undefined;
+  }
+
+  const nextPresence: StudentPresenceStatus = {
+    isOnline: typeof patch.isOnline === 'boolean' ? patch.isOnline : (prev?.isOnline ?? true),
+    lastSeenAt: nowIso,
+    currentTabAr,
+    ...(currentLessonTitleAr ? { currentLessonTitleAr } : {}),
+    sessionMinutesToday,
+  };
+
+  return {
+    ...state,
+    studentPresence: nextPresence,
+    updatedAt: nowIso,
+  };
+}
+
+export function addTeacherChatMessage(
+  state: AppState,
+  input: {
+    senderRole: 'teacher' | 'student';
+    senderName: string;
+    text: string;
+    attachmentTitle?: string;
+    attachmentUrl?: string;
+  },
+): AppState {
+  const cleanText = input.text.trim();
+  const cleanAttachTitle = input.attachmentTitle?.trim();
+  const cleanAttachUrl = input.attachmentUrl?.trim();
+  if (!cleanText && !cleanAttachTitle && !cleanAttachUrl) {
+    return state;
+  }
+
+  const senderRole: 'teacher' | 'student' =
+    input.senderRole === 'teacher' ? 'teacher' : 'student';
+  const senderName =
+    input.senderName.trim() ||
+    (senderRole === 'teacher'
+      ? (state.teacherMonitor?.teacherNameAr ?? 'المعلم المشرف')
+      : (state.settings.userName || 'حسام'));
+  const nowIso = new Date().toISOString();
+
+  const nextMsg: TeacherStudentChatMessage = {
+    id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    senderRole,
+    senderName,
+    text: cleanText || (cleanAttachTitle ? `مرفق: ${cleanAttachTitle}` : 'مرفق جديد'),
+    ...(cleanAttachTitle ? { attachmentTitle: cleanAttachTitle } : {}),
+    ...(cleanAttachUrl ? { attachmentUrl: cleanAttachUrl } : {}),
+    createdAt: nowIso,
+  };
+
+  const nextMessages = sanitizeTeacherChatMessages([
+    ...(state.teacherChatMessages ?? []),
+    nextMsg,
+  ]);
+
+  let nextState: AppState = {
+    ...state,
+    teacherChatMessages: nextMessages,
+    updatedAt: nowIso,
+  };
+
+  nextState = recordSiteActivityEvent(nextState, {
+    kind: 'teacher_chat',
+    titleAr:
+      senderRole === 'teacher'
+        ? `رسالة جديدة من المعلم (${senderName})`
+        : `رسالة من الطالب (${senderName}) إلى المعلم`,
+    detailAr: nextMsg.text.slice(0, 140),
+    routeTab: 'today',
+  });
+
+  return nextState;
+}
+
+const LESSON_PREFERENCE_RULES: Array<{
+  lessonId: string;
+  pattern: RegExp;
+  weight: number;
+}> = [
+  {
+    lessonId: 'lesson-1-alphabet-greetings',
+    pattern: /حروف(?!\s*الجر)|أبجد|ابجد|تحية|تحيات|صفر|alphabet|vowels|letters|greetings|zero|a0/i,
+    weight: 6,
+  },
+  {
+    lessonId: 'lesson-1-alphabet-greetings',
+    pattern: /أسهل|اسهل|أبسط|ابسط|بسيط|مبتدئ|easier|easy|beginner/i,
+    weight: 4,
+  },
+  {
+    lessonId: 'lesson-2-numbers-polite',
+    pattern: /أرقام|ارقام|ألوان|الوان|لطف|اعتذار|numbers|colors|polite|please|sorry|thank/i,
+    weight: 7,
+  },
+  {
+    lessonId: 'lesson-3-pronouns-to-be',
+    pattern: /ضمائر|كينونة|pronouns|to\s*be|am\s*is\s*are/i,
+    weight: 7,
+  },
+  {
+    lessonId: 'lesson-4-articles-objects',
+    pattern: /أدوات|تعريف|تنكير|مفرد|جمع|articles|objects|singular|plural/i,
+    weight: 7,
+  },
+  {
+    lessonId: 'lesson-5-present-questions',
+    pattern: /قواعد|مضارع\s*بسيط|روتين|أسئلة|اسئلة|grammar|present\s*simple|routine|do\s*does/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-6-prepositions-rescue',
+    pattern: /حروف\s*الجر|prepositions|in\s*on\s*at|since\s*for|تعريف\s*بالنفس/i,
+    weight: 9,
+  },
+  {
+    lessonId: 'lesson-7-listening-family-city',
+    pattern: /استماع|سماع|أذن|اذن|عائلة|عائله|مدينة|listening|listen|family|city|there\s*is/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-8-past-simple',
+    pattern: /ماضي|قصة|قصص|سرد|شاذة|past\s*simple|story|stories|irregular/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-9-daily-errands',
+    pattern: /محادثة|محادثه|حوار|مشاوير|مقهى|قهوة|تسوق|سفر|تحدث|تكلم|conversation|dialogue|speak|errands|cafe|shopping/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-10-future-plans',
+    pattern: /مستقبل|خطط|سوف|future|will|going\s*to|plans/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-11-opinions-connectors',
+    pattern: /رأي|راي|روابط|however|opinion|connectors|because|although/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-12-present-perfect-fluency',
+    pattern: /عمل|تقنية|تقنيه|برمجة|تداول|ذكاء|شبكات|متقدم|أصعب|اصعب|تخرج|مضارع\s*تام|خبرة|خبرات|طلاقة|work|career|tech|trading|ai|programming|advanced|harder|b1|b2|fluency|present\s*perfect|experience/i,
+    weight: 9,
+  },
+];
+
+function resolveLessonByPreferenceOrId(
+  state: AppState,
+  preferenceOrLessonId: string,
+): InteractiveLesson {
+  const trimmed = preferenceOrLessonId.trim();
+  const ordered = [...INTERACTIVE_LESSONS].sort(
+    (a, b) => a.orderIndex - b.orderIndex,
+  );
+
+  if (trimmed) {
+    const direct = getLessonById(trimmed);
+    if (direct) return direct;
+
+    const lower = trimmed.toLowerCase();
+    const idPrefixMatch = ordered.find((l) => l.id.toLowerCase().startsWith(lower));
+    if (idPrefixMatch) return idPrefixMatch;
+
+    const numMatch =
+      /(?:lesson[-_\s]*|الدرس\s*(?:رقم\s*)?|الخطوة\s*(?:رقم\s*)?|step\s*)(\d{1,2})/i.exec(
+        trimmed,
+      );
+    if (numMatch) {
+      const orderNum = Number.parseInt(numMatch[1], 10);
+      const byOrder = ordered.find((l) => l.orderIndex === orderNum);
+      if (byOrder) return byOrder;
+    }
+
+    const scores = new Map<string, number>();
+    for (const rule of LESSON_PREFERENCE_RULES) {
+      if (rule.pattern.test(trimmed)) {
+        scores.set(rule.lessonId, (scores.get(rule.lessonId) ?? 0) + rule.weight);
+      }
+    }
+
+    if (scores.size > 0) {
+      // If student specifically says only generic "أسهل/easier" without mentioning letters/alphabet,
+      // and is currently on an upper step, still bias gently toward A0 foundational lessons.
+      let bestId = ordered[0].id;
+      let bestScore = -1;
+      for (const lesson of ordered) {
+        const sc = scores.get(lesson.id) ?? 0;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestId = lesson.id;
+        }
+      }
+      const matched = ordered.find((l) => l.id === bestId);
+      if (matched) return matched;
+    }
+  }
+
+  const report = getLearnerProgressReport(state);
+  return (
+    ordered.find((l) => l.orderIndex === report.unlockedStepNumber) ?? ordered[0]
+  );
+}
+
+export function switchTodayLessonByPreference(
+  state: AppState,
+  preferenceOrLessonId: string,
+): {
+  nextState: AppState;
+  selectedLesson: InteractiveLesson;
+  confirmationAr: string;
+} {
+  const selectedLesson = resolveLessonByPreferenceOrId(
+    state,
+    preferenceOrLessonId,
+  );
+  const nowIso = new Date().toISOString();
+
+  const studyDates = getStudyDates(
+    state.settings.startDate,
+    state.settings.targetDate,
+  );
+  const activeDate =
+    studyDates.find((d) => d === state.settings.currentDate) ??
+    studyDates.find((d) => d >= state.settings.currentDate) ??
+    studyDates[0] ??
+    state.settings.currentDate;
+  const activeDayIndex = Math.max(1, studyDates.indexOf(activeDate) + 1);
+  const swapTaskId = `task-lesson-swap-${selectedLesson.id}`;
+
+  const isSelectedLessonMatch = (task: StudyTask): boolean => {
+    if (task.id === swapTaskId) return true;
+    if (
+      selectedLesson.linkedResourceId &&
+      task.resourceId === selectedLesson.linkedResourceId
+    ) {
+      return true;
+    }
+    if (task.notesAr?.includes(selectedLesson.id)) return true;
+    return false;
+  };
+
+  let promotedExisting = false;
+  const cleanedTasks: StudyTask[] = [];
+  for (const task of state.tasks) {
+    if (
+      task.id.startsWith('task-lesson-swap-') &&
+      task.id !== swapTaskId &&
+      task.status !== 'completed'
+    ) {
+      continue;
+    }
+
+    if (!promotedExisting && task.status !== 'completed' && isSelectedLessonMatch(task)) {
+      promotedExisting = true;
+      cleanedTasks.push({
+        ...task,
+        dayIndex: activeDayIndex,
+        scheduledDate: activeDate,
+        slot: 'morning1',
+        priority: 'critical',
+        notesAr: `درس اليوم المختار بناءً على رغبتك · ${selectedLesson.id}`,
+        planSuitabilityScore: 100,
+        planMatchReasonAr: `تبديل درس اليوم بناءً على رغبة الطالب: ${selectedLesson.titleAr} (${selectedLesson.cefrLevel})`,
+      });
+      continue;
+    }
+
+    if (
+      task.status !== 'completed' &&
+      task.scheduledDate === activeDate &&
+      task.slot === 'morning1'
+    ) {
+      cleanedTasks.push({
+        ...task,
+        slot: 'morning2',
+      });
+      continue;
+    }
+
+    cleanedTasks.push(task);
+  }
+
+  if (!promotedExisting) {
+    cleanedTasks.unshift({
+      id: swapTaskId,
+      dayIndex: activeDayIndex,
+      scheduledDate: activeDate,
+      slot: 'morning1',
+      titleAr: `درس اليوم المختار: ${selectedLesson.titleAr}`,
+      titleEn: selectedLesson.titleEn,
+      descriptionAr: selectedLesson.goalAr,
+      priority: 'critical',
+      estMinutes: 25,
+      kind: 'practice',
+      ...(selectedLesson.linkedResourceId
+        ? { resourceId: selectedLesson.linkedResourceId }
+        : {}),
+      ...(selectedLesson.linkedQuizId
+        ? { quizId: selectedLesson.linkedQuizId }
+        : {}),
+      status: 'pending',
+      completedEpisodes: [],
+      completedMinutes: 0,
+      notesAr: `تبديل درس اليوم بناءً على رغبة الطالب · ${selectedLesson.id}`,
+      planSuitabilityScore: 100,
+      planMatchReasonAr: `اختيار الطالب المباشر: ${selectedLesson.titleAr} (${selectedLesson.cefrLevel})`,
+    });
+  }
+
+  const orderedTasks = sortTasksChronologically(cleanedTasks);
+  const wasUnlocked = isLessonUnlocked(state, selectedLesson.orderIndex);
+  const swapNote = `تم تحديث درس اليوم حسب رغبتك إلى: ${selectedLesson.titleAr} (مستوى ${selectedLesson.cefrLevel}).`;
+
+  let nextState: AppState = {
+    ...state,
+    tasks: orderedTasks,
+    strictStepLock: wasUnlocked ? state.strictStepLock : false,
+    smartPlanNotesAr: [
+      swapNote,
+      ...(state.smartPlanNotesAr ?? []).filter((n) => n !== swapNote).slice(0, 4),
+    ],
+    ...(state.studentPresence
+      ? {
+          studentPresence: {
+            ...state.studentPresence,
+            currentLessonTitleAr: selectedLesson.titleAr,
+          },
+        }
+      : {}),
+    updatedAt: nowIso,
+  };
+
+  nextState = recordSiteActivityEvent(nextState, {
+    kind: 'lesson_swapped',
+    titleAr: `تبديل درس اليوم: ${selectedLesson.titleAr}`,
+    detailAr: `المستوى ${selectedLesson.cefrLevel} · بناءً على طلب: ${preferenceOrLessonId.trim() || selectedLesson.titleAr}`,
+    routeTab: 'today',
+    lessonId: selectedLesson.id,
+    resourceId: selectedLesson.linkedResourceId,
+    quizId: selectedLesson.linkedQuizId,
+  });
+
+  const userName = state.settings.userName || 'حسام';
+  const confirmationAr = `بكل سرور يا ${userName}! جهّزت لك الآن درس «${selectedLesson.titleAr}» (مستوى ${selectedLesson.cefrLevel}) في مقدمة خطة اليوم${!wasUnlocked ? ' وفتحته لك فوراً لتبدأ براحة' : ''}. هدف الدرس: ${selectedLesson.goalAr}`;
+
+  return {
+    nextState,
+    selectedLesson,
+    confirmationAr,
+  };
 }

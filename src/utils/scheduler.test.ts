@@ -6,7 +6,10 @@ import {
 import { INTERACTIVE_LESSONS, PHONETIC_DRILLS } from '@/data/lessons';
 import { hydrateCloudState, reconcileStates } from '@/utils/cloudSync';
 import {
+  analyzeAndPlaceTeacherResourceWithAi,
+  askBeeAssistant,
   buildLocalAiSourceAndLessonRecommendation,
+  buildRoleWelcomeSummaryAr,
   buildUnifiedTutorSystemPrompt,
   generateLocalCoachReply,
   isFoundationalZeroBeginner,
@@ -20,6 +23,7 @@ import {
   acknowledgeTeacherDirective,
   adaptScheduleToProgress,
   addCustomResource,
+  addTeacherChatMessage,
   analyzeProgressAndEvolvePlan,
   analyzeWeakSpots,
   applyAiBrainPlanChanges,
@@ -71,6 +75,7 @@ import {
   scheduleFsrsReview,
   scoreResourceForPlan,
   setDailyMood,
+  switchTodayLessonByPreference,
   toggleBookReadStatus,
   toggleEpisodeWatched,
   toggleLessonCompleted,
@@ -81,6 +86,7 @@ import {
   updateLessonStageGate,
   updatePlaylistLimit,
   updateSettingsAndRebalance,
+  updateStudentPresenceState,
   updateVideoTimeLimit,
   upsertFsrsCardInState,
 } from '@/utils/scheduler';
@@ -2492,5 +2498,334 @@ describe('Teacher Directives, Voice Session Telemetry, Micro-Cadence Plan & Repo
     expect(arabicRegex.test(pdfText)).toBe(false);
     expect(pdfText).toContain('Teacher Supervision Progress Report');
     expect(pdfText).toContain('HOSSAM-9X4B');
+  });
+});
+
+describe('V8 Student Presence, Teacher Chat, AI Resource Placement, Lesson-Swap & 3D Bee Assistant', () => {
+  const emojiRegex = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+
+  it('tracks live student presence heartbeat and persists across storage roundtrip', () => {
+    const storage = createMemoryStorage();
+    let state = createInitialAppState();
+    const today = state.settings.currentDate;
+    state = recordActiveStudySeconds(state, 'lessons', 900, today);
+
+    state = updateStudentPresenceState(state, {
+      isOnline: true,
+      currentTabAr: 'اليوم الدراسي',
+      currentLessonTitleAr: 'الخطوة ١: الحروف الإنجليزية',
+    });
+
+    expect(state.studentPresence?.isOnline).toBe(true);
+    expect(state.studentPresence?.currentTabAr).toBe('اليوم الدراسي');
+    expect(state.studentPresence?.currentLessonTitleAr).toBe('الخطوة ١: الحروف الإنجليزية');
+    expect(state.studentPresence?.sessionMinutesToday).toBe(15);
+
+    state = updateStudentPresenceState(state, {
+      isOnline: false,
+      currentLessonTitleAr: undefined,
+    });
+    expect(state.studentPresence?.isOnline).toBe(false);
+    expect(state.studentPresence?.currentLessonTitleAr).toBeUndefined();
+
+    saveAppState(state, storage);
+    const reloaded = loadAppState(storage);
+    expect(reloaded.studentPresence?.isOnline).toBe(false);
+    expect(reloaded.studentPresence?.currentTabAr).toBe('اليوم الدراسي');
+  });
+
+  it('adds Teacher <-> Student chat messages, logs teacher_chat events, and caps history at 100', () => {
+    let state = createInitialAppState();
+    state = addTeacherChatMessage(state, {
+      senderRole: 'teacher',
+      senderName: 'أستاذ كريم',
+      text: 'أهلاً حسام، ركّز اليوم على نطق الحروف المتحركة.',
+      attachmentTitle: 'ملف الصوتيات',
+      attachmentUrl: 'https://example.com/phonics.pdf',
+    });
+    expect(state.teacherChatMessages).toHaveLength(1);
+    expect(state.teacherChatMessages?.[0].senderRole).toBe('teacher');
+    expect(state.teacherChatMessages?.[0].attachmentTitle).toBe('ملف الصوتيات');
+    expect(state.studyTelemetry?.recentEvents?.[0].kind).toBe('teacher_chat');
+
+    // Empty message is a no-op
+    const unchanged = addTeacherChatMessage(state, {
+      senderRole: 'student',
+      senderName: 'حسام',
+      text: '   ',
+    });
+    expect(unchanged.teacherChatMessages).toHaveLength(1);
+
+    // Seed 105 messages to confirm chronological cap at newest 100
+    const many = Array.from({ length: 105 }, (_, i) => ({
+      id: `m-${i + 1}`,
+      senderRole: i % 2 === 0 ? ('teacher' as const) : ('student' as const),
+      senderName: i % 2 === 0 ? 'المعلم' : 'حسام',
+      text: `رسالة رقم ${i + 1}`,
+      createdAt: new Date(Date.UTC(2026, 10, 28, 10, 0, i)).toISOString(),
+    }));
+    const cappedState = addTeacherChatMessage(
+      { ...state, teacherChatMessages: many },
+      {
+        senderRole: 'student',
+        senderName: 'حسام',
+        text: 'تم يا أستاذ، فهمت القاعدة!',
+      },
+    );
+    expect(cappedState.teacherChatMessages).toHaveLength(100);
+    expect(
+      cappedState.teacherChatMessages?.[cappedState.teacherChatMessages.length - 1].text,
+    ).toBe('تم يا أستاذ، فهمت القاعدة!');
+  });
+
+  it('swaps today lesson by explicit ID or natural Arabic/English desire and unlocks smoothly', () => {
+    const base = createInitialAppState({ currentLevel: 'A1-A2' });
+
+    const cases: Array<[string, string]> = [
+      ['lesson-4-articles-objects', 'lesson-4-articles-objects'],
+      ['أسهل / حروف', 'lesson-1-alphabet-greetings'],
+      ['استماع', 'lesson-7-listening-family-city'],
+      ['محادثة', 'lesson-9-daily-errands'],
+      ['قواعد', 'lesson-5-present-questions'],
+      ['حروف الجر', 'lesson-6-prepositions-rescue'],
+      ['عمل / تقنية', 'lesson-12-present-perfect-fluency'],
+      ['متقدم', 'lesson-12-present-perfect-fluency'],
+    ];
+
+    for (const [preference, expectedId] of cases) {
+      const outcome = switchTodayLessonByPreference(base, preference);
+      expect(outcome.selectedLesson.id).toBe(expectedId);
+      expect(emojiRegex.test(outcome.confirmationAr)).toBe(false);
+      expect(outcome.nextState.studyTelemetry?.recentEvents?.[0].kind).toBe('lesson_swapped');
+      expect(outcome.nextState.smartPlanNotesAr?.[0]).toContain(
+        outcome.selectedLesson.titleAr,
+      );
+
+      // Selected lesson is promoted to morning1 critical on the active day
+      const activeDay = getDaySummaries(outcome.nextState).find((d) =>
+        d.tasks.some((t) => t.notesAr?.includes(expectedId)),
+      );
+      expect(activeDay).toBeDefined();
+      const topTask = activeDay?.tasks.find((t) => t.slot === 'morning1' && t.status !== 'completed');
+      expect(topTask?.priority).toBe('critical');
+      expect(topTask?.notesAr).toContain(expectedId);
+
+      // Unlocking works smoothly even if the student chose a higher step
+      expect(
+        isLessonUnlocked(outcome.nextState, outcome.selectedLesson.orderIndex),
+      ).toBe(true);
+    }
+  });
+
+  it('analyzes and places teacher-attached YouTube and PDF resources into plan via AI + deterministic fallback', async () => {
+    const base = createInitialAppState({
+      currentLevel: 'A1-A2',
+      aiTutor: {
+        providerId: 'local',
+        model: 'hossam-coach-v2',
+        apiKeys: {},
+        autoSpeak: false,
+        defaultMode: 'daily_chat',
+      },
+    });
+
+    // 1. YouTube listening resource -> deterministic fallback places in listening lesson & customResources
+    const ytRes = await analyzeAndPlaceTeacherResourceWithAi(base, {
+      titleAr: 'BBC Listening Practice for Family & City',
+      kind: 'youtube',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      notesAr: 'تدريب استماع قصير للمستوى الأول',
+      addedByTeacherName: 'أستاذ كريم',
+    });
+
+    expect(ytRes.placedResource.kind).toBe('youtube');
+    expect(ytRes.placedResource.aiTargetLessonId).toBe('lesson-7-listening-family-city');
+    expect(ytRes.placedResource.aiTargetCefr).toBe('A1');
+    expect(ytRes.placedResource.aiPlacedDayNumber).toBeGreaterThanOrEqual(1);
+    expect(emojiRegex.test(ytRes.explanationAr)).toBe(false);
+
+    expect(ytRes.nextState.teacherResources).toHaveLength(1);
+    expect(ytRes.nextState.customResources).toHaveLength(1);
+    expect(ytRes.nextState.customResources[0].videoId).toBe('dQw4w9WgXcQ');
+    expect(
+      ytRes.nextState.settings.activeTrackIds.includes(
+        ytRes.nextState.customResources[0].id,
+      ),
+    ).toBe(true);
+    expect(
+      ytRes.nextState.tasks.some(
+        (t) =>
+          t.dayIndex === ytRes.placedResource.aiPlacedDayNumber &&
+          t.resourceId === ytRes.nextState.customResources[0].id,
+      ),
+    ).toBe(true);
+    expect(ytRes.nextState.studyTelemetry?.recentEvents?.[0].kind).toBe(
+      'teacher_resource',
+    );
+
+    // 2. PDF Phonics practice sheet with online AI router override
+    const onlineState = createInitialAppState({
+      aiTutor: {
+        providerId: 'auto',
+        model: 'kilo-auto/free',
+        apiKeys: {},
+        autoSpeak: false,
+        defaultMode: 'daily_chat',
+      },
+    });
+    const mockFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          provider: 'pollinations',
+          model: 'openai',
+          reply: JSON.stringify({
+            aiPlacedDayNumber: 2,
+            aiTargetLessonId: 'lesson-1-alphabet-greetings',
+            aiTargetCefr: 'A0',
+            aiPlacementReasonAr: 'ورقة تدريب مثالية لتثبيت أصوات الحروف في بداية الخطة.',
+          }),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const pdfRes = await analyzeAndPlaceTeacherResourceWithAi(onlineState, {
+      titleAr: 'English Phonics Practice Sheet',
+      kind: 'pdf_file',
+      fileName: 'phonics_sheet.pdf',
+      fileDataUrl: 'data:application/pdf;base64,JVBERi0xLjQK',
+      addedByTeacherName: 'أستاذ كريم',
+      fetchFn: mockFetch,
+    });
+
+    expect(pdfRes.placedResource.aiPlacedDayNumber).toBe(2);
+    expect(pdfRes.placedResource.aiTargetLessonId).toBe('lesson-1-alphabet-greetings');
+    expect(pdfRes.placedResource.aiTargetCefr).toBe('A0');
+    expect(pdfRes.placedResource.aiPlacementReasonAr).toContain('تثبيت أصوات الحروف');
+    expect(pdfRes.nextState.tasks.some((t) => t.dayIndex === 2 && t.titleAr.includes('English Phonics Practice Sheet'))).toBe(true);
+  });
+
+  it('builds role welcome summaries and handles Bee assistant questions & automatic student lesson swaps', async () => {
+    let state = createInitialAppState({
+      userName: 'حسام',
+      aiTutor: {
+        providerId: 'local',
+        model: 'hossam-coach-v2',
+        apiKeys: {},
+        autoSpeak: false,
+        defaultMode: 'daily_chat',
+      },
+    });
+    state = updateStudentPresenceState(state, {
+      isOnline: true,
+      currentTabAr: 'الاستوديو',
+      currentLessonTitleAr: 'الخطوة ١',
+      sessionMinutesToday: 18,
+    });
+    state = addTeacherChatMessage(state, {
+      senderRole: 'teacher',
+      senderName: 'أستاذ عمر',
+      text: 'أحسنت يا حسام في تدريب اليوم.',
+    });
+
+    const studentWelcome = buildRoleWelcomeSummaryAr(state, 'student');
+    expect(studentWelcome.greetingAr).toContain('حسام');
+    expect(studentWelcome.summaryAr.length).toBeGreaterThan(20);
+    expect(studentWelcome.speakTextEn.length).toBeGreaterThan(10);
+    expect(studentWelcome.highlightsAr.length).toBeGreaterThanOrEqual(2);
+    expect(emojiRegex.test(studentWelcome.greetingAr + studentWelcome.summaryAr)).toBe(false);
+
+    const teacherWelcome = buildRoleWelcomeSummaryAr(state, 'teacher');
+    expect(teacherWelcome.summaryAr).toContain('نشط الآن');
+    expect(teacherWelcome.speakTextEn).toContain('online');
+    expect(emojiRegex.test(teacherWelcome.greetingAr + teacherWelcome.summaryAr)).toBe(false);
+
+    // Informational question about today's lesson MUST NOT swap lesson
+    const infoAnswer = await askBeeAssistant(state, 'student', 'شو درس اليوم؟');
+    expect(infoAnswer.updatedState).toBeUndefined();
+    expect(infoAnswer.replyAr).toContain('الخطوة ١');
+    expect(infoAnswer.speakEn).toBeTruthy();
+
+    // Student request to swap today's lesson MUST execute swap and return updatedState
+    const swapAnswer = await askBeeAssistant(state, 'student', 'بدي محادثة يومية');
+    expect(swapAnswer.updatedState).toBeDefined();
+    expect(swapAnswer.actionTakenAr).toContain('الخطوة ٩');
+    expect(swapAnswer.updatedState?.studyTelemetry?.recentEvents?.[0].kind).toBe(
+      'lesson_swapped',
+    );
+    expect(emojiRegex.test(swapAnswer.replyAr)).toBe(false);
+
+    // Welcome summary and Today lesson query MUST reflect the swapped lesson (Lesson 9), not Lesson 1
+    const swappedWelcome = buildRoleWelcomeSummaryAr(
+      swapAnswer.updatedState!,
+      'student',
+    );
+    expect(swappedWelcome.summaryAr).toContain('الخطوة ٩');
+    expect(swappedWelcome.highlightsAr[0]).toContain('الخطوة ٩');
+    const swappedTodayInfo = await askBeeAssistant(
+      swapAnswer.updatedState!,
+      'student',
+      'شو درس اليوم؟',
+    );
+    expect(swappedTodayInfo.replyAr).toContain('الخطوة ٩');
+
+    // Teacher presence & weak spot queries
+    const teacherPresenceReply = await askBeeAssistant(
+      state,
+      'teacher',
+      'هل حسام نشط الآن؟',
+    );
+    expect(teacherPresenceReply.replyAr).toContain('نشط الآن');
+    expect(teacherPresenceReply.replyAr).toContain('18 دقيقة');
+  });
+
+  it('preserves teacher_chat, teacher_resource, and lesson_swapped activity events across storage and cloud hydration', async () => {
+    const storage = createMemoryStorage();
+    let state = createInitialAppState({
+      aiTutor: {
+        providerId: 'local',
+        model: 'hossam-coach-v2',
+        apiKeys: {},
+        autoSpeak: false,
+        defaultMode: 'daily_chat',
+      },
+    });
+    state = addTeacherChatMessage(state, {
+      senderRole: 'student',
+      senderName: 'حسام',
+      text: 'مرحباً أستاذ، هذا سؤال سريع.',
+    });
+    const placed = await analyzeAndPlaceTeacherResourceWithAi(state, {
+      titleAr: 'ملخص حروف الجر',
+      kind: 'pdf_file',
+      fileName: 'prep.pdf',
+      addedByTeacherName: 'أستاذ كريم',
+    });
+    state = placed.nextState;
+    state = switchTodayLessonByPreference(state, 'استماع').nextState;
+
+    const kindsBefore = (state.studyTelemetry?.recentEvents ?? []).map((e) => e.kind);
+    expect(kindsBefore).toEqual(
+      expect.arrayContaining(['teacher_chat', 'teacher_resource', 'lesson_swapped']),
+    );
+
+    saveAppState(state, storage);
+    const loaded = loadAppState(storage);
+    const kindsAfterStorage = (loaded.studyTelemetry?.recentEvents ?? []).map(
+      (e) => e.kind,
+    );
+    expect(kindsAfterStorage).toEqual(
+      expect.arrayContaining(['teacher_chat', 'teacher_resource', 'lesson_swapped']),
+    );
+
+    const hydratedCloud = hydrateCloudState(state)!;
+    const reconciled = reconcileStates(loaded, hydratedCloud, hydratedCloud.updatedAt);
+    const kindsAfterCloud = (reconciled.state.studyTelemetry?.recentEvents ?? []).map(
+      (e) => e.kind,
+    );
+    expect(kindsAfterCloud).toEqual(
+      expect.arrayContaining(['teacher_chat', 'teacher_resource', 'lesson_swapped']),
+    );
   });
 });

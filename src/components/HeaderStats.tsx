@@ -14,6 +14,7 @@ import {
   FastForward,
   FileDown,
   Keyboard,
+  MessageSquare,
   Moon,
   RefreshCw,
   SlidersHorizontal,
@@ -86,6 +87,8 @@ export interface HeaderStatsProps {
   onOpenLiveVoice?: () => void;
   activeRole?: EntryRole;
   hasTeacherAlert?: boolean;
+  teacherUpdatesCount?: number;
+  onOpenTeacherMessages?: () => void;
   onSwitchRole?: () => void;
 }
 
@@ -174,6 +177,8 @@ export function HeaderStats({
   onToggleTheme,
   activeRole = 'student',
   hasTeacherAlert = false,
+  teacherUpdatesCount = 0,
+  onOpenTeacherMessages,
   onSwitchRole,
 }: HeaderStatsProps) {
   const [simulatorOpen, setSimulatorOpen] = useState(false);
@@ -397,6 +402,29 @@ export function HeaderStats({
                 </span>
               </button>
             </div>
+
+            {/* Teacher Chat & Resources Indicator Pill */}
+            {teacherUpdatesCount > 0 ? (
+              <button
+                type="button"
+                data-testid="header-teacher-messages-pill"
+                onClick={() => {
+                  if (onOpenTeacherMessages) {
+                    onOpenTeacherMessages();
+                  } else {
+                    onChangeTab('today');
+                  }
+                }}
+                title="عرض شات المعلم والمصادر المضافة في الرئيسية"
+                className="studio-btn min-h-[38px] py-1 px-2.5 rounded-full text-xs font-bold border-primary-border bg-primary-tint text-primary whitespace-nowrap"
+              >
+                <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>رسائل المعلم</span>
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground tabular-nums">
+                  {teacherUpdatesCount}
+                </span>
+              </button>
+            ) : null}
 
             {/* Teacher / Role Switcher Pill */}
             {onSwitchRole ? (

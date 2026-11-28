@@ -643,6 +643,40 @@ export function downloadAnkiCsv(
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function mapArabicLabelToAscii(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  const knownTabs: Record<string, string> = {
+    'حصتي الآن': 'My Lesson Now',
+    'الكيبورد السريع': 'Touch Typing Lab',
+    'تقدمي والامتحانات': 'Progress & Exams',
+    'الاستوديو': 'Video Studio',
+    'المعلم الذكي': 'AI Tutor',
+    'إنجليزية العمل': 'Work English Hub',
+    'مختبر النطق': 'Pronunciation Lab',
+    'خريطة المنهج': 'Lessons Map',
+    'الجدول الزمني': 'Smart Timeline',
+  };
+  if (knownTabs[trimmed]) return knownTabs[trimmed];
+  const ascii = sanitizePdfAsciiText(trimmed);
+  return ascii || fallback;
+}
+
+function isStudentPresenceLive(state: AppState): boolean {
+  const presence = state.studentPresence;
+  if (!presence?.isOnline || !presence.lastSeenAt) return false;
+  const parsedMs = Date.parse(presence.lastSeenAt);
+  if (!Number.isFinite(parsedMs)) return false;
+  return Date.now() - parsedMs < 95_000;
+}
+
+const TEACHER_RESOURCE_KIND_AR: Record<string, string> = {
+  youtube: 'فيديو يوتيوب',
+  pdf_file: 'ملف مرفق',
+  article_link: 'رابط ومقال',
+  audio_note: 'ملاحظة صوتية',
+};
+
 /**
  * Formats a concise, WhatsApp-ready Arabic supervision summary report for the teacher.
  * Strictly contains zero colored Unicode emojis.
@@ -684,7 +718,14 @@ export function buildTeacherSummaryTextAr(state: AppState): string {
     .sort((a, b) => b.count - a.count)
     .slice(0, 3);
   const activeDirectives = (state.teacherDirectives ?? []).slice(0, 3);
+  const teacherResources = (state.teacherResources ?? []).slice(0, 6);
+  const recentChatMessages = (state.teacherChatMessages ?? []).slice(-5);
   const recentEvents = (state.studyTelemetry?.recentEvents ?? []).slice(0, 5);
+  const presence = state.studentPresence;
+  const isLiveNow = isStudentPresenceLive(state);
+  const lessonTitleById = new Map(
+    INTERACTIVE_LESSONS.map((l) => [l.id, l.titleAr]),
+  );
 
   const lines: string[] = [
     `تقرير متابعة المعلم — أكاديمية حسام لتعلم الإنجليزية`,
@@ -694,6 +735,18 @@ export function buildTeacherSummaryTextAr(state: AppState): string {
 
   if (state.teacherMonitor?.roomCode) {
     lines.push(`كود غرفة المتابعة: ${state.teacherMonitor.roomCode}`);
+  }
+
+  if (isLiveNow && presence) {
+    lines.push(
+      `الحالة المباشرة: نشط الآن في الموقع · يتصفح: ${presence.currentTabAr || 'الصفحة الرئيسية'}${presence.currentLessonTitleAr ? ` · الدرس: ${presence.currentLessonTitleAr}` : ''}`,
+    );
+  } else if (presence?.lastSeenAt) {
+    lines.push(
+      `الحالة المباشرة: غير متصل حالياً · آخر ظهور: ${presence.lastSeenAt.slice(0, 16).replace('T', ' ')}${presence.currentTabAr ? ` · آخر قسم: ${presence.currentTabAr}` : ''}`,
+    );
+  } else {
+    lines.push(`الحالة المباشرة: غير متصل حالياً`);
   }
 
   lines.push(
@@ -743,6 +796,29 @@ export function buildTeacherSummaryTextAr(state: AppState): string {
     }
   }
 
+  if (teacherResources.length > 0) {
+    lines.push('', `[مصادر وملفات المعلم الموزعة بالـ AI]`);
+    for (const res of teacherResources) {
+      const kindAr = TEACHER_RESOURCE_KIND_AR[res.kind] ?? res.kind;
+      const targetLesson =
+        lessonTitleById.get(res.aiTargetLessonId) ?? res.aiTargetLessonId;
+      lines.push(
+        `- ${res.titleAr} (${kindAr}) -> اليوم ${res.aiPlacedDayNumber} · ${targetLesson} (${res.aiTargetCefr}) | ${res.aiPlacementReasonAr}`,
+      );
+    }
+  }
+
+  if (recentChatMessages.length > 0) {
+    lines.push('', `[أحدث رسائل شات المعلم والطالب]`);
+    for (const msg of recentChatMessages) {
+      const senderRoleAr = msg.senderRole === 'teacher' ? 'المعلم' : 'الطالب';
+      const attachText = msg.attachmentTitle
+        ? ` [مرفق: ${msg.attachmentTitle}]`
+        : '';
+      lines.push(`- [${senderRoleAr}: ${msg.senderName}] ${msg.text}${attachText}`);
+    }
+  }
+
   if (recentEvents.length > 0) {
     lines.push('', `[آخر الأنشطة المسجلة]`);
     for (const ev of recentEvents) {
@@ -782,6 +858,13 @@ export function generateTeacherProgressPdfBlob(state: AppState): Blob {
   );
   const dueFsrsCount = getDueFsrsCards(state.fsrsCards ?? []).length;
   const totalFsrsCount = state.fsrsCards?.length ?? 0;
+  const presence = state.studentPresence;
+  const isLiveNow = isStudentPresenceLive(state);
+  const teacherResources = state.teacherResources ?? [];
+  const teacherChatMessages = state.teacherChatMessages ?? [];
+  const lessonTitleEnMap = new Map(
+    INTERACTIVE_LESSONS.map((l) => [l.id, l.titleEn]),
+  );
 
   const studentLabelAscii =
     sanitizePdfAsciiText(state.settings.userName || 'Hossam') || 'Hossam';
@@ -796,13 +879,21 @@ export function generateTeacherProgressPdfBlob(state: AppState): Blob {
     `تقرير إشراف المعلم — الطالب: ${state.settings.userName || 'حسام'} (${roomAscii})`,
     `المستوى: ${report.currentCefrLabelAr} · الدروس المتقنة: ${report.completedStepsCount}/${report.totalStepsCount} · الدقائق الفعلية: ${activeMinutes} د`,
     `متوسط الاختبارات: ${report.averageQuizScorePct}% · متوسط النطق: ${report.averagePronunciationScorePct}% · السلسلة: ${streakDays} يوم`,
+    isLiveNow && presence
+      ? `الحالة المباشرة: نشط الآن في الموقع (${presence.currentTabAr || 'حصتي الآن'})`
+      : `الحالة المباشرة: غير متصل حالياً${presence?.lastSeenAt ? ` · آخر ظهور: ${presence.lastSeenAt.slice(0, 16).replace('T', ' ')}` : ''}`,
+    `مصادر المعلم بالـ AI: ${teacherResources.length} · رسائل الشات المباشر: ${teacherChatMessages.length}`,
   ]);
 
   // 1. Overview & Placement
-  writer.addSectionHeading('1. Learner Overview, Placement & Study Telemetry');
+  writer.addSectionHeading('1. Learner Overview, Live Presence & Telemetry');
   writer.addParagraph(
     `Active CEFR: ${report.currentCefrLevel} | Plan Band: ${state.settings.currentLevel} | Goal: ${state.settings.learningGoal} | Daily Target: ${state.settings.dailyHours}h`,
     { boldPrefix: 'Profile:' },
+  );
+  writer.addParagraph(
+    `Status: ${isLiveNow ? 'ONLINE NOW' : 'OFFLINE'}${presence?.lastSeenAt ? ` | Last Seen: ${presence.lastSeenAt.slice(0, 16).replace('T', ' ')}` : ''} | Section: ${mapArabicLabelToAscii(presence?.currentTabAr, 'Main Workspace')}${presence?.currentLessonTitleAr ? ` | Lesson: ${mapArabicLabelToAscii(presence.currentLessonTitleAr, 'Active Lesson')}` : ''}${typeof presence?.sessionMinutesToday === 'number' ? ` | Session Today: ${presence.sessionMinutesToday} min` : ''}`,
+    { boldPrefix: 'Live Presence:' },
   );
   if (state.placementResult) {
     writer.addParagraph(
@@ -885,8 +976,8 @@ export function generateTeacherProgressPdfBlob(state: AppState): Blob {
     }
   }
 
-  // 5. Directives & Activity Timeline
-  writer.addSectionHeading('5. Teacher Directives & Recent Activity Feed');
+  // 5. Teacher Directives & AI-Placed Resources
+  writer.addSectionHeading('5. Teacher Directives & AI-Placed Resources');
   const directives = state.teacherDirectives ?? [];
   if (directives.length === 0) {
     writer.addParagraph('No teacher directives recorded yet.');
@@ -900,6 +991,43 @@ export function generateTeacherProgressPdfBlob(state: AppState): Blob {
       );
     }
   }
+
+  if (teacherResources.length === 0) {
+    writer.addParagraph('No teacher-added resources placed yet.');
+  } else {
+    for (const res of teacherResources.slice(0, 10)) {
+      const titleAscii = sanitizePdfAsciiText(res.titleAr) || 'Teacher Resource';
+      const lessonAscii =
+        lessonTitleEnMap.get(res.aiTargetLessonId) ?? res.aiTargetLessonId;
+      const reasonAscii =
+        sanitizePdfAsciiText(res.aiPlacementReasonAr) ||
+        'Placed in plan by AI analyzer';
+      writer.addParagraph(
+        `[${res.kind.toUpperCase()}] ${titleAscii} -> Day ${res.aiPlacedDayNumber} (${res.aiTargetCefr} · ${lessonAscii}) | ${reasonAscii}`,
+        { indent: 4, fontSize: 8.7 },
+      );
+    }
+  }
+
+  // 6. Teacher-Student Chat Notes & Activity Feed
+  writer.addSectionHeading('6. Teacher-Student Chat Notes & Activity Feed');
+  if (teacherChatMessages.length === 0) {
+    writer.addParagraph('No direct teacher-student chat messages yet.');
+  } else {
+    for (const msg of teacherChatMessages.slice(-8)) {
+      const roleAscii = msg.senderRole === 'teacher' ? 'TEACHER' : 'STUDENT';
+      const senderAscii = sanitizePdfAsciiText(msg.senderName) || roleAscii;
+      const textAscii = sanitizePdfAsciiText(msg.text) || 'Arabic chat message';
+      const attachAscii = msg.attachmentTitle
+        ? ` [Attachment: ${sanitizePdfAsciiText(msg.attachmentTitle) || 'Resource'}]`
+        : '';
+      writer.addParagraph(
+        `[${roleAscii} - ${senderAscii}] ${textAscii}${attachAscii} (${msg.createdAt.slice(0, 16).replace('T', ' ')})`,
+        { indent: 4, fontSize: 8.6 },
+      );
+    }
+  }
+
   const recentEvents = state.studyTelemetry?.recentEvents ?? [];
   for (const ev of recentEvents.slice(0, 8)) {
     const label = sanitizePdfAsciiText(ev.titleAr) || ev.kind;

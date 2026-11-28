@@ -4,8 +4,11 @@ import { getLessonById } from '@/data/lessons';
 import { getSupabaseClient } from '@/lib/supabase';
 import {
   generateSchedule,
+  mergeStudentPresence,
   mergeStudyTelemetry,
+  mergeTeacherChatMessages,
   mergeTeacherDirectives,
+  mergeTeacherResources,
   normalizeDailyMood,
   normalizeUserSettings,
   sanitizeAdaptivePlanAnalysis,
@@ -18,7 +21,10 @@ import {
   sanitizeLessonGates,
   sanitizePlacementDiagnosticResult,
   sanitizeStreakFreezeState,
+  sanitizeStudentPresence,
   sanitizeStudyTelemetry,
+  sanitizeTeacherAttachedResources,
+  sanitizeTeacherChatMessages,
   sanitizeTeacherDirectives,
   sanitizeTeacherMonitorConfig,
 } from '@/utils/scheduler';
@@ -36,9 +42,12 @@ import type {
   QuizProgress,
   RescheduleLogEntry,
   StreakFreezeState,
+  StudentPresenceStatus,
   StudyTask,
+  TeacherAttachedResource,
   TeacherDirective,
   TeacherMonitorConfig,
+  TeacherStudentChatMessage,
   UserSettings,
   VideoResource,
 } from '@/types/coach';
@@ -423,6 +432,9 @@ export function hydrateCloudState(
       : undefined,
     teacherMonitor: sanitizeTeacherMonitorConfig(raw.teacherMonitor),
     teacherDirectives: sanitizeTeacherDirectives(raw.teacherDirectives),
+    studentPresence: sanitizeStudentPresence(raw.studentPresence),
+    teacherChatMessages: sanitizeTeacherChatMessages(raw.teacherChatMessages),
+    teacherResources: sanitizeTeacherAttachedResources(raw.teacherResources),
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt
@@ -476,6 +488,8 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if (state.lastAiBrainDecision) return true;
   if ((state.adaptiveNotesAr?.length ?? 0) > 0) return true;
   if ((state.teacherDirectives?.length ?? 0) > 0) return true;
+  if ((state.teacherChatMessages?.length ?? 0) > 0) return true;
+  if ((state.teacherResources?.length ?? 0) > 0) return true;
   if (state.teacherMonitor?.lastSyncedToTeacherAt) return true;
   if ((state.xpPoints ?? 0) > 0) return true;
   if (
@@ -1599,6 +1613,18 @@ export function reconcileStates(
       primary.teacherDirectives,
       secondary.teacherDirectives,
     ),
+    studentPresence: mergeStudentPresence(
+      primary.studentPresence,
+      secondary.studentPresence,
+    ),
+    teacherChatMessages: mergeTeacherChatMessages(
+      primary.teacherChatMessages,
+      secondary.teacherChatMessages,
+    ),
+    teacherResources: mergeTeacherResources(
+      primary.teacherResources,
+      secondary.teacherResources,
+    ),
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),
   };
 
@@ -1624,6 +1650,12 @@ export function reconcileStates(
         JSON.stringify(primary.capstoneExams ?? {}) ||
       JSON.stringify(mergedState.teacherDirectives) !==
         JSON.stringify(primary.teacherDirectives ?? []) ||
+      JSON.stringify(mergedState.studentPresence) !==
+        JSON.stringify(primary.studentPresence) ||
+      JSON.stringify(mergedState.teacherChatMessages) !==
+        JSON.stringify(primary.teacherChatMessages ?? []) ||
+      JSON.stringify(mergedState.teacherResources) !==
+        JSON.stringify(primary.teacherResources ?? []) ||
       (mergedState.completedLessonIds?.length ?? 0) !==
         (primary.completedLessonIds?.length ?? 0) ||
       (mergedState.masteredVocabIds?.length ?? 0) !==
@@ -1755,6 +1787,10 @@ export interface UpsertTeacherMonitorResult {
   roomCode?: string;
   updatedAt?: string;
   teacherDirectives?: TeacherDirective[];
+  studentPresence?: StudentPresenceStatus;
+  teacherChatMessages?: TeacherStudentChatMessage[];
+  teacherResources?: TeacherAttachedResource[];
+  supportsTeacherV3Rpcs?: boolean;
   teacherName?: string;
   lastTeacherSeenAt?: string;
   errorAr?: string;
@@ -1766,11 +1802,43 @@ export interface FetchTeacherMonitorViewResult {
   roomCode?: string;
   state?: AppState;
   teacherDirectives?: TeacherDirective[];
+  studentPresence?: StudentPresenceStatus;
+  teacherChatMessages?: TeacherStudentChatMessage[];
+  teacherResources?: TeacherAttachedResource[];
+  supportsTeacherV3Rpcs?: boolean;
   teacherName?: string;
   lastTeacherSeenAt?: string;
   updatedAt?: string;
   errorAr?: string;
   code?: string;
+}
+
+export interface SubmitTeacherChatResult {
+  ok: boolean;
+  roomCode?: string;
+  teacherChatMessages?: TeacherStudentChatMessage[];
+  usedSnapshotFallback?: boolean;
+  updatedAt?: string;
+  errorAr?: string;
+  code?: string;
+}
+
+export interface SubmitTeacherResourceResult {
+  ok: boolean;
+  roomCode?: string;
+  teacherResources?: TeacherAttachedResource[];
+  usedSnapshotFallback?: boolean;
+  updatedAt?: string;
+  errorAr?: string;
+  code?: string;
+}
+
+const teacherRoomV3SchemaSupport = new Map<string, boolean>();
+
+export function isTeacherV3RpcSupported(roomCode: string): boolean | undefined {
+  const cleanRoom = roomCode.trim().toUpperCase();
+  if (!cleanRoom) return undefined;
+  return teacherRoomV3SchemaSupport.get(cleanRoom);
 }
 
 export interface SubmitTeacherDirectiveResult {
@@ -1960,6 +2028,12 @@ export async function upsertStudentMonitorSnapshot(
       };
     }
 
+    const supportsV3 =
+      'teacher_chat_messages' in res ||
+      'teacher_resources' in res ||
+      'student_presence' in res;
+    teacherRoomV3SchemaSupport.set(cleanRoom, supportsV3);
+
     return {
       ok: true,
       roomCode: typeof res.room_code === 'string' ? res.room_code : cleanRoom,
@@ -1968,6 +2042,24 @@ export async function upsertStudentMonitorSnapshot(
           ? res.updated_at
           : new Date().toISOString(),
       teacherDirectives: sanitizeTeacherDirectives(res.teacher_directives),
+      supportsTeacherV3Rpcs: supportsV3,
+      ...(res.student_presence
+        ? { studentPresence: sanitizeStudentPresence(res.student_presence) }
+        : {}),
+      ...(Array.isArray(res.teacher_chat_messages)
+        ? {
+            teacherChatMessages: sanitizeTeacherChatMessages(
+              res.teacher_chat_messages,
+            ),
+          }
+        : {}),
+      ...(Array.isArray(res.teacher_resources)
+        ? {
+            teacherResources: sanitizeTeacherAttachedResources(
+              res.teacher_resources,
+            ),
+          }
+        : {}),
       teacherName:
         typeof res.teacher_name === 'string' ? res.teacher_name : undefined,
       lastTeacherSeenAt:
@@ -2049,6 +2141,25 @@ export async function fetchTeacherMonitorView(
       remoteDirectives,
       hydrated.teacherDirectives,
     );
+    const remotePresence = sanitizeStudentPresence(res.student_presence);
+    const mergedPresence = mergeStudentPresence(
+      remotePresence,
+      hydrated.studentPresence,
+    );
+    const remoteChat = Array.isArray(res.teacher_chat_messages)
+      ? sanitizeTeacherChatMessages(res.teacher_chat_messages)
+      : undefined;
+    const mergedChat = mergeTeacherChatMessages(
+      remoteChat,
+      hydrated.teacherChatMessages,
+    );
+    const remoteResources = Array.isArray(res.teacher_resources)
+      ? sanitizeTeacherAttachedResources(res.teacher_resources)
+      : undefined;
+    const mergedResources = mergeTeacherResources(
+      remoteResources,
+      hydrated.teacherResources,
+    );
     const teacherName =
       typeof res.teacher_name === 'string' ? res.teacher_name : undefined;
     const lastTeacherSeenAt =
@@ -2059,6 +2170,9 @@ export async function fetchTeacherMonitorView(
     const enrichedState: AppState = {
       ...hydrated,
       teacherDirectives: mergedDirectives,
+      ...(mergedPresence ? { studentPresence: mergedPresence } : {}),
+      teacherChatMessages: mergedChat,
+      teacherResources: mergedResources,
       teacherMonitor: hydrated.teacherMonitor
         ? {
             ...hydrated.teacherMonitor,
@@ -2075,11 +2189,19 @@ export async function fetchTeacherMonitorView(
           },
     };
 
+    const supportsV3 =
+      'teacher_chat_messages' in res || 'teacher_resources' in res;
+    teacherRoomV3SchemaSupport.set(cleanRoom, supportsV3);
+
     return {
       ok: true,
       roomCode: typeof res.room_code === 'string' ? res.room_code : cleanRoom,
       state: enrichedState,
       teacherDirectives: mergedDirectives,
+      supportsTeacherV3Rpcs: supportsV3,
+      ...(mergedPresence ? { studentPresence: mergedPresence } : {}),
+      teacherChatMessages: mergedChat,
+      teacherResources: mergedResources,
       teacherName,
       lastTeacherSeenAt,
       updatedAt,
@@ -2175,6 +2297,287 @@ export async function submitTeacherDirectiveToCloud(
       errorAr: translateTeacherRpcErrorAr(
         err instanceof Error ? err.message : 'Unknown directive error',
       ),
+    };
+  }
+}
+
+function isMissingTeacherV3RpcError(rawMessage: string, code?: string): boolean {
+  const upperCode = (code ?? '').toUpperCase();
+  const msg = rawMessage.toLowerCase();
+  return (
+    upperCode === '42883' ||
+    upperCode === 'PGRST202' ||
+    msg.includes('could not find the function') ||
+    msg.includes('does not exist')
+  );
+}
+
+export async function submitTeacherChatMessageToCloud(
+  roomCode: string,
+  pin: string,
+  message: TeacherStudentChatMessage,
+  fallbackState?: AppState,
+  clientOverride?: SupabaseClient | null,
+): Promise<SubmitTeacherChatResult> {
+  const cleanRoom = roomCode.trim().toUpperCase();
+  const pinHash = await resolvePinHashInput(pin);
+  if (!cleanRoom || !pinHash || !message?.id) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      errorAr: 'يرجى إدخال كود الغرفة ورمز المعلم ورسالة صالحة.',
+    };
+  }
+
+  const client =
+    clientOverride !== undefined ? clientOverride : getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorAr: NOT_CONFIGURED_ERROR_AR };
+  }
+
+  const cleanMsg = sanitizeTeacherChatMessages([message])[0];
+  if (!cleanMsg) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      errorAr: 'نص الرسالة فارغ أو غير صالح.',
+    };
+  }
+
+  const v3Support = teacherRoomV3SchemaSupport.get(cleanRoom);
+  const runSnapshotFallback = async (): Promise<SubmitTeacherChatResult> => {
+    if (!fallbackState) {
+      return {
+        ok: false,
+        code: 'PGRST202',
+        errorAr: translateTeacherRpcErrorAr('v3 chat RPC not deployed', 'PGRST202'),
+      };
+    }
+    const stateWithMsg: AppState = {
+      ...fallbackState,
+      teacherChatMessages: mergeTeacherChatMessages(
+        [cleanMsg],
+        fallbackState.teacherChatMessages,
+      ),
+    };
+    const up = await upsertStudentMonitorSnapshot(
+      cleanRoom,
+      pinHash,
+      stateWithMsg,
+      client,
+    );
+    if (!up.ok) {
+      return {
+        ok: false,
+        code: up.code,
+        errorAr: up.errorAr,
+      };
+    }
+    return {
+      ok: true,
+      roomCode: up.roomCode ?? cleanRoom,
+      teacherChatMessages:
+        up.teacherChatMessages ?? stateWithMsg.teacherChatMessages,
+      usedSnapshotFallback: true,
+      updatedAt: up.updatedAt,
+    };
+  };
+
+  if (v3Support === false || (v3Support !== true && Boolean(fallbackState))) {
+    return runSnapshotFallback();
+  }
+
+  try {
+    const { data, error } = await client.rpc('submit_teacher_chat_message', {
+      p_room_code: cleanRoom,
+      p_teacher_pin_hash: pinHash,
+      p_message: redactSecretsDeep(cleanMsg),
+    });
+
+    if (error) {
+      if (isMissingTeacherV3RpcError(error.message, error.code)) {
+        teacherRoomV3SchemaSupport.set(cleanRoom, false);
+        return runSnapshotFallback();
+      }
+      return {
+        ok: false,
+        code: error.code,
+        errorAr: translateTeacherRpcErrorAr(error.message, error.code),
+      };
+    }
+
+    const res = isPlainObject(data) ? data : null;
+    if (!res || res.ok !== true) {
+      const errCode = typeof res?.code === 'string' ? res.code : undefined;
+      const errMsg =
+        typeof res?.error === 'string' ? res.error : 'Submit chat message failed';
+      if (isMissingTeacherV3RpcError(errMsg, errCode)) {
+        teacherRoomV3SchemaSupport.set(cleanRoom, false);
+        return runSnapshotFallback();
+      }
+      return {
+        ok: false,
+        code: errCode,
+        errorAr: translateTeacherRpcErrorAr(errMsg, errCode),
+      };
+    }
+
+    teacherRoomV3SchemaSupport.set(cleanRoom, true);
+    return {
+      ok: true,
+      roomCode: typeof res.room_code === 'string' ? res.room_code : cleanRoom,
+      teacherChatMessages: Array.isArray(res.teacher_chat_messages)
+        ? sanitizeTeacherChatMessages(res.teacher_chat_messages)
+        : [cleanMsg],
+      usedSnapshotFallback: false,
+      updatedAt:
+        typeof res.updated_at === 'string'
+          ? res.updated_at
+          : new Date().toISOString(),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unknown chat error';
+    if (fallbackState) {
+      return runSnapshotFallback();
+    }
+    return {
+      ok: false,
+      errorAr: translateTeacherRpcErrorAr(msg),
+    };
+  }
+}
+
+export async function submitTeacherResourceToCloud(
+  roomCode: string,
+  pin: string,
+  resource: TeacherAttachedResource,
+  fallbackState?: AppState,
+  clientOverride?: SupabaseClient | null,
+): Promise<SubmitTeacherResourceResult> {
+  const cleanRoom = roomCode.trim().toUpperCase();
+  const pinHash = await resolvePinHashInput(pin);
+  if (!cleanRoom || !pinHash || !resource?.id) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      errorAr: 'يرجى إدخال كود الغرفة ورمز المعلم وبيانات المصدر.',
+    };
+  }
+
+  const client =
+    clientOverride !== undefined ? clientOverride : getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorAr: NOT_CONFIGURED_ERROR_AR };
+  }
+
+  const cleanRes = sanitizeTeacherAttachedResources([resource])[0];
+  if (!cleanRes) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      errorAr: 'بيانات المصدر غير مكتملة.',
+    };
+  }
+
+  const v3Support = teacherRoomV3SchemaSupport.get(cleanRoom);
+  const runSnapshotFallback = async (): Promise<SubmitTeacherResourceResult> => {
+    if (!fallbackState) {
+      return {
+        ok: false,
+        code: 'PGRST202',
+        errorAr: translateTeacherRpcErrorAr('v3 resource RPC not deployed', 'PGRST202'),
+      };
+    }
+    const stateWithResource: AppState = {
+      ...fallbackState,
+      teacherResources: mergeTeacherResources(
+        [cleanRes],
+        fallbackState.teacherResources,
+      ),
+    };
+    const up = await upsertStudentMonitorSnapshot(
+      cleanRoom,
+      pinHash,
+      stateWithResource,
+      client,
+    );
+    if (!up.ok) {
+      return {
+        ok: false,
+        code: up.code,
+        errorAr: up.errorAr,
+      };
+    }
+    return {
+      ok: true,
+      roomCode: up.roomCode ?? cleanRoom,
+      teacherResources:
+        up.teacherResources ?? stateWithResource.teacherResources,
+      usedSnapshotFallback: true,
+      updatedAt: up.updatedAt,
+    };
+  };
+
+  if (v3Support === false || (v3Support !== true && Boolean(fallbackState))) {
+    return runSnapshotFallback();
+  }
+
+  try {
+    const { data, error } = await client.rpc('submit_teacher_resource', {
+      p_room_code: cleanRoom,
+      p_teacher_pin_hash: pinHash,
+      p_resource: redactSecretsDeep(cleanRes),
+    });
+
+    if (error) {
+      if (isMissingTeacherV3RpcError(error.message, error.code)) {
+        teacherRoomV3SchemaSupport.set(cleanRoom, false);
+        return runSnapshotFallback();
+      }
+      return {
+        ok: false,
+        code: error.code,
+        errorAr: translateTeacherRpcErrorAr(error.message, error.code),
+      };
+    }
+
+    const res = isPlainObject(data) ? data : null;
+    if (!res || res.ok !== true) {
+      const errCode = typeof res?.code === 'string' ? res.code : undefined;
+      const errMsg =
+        typeof res?.error === 'string' ? res.error : 'Submit resource failed';
+      if (isMissingTeacherV3RpcError(errMsg, errCode)) {
+        teacherRoomV3SchemaSupport.set(cleanRoom, false);
+        return runSnapshotFallback();
+      }
+      return {
+        ok: false,
+        code: errCode,
+        errorAr: translateTeacherRpcErrorAr(errMsg, errCode),
+      };
+    }
+
+    teacherRoomV3SchemaSupport.set(cleanRoom, true);
+    return {
+      ok: true,
+      roomCode: typeof res.room_code === 'string' ? res.room_code : cleanRoom,
+      teacherResources: Array.isArray(res.teacher_resources)
+        ? sanitizeTeacherAttachedResources(res.teacher_resources)
+        : [cleanRes],
+      usedSnapshotFallback: false,
+      updatedAt:
+        typeof res.updated_at === 'string'
+          ? res.updated_at
+          : new Date().toISOString(),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unknown resource error';
+    if (fallbackState) {
+      return runSnapshotFallback();
+    }
+    return {
+      ok: false,
+      errorAr: translateTeacherRpcErrorAr(msg),
     };
   }
 }

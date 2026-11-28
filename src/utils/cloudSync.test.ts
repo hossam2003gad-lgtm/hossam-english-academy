@@ -30,11 +30,14 @@ import {
   signInWithEmail,
   signOutCloud,
   signUpWithEmail,
+  submitTeacherChatMessageToCloud,
   submitTeacherDirectiveToCloud,
+  submitTeacherResourceToCloud,
   upsertStudentMonitorSnapshot,
 } from '@/utils/cloudSync';
 import {
   acknowledgeTeacherDirective,
+  addTeacherChatMessage,
   applyTeacherDirectiveToState,
   createFsrsCardRecord,
   createInitialAppState,
@@ -48,6 +51,7 @@ import {
   toggleEpisodeWatched,
   toggleTaskStatus,
   updateLessonStageGate,
+  updateStudentPresenceState,
 } from '@/utils/scheduler';
 import type { StorageLike } from '@/utils/storage';
 
@@ -766,5 +770,241 @@ describe('Cross-Device Teacher Supervision Sync, PIN Hashing & Portable Tokens',
     expect(
       reconciled.state.teacherDirectives?.find((d) => d.id === 'dir-sync-1')?.status,
     ).toBe('acknowledged');
+  });
+
+  it('preserves and merges studentPresence (newest lastSeenAt), teacherChatMessages (dedup + cap 100), and teacherResources', async () => {
+    let local = createInitialAppState({ userName: 'حسام' });
+    local = updateStudentPresenceState(local, {
+      isOnline: true,
+      lastSeenAt: '2026-11-28T15:00:00Z',
+      currentTabAr: 'الاختبارات',
+      sessionMinutesToday: 22,
+    });
+    local = addTeacherChatMessage(local, {
+      senderRole: 'student',
+      senderName: 'حسام',
+      text: 'رسالة من حسام محلياً',
+    });
+
+    const localChat105 = Array.from({ length: 105 }, (_, i) => ({
+      id: `chat-bulk-${i + 1}`,
+      senderRole: i % 2 === 0 ? ('teacher' as const) : ('student' as const),
+      senderName: i % 2 === 0 ? 'المعلم' : 'حسام',
+      text: `رسالة مجمعة ${i + 1}`,
+      createdAt: new Date(Date.UTC(2026, 10, 28, 12, 0, i)).toISOString(),
+    }));
+
+    const localWithResource = {
+      ...local,
+      teacherChatMessages: [...localChat105, ...(local.teacherChatMessages ?? [])],
+      teacherResources: [
+        {
+          id: 'tres-local-1',
+          titleAr: 'ورقة عمل محلية',
+          kind: 'pdf_file' as const,
+          addedByTeacherName: 'أستاذ كريم',
+          aiPlacedDayNumber: 1,
+          aiTargetLessonId: 'lesson-1-alphabet-greetings',
+          aiTargetCefr: 'A0' as const,
+          aiPlacementReasonAr: 'مناسب للتأسيس الأولي.',
+          createdAt: '2026-11-28T13:00:00Z',
+        },
+      ],
+      updatedAt: '2026-11-28T14:00:00Z',
+    };
+
+    const cloudRaw = {
+      ...sanitizeStateForCloud(local),
+      studentPresence: {
+        isOnline: false,
+        lastSeenAt: '2026-11-28T14:10:00Z',
+        currentTabAr: 'اليوم الدراسي',
+        sessionMinutesToday: 10,
+      },
+      teacherChatMessages: [
+        localChat105[104], // Duplicate ID should be deduped
+        {
+          id: 'chat-cloud-newest',
+          senderRole: 'teacher' as const,
+          senderName: 'أستاذ كريم',
+          text: 'ممتاز يا حسام، واصل!',
+          createdAt: '2026-11-28T16:00:00Z',
+        },
+      ],
+      teacherResources: [
+        {
+          id: 'tres-local-1',
+          titleAr: 'ورقة عمل محلية',
+          kind: 'pdf_file' as const,
+          addedByTeacherName: 'أستاذ كريم',
+          aiPlacedDayNumber: 1,
+          aiTargetLessonId: 'lesson-1-alphabet-greetings',
+          aiTargetCefr: 'A0' as const,
+          aiPlacementReasonAr: 'مناسب للتأسيس الأولي.',
+          createdAt: '2026-11-28T13:00:00Z',
+        },
+        {
+          id: 'tres-cloud-2',
+          titleAr: 'فيديو استماع من المعلم',
+          kind: 'youtube' as const,
+          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          addedByTeacherName: 'أستاذ كريم',
+          aiPlacedDayNumber: 8,
+          aiTargetLessonId: 'lesson-7-listening-family-city',
+          aiTargetCefr: 'A1' as const,
+          aiPlacementReasonAr: 'يدعم مهارة الاستماع في اليوم الثامن.',
+          createdAt: '2026-11-28T15:30:00Z',
+        },
+      ],
+      updatedAt: '2026-11-28T16:00:00Z',
+    };
+
+    const hydratedCloud = hydrateCloudState(cloudRaw)!;
+    expect(hydratedCloud.studentPresence?.lastSeenAt).toBe('2026-11-28T14:10:00Z');
+    expect(hydratedCloud.teacherChatMessages).toHaveLength(2);
+    expect(hydratedCloud.teacherResources).toHaveLength(2);
+
+    const reconciled = reconcileStates(
+      localWithResource,
+      hydratedCloud,
+      hydratedCloud.updatedAt,
+    );
+
+    // Presence keeps newest lastSeenAt (local 15:00 > cloud 14:10 even though cloud updatedAt is 16:00)
+    expect(reconciled.state.studentPresence?.lastSeenAt).toBe('2026-11-28T15:00:00Z');
+    expect(reconciled.state.studentPresence?.isOnline).toBe(true);
+    expect(reconciled.state.studentPresence?.currentTabAr).toBe('الاختبارات');
+
+    // Chat messages are deduped, sorted chronologically, and capped at newest 100
+    const chats = reconciled.state.teacherChatMessages ?? [];
+    expect(chats).toHaveLength(100);
+    expect(chats[chats.length - 1].id).toBe('chat-cloud-newest');
+    expect(chats.filter((m) => m.id === 'chat-bulk-105')).toHaveLength(1);
+
+    // Teacher resources are deduped by id
+    expect(reconciled.state.teacherResources?.map((r) => r.id).sort()).toEqual([
+      'tres-cloud-2',
+      'tres-local-1',
+    ]);
+
+    // Share token roundtrip preserves presence, chat, and teacher resources
+    const token = encodeShareableMonitorToken(reconciled.state);
+    const decoded = decodeShareableMonitorToken(token);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.state.studentPresence?.currentTabAr).toBe('الاختبارات');
+      expect(decoded.state.teacherChatMessages).toHaveLength(100);
+      expect(decoded.state.teacherResources).toHaveLength(2);
+    }
+
+    // Extended RPC fetchTeacherMonitorView merges presence, chat, and resources cleanly
+    const cfg = await ensureDefaultTeacherMonitorConfig(undefined, 'حسام');
+    const rpcMock = vi.fn(async () => ({
+      data: {
+        ok: true,
+        room_code: cfg.roomCode,
+        student_state: sanitizeStateForCloud(local),
+        teacher_directives: [],
+        student_presence: {
+          isOnline: true,
+          lastSeenAt: '2026-11-28T17:00:00Z',
+          currentTabAr: 'محادثة المعلم',
+        },
+        teacher_chat_messages: [
+          {
+            id: 'chat-rpc-1',
+            senderRole: 'teacher',
+            senderName: 'أستاذ كريم',
+            text: 'أرسلت لك ملف مراجعة جديد.',
+            createdAt: '2026-11-28T17:00:00Z',
+          },
+        ],
+        teacher_resources: hydratedCloud.teacherResources,
+        updated_at: '2026-11-28T17:00:00Z',
+      },
+      error: null,
+    }));
+    const mockClient = { rpc: rpcMock } as unknown as SupabaseClient;
+    const view = await fetchTeacherMonitorView(cfg.roomCode, '2026', mockClient);
+    expect(view.ok).toBe(true);
+    expect(view.supportsTeacherV3Rpcs).toBe(true);
+    expect(view.state?.studentPresence?.lastSeenAt).toBe('2026-11-28T17:00:00Z');
+    expect(view.state?.teacherChatMessages?.some((m) => m.id === 'chat-rpc-1')).toBe(true);
+    expect(view.state?.teacherResources).toHaveLength(2);
+  });
+
+  it('avoids 404 v3 RPC calls on v2 Supabase deployments by falling back cleanly to upsertStudentMonitorSnapshot', async () => {
+    const v2State = createInitialAppState({ userName: 'حسام' });
+    const roomCode = 'HOSSAM-V2OK';
+    const pinHash = await hashTeacherPin('2026');
+    const rpcMock = vi.fn(async (fnName: string) => {
+      if (fnName === 'fetch_teacher_monitor_view') {
+        return {
+          data: {
+            ok: true,
+            room_code: roomCode,
+            student_state: sanitizeStateForCloud(v2State),
+            teacher_directives: [],
+            updated_at: '2026-11-28T17:00:00Z',
+          },
+          error: null,
+        };
+      }
+      if (fnName === 'upsert_student_monitor_snapshot') {
+        return {
+          data: {
+            ok: true,
+            room_code: roomCode,
+            teacher_directives: [],
+            updated_at: '2026-11-28T17:05:00Z',
+          },
+          error: null,
+        };
+      }
+      throw new Error(`Unexpected RPC call ${fnName} that would cause HTTP 404!`);
+    });
+    const mockClient = { rpc: rpcMock } as unknown as SupabaseClient;
+
+    const view = await fetchTeacherMonitorView(roomCode, '2026', mockClient);
+    expect(view.ok).toBe(true);
+    expect(view.supportsTeacherV3Rpcs).toBe(false);
+
+    const chatRes = await submitTeacherChatMessageToCloud(
+      roomCode,
+      pinHash,
+      {
+        id: 'chat-v2-1',
+        senderRole: 'teacher',
+        senderName: 'أستاذ كريم',
+        text: 'رسالة بدون أخطاء 404',
+        createdAt: '2026-11-28T17:05:00Z',
+      },
+      v2State,
+      mockClient,
+    );
+    expect(chatRes.ok).toBe(true);
+    expect(chatRes.usedSnapshotFallback).toBe(true);
+
+    const resResult = await submitTeacherResourceToCloud(
+      roomCode,
+      pinHash,
+      {
+        id: 'tres-v2-1',
+        titleAr: 'ملف مراجعة',
+        kind: 'pdf_file',
+        addedByTeacherName: 'أستاذ كريم',
+        aiPlacedDayNumber: 1,
+        aiTargetLessonId: 'lesson-1-alphabet-greetings',
+        aiTargetCefr: 'A0',
+        aiPlacementReasonAr: 'مناسب لليوم الأول.',
+        createdAt: '2026-11-28T17:05:00Z',
+      },
+      v2State,
+      mockClient,
+    );
+    expect(resResult.ok).toBe(true);
+    expect(resResult.usedSnapshotFallback).toBe(true);
+    expect(rpcMock).not.toHaveBeenCalledWith('submit_teacher_chat_message', expect.anything());
+    expect(rpcMock).not.toHaveBeenCalledWith('submit_teacher_resource', expect.anything());
   });
 });

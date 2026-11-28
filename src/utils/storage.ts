@@ -16,7 +16,10 @@ import {
   sanitizeLessonGates,
   sanitizePlacementDiagnosticResult,
   sanitizeStreakFreezeState,
+  sanitizeStudentPresence,
   sanitizeStudyTelemetry,
+  sanitizeTeacherAttachedResources,
+  sanitizeTeacherChatMessages,
   sanitizeTeacherDirectives,
   sanitizeTeacherMonitorConfig,
 } from '@/utils/scheduler';
@@ -315,6 +318,9 @@ function hydrateAppState(raw: unknown): AppState | null {
       : undefined,
     teacherMonitor: sanitizeTeacherMonitorConfig(raw.teacherMonitor),
     teacherDirectives: sanitizeTeacherDirectives(raw.teacherDirectives),
+    studentPresence: sanitizeStudentPresence(raw.studentPresence),
+    teacherChatMessages: sanitizeTeacherChatMessages(raw.teacherChatMessages),
+    teacherResources: sanitizeTeacherAttachedResources(raw.teacherResources),
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt

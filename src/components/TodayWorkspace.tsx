@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
 import {
   ArrowLeft,
@@ -12,16 +12,20 @@ import {
   ChevronUp,
   Clock,
   Compass,
+  Download,
   ExternalLink,
   FileText,
   Film,
   GraduationCap,
   Headphones,
+  Link2,
   Loader2,
   Lock,
+  MessageSquare,
   PhoneCall,
   Play,
   RefreshCw,
+  Send,
   Sparkles,
   UserCheck,
 } from 'lucide-react';
@@ -41,7 +45,9 @@ import type {
   PlacementDiagnosticResult,
   StreakFreezeState,
   StudyTask,
+  TeacherAttachedResource,
   TeacherDirective,
+  TeacherStudentChatMessage,
   VideoResource,
 } from '@/types/coach';
 import {
@@ -68,6 +74,7 @@ import {
   rankSourcesAndPickNextLessonWithAi,
 } from '@/utils/aiTutor';
 import {
+  addTeacherChatMessage,
   analyzeProgressAndEvolvePlan,
   evaluatePlacementAndReorderPlan,
   formatArabicDate,
@@ -149,6 +156,8 @@ export interface TodayWorkspaceProps {
   onReorderPlanByProgress?: () => string;
   onAcknowledgeTeacherDirective?: (directiveId: string) => void;
   onRebalancePlanMicroCadence?: () => string | void;
+  onSendTeacherChatMessage?: (text: string) => void;
+  focusTeacherHubToken?: number;
 }
 
 const CEFR_RANK: Record<CefrLevel, number> = {
@@ -211,6 +220,8 @@ export function TodayWorkspace({
   onReorderPlanByProgress,
   onAcknowledgeTeacherDirective,
   onRebalancePlanMicroCadence,
+  onSendTeacherChatMessage,
+  focusTeacherHubToken = 0,
 }: TodayWorkspaceProps) {
   const effectiveMemory = learnerMemory ?? state.learnerMemory;
   const userName = effectiveMemory?.learnerName || state.settings.userName || 'حسام';
@@ -231,11 +242,28 @@ export function TodayWorkspace({
   const [localSourceRankingBusy, setLocalSourceRankingBusy] = useState(false);
   const [showPlacementWizard, setShowPlacementWizard] = useState(false);
   const [secondaryTab, setSecondaryTab] = useState<
-    'ai_observer' | 'tasks' | 'sources' | 'fluency' | null
+    'ai_observer' | 'tasks' | 'sources' | 'fluency' | 'teacher_hub' | null
   >(null);
   const [starterChallengeIdx, setStarterChallengeIdx] = useState(0);
   const [reorderFeedbackAr, setReorderFeedbackAr] = useState<string | null>(null);
   const [microCadenceFeedbackAr, setMicroCadenceFeedbackAr] = useState<string | null>(null);
+  const [teacherChatInput, setTeacherChatInput] = useState('');
+  const [localFallbackChatMessages, setLocalFallbackChatMessages] = useState<
+    TeacherStudentChatMessage[]
+  >([]);
+  const teacherHubSectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!focusTeacherHubToken) return;
+    setSecondaryTab('teacher_hub');
+    const timer = window.setTimeout(() => {
+      teacherHubSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [focusTeacherHubToken]);
 
   useEffect(() => {
     if (secondaryTab !== 'ai_observer' || hasSeenGuidedTour('ai_observer')) return;
@@ -393,13 +421,56 @@ export function TodayWorkspace({
   }, [daySummaries]);
 
   const activeDayNumber = activeDay?.dayIndex ?? 1;
-  const activeUnlockedLesson = useMemo(() => {
-    return (
+  const { activeUnlockedLesson, isCustomSwappedLesson } = useMemo(() => {
+    const recentEvents = effectiveState.studyTelemetry?.recentEvents ?? [];
+    const latestSwapped = recentEvents.find(
+      (ev) => ev.kind === 'lesson_swapped' && ev.lessonId,
+    );
+    if (latestSwapped?.lessonId) {
+      const matched = getLessonById(latestSwapped.lessonId);
+      if (matched) {
+        const swapTask = effectiveState.tasks.find(
+          (t) => t.id === `task-lesson-swap-${matched.id}`,
+        );
+        if (!swapTask || swapTask.status !== 'completed') {
+          return { activeUnlockedLesson: matched, isCustomSwappedLesson: true };
+        }
+      }
+    }
+
+    const taggedTask = effectiveState.tasks.find(
+      (t) =>
+        t.status !== 'completed' &&
+        (t.id.startsWith('task-lesson-swap-') || t.id.startsWith('task-ai-teacher-')) &&
+        t.notesAr,
+    );
+    if (taggedTask?.notesAr) {
+      const idMatch = taggedTask.notesAr.match(/lesson-[a-z0-9-]+/i);
+      if (idMatch) {
+        const found = getLessonById(idMatch[0]);
+        if (found) {
+          return {
+            activeUnlockedLesson: found,
+            isCustomSwappedLesson: taggedTask.id.startsWith('task-lesson-swap-'),
+          };
+        }
+      }
+    }
+
+    const fallbackLesson =
       getLessonByOrderIndex(report.unlockedStepNumber) ??
       getLessonForDay(activeDayNumber) ??
-      INTERACTIVE_LESSONS[0]
-    );
-  }, [report.unlockedStepNumber, activeDayNumber]);
+      INTERACTIVE_LESSONS[0];
+    return {
+      activeUnlockedLesson: fallbackLesson,
+      isCustomSwappedLesson: false,
+    };
+  }, [
+    effectiveState.studyTelemetry?.recentEvents,
+    effectiveState.tasks,
+    report.unlockedStepNumber,
+    activeDayNumber,
+  ]);
 
   const prescription = useMemo(
     () => getLessonTeacherPrescription(activeUnlockedLesson),
@@ -651,13 +722,18 @@ export function TodayWorkspace({
           <div className="space-y-2 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
-                className={`studio-badge tabular-nums ${CEFR_BADGE_STYLES[report.currentCefrLevel]}`}
+                className={`studio-badge tabular-nums ${CEFR_BADGE_STYLES[activeUnlockedLesson.cefrLevel]}`}
               >
-                <bdi dir="ltr">{report.currentCefrLevel}</bdi> · {CEFR_SHORT_LABELS[report.currentCefrLevel]}
+                <bdi dir="ltr">{activeUnlockedLesson.cefrLevel}</bdi> · {CEFR_SHORT_LABELS[activeUnlockedLesson.cefrLevel]}
               </span>
               <span className="font-bold text-primary tabular-nums">
-                درسك الآن: خطوة <bdi dir="ltr">{report.unlockedStepNumber} / 12</bdi>
+                درسك الآن: خطوة <bdi dir="ltr">{activeUnlockedLesson.orderIndex} / 12</bdi>
               </span>
+              {isCustomSwappedLesson ? (
+                <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
+                  مختار حسب رغبتك اليوم
+                </span>
+              ) : null}
               {activeDay ? (
                 <span className="text-ink-muted tabular-nums">
                   · {getArabicDayName(activeDay.date)} <bdi dir="ltr">{formatArabicDate(activeDay.date)}</bdi>
@@ -1031,6 +1107,7 @@ export function TodayWorkspace({
 
       {/* 4. Secondary Sections Organized Behind Crisp Toggle Tabs (Zero Wall of Boxes) */}
       <section
+        ref={teacherHubSectionRef}
         aria-label="أدوات المتابعة الذكية والجدول والمصادر"
         className="studio-card p-3.5 sm:p-4 bg-surface space-y-4"
       >
@@ -1041,6 +1118,19 @@ export function TodayWorkspace({
           <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="أقسام المتابعة الإضافية">
             {(
               [
+                {
+                  id: 'teacher_hub' as const,
+                  label:
+                    (effectiveState.teacherChatMessages?.length ?? 0) +
+                      (effectiveState.teacherResources?.length ?? 0) >
+                    0
+                      ? `شات المعلم والمصادر المضافة (${
+                          (effectiveState.teacherChatMessages?.length ?? 0) +
+                          (effectiveState.teacherResources?.length ?? 0)
+                        })`
+                      : 'شات المعلم والمصادر المضافة',
+                  Icon: MessageSquare,
+                },
                 {
                   id: 'ai_observer' as const,
                   label: 'المراقب الذكي AI وتعديل الخطة',
@@ -1070,6 +1160,7 @@ export function TodayWorkspace({
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  data-testid={id === 'teacher_hub' ? 'today-teacher-hub-tab' : undefined}
                   data-tour={
                     id === 'ai_observer' && !active ? 'today-ai-brain' : undefined
                   }
@@ -1687,6 +1778,307 @@ export function TodayWorkspace({
                 );
               })}
             </div>
+          </div>
+        ) : null}
+
+        {/* Panel E: Teacher <-> Student Chat + Teacher-Added Resources Placed by AI */}
+        {secondaryTab === 'teacher_hub' ? (
+          <div
+            data-testid="today-teacher-hub-panel"
+            className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2 border-t border-border-hairline"
+          >
+            {/* 1. Direct Teacher <-> Student Chat */}
+            <section
+              aria-label="شات المعلم والطالب المباشر"
+              className="studio-card p-4 bg-surface-muted/35 space-y-3 lg:col-span-6 flex flex-col justify-between"
+            >
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                    <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                      شات المعلم والطالب المباشر
+                    </h3>
+                  </div>
+                  <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[11px] tabular-nums">
+                    {(effectiveState.teacherChatMessages?.length ?? 0) +
+                      localFallbackChatMessages.length}{' '}
+                    رسالة
+                  </span>
+                </div>
+
+                {(() => {
+                  const messagesList = [
+                    ...(effectiveState.teacherChatMessages ?? []),
+                    ...localFallbackChatMessages.filter(
+                      (lm) =>
+                        !(effectiveState.teacherChatMessages ?? []).some(
+                          (sm) => sm.id === lm.id,
+                        ),
+                    ),
+                  ];
+
+                  if (messagesList.length === 0) {
+                    return (
+                      <p className="rounded-xl border border-dashed border-border-strong bg-surface p-3.5 text-xs text-ink-muted leading-relaxed">
+                        لا توجد رسائل بعد — اكتب سؤالك أو ملاحظتك لمعلمك المشرف وسيرد عليك هنا.
+                      </p>
+                    );
+                  }
+
+                  return (
+                    <ul
+                      data-testid="student-teacher-chat-list"
+                      className="space-y-2 max-h-72 overflow-y-auto pe-1"
+                    >
+                      {messagesList.map((msg) => {
+                        const isTeacher = msg.senderRole === 'teacher';
+                        return (
+                          <li
+                            key={msg.id}
+                            className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                              isTeacher
+                                ? 'border-primary-border bg-primary-tint/35'
+                                : 'border-border-hairline bg-surface'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-extrabold text-ink">
+                                {msg.senderName}
+                              </span>
+                              <span className="text-[11px] text-ink-muted">
+                                {isTeacher ? 'المعلم المشرف' : 'حسام'} ·{' '}
+                                <bdi dir="ltr">
+                                  {msg.createdAt.slice(11, 16) || msg.createdAt.slice(0, 10)}
+                                </bdi>
+                              </span>
+                            </div>
+                            <p className="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line">
+                              {msg.text}
+                            </p>
+                            {msg.attachmentTitle || msg.attachmentUrl ? (
+                              <div className="pt-1">
+                                {msg.attachmentUrl &&
+                                /^(?:https?:\/\/|data:)/i.test(
+                                  msg.attachmentUrl.trim(),
+                                ) ? (
+                                  <a
+                                    href={msg.attachmentUrl.trim()}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-primary-border bg-surface px-2.5 py-1 text-[11px] font-bold text-primary hover:underline"
+                                  >
+                                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span>{msg.attachmentTitle || 'فتح المرفق'}</span>
+                                  </a>
+                                ) : msg.attachmentTitle ? (
+                                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-border-hairline bg-surface px-2.5 py-1 text-[11px] font-bold text-ink-muted">
+                                    <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span>{msg.attachmentTitle}</span>
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  );
+                })()}
+              </div>
+
+              <form
+                onSubmit={(e: FormEvent) => {
+                  e.preventDefault();
+                  const clean = teacherChatInput.trim();
+                  if (!clean) return;
+                  if (onSendTeacherChatMessage) {
+                    onSendTeacherChatMessage(clean);
+                  } else {
+                    const updated = addTeacherChatMessage(effectiveState, {
+                      senderRole: 'student',
+                      senderName: userName,
+                      text: clean,
+                    });
+                    const newest =
+                      updated.teacherChatMessages?.[
+                        updated.teacherChatMessages.length - 1
+                      ];
+                    if (newest) {
+                      setLocalFallbackChatMessages((prev) => [...prev, newest]);
+                    }
+                  }
+                  setTeacherChatInput('');
+                  playFeedbackTone('success', audio.soundEffects);
+                }}
+                className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-border-hairline"
+              >
+                <input
+                  type="text"
+                  data-testid="student-teacher-chat-input"
+                  value={teacherChatInput}
+                  onChange={(e) => setTeacherChatInput(e.target.value)}
+                  placeholder="اكتب رسالة أو ردّاً لمعلمك المشرف..."
+                  aria-label="اكتب رسالة أو ردّاً لمعلمك المشرف"
+                  className="studio-input min-h-[42px] text-xs sm:text-sm flex-1"
+                />
+                <button
+                  type="submit"
+                  data-testid="student-teacher-chat-send"
+                  disabled={!teacherChatInput.trim()}
+                  className="studio-btn studio-btn-primary min-h-[42px] px-4 text-xs font-bold shrink-0"
+                >
+                  <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>إرسال للمعلم</span>
+                </button>
+              </form>
+            </section>
+
+            {/* 2. Teacher-Added Resources & Files Placed by AI */}
+            <section
+              aria-label="المصادر والملفات المضافة من المعلم والمرتبطة بالخطة"
+              className="studio-card p-4 bg-surface-muted/35 space-y-3 lg:col-span-6"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                  <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                    مصادر وملفات المعلم (موضعة بالـ AI)
+                  </h3>
+                </div>
+                <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[11px] tabular-nums">
+                  {(effectiveState.teacherResources ?? []).length} مصدر
+                </span>
+              </div>
+
+              {(effectiveState.teacherResources ?? []).length === 0 ? (
+                <p className="rounded-xl border border-dashed border-border-strong bg-surface p-3.5 text-xs text-ink-muted leading-relaxed">
+                  لم يُضف المعلم المشرف ملفات أو روابط إضافية بعد. عند إضافتها سيحدد الذكاء الاصطناعي اليوم والدرس الأنسب لها وتظهر لك هنا مباشرة.
+                </p>
+              ) : (
+                <ul
+                  data-testid="today-teacher-resources-list"
+                  className="space-y-2.5 max-h-80 overflow-y-auto pe-1"
+                >
+                  {(effectiveState.teacherResources ?? []).map(
+                    (item: TeacherAttachedResource) => {
+                      const targetLesson = getLessonById(item.aiTargetLessonId);
+                      const kindLabelAr =
+                        item.kind === 'youtube'
+                          ? 'فيديو يوتيوب'
+                          : item.kind === 'pdf_file'
+                            ? 'ملف PDF / تدريب'
+                            : item.kind === 'audio_note'
+                              ? 'ملاحظة صوتية'
+                              : 'رابط / مقال';
+                      const safeUrl =
+                        item.url && /^https?:\/\//i.test(item.url.trim())
+                          ? item.url.trim()
+                          : undefined;
+                      const safeDataUrl =
+                        item.fileDataUrl && /^data:/i.test(item.fileDataUrl.trim())
+                          ? item.fileDataUrl.trim()
+                          : undefined;
+                      const matchingStudioRes =
+                        item.kind === 'youtube' && safeUrl
+                          ? (effectiveState.customResources ?? []).find(
+                              (cr) =>
+                                cr.youtubeUrl === safeUrl ||
+                                (cr.tags?.includes('teacher-added') &&
+                                  cr.titleAr === item.titleAr),
+                            )
+                          : undefined;
+
+                      return (
+                        <li
+                          key={item.id}
+                          className="rounded-xl border border-border-hairline bg-surface p-3.5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-extrabold text-ink">
+                              {item.titleAr}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px]">
+                                {kindLabelAr}
+                              </span>
+                              <span
+                                className={`studio-badge text-[11px] ${CEFR_BADGE_STYLES[item.aiTargetCefr]}`}
+                              >
+                                <bdi dir="ltr">{item.aiTargetCefr}</bdi>
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="studio-badge bg-primary-tint text-primary border-primary-border font-bold">
+                              وضعها AI في: اليوم {item.aiPlacedDayNumber} · درس{' '}
+                              {targetLesson
+                                ? `${targetLesson.orderIndex} (${targetLesson.titleAr})`
+                                : item.aiTargetLessonId}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-ink-muted leading-relaxed">
+                            {item.aiPlacementReasonAr}
+                          </p>
+                          {item.notesAr ? (
+                            <p className="text-[11px] text-ink leading-relaxed">
+                              ملاحظة المعلم ({item.addedByTeacherName}): {item.notesAr}
+                            </p>
+                          ) : null}
+
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {matchingStudioRes && onOpenStudioResource ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenStudioResource(matchingStudioRes.id)}
+                                className="studio-btn studio-btn-primary min-h-[36px] py-1 px-3 text-xs"
+                              >
+                                <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>افتح في الاستوديو</span>
+                              </button>
+                            ) : null}
+
+                            {safeDataUrl ? (
+                              <a
+                                href={safeDataUrl}
+                                download={item.fileName || `${item.titleAr}.pdf`}
+                                className="studio-btn studio-btn-primary min-h-[36px] py-1 px-3 text-xs"
+                              >
+                                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>تحميل / فتح الملف</span>
+                              </a>
+                            ) : safeUrl ? (
+                              <a
+                                href={safeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-surface border-primary-border text-primary"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>فتح الرابط</span>
+                              </a>
+                            ) : null}
+
+                            {targetLesson ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenLessonModal(targetLesson, 1)}
+                                className="studio-btn min-h-[36px] py-1 px-3 text-xs"
+                              >
+                                <BookOpen className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                                <span>افتح الدرس المرتبط</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        </li>
+                      );
+                    },
+                  )}
+                </ul>
+              )}
+            </section>
           </div>
         ) : null}
       </section>

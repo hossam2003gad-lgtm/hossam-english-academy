@@ -1,9 +1,18 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import {
   Activity,
   AlertCircle,
   AlertTriangle,
   Award,
+  BarChart3,
   BookOpen,
   Check,
   CheckCircle2,
@@ -11,29 +20,40 @@ import {
   Cloud,
   Compass,
   Copy,
+  ExternalLink,
   FileDown,
+  FileText,
   Film,
+  FolderPlus,
   GraduationCap,
   HardDrive,
+  Keyboard,
   Layers,
   Link2,
   LogOut,
+  MessageSquare,
   Mic,
   Moon,
+  Paperclip,
   RefreshCw,
   Send,
   Share2,
   ShieldCheck,
+  Sparkles,
   Sun,
   Target,
   TrendingUp,
+  Upload,
   UserCheck,
-  Keyboard,
+  Wifi,
+  WifiOff,
+  X,
 } from 'lucide-react';
 import type {
   ActivityEventKind,
   AppState,
   EnglishLevel,
+  TeacherAttachedResource,
   TeacherDirective,
 } from '@/types/coach';
 import { ENGLISH_LEVEL_METADATA } from '@/data/curriculum';
@@ -45,21 +65,30 @@ import { buildPathFromAppRoute } from '@/utils/appRouter';
 import {
   DEFAULT_TEACHER_PIN,
   fetchTeacherMonitorView,
+  submitTeacherChatMessageToCloud,
   submitTeacherDirectiveToCloud,
+  submitTeacherResourceToCloud,
+  upsertStudentMonitorSnapshot,
 } from '@/utils/cloudSync';
 import {
   hasSeenGuidedTour,
   isGuidedTourActive,
   startTeacherPortalGuidedTour,
 } from '@/utils/guidedTour';
+import { analyzeAndPlaceTeacherResourceWithAi } from '@/utils/aiTutor';
 import {
+  addTeacherChatMessage,
   analyzeWeakSpots,
   applyTeacherDirectiveToState,
   createTeacherDirective,
   formatArabicDate,
   getDueFsrsCards,
+  getFluencyRoadmapProgress,
   getLearnerProgressReport,
   getScheduleMetrics,
+  mergeTeacherChatMessages,
+  mergeTeacherDirectives,
+  mergeTeacherResources,
 } from '@/utils/scheduler';
 import {
   buildTeacherSummaryTextAr,
@@ -67,6 +96,13 @@ import {
 } from '@/utils/workbookPdf';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
 import type { TeacherMonitorSource } from '@/components/EntryRoleGate';
+
+export type TeacherPortalInspectorTab =
+  | 'videos'
+  | 'assessments'
+  | 'timeline'
+  | 'directive'
+  | 'chat_reports';
 
 export interface TeacherMonitorPortalProps {
   studentState: AppState;
@@ -76,6 +112,10 @@ export interface TeacherMonitorPortalProps {
   teacherName?: string;
   lastSyncedAt?: string;
   theme?: 'light' | 'dark';
+  requestedTab?: {
+    tab: TeacherPortalInspectorTab;
+    nonce: number;
+  };
   onToggleTheme?: (nextTheme: 'light' | 'dark') => void;
   onUpdateStudentState: (nextState: AppState) => void;
   onRefreshFromCloud?: () => Promise<{
@@ -88,7 +128,33 @@ export interface TeacherMonitorPortalProps {
   onPinRotated?: (newPin: string, newPinHash: string) => void;
 }
 
-type InspectorTab = 'videos' | 'assessments' | 'timeline' | 'directive';
+type InspectorTab = TeacherPortalInspectorTab;
+
+const PRESENCE_ACTIVE_WINDOW_MS = 95_000;
+const CLOUD_AUTO_POLL_INTERVAL_MS = 25_000;
+const MAX_TEACHER_UPLOAD_BYTES = 400 * 1024;
+
+const RESOURCE_KIND_META: Record<
+  TeacherAttachedResource['kind'],
+  { labelAr: string; badgeClass: string }
+> = {
+  youtube: {
+    labelAr: 'فيديو يوتيوب',
+    badgeClass: 'border-danger-border bg-danger-tint text-danger',
+  },
+  article_link: {
+    labelAr: 'رابط ومقال تعليمي',
+    badgeClass: 'border-primary-border bg-primary-tint text-primary',
+  },
+  pdf_file: {
+    labelAr: 'ملف مرفق',
+    badgeClass: 'border-success-border bg-success-tint text-success',
+  },
+  audio_note: {
+    labelAr: 'ملاحظة صوتية',
+    badgeClass: 'border-warning-border bg-warning-tint text-warning-hover',
+  },
+};
 
 const FOCUS_SKILL_OPTIONS: string[] = [
   'نطق الحروف والأصوات (Phonics)',
@@ -114,6 +180,9 @@ const EVENT_KIND_LABELS: Record<ActivityEventKind, string> = {
   plan_evolved: 'تطوير الخطة',
   tab_visit: 'تصفح قسم',
   teacher_directive: 'توجيه معلم',
+  teacher_chat: 'رسالة معلم وطالب',
+  teacher_resource: 'مصدر معلم بالـ AI',
+  lesson_swapped: 'تبديل درس اليوم',
 };
 
 function formatDurationAr(totalSeconds: number): string {
@@ -138,6 +207,43 @@ function formatTimestampAr(iso?: string): string {
   } catch {
     return iso.slice(0, 16).replace('T', ' ');
   }
+}
+
+function mergeSyncedTeacherState(
+  localState: AppState,
+  remoteState: AppState,
+  remoteDirectives?: TeacherDirective[],
+): AppState {
+  const mergedDirectives = mergeTeacherDirectives(
+    remoteDirectives ?? remoteState.teacherDirectives,
+    localState.teacherDirectives,
+  );
+  const mergedChat = mergeTeacherChatMessages(
+    remoteState.teacherChatMessages,
+    localState.teacherChatMessages,
+  );
+  const mergedResources = mergeTeacherResources(
+    remoteState.teacherResources,
+    localState.teacherResources,
+  );
+  const remotePresenceTs = remoteState.studentPresence?.lastSeenAt
+    ? Date.parse(remoteState.studentPresence.lastSeenAt) || 0
+    : 0;
+  const localPresenceTs = localState.studentPresence?.lastSeenAt
+    ? Date.parse(localState.studentPresence.lastSeenAt) || 0
+    : 0;
+  const studentPresence =
+    remotePresenceTs >= localPresenceTs
+      ? remoteState.studentPresence ?? localState.studentPresence
+      : localState.studentPresence;
+
+  return {
+    ...remoteState,
+    teacherDirectives: mergedDirectives,
+    teacherChatMessages: mergedChat,
+    teacherResources: mergedResources,
+    ...(studentPresence ? { studentPresence } : {}),
+  };
 }
 
 async function copyTextSafely(text: string): Promise<boolean> {
@@ -176,6 +282,7 @@ export function TeacherMonitorPortal({
   teacherName: initialTeacherName,
   lastSyncedAt,
   theme = 'light',
+  requestedTab,
   onToggleTheme,
   onUpdateStudentState,
   onRefreshFromCloud,
@@ -185,10 +292,13 @@ export function TeacherMonitorPortal({
 }: TeacherMonitorPortalProps) {
   const [activeState, setActiveState] = useState<AppState>(studentState);
   const [activePin, setActivePin] = useState<string>(teacherPin || DEFAULT_TEACHER_PIN);
-  const [activeTab, setActiveTab] = useState<InspectorTab>('videos');
+  const [activeTab, setActiveTab] = useState<InspectorTab>(
+    requestedTab?.tab ?? 'videos',
+  );
   const [timelineFilter, setTimelineFilter] = useState<
     'all' | ActivityEventKind
   >('all');
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshBanner, setRefreshBanner] = useState<{
@@ -226,8 +336,40 @@ export function TeacherMonitorPortal({
     text: string;
   } | null>(null);
 
+  // Two-way Teacher <-> Student chat state
+  const [chatText, setChatText] = useState<string>('');
+  const [chatAttachmentId, setChatAttachmentId] = useState<string>('');
+  const [isSendingChat, setIsSendingChat] = useState(false);
+  const [chatFeedback, setChatFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+
+  // Teacher resource & file uploader + AI placement state
+  const [resourceTitleAr, setResourceTitleAr] = useState<string>('');
+  const [resourceKind, setResourceKind] =
+    useState<TeacherAttachedResource['kind']>('youtube');
+  const [resourceUrl, setResourceUrl] = useState<string>('');
+  const [resourceNotesAr, setResourceNotesAr] = useState<string>('');
+  const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [uploadedFileDataUrl, setUploadedFileDataUrl] = useState<string>('');
+  const [isPlacingResource, setIsPlacingResource] = useState(false);
+  const [resourceFeedback, setResourceFeedback] = useState<{
+    ok: boolean;
+    text: string;
+    placedResource?: TeacherAttachedResource;
+  } | null>(null);
+
+  const inspectorSectionRef = useRef<HTMLElement | null>(null);
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const resourceFileInputRef = useRef<HTMLInputElement | null>(null);
+  const isAutoPollingRef = useRef(false);
+  const activeStateRef = useRef(activeState);
+  activeStateRef.current = activeState;
+
   useEffect(() => {
     setActiveState(studentState);
+    setPresenceNowMs(Date.now());
   }, [studentState]);
 
   useEffect(() => {
@@ -235,6 +377,24 @@ export function TeacherMonitorPortal({
       setActivePin(teacherPin);
     }
   }, [teacherPin]);
+
+  useEffect(() => {
+    if (!requestedTab?.tab) return;
+    setActiveTab(requestedTab.tab);
+    inspectorSectionRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  }, [requestedTab?.tab, requestedTab?.nonce]);
+
+  // Keep live presence window (< 95_000ms) reactive even while idle
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const id = window.setInterval(() => {
+      setPresenceNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Auto-trigger Teacher Portal Guided Tour on first visit
   useEffect(() => {
@@ -258,6 +418,10 @@ export function TeacherMonitorPortal({
   );
   const progressReport = useMemo(
     () => getLearnerProgressReport(activeState),
+    [activeState],
+  );
+  const fluencyRoadmap = useMemo(
+    () => getFluencyRoadmapProgress(activeState),
     [activeState],
   );
   const weakSpotAnalysis = useMemo(
@@ -330,6 +494,10 @@ export function TeacherMonitorPortal({
     () => new Map(QUIZZES.map((q) => [q.id, q.titleAr])),
     [],
   );
+  const lessonByIdMap = useMemo(
+    () => new Map(INTERACTIVE_LESSONS.map((l) => [l.id, l])),
+    [],
+  );
 
   const completedChallengeIds =
     activeState.studyTelemetry?.completedChallengeIds ?? [];
@@ -380,6 +548,132 @@ export function TeacherMonitorPortal({
   }, [activeState.studyTelemetry?.recentEvents, timelineFilter]);
 
   const directivesList = activeState.teacherDirectives ?? [];
+  const teacherChatMessages = useMemo(
+    () => activeState.teacherChatMessages ?? [],
+    [activeState.teacherChatMessages],
+  );
+  const teacherResourcesList = useMemo(
+    () => activeState.teacherResources ?? [],
+    [activeState.teacherResources],
+  );
+
+  // Live student presence calculation
+  const studentPresence = activeState.studentPresence;
+  const isStudentOnlineNow = useMemo(() => {
+    if (!studentPresence?.isOnline || !studentPresence.lastSeenAt) {
+      return false;
+    }
+    const parsedMs = Date.parse(studentPresence.lastSeenAt);
+    if (!Number.isFinite(parsedMs)) return false;
+    return presenceNowMs - parsedMs < PRESENCE_ACTIVE_WINDOW_MS;
+  }, [studentPresence, presenceNowMs]);
+
+  // 6 skill report bars for comprehensive teacher overview
+  const skillReportBars = useMemo(() => {
+    const reviewedOrActiveFsrs = (activeState.fsrsCards ?? []).filter(
+      (c) => c.reps > 0 || c.state !== 0,
+    ).length;
+    const masteredVocabCount = activeState.masteredVocabIds?.length ?? 0;
+    const vocabPct =
+      totalFsrsCards > 0
+        ? Math.min(
+            100,
+            Math.round(
+              ((reviewedOrActiveFsrs + Math.min(masteredVocabCount, totalFsrsCards)) /
+                (totalFsrsCards * 1.5)) *
+                100,
+            ),
+          )
+        : masteredVocabCount > 0
+          ? Math.min(100, masteredVocabCount * 12)
+          : 0;
+
+    const listeningPct =
+      videoWatchLogs.length > 0
+        ? Math.round(
+            videoWatchLogs.reduce(
+              (sum, log) => sum + Math.min(100, Math.max(0, log.watchPct)),
+              0,
+            ) / videoWatchLogs.length,
+          )
+        : watched80PlusCount > 0
+          ? 100
+          : 0;
+
+    const typingPct = typingEntries.length > 0 ? avgTypingAccuracy : 0;
+    const challengePct =
+      completedChallengeIds.length > 0
+        ? avgChallengeScorePct || Math.min(100, completedChallengeIds.length * 25)
+        : 0;
+
+    return [
+      {
+        id: 'phonetics',
+        labelAr: 'الصوتيات',
+        pct: progressReport.averagePronunciationScorePct,
+        detailAr:
+          pronunciationEntries.length > 0
+            ? `${pronunciationEntries.length} تقييم نطق`
+            : 'بانتظار تسجيل نطق',
+      },
+      {
+        id: 'vocab_fsrs',
+        labelAr: 'المفردات FSRS',
+        pct: vocabPct,
+        detailAr: `${totalFsrsCards} بطاقة (${dueFsrsCards.length} مستحقة) · ${masteredVocabCount} كلمة`,
+      },
+      {
+        id: 'quizzes',
+        labelAr: 'الاختبارات',
+        pct: progressReport.averageQuizScorePct,
+        detailAr: `${scheduleMetrics.completedQuizzesCount}/${scheduleMetrics.totalQuizzesCount} اختبار مجتاز`,
+      },
+      {
+        id: 'listening_video',
+        labelAr: 'الاستماع والفيديو',
+        pct: listeningPct,
+        detailAr: `${watched80PlusCount} مكتمل · ${videoWatchLogs.length} سجل`,
+      },
+      {
+        id: 'typing',
+        labelAr: 'الكتابة والكيبورد',
+        pct: typingPct,
+        detailAr:
+          typingEntries.length > 0
+            ? `${bestTypingWpm} WPM · ${typingEntries.filter((t) => t.passed).length}/${TYPING_LESSONS.length} دروس`
+            : 'لم تبدأ دروس الكيبورد بعد',
+      },
+      {
+        id: 'challenges',
+        labelAr: 'التحديات',
+        pct: challengePct,
+        detailAr: `${completedChallengeIds.length} تحدي مكتمل`,
+      },
+    ];
+  }, [
+    activeState.fsrsCards,
+    activeState.masteredVocabIds?.length,
+    avgChallengeScorePct,
+    avgTypingAccuracy,
+    bestTypingWpm,
+    completedChallengeIds.length,
+    dueFsrsCards.length,
+    progressReport.averagePronunciationScorePct,
+    progressReport.averageQuizScorePct,
+    pronunciationEntries.length,
+    scheduleMetrics.completedQuizzesCount,
+    scheduleMetrics.totalQuizzesCount,
+    totalFsrsCards,
+    typingEntries,
+    videoWatchLogs,
+    watched80PlusCount,
+  ]);
+
+  useEffect(() => {
+    if (activeTab === 'chat_reports' && chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [activeTab, teacherChatMessages.length]);
 
   const inviteUrl = useMemo(() => {
     if (!effectiveRoomCode || typeof window === 'undefined') return '';
@@ -412,61 +706,133 @@ export function TeacherMonitorPortal({
     };
   }, [source]);
 
+  const performCloudRefresh = useCallback(
+    async (silent: boolean) => {
+      if (silent && isAutoPollingRef.current) return;
+      if (silent) {
+        isAutoPollingRef.current = true;
+      } else {
+        setRefreshBanner(null);
+        setIsRefreshing(true);
+      }
+
+      try {
+        if (onRefreshFromCloud) {
+          const res = await onRefreshFromCloud();
+          if (res.ok && res.state) {
+            const merged = mergeSyncedTeacherState(
+              activeStateRef.current,
+              res.state,
+              res.state.teacherDirectives,
+            );
+            setActiveState(merged);
+            setPresenceNowMs(Date.now());
+            if (!silent) {
+              setRefreshBanner({
+                ok: true,
+                text: 'تم تحديث بيانات الطالب حسام بنجاح.',
+              });
+            }
+          } else if (!silent) {
+            setRefreshBanner({
+              ok: false,
+              text: res.errorAr || 'تعذر تحديث البيانات من السحابة.',
+            });
+          }
+          return;
+        }
+
+        if (
+          source === 'cloud' &&
+          effectiveRoomCode &&
+          activePin &&
+          cloudConfigured
+        ) {
+          const cloudRes = await fetchTeacherMonitorView(
+            effectiveRoomCode,
+            activePin,
+          );
+          if (cloudRes.ok && cloudRes.state) {
+            const merged = mergeSyncedTeacherState(
+              activeStateRef.current,
+              cloudRes.state,
+              cloudRes.teacherDirectives,
+            );
+            setActiveState(merged);
+            setPresenceNowMs(Date.now());
+            onUpdateStudentState(merged);
+            if (!silent) {
+              setRefreshBanner({
+                ok: true,
+                text: 'تم جلب أحدث بيانات الطالب حسام من السحابة.',
+              });
+            }
+          } else if (!silent) {
+            setRefreshBanner({
+              ok: false,
+              text: cloudRes.errorAr || 'تعذر تحديث بيانات الغرفة السحابية.',
+            });
+          }
+          return;
+        }
+
+        if (!silent) {
+          setActiveState(studentState);
+          setPresenceNowMs(Date.now());
+          setRefreshBanner({
+            ok: true,
+            text: 'تم تحديث القراءة المحلية لبيانات الطالب حسام.',
+          });
+        }
+      } finally {
+        if (silent) {
+          isAutoPollingRef.current = false;
+        } else {
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [
+      activePin,
+      cloudConfigured,
+      effectiveRoomCode,
+      onRefreshFromCloud,
+      onUpdateStudentState,
+      source,
+      studentState,
+    ],
+  );
+
+  // Auto-poll cloud refresh cleanly every 25s when connected to Supabase cloud room
+  useEffect(() => {
+    if (source !== 'cloud' || typeof window === 'undefined') return;
+    const canPollCloud =
+      Boolean(onRefreshFromCloud) ||
+      Boolean(effectiveRoomCode && activePin && cloudConfigured);
+    if (!canPollCloud) return;
+
+    const intervalId = window.setInterval(() => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      void performCloudRefresh(true);
+    }, CLOUD_AUTO_POLL_INTERVAL_MS);
+
+    return () => window.clearInterval(intervalId);
+  }, [
+    activePin,
+    cloudConfigured,
+    effectiveRoomCode,
+    onRefreshFromCloud,
+    performCloudRefresh,
+    source,
+  ]);
+
   const handleRefreshStudent = async () => {
-    setRefreshBanner(null);
-    setIsRefreshing(true);
-    try {
-      if (onRefreshFromCloud) {
-        const res = await onRefreshFromCloud();
-        if (res.ok && res.state) {
-          setActiveState(res.state);
-          setRefreshBanner({
-            ok: true,
-            text: 'تم تحديث بيانات الطالب حسام بنجاح.',
-          });
-        } else {
-          setRefreshBanner({
-            ok: false,
-            text: res.errorAr || 'تعذر تحديث البيانات من السحابة.',
-          });
-        }
-        return;
-      }
-
-      if (source === 'cloud' && effectiveRoomCode && activePin && cloudConfigured) {
-        const cloudRes = await fetchTeacherMonitorView(
-          effectiveRoomCode,
-          activePin,
-        );
-        if (cloudRes.ok && cloudRes.state) {
-          const nextState: AppState = {
-            ...cloudRes.state,
-            teacherDirectives:
-              cloudRes.teacherDirectives ?? cloudRes.state.teacherDirectives,
-          };
-          setActiveState(nextState);
-          onUpdateStudentState(nextState);
-          setRefreshBanner({
-            ok: true,
-            text: 'تم جلب أحدث بيانات الطالب حسام من السحابة.',
-          });
-        } else {
-          setRefreshBanner({
-            ok: false,
-            text: cloudRes.errorAr || 'تعذر تحديث بيانات الغرفة السحابية.',
-          });
-        }
-        return;
-      }
-
-      setActiveState(studentState);
-      setRefreshBanner({
-        ok: true,
-        text: 'تم تحديث القراءة المحلية لبيانات الطالب حسام.',
-      });
-    } finally {
-      setIsRefreshing(false);
-    }
+    await performCloudRefresh(false);
   };
 
   const handleCopyWhatsappSummary = async () => {
@@ -539,7 +905,8 @@ export function TeacherMonitorPortal({
           directive,
         );
         if (cloudPush.ok) {
-          const syncedDirectives = cloudPush.teacherDirectives ?? nextState.teacherDirectives;
+          const syncedDirectives =
+            cloudPush.teacherDirectives ?? nextState.teacherDirectives;
           const syncedState: AppState = {
             ...nextState,
             teacherDirectives: syncedDirectives,
@@ -571,6 +938,261 @@ export function TeacherMonitorPortal({
     }
   };
 
+  const handleSendTeacherChat = async (e: FormEvent) => {
+    e.preventDefault();
+    setChatFeedback(null);
+
+    const attachedResource = chatAttachmentId
+      ? teacherResourcesList.find((r) => r.id === chatAttachmentId)
+      : undefined;
+    const cleanText = chatText.trim();
+
+    if (!cleanText && !attachedResource) {
+      setChatFeedback({
+        ok: false,
+        text: 'اكتب رسالة للطالب حسام أو اختر مصدراً مرفقاً قبل الإرسال.',
+      });
+      return;
+    }
+
+    const cleanTeacherName = teacherNameInput.trim() || 'المعلم المشرف';
+    setIsSendingChat(true);
+    try {
+      const nextState = addTeacherChatMessage(activeState, {
+        senderRole: 'teacher',
+        senderName: cleanTeacherName,
+        text: cleanText,
+        attachmentTitle: attachedResource?.titleAr,
+        attachmentUrl: attachedResource?.url || attachedResource?.fileDataUrl,
+      });
+
+      const latestMsg =
+        nextState.teacherChatMessages?.[
+          nextState.teacherChatMessages.length - 1
+        ];
+
+      setActiveState(nextState);
+      onUpdateStudentState(nextState);
+      setChatText('');
+      setChatAttachmentId('');
+
+      if (
+        latestMsg &&
+        source === 'cloud' &&
+        effectiveRoomCode &&
+        activePin &&
+        cloudConfigured
+      ) {
+        const cloudRes = await submitTeacherChatMessageToCloud(
+          effectiveRoomCode,
+          activePin,
+          latestMsg,
+          nextState,
+        );
+        if (cloudRes.ok) {
+          if (Array.isArray(cloudRes.teacherChatMessages)) {
+            const mergedChat = mergeTeacherChatMessages(
+              cloudRes.teacherChatMessages,
+              nextState.teacherChatMessages,
+            );
+            const syncedState: AppState = {
+              ...nextState,
+              teacherChatMessages: mergedChat,
+            };
+            setActiveState(syncedState);
+            onUpdateStudentState(syncedState);
+          }
+          setChatFeedback({
+            ok: true,
+            text: 'تم إرسال رسالتك للطالب حسام ومزامنتها سحابياً بنجاح.',
+          });
+        } else {
+          setChatFeedback({
+            ok: false,
+            text:
+              cloudRes.errorAr ||
+              'تم حفظ الرسالة محلياً، لكن تعذر إرسالها للغرفة السحابية.',
+          });
+        }
+      } else {
+        setChatFeedback({
+          ok: true,
+          text: 'تم إرسال الرسالة وستظهر مباشرة في صفحة الطالب حسام.',
+        });
+      }
+    } finally {
+      setIsSendingChat(false);
+    }
+  };
+
+  const handleResourceFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    setResourceFeedback(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size >= MAX_TEACHER_UPLOAD_BYTES) {
+      setUploadedFileName('');
+      setUploadedFileDataUrl('');
+      e.target.value = '';
+      setResourceFeedback({
+        ok: false,
+        text: `حجم الملف (${Math.round(file.size / 1024)} كيلوبايت) يتجاوز الحد الآمن (أقل من 400 كيلوبايت). اختر ملفاً أصغر أو أدخل رابطاً مباشراً للملف.`,
+      });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) {
+        setResourceFeedback({
+          ok: false,
+          text: 'تعذر قراءة الملف المختار. جرب ملفاً آخر بصيغة PDF أو TXT أو MD.',
+        });
+        return;
+      }
+      setUploadedFileName(file.name);
+      setUploadedFileDataUrl(result);
+      setResourceKind('pdf_file');
+      if (!resourceTitleAr.trim()) {
+        const stem = file.name.replace(/\.[^/.]+$/, '').trim();
+        if (stem) setResourceTitleAr(stem);
+      }
+    };
+    reader.onerror = () => {
+      setResourceFeedback({
+        ok: false,
+        text: 'حدث خطأ أثناء قراءة الملف من جهازك.',
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleClearUploadedFile = () => {
+    setUploadedFileName('');
+    setUploadedFileDataUrl('');
+    if (resourceFileInputRef.current) {
+      resourceFileInputRef.current.value = '';
+    }
+  };
+
+  const handleAddAndPlaceTeacherResource = async (e: FormEvent) => {
+    e.preventDefault();
+    setResourceFeedback(null);
+
+    const cleanTitle =
+      resourceTitleAr.trim() ||
+      uploadedFileName.replace(/\.[^/.]+$/, '').trim();
+    const cleanUrl = resourceUrl.trim();
+    const cleanNotes = resourceNotesAr.trim();
+
+    if (!cleanTitle) {
+      setResourceFeedback({
+        ok: false,
+        text: 'يرجى إدخال عنوان المصدر أو اختيار ملف أولاً.',
+      });
+      return;
+    }
+
+    if (resourceKind === 'youtube' && !cleanUrl) {
+      setResourceFeedback({
+        ok: false,
+        text: 'يرجى إدخال رابط فيديو أو قائمة يوتيوب عند اختيار نوع «فيديو يوتيوب».',
+      });
+      return;
+    }
+
+    if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
+      setResourceFeedback({
+        ok: false,
+        text: 'الرابط يجب أن يبدأ بـ https:// أو http:// بشكل صحيح.',
+      });
+      return;
+    }
+
+    const cleanTeacherName = teacherNameInput.trim() || 'المعلم المشرف';
+    setIsPlacingResource(true);
+    try {
+      const result = await analyzeAndPlaceTeacherResourceWithAi(activeState, {
+        titleAr: cleanTitle,
+        kind: resourceKind,
+        url: cleanUrl || undefined,
+        fileDataUrl: uploadedFileDataUrl || undefined,
+        fileName: uploadedFileName || undefined,
+        notesAr: cleanNotes || undefined,
+        addedByTeacherName: cleanTeacherName,
+      });
+
+      let nextState = result.nextState;
+      setActiveState(nextState);
+      onUpdateStudentState(nextState);
+
+      if (
+        source === 'cloud' &&
+        effectiveRoomCode &&
+        activePin &&
+        cloudConfigured
+      ) {
+        const cloudRes = await submitTeacherResourceToCloud(
+          effectiveRoomCode,
+          activePin,
+          result.placedResource,
+          nextState,
+        );
+        if (cloudRes.ok) {
+          if (Array.isArray(cloudRes.teacherResources)) {
+            nextState = {
+              ...nextState,
+              teacherResources: mergeTeacherResources(
+                cloudRes.teacherResources,
+                nextState.teacherResources,
+              ),
+            };
+          }
+          if (
+            cloudRes.usedSnapshotFallback === false &&
+            nextState.teacherMonitor?.teacherPinHash
+          ) {
+            await upsertStudentMonitorSnapshot(
+              effectiveRoomCode,
+              nextState.teacherMonitor.teacherPinHash,
+              nextState,
+            );
+          }
+          setActiveState(nextState);
+          onUpdateStudentState(nextState);
+        }
+      }
+
+      setResourceFeedback({
+        ok: true,
+        text: result.explanationAr,
+        placedResource: result.placedResource,
+      });
+
+      setResourceTitleAr('');
+      setResourceUrl('');
+      setResourceNotesAr('');
+      handleClearUploadedFile();
+    } catch {
+      setResourceFeedback({
+        ok: false,
+        text: 'تعذر تحليل موضع المصدر بالذكاء الاصطناعي. حاول مجدداً.',
+      });
+    } finally {
+      setIsPlacingResource(false);
+    }
+  };
+
+  const handleShareResourceInChat = (resource: TeacherAttachedResource) => {
+    setChatAttachmentId(resource.id);
+    setActiveTab('chat_reports');
+    inspectorSectionRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+  };
+
   const ConnectionIcon = connectionMeta.Icon;
 
   return (
@@ -586,7 +1208,7 @@ export function TeacherMonitorPortal({
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-primary-border bg-primary-tint text-primary">
                 <ShieldCheck className="h-6 w-6" aria-hidden="true" />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-lg sm:text-xl font-extrabold text-ink">
                     دور المعلم المشرف · مراقبة حقيقية للطالب {studentName}
@@ -603,11 +1225,63 @@ export function TeacherMonitorPortal({
                     </span>
                   ) : null}
                 </div>
+
+                {/* Live Student Online / Active Presence Badge */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    data-testid="teacher-live-presence-badge"
+                    aria-live="polite"
+                    className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-bold ${
+                      isStudentOnlineNow
+                        ? 'border-success-border bg-success-tint text-success'
+                        : 'border-border-strong bg-surface-muted text-ink-muted'
+                    }`}
+                  >
+                    {isStudentOnlineNow ? (
+                      <>
+                        <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75" />
+                          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-success" />
+                        </span>
+                        <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          نشط الآن في الموقع · يتصفح:{' '}
+                          {studentPresence?.currentTabAr || 'حصتي الآن'}
+                          {studentPresence?.currentLessonTitleAr
+                            ? ` · ${studentPresence.currentLessonTitleAr}`
+                            : ''}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span
+                          className="inline-flex h-2.5 w-2.5 shrink-0 rounded-full bg-ink-subtle"
+                          aria-hidden="true"
+                        />
+                        <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {studentPresence?.lastSeenAt
+                            ? `غير متصل حالياً · آخر ظهور: ${formatTimestampAr(studentPresence.lastSeenAt)}${studentPresence.currentTabAr ? ` (${studentPresence.currentTabAr})` : ''}`
+                            : 'غير متصل حالياً · بانتظار دخول الطالب'}
+                        </span>
+                      </>
+                    )}
+                  </span>
+
+                  {typeof studentPresence?.sessionMinutesToday === 'number' &&
+                  studentPresence.sessionMinutesToday > 0 ? (
+                    <span className="inline-flex items-center rounded-full border border-border-hairline bg-surface-muted px-2.5 py-0.5 text-[11px] font-bold text-ink-muted tabular-nums">
+                      جلسة اليوم: {studentPresence.sessionMinutesToday} دقيقة
+                    </span>
+                  ) : null}
+                </div>
+
                 <p className="text-xs text-ink-muted">
                   آخر تحديث لبيانات الطالب:{' '}
                   {formatTimestampAr(lastSyncedAt ?? activeState.updatedAt)}
                   {' · '}
                   تاريخ الخطة الحالي: {formatArabicDate(activeState.settings.currentDate)}
+                  {source === 'cloud' ? ' · تحديث تلقائي كل ٢٥ ثانية' : ''}
                 </p>
               </div>
             </div>
@@ -883,6 +1557,7 @@ export function TeacherMonitorPortal({
 
         {/* Tabbed Deep Inspector */}
         <section
+          ref={inspectorSectionRef}
           data-tour="teacher-portal-inspector"
           className="studio-card p-4 sm:p-6 space-y-5"
         >
@@ -894,6 +1569,7 @@ export function TeacherMonitorPortal({
             <button
               type="button"
               role="tab"
+              data-testid="teacher-tab-videos"
               aria-selected={activeTab === 'videos'}
               onClick={() => setActiveTab('videos')}
               className="studio-btn min-h-[40px] px-3.5 text-xs sm:text-sm"
@@ -905,6 +1581,7 @@ export function TeacherMonitorPortal({
             <button
               type="button"
               role="tab"
+              data-testid="teacher-tab-assessments"
               aria-selected={activeTab === 'assessments'}
               onClick={() => setActiveTab('assessments')}
               className="studio-btn min-h-[40px] px-3.5 text-xs sm:text-sm"
@@ -916,6 +1593,7 @@ export function TeacherMonitorPortal({
             <button
               type="button"
               role="tab"
+              data-testid="teacher-tab-timeline"
               aria-selected={activeTab === 'timeline'}
               onClick={() => setActiveTab('timeline')}
               className="studio-btn min-h-[40px] px-3.5 text-xs sm:text-sm"
@@ -935,6 +1613,23 @@ export function TeacherMonitorPortal({
             >
               <Send className="h-4 w-4" aria-hidden="true" />
               <span>توجيه وتعديل خطة حسام (حقيقي)</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              data-testid="teacher-tab-chat-reports"
+              aria-selected={activeTab === 'chat_reports'}
+              onClick={() => setActiveTab('chat_reports')}
+              className="studio-btn min-h-[40px] px-3.5 text-xs sm:text-sm"
+            >
+              <MessageSquare className="h-4 w-4" aria-hidden="true" />
+              <span>شات وتقارير المعلم</span>
+              {teacherChatMessages.length > 0 ? (
+                <span className="rounded-full border border-primary-border bg-primary-tint px-1.5 py-0.5 text-[10px] font-extrabold text-primary tabular-nums">
+                  {teacherChatMessages.length}
+                </span>
+              ) : null}
             </button>
           </div>
 
@@ -1614,6 +2309,831 @@ export function TeacherMonitorPortal({
               </div>
             </div>
           ) : null}
+
+          {/* Tab 5: Live Teacher <-> Student Chat & Visual Comprehensive Reports */}
+          {activeTab === 'chat_reports' ? (
+            <div
+              data-testid="teacher-chat-reports-panel"
+              className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start"
+            >
+              {/* Left/Top: Visual Progress Report Card */}
+              <div className="xl:col-span-6 rounded-2xl border border-border-hairline bg-surface-muted/40 p-4 sm:p-5 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BarChart3
+                      className="h-5 w-5 text-primary"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <h2 className="text-base sm:text-lg font-extrabold text-ink">
+                        التقرير البصري الشامل لتقدم {studentName}
+                      </h2>
+                      <p className="text-xs text-ink-muted">
+                        ملخص المهارات الست، تقدم المستويات (A0 → C1)، وسجل
+                        المشاهدات ونقاط الضعف.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="chat-reports-download-pdf-btn"
+                      onClick={() => downloadTeacherProgressPdf(activeState)}
+                      className="studio-btn min-h-[36px] px-3 text-xs font-bold"
+                    >
+                      <FileDown
+                        className="h-3.5 w-3.5 text-primary"
+                        aria-hidden="true"
+                      />
+                      <span>تحميل تقرير PDF للمعلم</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="chat-reports-copy-whatsapp-btn"
+                      onClick={handleCopyWhatsappSummary}
+                      className="studio-btn min-h-[36px] px-3 text-xs font-bold"
+                    >
+                      {copiedTarget === 'whatsapp' ? (
+                        <>
+                          <Check
+                            className="h-3.5 w-3.5 text-success"
+                            aria-hidden="true"
+                          />
+                          <span>تم نسخ الملخص</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy
+                            className="h-3.5 w-3.5 text-primary"
+                            aria-hidden="true"
+                          />
+                          <span>نسخ ملخص واتساب</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 6 Skill Bars */}
+                <div className="space-y-3">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-ink">
+                    توزيع المهارات الست (من السجل الفعلي)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {skillReportBars.map((skill) => (
+                      <div
+                        key={skill.id}
+                        className="rounded-xl border border-border-hairline bg-surface p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-ink">
+                            {skill.labelAr}
+                          </span>
+                          <span className="font-extrabold text-primary tabular-nums">
+                            {skill.pct}%
+                          </span>
+                        </div>
+                        <AnimatedProgressBar
+                          valuePct={skill.pct}
+                          label={skill.labelAr}
+                          heightClass="h-1.5"
+                          fillClass={
+                            skill.pct >= 75 ? 'bg-success' : 'bg-primary'
+                          }
+                        />
+                        <p className="text-[11px] text-ink-muted tabular-nums">
+                          {skill.detailAr}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* A0 -> C1 Completion Breakdown */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs sm:text-sm font-extrabold text-ink">
+                      خريطة الإنجاز عبر المستويات (A0 → C1)
+                    </h3>
+                    <span className="text-[11px] font-bold text-primary tabular-nums">
+                      الطلاقة الكلية: {fluencyRoadmap.overallFluencyPct}%
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {fluencyRoadmap.tiers.map((tier) => (
+                      <div
+                        key={tier.level}
+                        className={`rounded-xl border p-2.5 space-y-1.5 ${
+                          tier.completed
+                            ? 'border-success-border bg-success-tint/40'
+                            : tier.unlocked
+                              ? 'border-primary-border bg-surface'
+                              : 'border-border-hairline bg-surface-muted/60 opacity-85'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-xs">
+                          <span className="font-extrabold text-ink ltr-isolate">
+                            {tier.level}
+                          </span>
+                          <span className="font-bold text-primary tabular-nums">
+                            {tier.completionPct}%
+                          </span>
+                        </div>
+                        <AnimatedProgressBar
+                          valuePct={tier.completionPct}
+                          label={`تقدم مستوى ${tier.level}`}
+                          heightClass="h-1.5"
+                          fillClass={
+                            tier.completed ? 'bg-success' : 'bg-primary'
+                          }
+                        />
+                        <p className="text-[10px] text-ink-muted truncate">
+                          {tier.titleAr}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Video Watch Table Summary */}
+                <div className="space-y-2">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-ink">
+                    ملخص جدول مشاهدات الفيديو ({videoWatchLogs.length})
+                  </h3>
+                  {videoWatchLogs.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-border-strong bg-surface p-3 text-xs text-ink-muted">
+                      لم تُسجّل مشاهدات فيديو حتى الآن.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-border-hairline bg-surface">
+                      <table className="w-full text-right text-xs">
+                        <thead className="border-b border-border-hairline bg-surface-muted/60 text-[11px] text-ink-muted">
+                          <tr>
+                            <th className="px-3 py-2 font-bold">الفيديو</th>
+                            <th className="px-2 py-2 font-bold">النسبة</th>
+                            <th className="px-2 py-2 font-bold">المدة</th>
+                            <th className="px-2 py-2 font-bold">السرعة</th>
+                            <th className="px-2 py-2 font-bold">الفحص</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border-hairline">
+                          {videoWatchLogs.slice(0, 6).map((log) => {
+                            const check = postVideoChecks[log.resourceId];
+                            const pct = Math.min(
+                              100,
+                              Math.max(0, Math.round(log.watchPct)),
+                            );
+                            return (
+                              <tr
+                                key={`tbl-${log.resourceId}-${log.episodeIndex ?? 's'}-${log.segmentId ?? 'a'}`}
+                              >
+                                <td className="px-3 py-2 font-semibold text-ink max-w-[160px] truncate">
+                                  {log.titleAr}
+                                </td>
+                                <td className="px-2 py-2 font-bold tabular-nums text-primary">
+                                  {pct}%
+                                </td>
+                                <td className="px-2 py-2 text-ink-muted tabular-nums">
+                                  {formatDurationAr(log.watchedSeconds)}
+                                </td>
+                                <td className="px-2 py-2 text-ink-muted tabular-nums ltr-isolate">
+                                  {log.playbackRate ? `${log.playbackRate}x` : '1x'}
+                                </td>
+                                <td className="px-2 py-2 tabular-nums">
+                                  {check ? `${check.scorePct}%` : '-'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Weak Spots Summary */}
+                <div className="space-y-2">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-ink">
+                    نقاط الضعف والأخطاء المتكررة ({weakSpotAnalysis.weakAreasAr.length})
+                  </h3>
+                  {weakSpotAnalysis.weakAreasAr.length === 0 &&
+                  recurringErrors.length === 0 ? (
+                    <p className="rounded-xl border border-success-border bg-success-tint/50 px-3 py-2 text-xs font-semibold text-success">
+                      أداء الطالب متوازن حالياً بدون نقاط ضعف حرجة.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {weakSpotAnalysis.weakAreasAr.slice(0, 4).map((area) => (
+                        <li
+                          key={area}
+                          className="rounded-lg border border-warning-border bg-warning-tint px-3 py-1.5 text-xs font-semibold text-warning-hover"
+                        >
+                          {area}
+                        </li>
+                      ))}
+                      {recurringErrors.slice(0, 3).map((err) => (
+                        <li
+                          key={`weak-${err.tag}-${err.exampleEn}`}
+                          className="rounded-lg border border-border-hairline bg-surface px-3 py-1.5 text-xs text-ink-muted flex items-center justify-between gap-2"
+                        >
+                          <span className="font-semibold text-ink">
+                            {err.tag}
+                          </span>
+                          <span className="text-[11px] ltr-isolate">
+                            {err.exampleEn} {'->'} {err.correctionEn}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {/* Right/Main: Live Teacher <-> Student Chat */}
+              <div
+                data-testid="teacher-direct-chat-card"
+                className="xl:col-span-6 rounded-2xl border border-primary-border bg-surface-muted/30 p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare
+                      className="h-5 w-5 text-primary"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <h2 className="text-base sm:text-lg font-extrabold text-ink">
+                        محادثة مباشرة مع الطالب {studentName}
+                      </h2>
+                      <p className="text-xs text-ink-muted">
+                        تواصل مباشر ثنائي الاتجاه مع إمكانية إرفاق أي مصدر أضفته
+                        للخطة.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="rounded-full border border-border-strong bg-surface px-2.5 py-0.5 text-xs font-bold text-ink tabular-nums">
+                    {teacherChatMessages.length} رسالة
+                  </span>
+                </div>
+
+                {/* Chat Thread */}
+                <div
+                  ref={chatScrollRef}
+                  data-testid="teacher-chat-messages-list"
+                  className="rounded-xl border border-border-hairline bg-surface p-3 sm:p-4 max-h-[380px] min-h-[220px] overflow-y-auto space-y-2.5"
+                >
+                  {teacherChatMessages.length === 0 ? (
+                    <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center space-y-2 px-4">
+                      <MessageSquare
+                        className="h-7 w-7 text-ink-subtle"
+                        aria-hidden="true"
+                      />
+                      <p className="text-xs sm:text-sm font-bold text-ink">
+                        لا توجد رسائل محادثة مباشرة بعد
+                      </p>
+                      <p className="text-xs text-ink-muted max-w-sm">
+                        أرسل رسالة ترحيب أو متابعة لـ {studentName} من الصندوق
+                        أدناه وستظهر فوراً في صفحة الطالب الرئيسية.
+                      </p>
+                    </div>
+                  ) : (
+                    teacherChatMessages.map((msg) => {
+                      const isTeacher = msg.senderRole === 'teacher';
+                      return (
+                        <div
+                          key={msg.id}
+                          className={`rounded-xl border p-3 space-y-1.5 text-xs ${
+                            isTeacher
+                              ? 'border-primary-border bg-primary-tint/45 ms-4'
+                              : 'border-success-border bg-success-tint/40 me-4'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`font-extrabold ${
+                                isTeacher ? 'text-primary' : 'text-success'
+                              }`}
+                            >
+                              {isTeacher ? 'المعلم' : 'الطالب'} ·{' '}
+                              {msg.senderName}
+                            </span>
+                            <span className="text-[11px] text-ink-subtle tabular-nums">
+                              {formatTimestampAr(msg.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-ink whitespace-pre-wrap leading-relaxed">
+                            {msg.text}
+                          </p>
+                          {msg.attachmentTitle || msg.attachmentUrl ? (
+                            <div className="pt-1">
+                              {msg.attachmentUrl ? (
+                                <a
+                                  href={msg.attachmentUrl}
+                                  target={
+                                    msg.attachmentUrl.startsWith('data:')
+                                      ? undefined
+                                      : '_blank'
+                                  }
+                                  rel={
+                                    msg.attachmentUrl.startsWith('data:')
+                                      ? undefined
+                                      : 'noopener noreferrer'
+                                  }
+                                  download={
+                                    msg.attachmentUrl.startsWith('data:')
+                                      ? msg.attachmentTitle || 'resource'
+                                      : undefined
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-2.5 py-1 text-[11px] font-bold text-primary hover:underline"
+                                >
+                                  <Paperclip
+                                    className="h-3 w-3 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {msg.attachmentTitle || 'فتح المرفق'}
+                                  </span>
+                                  <ExternalLink
+                                    className="h-3 w-3 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                </a>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 rounded-lg border border-border-hairline bg-surface px-2.5 py-1 text-[11px] font-bold text-ink-muted">
+                                  <Paperclip
+                                    className="h-3 w-3 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span>{msg.attachmentTitle}</span>
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Chat Composer */}
+                <form
+                  onSubmit={handleSendTeacherChat}
+                  data-testid="teacher-chat-form"
+                  className="space-y-3"
+                >
+                  {teacherResourcesList.length > 0 ? (
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="teacher-chat-attachment"
+                        className="block text-xs font-bold text-ink"
+                      >
+                        إرفاق مصدر مضاف من المعلم (اختياري)
+                      </label>
+                      <select
+                        id="teacher-chat-attachment"
+                        data-testid="teacher-chat-attach-select"
+                        value={chatAttachmentId}
+                        onChange={(e) => setChatAttachmentId(e.target.value)}
+                        className="w-full min-h-[38px] rounded-xl border border-border-strong bg-surface px-3 py-1.5 text-xs text-ink"
+                      >
+                        <option value="">بدون مرفق</option>
+                        {teacherResourcesList.map((res) => (
+                          <option key={res.id} value={res.id}>
+                            {res.titleAr} (اليوم {res.aiPlacedDayNumber} ·{' '}
+                            {res.aiTargetCefr})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="teacher-chat-message-input"
+                      className="block text-xs font-bold text-ink"
+                    >
+                      رسالة جديدة للطالب {studentName}
+                    </label>
+                    <textarea
+                      id="teacher-chat-message-input"
+                      data-testid="teacher-chat-input"
+                      rows={3}
+                      value={chatText}
+                      onChange={(e) => setChatText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === 'Enter' &&
+                          !e.shiftKey &&
+                          !e.nativeEvent.isComposing
+                        ) {
+                          e.preventDefault();
+                          void handleSendTeacherChat(
+                            e as unknown as FormEvent,
+                          );
+                        }
+                      }}
+                      placeholder={`اكتب رسالتك المباشرة إلى ${studentName} (مثال: أحسنت في درس اليوم، راجع المرفق قبل التمرين القادم)...`}
+                      className="w-full rounded-xl border border-border-strong bg-surface p-3 text-sm text-ink placeholder:text-ink-subtle"
+                    />
+                  </div>
+
+                  {chatFeedback ? (
+                    <div
+                      role="status"
+                      className={`rounded-xl border px-3 py-2 text-xs font-semibold flex items-center gap-2 ${
+                        chatFeedback.ok
+                          ? 'border-success-border bg-success-tint text-success'
+                          : 'border-danger-border bg-danger-tint text-danger'
+                      }`}
+                    >
+                      {chatFeedback.ok ? (
+                        <CheckCircle2
+                          className="h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <AlertCircle
+                          className="h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{chatFeedback.text}</span>
+                    </div>
+                  ) : null}
+
+                  <button
+                    type="submit"
+                    data-testid="teacher-chat-send-btn"
+                    disabled={isSendingChat}
+                    data-loading={isSendingChat ? 'true' : undefined}
+                    className="studio-btn studio-btn-primary w-full min-h-[44px] text-sm font-bold"
+                  >
+                    <Send className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {isSendingChat
+                        ? 'جاري إرسال الرسالة...'
+                        : 'إرسال رسالة مباشرة للطالب'}
+                    </span>
+                  </button>
+                </form>
+              </div>
+            </div>
+          ) : null}
+        </section>
+
+        {/* Teacher Resource & File Uploader + AI Plan Placement */}
+        <section
+          data-testid="teacher-resource-uploader-section"
+          className="studio-card p-4 sm:p-6 space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary-border bg-primary-tint text-primary">
+                <FolderPlus className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold text-ink">
+                  إضافة مصدر أو ملف للطالب + تحديد موضعه بالـ AI
+                </h2>
+                <p className="text-xs text-ink-muted">
+                  أضف رابط فيديو يوتيوب، مقالاً تعليمياً، أو ملف PDF/نصي ليقوم
+                  المساعد الذكي بتحديد اليوم والدرس الأنسب له في خطة {studentName}.
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full border border-border-strong bg-surface-muted px-3 py-1 text-xs font-bold text-ink tabular-nums">
+              المصادر المضافة: {teacherResourcesList.length}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Form: Add resource or upload file */}
+            <form
+              onSubmit={handleAddAndPlaceTeacherResource}
+              data-testid="teacher-resource-form"
+              className="lg:col-span-6 rounded-2xl border border-primary-border bg-surface-muted/40 p-4 sm:p-5 space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="teacher-resource-title"
+                    className="block text-xs font-bold text-ink"
+                  >
+                    عنوان المصدر أو الملف
+                  </label>
+                  <input
+                    id="teacher-resource-title"
+                    data-testid="teacher-resource-title-input"
+                    type="text"
+                    value={resourceTitleAr}
+                    onChange={(e) => setResourceTitleAr(e.target.value)}
+                    placeholder="مثال: English Phonics Practice Sheet"
+                    className="w-full min-h-[40px] rounded-xl border border-border-strong bg-surface px-3 py-2 text-xs sm:text-sm text-ink placeholder:text-ink-subtle"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="teacher-resource-kind"
+                    className="block text-xs font-bold text-ink"
+                  >
+                    نوع المصدر
+                  </label>
+                  <select
+                    id="teacher-resource-kind"
+                    data-testid="teacher-resource-kind-select"
+                    value={resourceKind}
+                    onChange={(e) =>
+                      setResourceKind(
+                        e.target.value as TeacherAttachedResource['kind'],
+                      )
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-border-strong bg-surface px-3 py-2 text-xs sm:text-sm text-ink"
+                  >
+                    <option value="youtube">فيديو يوتيوب (youtube)</option>
+                    <option value="article_link">
+                      رابط مقال أو موقع (article_link)
+                    </option>
+                    <option value="pdf_file">
+                      ملف PDF أو مستند (pdf_file)
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="teacher-resource-url"
+                  className="block text-xs font-bold text-ink"
+                >
+                  رابط المصدر (URL — مطلوب ليوتيوب أو الروابط)
+                </label>
+                <input
+                  id="teacher-resource-url"
+                  data-testid="teacher-resource-url-input"
+                  type="url"
+                  dir="ltr"
+                  value={resourceUrl}
+                  onChange={(e) => setResourceUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=... or https://..."
+                  className="w-full min-h-[40px] rounded-xl border border-border-strong bg-surface px-3 py-2 text-xs sm:text-sm text-ink placeholder:text-ink-subtle"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="teacher-resource-file"
+                  className="block text-xs font-bold text-ink"
+                >
+                  أو رفع ملف من جهازك (PDF / TXT / MD / DOC — أقل من 400 كيلوبايت)
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor="teacher-resource-file"
+                    className="studio-btn min-h-[38px] px-3 text-xs font-bold cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    <span>اختيار ملف</span>
+                  </label>
+                  <input
+                    ref={resourceFileInputRef}
+                    id="teacher-resource-file"
+                    data-testid="teacher-resource-file-input"
+                    type="file"
+                    accept=".pdf,.txt,.md,.doc,.docx"
+                    onChange={handleResourceFileChange}
+                    className="sr-only"
+                  />
+                  {uploadedFileName ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-success-border bg-success-tint px-2.5 py-1 text-[11px] font-bold text-success">
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="ltr-isolate">{uploadedFileName}</span>
+                      <button
+                        type="button"
+                        onClick={handleClearUploadedFile}
+                        aria-label="إزالة الملف المختار"
+                        className="rounded-full p-0.5 hover:bg-surface"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-ink-muted">
+                      لا يوجد ملف مرفوع حالياً
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="teacher-resource-notes"
+                  className="block text-xs font-bold text-ink"
+                >
+                  ملاحظات المعلم (تساعد الـ AI على وضع المصدر في الدرس الدقيق)
+                </label>
+                <textarea
+                  id="teacher-resource-notes"
+                  data-testid="teacher-resource-notes-input"
+                  rows={2}
+                  value={resourceNotesAr}
+                  onChange={(e) => setResourceNotesAr(e.target.value)}
+                  placeholder="مثال: تدريب عملي على نطق P/B والحروف المتحركة لدرس البداية A0..."
+                  className="w-full rounded-xl border border-border-strong bg-surface p-3 text-xs sm:text-sm text-ink placeholder:text-ink-subtle"
+                />
+              </div>
+
+              {resourceFeedback ? (
+                <div
+                  role="status"
+                  data-testid="teacher-resource-ai-banner"
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1 ${
+                    resourceFeedback.ok
+                      ? 'border-success-border bg-success-tint text-success'
+                      : 'border-danger-border bg-danger-tint text-danger'
+                  }`}
+                >
+                  <div className="flex items-start gap-2 font-bold">
+                    {resourceFeedback.ok ? (
+                      <Sparkles
+                        className="h-4 w-4 shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <AlertCircle
+                        className="h-4 w-4 shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{resourceFeedback.text}</span>
+                  </div>
+                  {resourceFeedback.placedResource ? (
+                    <p className="text-[11px] font-semibold ps-6">
+                      الموضع المعتمد: اليوم{' '}
+                      {resourceFeedback.placedResource.aiPlacedDayNumber} ·{' '}
+                      {lessonByIdMap.get(
+                        resourceFeedback.placedResource.aiTargetLessonId,
+                      )?.titleAr ??
+                        resourceFeedback.placedResource.aiTargetLessonId}{' '}
+                      ({resourceFeedback.placedResource.aiTargetCefr})
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                data-testid="teacher-resource-submit-btn"
+                disabled={isPlacingResource}
+                data-loading={isPlacingResource ? 'true' : undefined}
+                className="studio-btn studio-btn-primary w-full min-h-[46px] text-sm font-bold"
+              >
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {isPlacingResource
+                    ? 'جاري تحليل المحتوى وتحديد موضعه بالـ AI...'
+                    : 'إضافة وتحليل موضعها بالخطة بالـ AI'}
+                </span>
+              </button>
+            </form>
+
+            {/* List of AI-placed Teacher Resources */}
+            <div className="lg:col-span-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                  المصادر والملفات المضافة والموضوعة بالـ AI (
+                  {teacherResourcesList.length})
+                </h3>
+              </div>
+
+              {teacherResourcesList.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border-strong bg-surface-muted p-6 text-center space-y-2">
+                  <FileText
+                    className="h-8 w-8 mx-auto text-ink-subtle"
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm font-bold text-ink">
+                    لم تُضف مصادر أو ملفات بعد
+                  </p>
+                  <p className="text-xs text-ink-muted max-w-md mx-auto">
+                    أضف أي فيديو أو رابط أو ورقة عمل من النموذج المجاور وسيحدد
+                    الذكاء الاصطناعي اليوم والدرس المناسبين لـ {studentName}
+                    تلقائياً.
+                  </p>
+                </div>
+              ) : (
+                <ul
+                  data-testid="teacher-resources-list"
+                  className="space-y-3 max-h-[480px] overflow-y-auto pe-1"
+                >
+                  {teacherResourcesList.map((res) => {
+                    const kindMeta = RESOURCE_KIND_META[res.kind] ?? {
+                      labelAr: res.kind,
+                      badgeClass:
+                        'border-border-strong bg-surface-muted text-ink-muted',
+                    };
+                    const targetLesson = lessonByIdMap.get(res.aiTargetLessonId);
+                    const openHref = res.url || res.fileDataUrl;
+
+                    return (
+                      <li
+                        key={res.id}
+                        className="rounded-2xl border border-border-hairline bg-surface-muted/50 p-4 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-extrabold text-ink">
+                                {res.titleAr}
+                              </span>
+                              <span
+                                className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${kindMeta.badgeClass}`}
+                              >
+                                {kindMeta.labelAr}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-ink-subtle">
+                              أضافها: {res.addedByTeacherName} ·{' '}
+                              {formatTimestampAr(res.createdAt)}
+                              {res.fileName ? ` · الملف: ${res.fileName}` : ''}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-primary-border bg-primary-tint/50 px-3 py-2 text-xs space-y-1">
+                          <p className="font-extrabold text-primary flex items-center gap-1.5">
+                            <Sparkles
+                              className="h-3.5 w-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              وضعها AI في: اليوم {res.aiPlacedDayNumber} ·{' '}
+                              {targetLesson?.titleAr ?? res.aiTargetLessonId} (
+                              {res.aiTargetCefr})
+                            </span>
+                          </p>
+                          <p className="text-ink-muted leading-relaxed">
+                            {res.aiPlacementReasonAr}
+                          </p>
+                        </div>
+
+                        {res.notesAr ? (
+                          <p className="text-xs text-ink-muted">
+                            ملاحظة المعلم: {res.notesAr}
+                          </p>
+                        ) : null}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          {openHref ? (
+                            <a
+                              href={openHref}
+                              target={
+                                openHref.startsWith('data:')
+                                  ? undefined
+                                  : '_blank'
+                              }
+                              rel={
+                                openHref.startsWith('data:')
+                                  ? undefined
+                                  : 'noopener noreferrer'
+                              }
+                              download={
+                                openHref.startsWith('data:')
+                                  ? res.fileName || `${res.titleAr}.pdf`
+                                  : undefined
+                              }
+                              className="studio-btn min-h-[34px] px-3 text-xs font-bold"
+                            >
+                              <ExternalLink
+                                className="h-3.5 w-3.5 text-primary"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {openHref.startsWith('data:')
+                                  ? 'تحميل / فتح الملف'
+                                  : 'فتح المصدر'}
+                              </span>
+                            </a>
+                          ) : null}
+
+                          <button
+                            type="button"
+                            onClick={() => handleShareResourceInChat(res)}
+                            className="studio-btn min-h-[34px] px-3 text-xs font-bold"
+                          >
+                            <Paperclip
+                              className="h-3.5 w-3.5 text-primary"
+                              aria-hidden="true"
+                            />
+                            <span>إرفاق في شات الطالب</span>
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
         </section>
       </div>
     </div>

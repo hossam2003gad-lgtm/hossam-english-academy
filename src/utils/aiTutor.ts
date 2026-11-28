@@ -27,10 +27,14 @@ import {
 import {
   analyzeProgressAndEvolvePlan,
   analyzeWeakSpots,
+  buildPersonalTeacherDailyPlan,
   getLearnerProgressReport,
   getResourcePlanFit,
   getScheduleMetrics,
+  getStudyDates,
   isLessonUnlocked,
+  recordSiteActivityEvent,
+  switchTodayLessonByPreference,
 } from '@/utils/scheduler';
 import type {
   AiBrainPlanDecision,
@@ -55,6 +59,7 @@ import type {
   RankSourcesAndPickNextLessonOptions,
   StudyTask,
   TaskPriority,
+  TeacherAttachedResource,
   TimeSlot,
   TutorTaskRole,
   VideoResource,
@@ -3818,6 +3823,989 @@ export async function rankSourcesAndPickNextLessonWithAi(
     createdAt: new Date().toISOString(),
   };
 }
+
+// ===========================================================================
+// V8 AI Teacher Resource Placement, Role Welcome Summary & 3D Bee Assistant
+// ===========================================================================
+
+async function requestRouterOrCorsReply(
+  aiSettings: AiTutorSettings,
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  fetchImpl: typeof fetch,
+  callConfig?: {
+    temperature?: number;
+    maxTokens?: number;
+    taskRole?: TutorTaskRole;
+  },
+): Promise<{ reply: string; providerId: AiProviderId; model: string } | null> {
+  const { proxyRes, proxyProvider, chosenModel } = await callProxyWithAutoPoolFallback(
+    aiSettings,
+    messages,
+    fetchImpl,
+    callConfig,
+  );
+
+  if (proxyRes?.reply) {
+    return {
+      reply: proxyRes.reply,
+      providerId: proxyRes.provider ?? proxyProvider,
+      model: proxyRes.model ?? chosenModel,
+    };
+  }
+
+  if (!proxyRes?.proxyBackendResponded) {
+    const mergedKeyPool = buildMergedKeyPoolMap(aiSettings.apiKeys);
+    for (const corsProv of KEY_POOL_PROVIDER_ORDER) {
+      if (corsProv === 'local' || corsProv === 'auto') continue;
+      const keysForProv = mergedKeyPool[corsProv];
+      if (!keysForProv || keysForProv.length === 0) continue;
+      const corsInfo = getAiProviderById(corsProv);
+      if (!corsInfo.supportsBrowserCors) continue;
+      const directReply = await tryDirectBrowserCall(
+        corsProv,
+        corsInfo.defaultModel,
+        keysForProv,
+        messages,
+        fetchImpl,
+      );
+      if (directReply) {
+        return {
+          reply: directReply,
+          providerId: corsProv,
+          model: corsInfo.defaultModel,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+function parseYouTubeUrlInfo(rawUrl?: string): {
+  videoId?: string;
+  playlistId?: string;
+} {
+  const clean = (rawUrl ?? '').trim();
+  if (!clean) return {};
+
+  let videoId: string | undefined;
+  let playlistId: string | undefined;
+
+  try {
+    const parsed = new URL(clean);
+    const listParam = parsed.searchParams.get('list')?.trim();
+    if (listParam && /^[A-Za-z0-9_-]{8,}$/.test(listParam)) {
+      playlistId = listParam;
+    }
+
+    const vParam = parsed.searchParams.get('v')?.trim();
+    if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) {
+      videoId = vParam;
+    } else if (parsed.hostname.includes('youtu.be')) {
+      const seg = parsed.pathname.replace(/^\/+/, '').split('/')[0];
+      if (seg && /^[A-Za-z0-9_-]{11}$/.test(seg)) {
+        videoId = seg;
+      }
+    } else {
+      const pathMatch = /\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})/i.exec(
+        parsed.pathname,
+      );
+      if (pathMatch) {
+        videoId = pathMatch[1];
+      }
+    }
+  } catch {
+    const idFallback =
+      /(?:v=|youtu\.be\/|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/i.exec(clean);
+    if (idFallback) videoId = idFallback[1];
+    const listFallback = /[?&]list=([A-Za-z0-9_-]{8,})/i.exec(clean);
+    if (listFallback) playlistId = listFallback[1];
+  }
+
+  return { videoId, playlistId };
+}
+
+const RESOURCE_TOPIC_RULES: Array<{
+  lessonId: string;
+  pattern: RegExp;
+  weight: number;
+}> = [
+  {
+    lessonId: 'lesson-1-alphabet-greetings',
+    pattern: /حروف(?!\s*الجر)|أبجد|صوتيات|نطق|مخارج|أصوات|phonics|alphabet|vowels|letters|sounds|rachel|pronunciation/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-2-numbers-polite',
+    pattern: /أرقام|ألوان|لطف|اعتذار|numbers|colors|polite|please|sorry/i,
+    weight: 7,
+  },
+  {
+    lessonId: 'lesson-3-pronouns-to-be',
+    pattern: /ضمائر|كينونة|pronouns|to\s*be|am\s*is\s*are/i,
+    weight: 7,
+  },
+  {
+    lessonId: 'lesson-4-articles-objects',
+    pattern: /أدوات|تعريف|تنكير|articles|singular|plural|objects/i,
+    weight: 7,
+  },
+  {
+    lessonId: 'lesson-5-present-questions',
+    pattern: /قواعد|مضارع\s*بسيط|روتين|grammar|present\s*simple|do\s*does|tense/i,
+    weight: 7,
+  },
+  {
+    lessonId: 'lesson-6-prepositions-rescue',
+    pattern: /حروف\s*الجر|prepositions|in\s*on\s*at|since\s*for/i,
+    weight: 9,
+  },
+  {
+    lessonId: 'lesson-7-listening-family-city',
+    pattern: /استماع|سماع|بودكاست|listening|podcast|bbc|easy\s*english|voa|audio|comprehension/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-8-past-simple',
+    pattern: /ماضي|قصة|قصص|أفعال\s*شاذة|past\s*simple|irregular|story/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-9-daily-errands',
+    pattern: /محادثة|حوار|تحدث|مقهى|سفر|تسوق|conversation|dialogue|speaking|cafe|travel|errands/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-10-future-plans',
+    pattern: /مستقبل|خطط|future|will|going\s*to/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-11-opinions-connectors',
+    pattern: /رأي|روابط|connectors|opinion|however|although|essay/i,
+    weight: 8,
+  },
+  {
+    lessonId: 'lesson-12-present-perfect-fluency',
+    pattern: /عمل|مهني|تقنية|برمجة|تداول|ذكاء|شبكات|مقابلة|مضارع\s*تام|تقرير|work|career|tech|trading|xauusd|ai|python|react|docker|nginx|interview|present\s*perfect|business|ted/i,
+    weight: 9,
+  },
+];
+
+function analyzeTeacherResourceLocally(
+  state: AppState,
+  input: {
+    titleAr: string;
+    kind: TeacherAttachedResource['kind'];
+    url?: string;
+    fileName?: string;
+    notesAr?: string;
+  },
+): {
+  aiPlacedDayNumber: number;
+  aiTargetLessonId: string;
+  aiTargetCefr: CefrLevel;
+  aiPlacementReasonAr: string;
+} {
+  const hay = `${input.titleAr} ${input.notesAr ?? ''} ${input.fileName ?? ''} ${input.url ?? ''}`.trim();
+  const explicitCefrMatch = /\b(A0|A1|A2|B1|B2|C1)\b/i.exec(hay);
+  const explicitCefr = explicitCefrMatch
+    ? (explicitCefrMatch[1].toUpperCase() as CefrLevel)
+    : undefined;
+
+  const studyDates = getStudyDates(
+    state.settings.startDate,
+    state.settings.targetDate,
+  );
+  const totalDays = Math.max(1, studyDates.length);
+  const activeIdxRaw = studyDates.findIndex(
+    (d) => d >= state.settings.currentDate,
+  );
+  const activeDayIndex = activeIdxRaw >= 0 ? activeIdxRaw + 1 : 1;
+
+  const scores = new Map<string, number>();
+  for (const rule of RESOURCE_TOPIC_RULES) {
+    if (rule.pattern.test(hay)) {
+      scores.set(rule.lessonId, (scores.get(rule.lessonId) ?? 0) + rule.weight);
+    }
+  }
+
+  let targetLesson: InteractiveLesson | undefined;
+  if (scores.size > 0) {
+    let bestId = '';
+    let bestScore = -1;
+    for (const lesson of INTERACTIVE_LESSONS) {
+      let sc = scores.get(lesson.id) ?? 0;
+      if (sc > 0 && explicitCefr && lesson.cefrLevel === explicitCefr) {
+        sc += 3;
+      }
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestId = lesson.id;
+      }
+    }
+    targetLesson = getLessonById(bestId);
+  }
+
+  if (!targetLesson && explicitCefr) {
+    targetLesson =
+      INTERACTIVE_LESSONS.find((l) => l.cefrLevel === explicitCefr) ??
+      (explicitCefr === 'B2' || explicitCefr === 'C1'
+        ? INTERACTIVE_LESSONS[INTERACTIVE_LESSONS.length - 1]
+        : undefined);
+  }
+
+  if (!targetLesson) {
+    const progress = getLearnerProgressReport(state);
+    targetLesson =
+      INTERACTIVE_LESSONS.find(
+        (l) => l.orderIndex === progress.unlockedStepNumber,
+      ) ?? INTERACTIVE_LESSONS[0];
+  }
+
+  const aiTargetCefr: CefrLevel = explicitCefr ?? targetLesson.cefrLevel;
+  const aiPlacedDayNumber = Math.min(
+    totalDays,
+    Math.max(activeDayIndex, targetLesson.dayNumber),
+  );
+
+  const kindLabelAr =
+    input.kind === 'youtube'
+      ? 'فيديو يوتيوب'
+      : input.kind === 'pdf_file'
+        ? 'ملف تدريبي'
+        : input.kind === 'audio_note'
+          ? 'ملاحظة صوتية'
+          : 'مقال أو رابط إثرائي';
+
+  const aiPlacementReasonAr = cleanCoachOutputText(
+    `صنّف الذكاء الاصطناعي هذا الـ${kindLabelAr} ضمن مستوى ${aiTargetCefr} وربطه بدرس «${targetLesson.titleAr}» في اليوم ${aiPlacedDayNumber} لتعزيز نفس المهارة في توقيتها المثالي.`,
+  );
+
+  return {
+    aiPlacedDayNumber,
+    aiTargetLessonId: targetLesson.id,
+    aiTargetCefr,
+    aiPlacementReasonAr,
+  };
+}
+
+export async function analyzeAndPlaceTeacherResourceWithAi(
+  state: AppState,
+  input: {
+    titleAr: string;
+    kind: TeacherAttachedResource['kind'];
+    url?: string;
+    fileDataUrl?: string;
+    fileName?: string;
+    notesAr?: string;
+    addedByTeacherName: string;
+    fetchFn?: typeof fetch;
+  },
+): Promise<{
+  nextState: AppState;
+  placedResource: TeacherAttachedResource;
+  explanationAr: string;
+}> {
+  const cleanTitle =
+    cleanCoachOutputText(input.titleAr) ||
+    input.fileName?.trim() ||
+    'مصدر تعليمي مضاف من المعلم';
+  const cleanTeacher =
+    cleanCoachOutputText(input.addedByTeacherName) ||
+    state.teacherMonitor?.teacherNameAr ||
+    'المعلم المشرف';
+  const cleanNotes = input.notesAr?.trim()
+    ? cleanCoachOutputText(input.notesAr)
+    : undefined;
+  const cleanUrl = input.url?.trim() || undefined;
+  const cleanFileName = input.fileName?.trim() || undefined;
+  const cleanFileDataUrl = input.fileDataUrl?.trim() || undefined;
+
+  const localPick = analyzeTeacherResourceLocally(state, {
+    titleAr: cleanTitle,
+    kind: input.kind,
+    url: cleanUrl,
+    fileName: cleanFileName,
+    notesAr: cleanNotes,
+  });
+
+  const studyDates = getStudyDates(
+    state.settings.startDate,
+    state.settings.targetDate,
+  );
+  const totalDays = Math.max(1, studyDates.length);
+
+  let aiPlacedDayNumber = localPick.aiPlacedDayNumber;
+  let aiTargetLessonId = localPick.aiTargetLessonId;
+  let aiTargetCefr: CefrLevel = localPick.aiTargetCefr;
+  let aiPlacementReasonAr = localPick.aiPlacementReasonAr;
+
+  const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const configuredProviderId = aiSettings.providerId ?? 'auto';
+  const fetchImpl = input.fetchFn ?? globalThis.fetch;
+
+  if (configuredProviderId !== 'local' && typeof fetchImpl === 'function') {
+    const lessonsSummary = INTERACTIVE_LESSONS.map(
+      (l) => `${l.id} (Day ${l.dayNumber}, ${l.cefrLevel}): ${l.titleEn} — ${l.titleAr}`,
+    ).join('\n');
+
+    const placementMessages: Array<{
+      role: 'system' | 'user' | 'assistant';
+      content: string;
+    }> = [
+      {
+        role: 'system',
+        content: [
+          'You are the curriculum planner AI for Hossam English Learning Academy.',
+          'A supervising teacher attached a learning resource or file for Hossam. Choose the best day (1..' + totalDays + '), interactive lesson ID from the provided list, CEFR level (A0|A1|A2|B1|B2|C1), and write a warm, specific 1-2 sentence Arabic placement reason (ZERO emojis).',
+          'Respond ONLY with valid JSON:',
+          '{"aiPlacedDayNumber": number, "aiTargetLessonId": string, "aiTargetCefr": "A0"|"A1"|"A2"|"B1"|"B2"|"C1", "aiPlacementReasonAr": string}',
+        ].join('\n'),
+      },
+      {
+        role: 'user',
+        content: [
+          `Resource Title: ${cleanTitle}`,
+          `Kind: ${input.kind}`,
+          cleanUrl ? `URL: ${cleanUrl}` : '',
+          cleanFileName ? `File Name: ${cleanFileName}` : '',
+          cleanNotes ? `Teacher Notes: ${cleanNotes}` : '',
+          `Student Active Level: ${state.settings.currentLevel}, Goal: ${state.settings.learningGoal}`,
+          `Available Lessons:\n${lessonsSummary}`,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      },
+    ];
+
+    const aiOut = await requestRouterOrCorsReply(
+      aiSettings,
+      placementMessages,
+      fetchImpl,
+      { temperature: 0.2, maxTokens: 450 },
+    );
+    if (aiOut?.reply) {
+      const parsed = extractJsonObjectFromText(aiOut.reply);
+      if (parsed) {
+        const candidateLesson =
+          typeof parsed.aiTargetLessonId === 'string'
+            ? getLessonById(parsed.aiTargetLessonId.trim())
+            : undefined;
+        if (candidateLesson) {
+          aiTargetLessonId = candidateLesson.id;
+        }
+        const rawCefr =
+          typeof parsed.aiTargetCefr === 'string'
+            ? parsed.aiTargetCefr.trim().toUpperCase()
+            : '';
+        if (
+          rawCefr === 'A0' ||
+          rawCefr === 'A1' ||
+          rawCefr === 'A2' ||
+          rawCefr === 'B1' ||
+          rawCefr === 'B2' ||
+          rawCefr === 'C1'
+        ) {
+          aiTargetCefr = rawCefr;
+        } else if (candidateLesson) {
+          aiTargetCefr = candidateLesson.cefrLevel;
+        }
+        if (
+          typeof parsed.aiPlacedDayNumber === 'number' &&
+          Number.isFinite(parsed.aiPlacedDayNumber)
+        ) {
+          aiPlacedDayNumber = Math.min(
+            totalDays,
+            Math.max(1, Math.round(parsed.aiPlacedDayNumber)),
+          );
+        } else if (candidateLesson) {
+          aiPlacedDayNumber = Math.min(
+            totalDays,
+            Math.max(1, candidateLesson.dayNumber),
+          );
+        }
+        if (
+          typeof parsed.aiPlacementReasonAr === 'string' &&
+          parsed.aiPlacementReasonAr.trim()
+        ) {
+          aiPlacementReasonAr = cleanCoachOutputText(parsed.aiPlacementReasonAr);
+        }
+      }
+    }
+  }
+
+  const targetLesson =
+    getLessonById(aiTargetLessonId) ?? INTERACTIVE_LESSONS[0];
+  const nowIso = new Date().toISOString();
+  const resourceId = `tres-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const placedResource: TeacherAttachedResource = {
+    id: resourceId,
+    titleAr: cleanTitle,
+    kind: input.kind,
+    ...(cleanUrl ? { url: cleanUrl } : {}),
+    ...(cleanFileDataUrl ? { fileDataUrl: cleanFileDataUrl } : {}),
+    ...(cleanFileName ? { fileName: cleanFileName } : {}),
+    ...(cleanNotes ? { notesAr: cleanNotes } : {}),
+    addedByTeacherName: cleanTeacher,
+    aiPlacedDayNumber,
+    aiTargetLessonId: targetLesson.id,
+    aiTargetCefr,
+    aiPlacementReasonAr,
+    createdAt: nowIso,
+  };
+
+  let nextCustomResources = state.customResources;
+  let nextActiveTrackIds = state.settings.activeTrackIds;
+  let linkedVideoId: string | undefined;
+
+  if (input.kind === 'youtube' && cleanUrl) {
+    const yt = parseYouTubeUrlInfo(cleanUrl);
+    const customVideoId = `res-teacher-${resourceId}`;
+    linkedVideoId = customVideoId;
+    const videoResource: VideoResource = {
+      id: customVideoId,
+      kind: yt.playlistId && !yt.videoId ? 'playlist' : 'video',
+      titleAr: cleanTitle,
+      channel: `إضافة المعلم (${cleanTeacher})`,
+      category: 'custom',
+      descriptionAr: cleanNotes || aiPlacementReasonAr,
+      youtubeUrl: cleanUrl,
+      ...(yt.videoId ? { videoId: yt.videoId } : {}),
+      ...(yt.playlistId ? { playlistId: yt.playlistId } : {}),
+      estMinutes: 15,
+      dayHint: aiPlacedDayNumber,
+      slotHint: 'morning2',
+      priority: 'high',
+      cefrLevel: aiTargetCefr,
+      track: 'custom',
+      isCustom: true,
+      whyRecommendedAr: aiPlacementReasonAr,
+      tags: ['teacher-added', aiTargetCefr],
+    };
+    nextCustomResources = [videoResource, ...state.customResources];
+    nextActiveTrackIds = Array.from(
+      new Set([...state.settings.activeTrackIds, customVideoId]),
+    );
+  }
+
+  const targetDate =
+    studyDates[Math.min(studyDates.length - 1, Math.max(0, aiPlacedDayNumber - 1))] ??
+    state.settings.currentDate;
+
+  const newTask: StudyTask = {
+    id: `task-teacher-res-${resourceId}`,
+    dayIndex: aiPlacedDayNumber,
+    scheduledDate: targetDate,
+    slot: 'morning2',
+    titleAr: `مصدر المعلم: ${cleanTitle}`,
+    descriptionAr: cleanNotes || aiPlacementReasonAr,
+    priority: 'high',
+    estMinutes: 15,
+    kind: linkedVideoId ? 'video' : 'practice',
+    ...(linkedVideoId ? { resourceId: linkedVideoId } : {}),
+    status: 'pending',
+    completedEpisodes: [],
+    completedMinutes: 0,
+    notesAr: `وضعها AI في: اليوم ${aiPlacedDayNumber} · ${targetLesson.titleAr} (${targetLesson.id})`,
+    planSuitabilityScore: 95,
+    planMatchReasonAr: aiPlacementReasonAr,
+  };
+
+  const placementNote = `أضاف المعلم «${cleanTitle}» ووضعها AI في اليوم ${aiPlacedDayNumber} (${targetLesson.titleAr} · ${aiTargetCefr}).`;
+
+  let nextState: AppState = {
+    ...state,
+    settings: {
+      ...state.settings,
+      activeTrackIds: nextActiveTrackIds,
+    },
+    customResources: nextCustomResources,
+    tasks: [...state.tasks, newTask],
+    teacherResources: [placedResource, ...(state.teacherResources ?? [])].slice(
+      0,
+      60,
+    ),
+    smartPlanNotesAr: [
+      placementNote,
+      ...(state.smartPlanNotesAr ?? []).filter((n) => n !== placementNote).slice(0, 4),
+    ],
+    updatedAt: nowIso,
+  };
+
+  nextState = recordSiteActivityEvent(nextState, {
+    kind: 'teacher_resource',
+    titleAr: `مصدر جديد من المعلم (${cleanTeacher}): ${cleanTitle}`,
+    detailAr: `وضعها AI في اليوم ${aiPlacedDayNumber} · ${targetLesson.titleAr} (${aiTargetCefr})`,
+    routeTab: 'today',
+    lessonId: targetLesson.id,
+    ...(linkedVideoId ? { resourceId: linkedVideoId } : {}),
+  });
+
+  const explanationAr = cleanCoachOutputText(
+    `تمت إضافة «${cleanTitle}» ووضعها الذكاء الاصطناعي في اليوم ${aiPlacedDayNumber} ضمن درس «${targetLesson.titleAr}» (مستوى ${aiTargetCefr}). ${aiPlacementReasonAr}`,
+  );
+
+  return {
+    nextState,
+    placedResource,
+    explanationAr,
+  };
+}
+
+function isStudentCurrentlyActive(state: AppState): {
+  isActiveNow: boolean;
+  statusLabelAr: string;
+} {
+  const p = state.studentPresence;
+  if (!p) {
+    return {
+      isActiveNow: false,
+      statusLabelAr: 'لم يسجل حضور مباشر في هذه الجلسة بعد',
+    };
+  }
+  const ageMs = Date.now() - (Date.parse(p.lastSeenAt || '') || 0);
+  const isActiveNow = Boolean(p.isOnline && Number.isFinite(ageMs) && ageMs < 95_000);
+  if (isActiveNow) {
+    const lessonPart = p.currentLessonTitleAr
+      ? ` · داخل: ${p.currentLessonTitleAr}`
+      : '';
+    return {
+      isActiveNow: true,
+      statusLabelAr: `نشط الآن في الموقع (${p.currentTabAr}${lessonPart})`,
+    };
+  }
+  const minsAgo =
+    Number.isFinite(ageMs) && ageMs >= 0
+      ? Math.max(1, Math.round(ageMs / 60_000))
+      : undefined;
+  return {
+    isActiveNow: false,
+    statusLabelAr: minsAgo
+      ? `غير متصل حالياً · آخر ظهور منذ ${minsAgo} دقيقة (${p.currentTabAr})`
+      : `غير متصل حالياً · آخر تبويب: ${p.currentTabAr}`,
+  };
+}
+
+function resolveActiveTodayLessonForBee(state: AppState): InteractiveLesson {
+  const latestSwapEvent = (state.studyTelemetry?.recentEvents ?? []).find(
+    (ev) => ev.kind === 'lesson_swapped' && Boolean(ev.lessonId),
+  );
+  if (latestSwapEvent?.lessonId) {
+    const swappedLesson = getLessonById(latestSwapEvent.lessonId);
+    if (swappedLesson) {
+      const hasIncompleteSwapTask = state.tasks.some(
+        (t) =>
+          t.status !== 'completed' &&
+          (t.id === `task-lesson-swap-${swappedLesson.id}` ||
+            t.notesAr?.includes(swappedLesson.id) ||
+            (swappedLesson.linkedResourceId &&
+              t.resourceId === swappedLesson.linkedResourceId)),
+      );
+      if (hasIncompleteSwapTask) {
+        return swappedLesson;
+      }
+    }
+  }
+
+  const activeSwapTask = state.tasks.find(
+    (t) => t.status !== 'completed' && t.id.startsWith('task-lesson-swap-'),
+  );
+  if (activeSwapTask) {
+    const byId = getLessonById(
+      activeSwapTask.id.slice('task-lesson-swap-'.length),
+    );
+    if (byId) return byId;
+  }
+
+  const promotedTask = state.tasks.find(
+    (t) =>
+      t.status !== 'completed' &&
+      t.slot === 'morning1' &&
+      t.priority === 'critical' &&
+      t.notesAr?.includes('درس اليوم المختار'),
+  );
+  if (promotedTask?.notesAr) {
+    const match = /\b(lesson-\d{1,2}-[a-z0-9-]+)\b/i.exec(promotedTask.notesAr);
+    if (match) {
+      const byNote = getLessonById(match[1]);
+      if (byNote) return byNote;
+    }
+  }
+
+  const dailyPlan = buildPersonalTeacherDailyPlan(state);
+  return getLessonById(dailyPlan.activeLessonId) ?? INTERACTIVE_LESSONS[0];
+}
+
+export function buildRoleWelcomeSummaryAr(
+  state: AppState,
+  role: 'student' | 'teacher',
+): {
+  greetingAr: string;
+  summaryAr: string;
+  speakTextEn: string;
+  highlightsAr: string[];
+} {
+  const userName = state.settings.userName || 'حسام';
+  const teacherName = state.teacherMonitor?.teacherNameAr?.trim() || 'المعلم المشرف';
+  const progress = getLearnerProgressReport(state);
+  const metrics = getScheduleMetrics(state);
+  const weak = analyzeWeakSpots(state);
+  const todayLesson = resolveActiveTodayLessonForBee(state);
+  const evolution = analyzeProgressAndEvolvePlan(state);
+  const presenceInfo = isStudentCurrentlyActive(state);
+  const activeDirectivesCount = (state.teacherDirectives ?? []).filter(
+    (d) => d.status === 'active',
+  ).length;
+  const teacherChatCount = (state.teacherChatMessages ?? []).length;
+  const teacherResourcesCount = (state.teacherResources ?? []).length;
+
+  if (role === 'teacher') {
+    const greetingAr = cleanCoachOutputText(
+      `أهلاً بك يا ${teacherName}! أنا النحلة المعلمة الذكية لمتابعة تقدم ${userName}.`,
+    );
+    const summaryAr = cleanCoachOutputText(
+      `حالة الطالب الآن: ${presenceInfo.statusLabelAr}. أنجز ${userName} ${progress.completedStepsCount} من ${progress.totalStepsCount} درساً (المستوى ${progress.currentCefrLevel} · إنجاز الخطة ${metrics.completionPct}٪ · متوسط الاختبارات ${progress.averageQuizScorePct}٪).`,
+    );
+    const speakTextEn = presenceInfo.isActiveNow
+      ? `Welcome back, Teacher! Hossam is currently online on his academy plan. He has completed ${progress.completedStepsCount} of ${progress.totalStepsCount} lessons at level ${progress.currentCefrLevel}.`
+      : `Welcome back, Teacher! Hossam is currently away, and his latest progress is ${progress.completedStepsCount} of ${progress.totalStepsCount} lessons with ${metrics.completionPct} percent plan completion.`;
+
+    const highlightsAr = [
+      presenceInfo.statusLabelAr,
+      `التقدم: ${progress.completedStepsCount}/${progress.totalStepsCount} دروس · ${evolution.completedVideosCount} فيديو · ${evolution.watchedMinutesTotal} دقيقة تعلم`,
+      weak.weakAreasAr.length > 0
+        ? `نقطة تحتاج دعماً: ${weak.weakAreasAr[0]}`
+        : 'الأداء العام متوازن بدون تعثر حرج حالياً.',
+      `التواصل والمصادر: ${teacherChatCount} رسالة شات · ${teacherResourcesCount} مصادر مضافة بالـ AI`,
+    ].map(cleanCoachOutputText);
+
+    return {
+      greetingAr,
+      summaryAr,
+      speakTextEn,
+      highlightsAr,
+    };
+  }
+
+  const latestTeacherMsg = [...(state.teacherChatMessages ?? [])]
+    .reverse()
+    .find((m) => m.senderRole === 'teacher');
+
+  const greetingAr = cleanCoachOutputText(
+    `أهلاً يا ${userName}! أنا النحلة المعلمة 3D معك خطوة بخطوة اليوم.`,
+  );
+  const summaryAr = cleanCoachOutputText(
+    `درسنا اليوم هو «${todayLesson.titleAr}» (${todayLesson.cefrLevel}). أنجزت حتى الآن ${progress.completedStepsCount} من ${progress.totalStepsCount} درساً بنسبة نجاح ${progress.overallSuccessRatePct}٪. يمكنك دائماً أن تطلب مني تغيير درس اليوم إذا أردت درساً أسهل أو محادثة أو استماعاً.`,
+  );
+  const speakTextEn = todayLesson.isFoundationalZero
+    ? `Hello ${userName}! Welcome back. Today we practice simple letters and words like Book, Pen, and Hello. Let us start calmly together!`
+    : `Hello ${userName}! Welcome back to your English academy. Today's lesson is ${todayLesson.titleEn}. Let us practice step by step!`;
+
+  const highlightsAr = [
+    `درس اليوم: ${todayLesson.titleAr} (${todayLesson.cefrLevel})`,
+    `تقدمك: ${metrics.completionPct}٪ من الخطة · ${state.xpPoints ?? 0} نقطة XP · ${progress.completedStepsCount}/12 درس`,
+    latestTeacherMsg
+      ? `رسالة من معلمك: "${latestTeacherMsg.text.slice(0, 70)}"`
+      : activeDirectivesCount > 0 || teacherResourcesCount > 0
+        ? `تحديثات المعلم: ${activeDirectivesCount} توجيه نشط · ${teacherResourcesCount} مصدر مضاف لك`
+        : 'اسألني عن أي كلمة أو اطلب تغيير درس اليوم وسأرتب جدولك فوراً.',
+  ].map(cleanCoachOutputText);
+
+  return {
+    greetingAr,
+    summaryAr,
+    speakTextEn,
+    highlightsAr,
+  };
+}
+
+function detectStudentLessonSwapIntent(message: string): boolean {
+  const trimmed = message.trim();
+  if (!trimmed) return false;
+
+  // Pure informational questions about what today's lesson is should NOT swap it
+  if (
+    /^(?:شو|ما\s*هو|ماهو|ايش|إيش|what\s+is|tell\s+me\s+about)\s+(?:درس|الدرس)\s*(?:اليوم|الحالي)?[؟?]?$/i.test(
+      trimmed,
+    ) ||
+    /^(?:اشرح|شرح|لخص)\s+(?:درس|الدرس)/i.test(trimmed)
+  ) {
+    return false;
+  }
+
+  // Explicit lesson ID request
+  if (/\blesson-\d{1,2}\b/i.test(trimmed)) {
+    return true;
+  }
+
+  // Explicit swap / change / preference phrases
+  if (
+    /(?:غير|غيّر|بدل|بدّل|تبديل|تغيير|حول|حوّل|اختر|اختار|افتح|ننتقل|انتقل|رجع|أعد|switch|change|swap|move\s+to)\b/i.test(
+      trimmed,
+    ) &&
+    /(?:درس|الدرس|اليوم|خطوة|الخطوة|أسهل|اسهل|أبسط|ابسط|أصعب|اصعب|متقدم|حروف|أرقام|ضمائر|قواعد|استماع|محادثة|ماضي|مستقبل|عمل|تقنية|lesson|step|easier|harder|advanced|alphabet|phonics|listening|conversation|grammar|past|future|work|tech)/i.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+
+  // Direct student preference statements / quick chips ("بدي درس أسهل", "بدي محادثة يومية", "أسهل / حروف", "أريد درس عمل")
+  if (
+    /(?:بدي|ابغى|أبغى|عايز|أريد|اريد|أفضل|افضل|خلينا|نبدأ\s*ب|ركز\s*على|want|prefer)\s+(?:درس|الدرس|أسهل|اسهل|أبسط|ابسط|حروف|أرقام|قواعد|استماع|محادثة|ماضي|مستقبل|عمل|تقنية|متقدم|easier|easy|listening|conversation|grammar|work)/i.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+
+  // Short exact chip labels like "أسهل / حروف", "درس أسهل"
+  if (
+    /^(?:درس\s+أسهل|أسهل\s*\/\s*حروف|تغيير\s+الدرس)$/i.test(trimmed)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function buildLocalBeeAssistantReply(
+  state: AppState,
+  role: 'student' | 'teacher',
+  userMessage: string,
+): { replyAr: string; speakEn?: string } {
+  const trimmed = userMessage.trim();
+  const userName = state.settings.userName || 'حسام';
+  const progress = getLearnerProgressReport(state);
+  const metrics = getScheduleMetrics(state);
+  const weak = analyzeWeakSpots(state);
+  const evolution = analyzeProgressAndEvolvePlan(state);
+  const todayLesson = resolveActiveTodayLessonForBee(state);
+  const presenceInfo = isStudentCurrentlyActive(state);
+  const bestTypingWpm = Object.values(state.typingProgress ?? {}).reduce(
+    (max, t) => Math.max(max, t.bestWpm ?? 0),
+    0,
+  );
+
+  if (role === 'teacher') {
+    if (/نشط|متصل|حضور|موجود|وين|online|active|presence/i.test(trimmed)) {
+      const mins = state.studentPresence?.sessionMinutesToday ?? 0;
+      return {
+        replyAr: cleanCoachOutputText(
+          `${presenceInfo.statusLabelAr}. وقت التعلم اليوم: ${mins} دقيقة، وإجمالي المشاهدة المسجل ${evolution.watchedMinutesTotal} دقيقة.`,
+        ),
+        speakEn: presenceInfo.isActiveNow
+          ? `Hossam is active right now, studying in ${state.studentPresence?.currentTabAr ?? 'the academy'}.`
+          : 'Hossam is currently offline.',
+      };
+    }
+
+    if (/ضعف|أخطاء|اخطاء|صعوبة|مشاكل|weak|error|mistake/i.test(trimmed)) {
+      const recurring = (state.learnerMemory?.recurringErrors ?? [])
+        .slice(0, 3)
+        .map((e) => `${e.exampleEn} -> ${e.correctionEn}`)
+        .join(' | ');
+      const areas =
+        weak.weakAreasAr.length > 0
+          ? weak.weakAreasAr.slice(0, 3).join(' · ')
+          : 'لا توجد نقاط ضعف حرجة مسجلة حتى الآن.';
+      return {
+        replyAr: cleanCoachOutputText(
+          `نقاط التركيز المرصودة لدى ${userName}: ${areas}.${recurring ? ` أخطاء متكررة: ${recurring}.` : ''}`,
+        ),
+        speakEn:
+          weak.weakAreasAr.length > 0
+            ? 'I found a few focus areas in grammar and pronunciation that we can reinforce today.'
+            : 'Hossam has no critical weak areas right now.',
+      };
+    }
+
+    if (/اقترح|مصدر|فيديو|ملف|resource|suggest|recommend/i.test(trimmed)) {
+      const suggestedTopic =
+        weak.weakAreasAr[0] ?? todayLesson.titleAr;
+      return {
+        replyAr: cleanCoachOutputText(
+          `أقترح إضافة مقطع يوتيوب قصير أو ملف PDF مبسط يدعم: «${suggestedTopic}» (مستوى ${todayLesson.cefrLevel}). أضفه من قسم «إضافة مصدر أو ملف» وسيضعه الذكاء الاصطناعي تلقائياً في اليوم الأنسب بخطة ${userName}.`,
+        ),
+        speakEn: `I recommend adding a short resource for ${todayLesson.titleEn}.`,
+      };
+    }
+
+    return {
+      replyAr: cleanCoachOutputText(
+        `ملخص ${userName} الآن: ${presenceInfo.statusLabelAr}. المستوى ${progress.currentCefrLevel} · الدروس المنجزة ${progress.completedStepsCount}/12 · إنجاز الخطة ${metrics.completionPct}٪ · متوسط الاختبارات ${progress.averageQuizScorePct}٪ · سرعة الكتابة ${bestTypingWpm} WPM · الفيديوهات المكتملة ${evolution.completedVideosCount}.`,
+      ),
+      speakEn: `Hossam is at level ${progress.currentCefrLevel} with ${progress.completedStepsCount} of 12 lessons completed and ${metrics.completionPct} percent overall completion.`,
+    };
+  }
+
+  // Student queries
+  if (/شو\s*درس|درس\s*اليوم|ما\s*هو\s*درس|today|ابدأ\s*الدرس|ماذا\s*أدرس/i.test(trimmed)) {
+    return {
+      replyAr: cleanCoachOutputText(
+        `درس اليوم يا ${userName} هو «${todayLesson.titleAr}» (مستوى ${todayLesson.cefrLevel}). الهدف: ${todayLesson.goalAr} ويمكنك طلب تغيير الدرس في أي وقت بكلمات مثل "بدي درس أسهل" أو "بدي محادثة يومية".`,
+      ),
+      speakEn: todayLesson.speakingPhrases[0]?.en ?? todayLesson.correctFormEn,
+    };
+  }
+
+  if (/معلم|توجيه|رسائل|مصادر|teacher|message|resource/i.test(trimmed)) {
+    const latestChat = [...(state.teacherChatMessages ?? [])]
+      .reverse()
+      .find((m) => m.senderRole === 'teacher');
+    const latestRes = (state.teacherResources ?? [])[0];
+    const activeDir = (state.teacherDirectives ?? []).find(
+      (d) => d.status === 'active',
+    );
+    const parts = [
+      latestChat ? `آخر رسالة من معلمك: "${latestChat.text}"` : '',
+      latestRes
+        ? `أحدث مصدر أضافه المعلم: «${latestRes.titleAr}» (وضعه AI في اليوم ${latestRes.aiPlacedDayNumber})`
+        : '',
+      activeDir ? `توجيه المعلم الحالي: ${activeDir.messageAr}` : '',
+    ].filter(Boolean);
+
+    return {
+      replyAr:
+        parts.length > 0
+          ? cleanCoachOutputText(parts.join(' · '))
+          : `لا توجد رسائل جديدة من المعلم حالياً يا ${userName}، لكن يمكنك إرسال رسالة له من تبويب «شات المعلم والمصادر المضافة».`,
+      speakEn:
+        parts.length > 0
+          ? 'You have updates from your teacher ready to review.'
+          : 'No new teacher messages right now.',
+    };
+  }
+
+  if (/تقدم|مستوا|كم\s*أنجزت|نقاط|xp|progress|level/i.test(trimmed)) {
+    return {
+      replyAr: cleanCoachOutputText(
+        `تقدمك رائع يا ${userName}: المستوى ${progress.currentCefrLevel} · أنجزت ${progress.completedStepsCount} من 12 درساً (${metrics.completionPct}٪ من الخطة) · نقاطك ${state.xpPoints ?? 0} XP · متوسط الاختبارات ${progress.averageQuizScorePct}٪.`,
+      ),
+      speakEn: `Great progress, ${userName}! You are at level ${progress.currentCefrLevel} with ${progress.completedStepsCount} lessons completed.`,
+    };
+  }
+
+  const coachReply = cleanCoachOutputText(
+    generateLocalCoachReply({
+      message: trimmed,
+      state,
+      mode: 'daily_chat',
+      lesson: todayLesson,
+    }),
+  );
+  const enMatch = coachReply.match(/[A-Za-z][A-Za-z0-9\s,'".!?-]{6,}/);
+  return {
+    replyAr: coachReply,
+    ...(enMatch ? { speakEn: enMatch[0].trim() } : {}),
+  };
+}
+
+export async function askBeeAssistant(
+  state: AppState,
+  role: 'student' | 'teacher',
+  userMessage: string,
+  options?: { fetchFn?: typeof fetch },
+): Promise<{
+  replyAr: string;
+  speakEn?: string;
+  actionTakenAr?: string;
+  updatedState?: AppState;
+}> {
+  const trimmed = userMessage.trim();
+  if (!trimmed) {
+    const welcome = buildRoleWelcomeSummaryAr(state, role);
+    return {
+      replyAr: `${welcome.greetingAr} ${welcome.summaryAr}`,
+      speakEn: welcome.speakTextEn,
+    };
+  }
+
+  const guard = checkClientEducationalGuardrail(trimmed);
+  if (!guard.allowed) {
+    return {
+      replyAr: cleanCoachOutputText(
+        guard.errorAr ?? 'عذراً، هذا الطلب خارج نطاق تعلم الإنجليزية.',
+      ),
+      speakEn: 'Let us stay focused on English learning together.',
+    };
+  }
+
+  if (role === 'student' && detectStudentLessonSwapIntent(trimmed)) {
+    const swapped = switchTodayLessonByPreference(state, trimmed);
+    return {
+      replyAr: cleanCoachOutputText(swapped.confirmationAr),
+      speakEn: `Great choice! Today's lesson is now ${swapped.selectedLesson.titleEn}. Let us begin!`,
+      actionTakenAr: cleanCoachOutputText(
+        `تم تحديث درس اليوم إلى: ${swapped.selectedLesson.titleAr} (${swapped.selectedLesson.cefrLevel})`,
+      ),
+      updatedState: swapped.nextState,
+    };
+  }
+
+  const localFallback = buildLocalBeeAssistantReply(state, role, trimmed);
+  const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const configuredProviderId = aiSettings.providerId ?? 'auto';
+  const fetchImpl = options?.fetchFn ?? globalThis.fetch;
+
+  if (configuredProviderId === 'local' || typeof fetchImpl !== 'function') {
+    return localFallback;
+  }
+
+  const progress = getLearnerProgressReport(state);
+  const metrics = getScheduleMetrics(state);
+  const weak = analyzeWeakSpots(state);
+  const presenceInfo = isStudentCurrentlyActive(state);
+  const todayLesson = resolveActiveTodayLessonForBee(state);
+
+  const beeMessages: Array<{
+    role: 'system' | 'user' | 'assistant';
+    content: string;
+  }> = [
+    {
+      role: 'system',
+      content: [
+        role === 'teacher'
+          ? 'You are the 3D Bee Teacher AI Assistant helping the supervising Teacher monitor Hossam. Answer warmly in concise Arabic with zero Unicode emojis, plus a short optional English spoken summary (speakEn).'
+          : 'You are the 3D Bee Teacher AI Assistant helping Hossam learn English (A0->B1). Answer warmly in concise Arabic with zero Unicode emojis, plus a short optional natural English phrase (speakEn) for voice playback.',
+        `Telemetry: Level=${progress.currentCefrLevel}, Lessons=${progress.completedStepsCount}/12, PlanCompletion=${metrics.completionPct}%, AvgQuiz=${progress.averageQuizScorePct}%, TodayLesson=${todayLesson.titleAr}, Presence=${presenceInfo.statusLabelAr}, WeakAreas=${weak.weakAreasAr.slice(0, 3).join(' | ') || 'None'}, TeacherResources=${(state.teacherResources ?? []).length}, TeacherChatMsgs=${(state.teacherChatMessages ?? []).length}`,
+        'Respond ONLY with valid JSON: {"replyAr": string, "speakEn": string}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: trimmed,
+    },
+  ];
+
+  const aiOut = await requestRouterOrCorsReply(
+    aiSettings,
+    beeMessages,
+    fetchImpl,
+    { temperature: 0.35, maxTokens: 500, taskRole: 'live-voice' },
+  );
+
+  if (aiOut?.reply) {
+    const parsed = extractJsonObjectFromText(aiOut.reply);
+    if (parsed && typeof parsed.replyAr === 'string' && parsed.replyAr.trim()) {
+      const cleanReply = cleanCoachOutputText(parsed.replyAr);
+      const cleanSpeak =
+        typeof parsed.speakEn === 'string' && parsed.speakEn.trim()
+          ? cleanCoachOutputText(parsed.speakEn)
+          : localFallback.speakEn;
+      return {
+        replyAr: cleanReply,
+        ...(cleanSpeak ? { speakEn: cleanSpeak } : {}),
+      };
+    }
+  }
+
+  return localFallback;
+}
+
+export { switchTodayLessonByPreference };
 
 export {
   AI_PROVIDERS,
