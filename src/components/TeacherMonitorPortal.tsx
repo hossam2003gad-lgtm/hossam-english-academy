@@ -94,6 +94,7 @@ import {
   buildTeacherSummaryTextAr,
   downloadTeacherProgressPdf,
 } from '@/utils/workbookPdf';
+import { AppVersionFooter } from '@/components/AppVersionFooter';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
 import type { TeacherMonitorSource } from '@/components/EntryRoleGate';
 
@@ -3135,6 +3136,11 @@ export function TeacherMonitorPortal({
             </div>
           </div>
         </section>
+
+        <AppVersionFooter
+          compact
+          noteAr="بوابة متابعة وإشراف المعلم الفورية"
+        />
       </div>
     </div>
   );

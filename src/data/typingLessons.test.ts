@@ -22,11 +22,13 @@ import {
   CURRICULUM_RESOURCES,
   FLUENCY_PROGRESSION_TIERS,
   LESSON_VIDEO_BUNDLES,
+  buildYouTubeEmbedAtTimeUrl,
   buildYouTubeEmbedUrl,
   buildYouTubeWatchUrl,
   getLessonVideoBundle,
   resolveVideoCefrLevel,
 } from '@/data/curriculum';
+import { CHANGELOG_ENTRIES, SITE_VERSION } from '@/data/changelog';
 import {
   CURATED_EXTERNAL_CHANNELS,
   DAILY_MICRO_CHALLENGES,
@@ -37,6 +39,12 @@ import {
   filterFreeBooksLibrary,
   getLessonTeacherPrescription,
 } from '@/data/learningLibrary';
+import {
+  askBeeAssistant,
+  buildRoleWelcomeSummaryAr,
+  buildUnifiedTutorSystemPrompt,
+  generateLocalCoachReply,
+} from '@/utils/aiTutor';
 import {
   buildPersonalTeacherDailyPlan,
   classifyTaskSkillTrack,
@@ -564,5 +572,166 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
         }),
       ).toContain('enablejsapi=1');
     }
+  });
+});
+
+describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Video Bridge & Changelog', () => {
+  it('verifies SITE_VERSION 2.7.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
+    const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+    expect(SITE_VERSION).toBe('2.7.0');
+    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(6);
+    expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'major')).toBe(true);
+    expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'minor')).toBe(true);
+    for (const entry of CHANGELOG_ENTRIES) {
+      expect(
+        coloredEmojiRe.test(
+          `${entry.version} ${entry.dateLabelAr} ${entry.titleAr} ${entry.summaryAr} ${entry.highlightsAr.join(' ')}`,
+        ),
+        `Colored emoji found in changelog entry ${entry.version}`,
+      ).toBe(false);
+    }
+  });
+
+  it('includes written, oral, and bilingual_bridge modes in DAILY_MICRO_CHALLENGES with zero colored emojis', () => {
+    const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+    const written = DAILY_MICRO_CHALLENGES.filter((c) => c.responseType === 'written');
+    const oral = DAILY_MICRO_CHALLENGES.filter((c) => c.responseType === 'oral');
+    const bridge = DAILY_MICRO_CHALLENGES.filter(
+      (c) => c.responseType === 'bilingual_bridge',
+    );
+
+    expect(written.length).toBeGreaterThanOrEqual(2);
+    expect(oral.length).toBeGreaterThanOrEqual(2);
+    expect(bridge.length).toBeGreaterThanOrEqual(2);
+
+    for (const item of written) {
+      expect(item.acceptedAnswers?.length).toBeGreaterThan(0);
+      expect(item.options.length).toBeGreaterThanOrEqual(3);
+    }
+    for (const item of oral) {
+      expect(item.targetSpeechEn?.length).toBeGreaterThan(5);
+      expect(item.sampleAnswerEn?.length).toBeGreaterThan(5);
+      expect(item.options.length).toBeGreaterThanOrEqual(3);
+    }
+    for (const item of bridge) {
+      expect(item.bilingualBridgeArEn?.length).toBeGreaterThan(15);
+      expect(hasArabicChars(item.bilingualBridgeArEn!)).toBe(true);
+      expect(/[A-Za-z]{2,}/.test(item.bilingualBridgeArEn!)).toBe(true);
+      expect(item.acceptedAnswers?.length).toBeGreaterThan(0);
+    }
+    for (const ch of DAILY_MICRO_CHALLENGES) {
+      expect(
+        coloredEmojiRe.test(
+          `${ch.titleAr} ${ch.skillLabelAr} ${ch.promptAr} ${ch.hintAr} ${ch.bilingualBridgeArEn ?? ''} ${ch.explanationAr}`,
+        ),
+        `Colored emoji found in challenge ${ch.id}`,
+      ).toBe(false);
+    }
+  });
+
+  it('rebrands welcome summaries to Nahool (نحول), populates A0/A1 checkpoint focus metadata, and enforces adaptive bilingual code-switching', async () => {
+    const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+    const a0State = createInitialAppState({
+      currentLevel: 'A1-A2',
+      aiTutor: {
+        providerId: 'local',
+        model: 'hossam-coach-v2',
+        apiKeys: {},
+        autoSpeak: false,
+        defaultMode: 'daily_chat',
+      },
+    });
+
+    const studentWelcome = buildRoleWelcomeSummaryAr(a0State, 'student');
+    const teacherWelcome = buildRoleWelcomeSummaryAr(a0State, 'teacher');
+    expect(studentWelcome.greetingAr).toContain('نحول');
+    expect(teacherWelcome.greetingAr).toContain('نحول');
+    expect(coloredEmojiRe.test(studentWelcome.greetingAr + studentWelcome.summaryAr)).toBe(false);
+    expect(coloredEmojiRe.test(teacherWelcome.greetingAr + teacherWelcome.summaryAr)).toBe(false);
+
+    // A0 -> A1 -> A2/B1+ adaptive bilingual code-switching
+    const a0Prompt = buildUnifiedTutorSystemPrompt({
+      state: a0State,
+      mode: 'daily_chat',
+      lesson: INTERACTIVE_LESSONS[0],
+    });
+    expect(a0Prompt).toContain('ADAPTIVE BILINGUAL CODE-SWITCHING RULE');
+    expect(a0Prompt).toContain('70% Arabic');
+
+    const a0Reply = generateLocalCoachReply({
+      message: 'مرحبا',
+      state: a0State,
+      mode: 'daily_chat',
+      lesson: INTERACTIVE_LESSONS[0],
+    });
+    expect(hasArabicChars(a0Reply)).toBe(true);
+    expect(a0Reply).toContain('Book');
+
+    const a1State = {
+      ...a0State,
+      completedLessonIds: [
+        'lesson-1-alphabet-greetings',
+        'lesson-2-numbers-polite',
+        'lesson-3-pronouns-to-be',
+      ],
+    };
+    const a1Prompt = buildUnifiedTutorSystemPrompt({
+      state: a1State,
+      mode: 'daily_chat',
+      lesson: INTERACTIVE_LESSONS[4],
+    });
+    expect(a1Prompt).toContain('50/50');
+    const a1Reply = generateLocalCoachReply({
+      message: 'Hello!',
+      state: a1State,
+      mode: 'daily_chat',
+      lesson: INTERACTIVE_LESSONS[4],
+    });
+    expect(hasArabicChars(a1Reply)).toBe(true);
+    expect(a1Reply).toContain('50%');
+
+    const b1State = createInitialAppState({ currentLevel: 'A2-B1' });
+    const b1Prompt = buildUnifiedTutorSystemPrompt({
+      state: b1State,
+      mode: 'daily_chat',
+      lesson: INTERACTIVE_LESSONS[10],
+    });
+    expect(b1Prompt).toContain('100%');
+    const b1Reply = generateLocalCoachReply({
+      message: 'Hello!',
+      state: b1State,
+      mode: 'daily_chat',
+      lesson: INTERACTIVE_LESSONS[10],
+    });
+    expect(hasArabicChars(b1Reply)).toBe(false);
+
+    // Video companion queries in Nahool local reply
+    for (const q of ['وقف الفيديو', 'لخص اللقطة', 'اختبار كتابي', 'اختبار شفوي']) {
+      const res = await askBeeAssistant(a0State, 'student', q);
+      expect(res.replyAr.length).toBeGreaterThan(15);
+      expect(coloredEmojiRe.test(res.replyAr)).toBe(false);
+    }
+
+    // Early A0/A1 checkpoints metadata + embed at time URL
+    const earlyCheckpoints = [
+      ...(LESSON_VIDEO_CHECKPOINTS['lesson-1-alphabet-greetings'] ?? []),
+      ...(LESSON_VIDEO_CHECKPOINTS['lesson-2-numbers-polite'] ?? []),
+      ...(LESSON_VIDEO_CHECKPOINTS['lesson-5-present-questions'] ?? []),
+    ];
+    expect(earlyCheckpoints.some((c) => c.checkpointMode === 'written')).toBe(true);
+    expect(earlyCheckpoints.some((c) => c.checkpointMode === 'oral')).toBe(true);
+    expect(earlyCheckpoints.some((c) => c.checkpointMode === 'bilingual_bridge')).toBe(true);
+    for (const cp of earlyCheckpoints) {
+      expect(cp.focusNoteAr?.length).toBeGreaterThan(10);
+      expect(cp.keyPhraseEn?.length).toBeGreaterThan(1);
+      expect(cp.keyPhraseMeaningAr?.length).toBeGreaterThan(3);
+      expect(coloredEmojiRe.test(`${cp.focusNoteAr ?? ''} ${cp.keyPhraseMeaningAr ?? ''}`)).toBe(
+        false,
+      );
+    }
+
+    const timedEmbed = buildYouTubeEmbedAtTimeUrl('77IK9T45kiU', 110);
+    expect(timedEmbed).toContain('enablejsapi=1');
+    expect(timedEmbed).toContain('start=110');
   });
 });

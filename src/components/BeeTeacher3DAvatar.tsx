@@ -10,17 +10,22 @@ import {
 } from 'react';
 import {
   BarChart3,
+  BookMarked,
   BookOpen,
+  Check,
   CheckCircle2,
   Loader2,
   MessageSquare,
   Mic,
   MicOff,
   Move,
+  PauseCircle,
   Pin,
   Play,
+  RotateCcw,
   Send,
   Sparkles,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -30,14 +35,27 @@ import type {
   EntryRole,
   InteractiveLesson,
 } from '@/types/coach';
-import { INTERACTIVE_LESSONS, getLessonById, getLessonByOrderIndex } from '@/data/lessons';
+import type {
+  HeaVideoControlPayload,
+  HeaVideoTelemetryPayload,
+  VideoCheckpointItem,
+} from '@/data/curriculum';
+import {
+  INTERACTIVE_LESSONS,
+  getLessonById,
+  getLessonByOrderIndex,
+  type InteractiveLessonV2,
+} from '@/data/lessons';
 import {
   askBeeAssistant,
   buildRoleWelcomeSummaryAr,
 } from '@/utils/aiTutor';
 import {
+  evaluateSpokenTranscript,
   extractEnglishForSpeech,
   getSpeechPlaybackState,
+  getSpeechRecognitionCtor,
+  normalizeSpeechWords,
   playFeedbackTone,
   speakEnglish,
   stopSpeaking,
@@ -46,6 +64,8 @@ import {
 import {
   getLearnerProgressReport,
   switchTodayLessonByPreference,
+  upsertFsrsCardInState,
+  type CreateFsrsCardInput,
 } from '@/utils/scheduler';
 
 export type BeeTeacherTabTarget =
@@ -61,6 +81,12 @@ export interface BeeTeacher3DAvatarProps {
   onUpdateState: (next: AppState) => void;
   onOpenTodayLesson?: (lesson: InteractiveLesson) => void;
   onNavigateTeacherTab?: (tab: BeeTeacherTabTarget) => void;
+  onSaveFsrsCard?: (input: {
+    frontEn: string;
+    backAr: string;
+    lessonId: string;
+    exampleEn?: string;
+  }) => void;
 }
 
 interface BeeThreadMessage {
@@ -73,48 +99,49 @@ interface BeeThreadMessage {
   createdAt: string;
 }
 
-interface BrowserSpeechRecognitionAlternative {
-  transcript: string;
+interface ActiveVideoState {
+  payload: HeaVideoTelemetryPayload;
+  lastUpdated: number;
 }
 
-interface BrowserSpeechRecognitionResult {
-  0?: BrowserSpeechRecognitionAlternative;
+type FocusQuestionMode = 'mcq' | 'written' | 'oral';
+
+interface VideoFocusSession {
+  checkpoint: VideoCheckpointItem;
+  lesson: InteractiveLessonV2;
+  videoTitleAr: string;
+  timestampSec: number;
+  source: 'auto' | 'manual' | 'challenge';
 }
 
-interface BrowserSpeechRecognitionEvent {
-  results?: ArrayLike<BrowserSpeechRecognitionResult>;
-}
-
-interface BrowserSpeechRecognition {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
+interface ActiveSpeechRecognitionHandle {
   stop: () => void;
 }
-
-type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 
 const BEE_SIZE = 92;
 const VIEWPORT_PAD = 14;
 const HEADER_SAFE_TOP = 76;
 const BOTTOM_SAFE_GAP = 108;
 
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === 'undefined') return null;
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
-}
-
 function clamp(value: number, min: number, max: number): number {
   if (max < min) return min;
   return Math.min(max, Math.max(min, value));
+}
+
+function formatSecondsMMSS(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(totalSec) ? totalSec : 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function normalizeWrittenText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/[^a-z0-9\s']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function getSafeViewportBounds(): {
@@ -155,8 +182,7 @@ function buildRoamWaypoints(vw: number, vh: number): Array<{ x: number; y: numbe
   ];
 }
 
-function resolveCurrentTodayLesson(state: AppState): InteractiveLesson {
-  // recentEvents is newest-first ([nextEvent, ...prevEvents])
+function resolveCurrentTodayLesson(state: AppState): InteractiveLessonV2 {
   const latestSwapped = (state.studyTelemetry?.recentEvents ?? []).find(
     (ev) => ev.kind === 'lesson_swapped' && ev.lessonId,
   );
@@ -186,10 +212,193 @@ function resolveCurrentTodayLesson(state: AppState): InteractiveLesson {
   );
 }
 
+function buildFallbackLessonCheckpoint(
+  lesson: InteractiveLessonV2,
+  currentTimeSec: number,
+): VideoCheckpointItem {
+  const primaryPhrase = lesson.speakingPhrases[0];
+  const keyPhraseEn = primaryPhrase?.en || lesson.correctFormEn;
+  const keyPhraseMeaningAr = primaryPhrase?.ar || lesson.titleAr;
+  const breakdownText =
+    Array.isArray(lesson.simpleBreakdownAr) && lesson.simpleBreakdownAr.length > 0
+      ? lesson.simpleBreakdownAr.join(' · ')
+      : lesson.goalAr;
+  return {
+    id: `nahool-fallback-${lesson.id}`,
+    videoIdOrIndex: 0,
+    timeSec: Math.max(0, Math.floor(currentTimeSec)),
+    promptEn: `How do you say "${keyPhraseMeaningAr}" accurately in English?`,
+    options: [
+      keyPhraseEn,
+      'I am go now without rule',
+      'Skip this step completely',
+    ],
+    correctIndex: 0,
+    explanationEn: `${keyPhraseEn} is the accurate natural expression for this lesson.`,
+    explanationAr: breakdownText,
+    focusNoteAr: lesson.whyItMattersAr ?? lesson.goalAr,
+    keyPhraseEn,
+    keyPhraseMeaningAr,
+    checkpointMode: 'mcq',
+    acceptedAnswers: [keyPhraseEn],
+  };
+}
+
+function resolveCandidateCheckpoints(
+  activeVideo: ActiveVideoState | null,
+  fallbackLesson: InteractiveLessonV2,
+  telemetryOverride?: HeaVideoTelemetryPayload | null,
+): VideoCheckpointItem[] {
+  const payload = telemetryOverride ?? activeVideo?.payload;
+  const lessonCheckpoints: VideoCheckpointItem[] =
+    (payload?.checkpoints && payload.checkpoints.length > 0
+      ? payload.checkpoints
+      : payload?.lessonId
+        ? getLessonById(payload.lessonId)?.videoCheckpoints
+        : undefined) ?? fallbackLesson.videoCheckpoints;
+
+  if (lessonCheckpoints.length === 0) {
+    return [buildFallbackLessonCheckpoint(fallbackLesson, payload?.currentTimeSec ?? 30)];
+  }
+
+  if (
+    payload?.videoId &&
+    lessonCheckpoints.some(
+      (cp: VideoCheckpointItem) =>
+        typeof cp.videoIdOrIndex === 'string' && cp.videoIdOrIndex === payload.videoId,
+    )
+  ) {
+    return lessonCheckpoints.filter(
+      (cp: VideoCheckpointItem) => cp.videoIdOrIndex === payload.videoId,
+    );
+  }
+
+  return lessonCheckpoints;
+}
+
+function pickCheckpointForFocus(
+  checkpoints: VideoCheckpointItem[],
+  passedSet: Set<string>,
+  currentTimeSec: number,
+): VideoCheckpointItem {
+  const unanswered = checkpoints.filter((cp) => !passedSet.has(cp.id));
+  const pool = unanswered.length > 0 ? unanswered : checkpoints;
+
+  const nearby = pool
+    .filter((cp) => cp.timeSec >= currentTimeSec - 15 && cp.timeSec <= currentTimeSec + 60)
+    .sort((a, b) => Math.abs(a.timeSec - currentTimeSec) - Math.abs(b.timeSec - currentTimeSec));
+
+  if (nearby.length > 0) return nearby[0];
+
+  const sortedByDistance = [...pool].sort(
+    (a, b) => Math.abs(a.timeSec - currentTimeSec) - Math.abs(b.timeSec - currentTimeSec),
+  );
+  return sortedByDistance[0] ?? pool[0];
+}
+
+function buildBilingualFocusTipAr(
+  cp: VideoCheckpointItem,
+  lesson: InteractiveLesson,
+): string {
+  const isStarter = lesson.cefrLevel === 'A0' || lesson.cefrLevel === 'A1';
+  if (cp.keyPhraseEn) {
+    const meaning = cp.keyPhraseMeaningAr || cp.explanationAr;
+    return isStarter
+      ? `تلميح نحول الثنائي (${lesson.cefrLevel}): ركّز على عبارة "${cp.keyPhraseEn}" ومعناها ببساطة: ${meaning}.`
+      : `تلميح نحول (${lesson.cefrLevel}): العبارة المفتاحية هي "${cp.keyPhraseEn}" — ${meaning}.`;
+  }
+  const enHint = cp.explanationEn || extractEnglishForSpeech(cp.promptEn);
+  return isStarter && enHint
+    ? `تلميح نحول الثنائي (${lesson.cefrLevel}): ${enHint} — يعني ببساطة: ${cp.explanationAr}`
+    : `تلميح نحول (${lesson.cefrLevel}): ${cp.explanationAr}`;
+}
+
+function resolveCheckpointFsrsPayload(
+  cp: VideoCheckpointItem,
+  lesson: InteractiveLesson,
+): { frontEn: string; backAr: string; exampleEn: string } {
+  const correctOpt = cp.options[cp.correctIndex] ?? '';
+  const extractedFromOpt = extractEnglishForSpeech(correctOpt);
+  const extractedFromPrompt = extractEnglishForSpeech(cp.promptEn);
+  const frontEn = (
+    cp.keyPhraseEn?.trim() ||
+    extractedFromOpt ||
+    extractedFromPrompt ||
+    lesson.correctFormEn
+  ).slice(0, 120);
+  const backAr = (
+    cp.keyPhraseMeaningAr?.trim() ||
+    cp.explanationAr ||
+    lesson.titleAr
+  ).trim();
+  return {
+    frontEn,
+    backAr,
+    exampleEn: cp.promptEn,
+  };
+}
+
+function resolveCheckpointTargetSpeech(
+  cp: VideoCheckpointItem,
+  lesson: InteractiveLesson,
+): string {
+  const candidate =
+    cp.keyPhraseEn?.trim() ||
+    extractEnglishForSpeech(cp.options[cp.correctIndex] ?? '') ||
+    extractEnglishForSpeech(cp.promptEn) ||
+    lesson.speakingPhrases[0]?.en ||
+    lesson.correctFormEn;
+  return candidate.trim();
+}
+
+function isWrittenCheckpointAnswerValid(
+  userInput: string,
+  cp: VideoCheckpointItem,
+): boolean {
+  const normalizedInput = normalizeWrittenText(userInput);
+  if (!normalizedInput) return false;
+  const spokenInputNorm = normalizeSpeechWords(userInput).join(' ');
+
+  const candidates = [
+    ...(cp.acceptedAnswers ?? []),
+    cp.keyPhraseEn ?? '',
+    cp.options[cp.correctIndex] ?? '',
+  ]
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  for (const candidate of candidates) {
+    const normCand = normalizeWrittenText(candidate);
+    if (!normCand) continue;
+    if (normalizedInput === normCand) return true;
+    const spokenCand = normalizeSpeechWords(candidate).join(' ');
+    if (spokenInputNorm && spokenCand && spokenInputNorm === spokenCand) {
+      return true;
+    }
+
+    const candWords = normCand.split(' ').filter(Boolean);
+    const inputWords = normalizedInput.split(' ').filter(Boolean);
+    if (candWords.length >= 4 && inputWords.length >= 2) {
+      const stopWords = new Set(['the', 'a', 'an', 'is', 'are', 'to', 'of', 'in', 'on', 'and', 'or']);
+      const meaningfulCand = candWords.filter((w) => !stopWords.has(w));
+      const targetList = meaningfulCand.length > 0 ? meaningfulCand : candWords;
+      const inputSet = new Set(inputWords);
+      const hits = targetList.filter((w) => inputSet.has(w)).length;
+      if (hits / targetList.length >= 0.72) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 const STUDENT_QUICK_CHIPS = [
   'شو درس اليوم؟',
   'بدي درس أسهل',
   'بدي محادثة يومية',
+  'ركّز معي بالفيديو',
+  'تحدي شفوي/كتابي',
   'ابدأ الدرس الآن',
 ] as const;
 
@@ -206,6 +415,7 @@ export function BeeTeacher3DAvatar({
   onUpdateState,
   onOpenTodayLesson,
   onNavigateTeacherTab,
+  onSaveFsrsCard,
 }: BeeTeacher3DAvatarProps) {
   const initialBounds = getSafeViewportBounds();
   const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
@@ -236,6 +446,23 @@ export function BeeTeacher3DAvatar({
     pitch: 0,
   });
 
+  // Live video companion & focus mode state
+  const [activeVideo, setActiveVideo] = useState<ActiveVideoState | null>(null);
+  const [focusSession, setFocusSession] = useState<VideoFocusSession | null>(null);
+  const [focusQuestionMode, setFocusQuestionMode] = useState<FocusQuestionMode>('mcq');
+  const [focusSelectedOptionIdx, setFocusSelectedOptionIdx] = useState<number | null>(null);
+  const [focusWrittenInput, setFocusWrittenInput] = useState('');
+  const [focusOralTranscript, setFocusOralTranscript] = useState('');
+  const [focusOralAccuracyPct, setFocusOralAccuracyPct] = useState<number | null>(null);
+  const [focusOralFeedbackAr, setFocusOralFeedbackAr] = useState<string | null>(null);
+  const [isFocusMicListening, setIsFocusMicListening] = useState(false);
+  const [focusFeedback, setFocusFeedback] = useState<{
+    kind: 'success' | 'error' | 'info';
+    messageAr: string;
+  } | null>(null);
+  const [savedFsrsCheckpointIds, setSavedFsrsCheckpointIds] = useState<Record<string, boolean>>({});
+  const [localPassedCheckpointIds, setLocalPassedCheckpointIds] = useState<string[]>([]);
+
   const posRef = useRef(pos);
   posRef.current = pos;
 
@@ -247,9 +474,12 @@ export function BeeTeacher3DAvatar({
     originY: number;
   } | null>(null);
   const waypointIndexRef = useRef(1);
-  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const recognitionRef = useRef<ActiveSpeechRecognitionHandle | null>(null);
+  const focusRecognitionRef = useRef<ActiveSpeechRecognitionHandle | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const lastWelcomedRoleRef = useRef<EntryRole | null>(null);
+  const autoTriggeredCheckpointIdsRef = useRef<Set<string>>(new Set());
+  const isDispatchingVideoControlRef = useRef(false);
 
   const welcomeSummary = useMemo(
     () => buildRoleWelcomeSummaryAr(state, role),
@@ -262,7 +492,7 @@ export function BeeTeacher3DAvatar({
 
   const [messages, setMessages] = useState<BeeThreadMessage[]>(() => [
     {
-      id: `bee-welcome-${role}-${Date.now()}`,
+      id: `nahool-welcome-${role}-${Date.now()}`,
       sender: 'bee',
       textAr: `${welcomeSummary.greetingAr}\n${welcomeSummary.summaryAr}`,
       speakEn: welcomeSummary.speakTextEn,
@@ -284,7 +514,7 @@ export function BeeTeacher3DAvatar({
     (
       englishHint?: string,
       arabicFallback?: string,
-      options?: { useNeuralTts?: boolean },
+      options?: { useNeuralTts?: boolean; rateOverride?: number },
     ) => {
       const englishCandidate =
         (englishHint && englishHint.trim()) ||
@@ -295,7 +525,7 @@ export function BeeTeacher3DAvatar({
       if (englishCandidate) {
         const started = speakEnglish(englishCandidate, {
           accent: audioPrefs?.accent ?? 'en-US',
-          rate: audioPrefs?.rate ?? 0.95,
+          rate: options?.rateOverride ?? audioPrefs?.rate ?? 0.95,
           voicePreference: audioPrefs?.voicePreference ?? 'female',
           preferredVoiceName: audioPrefs?.preferredVoiceName,
           preferredNeuralVoiceId: audioPrefs?.preferredNeuralVoiceId,
@@ -333,6 +563,131 @@ export function BeeTeacher3DAvatar({
     [audioPrefs],
   );
 
+  const dispatchVideoControl = useCallback((detail: HeaVideoControlPayload) => {
+    if (typeof window === 'undefined') return;
+    isDispatchingVideoControlRef.current = true;
+    try {
+      window.dispatchEvent(
+        new CustomEvent<HeaVideoControlPayload>('hea:video-control', { detail }),
+      );
+    } finally {
+      isDispatchingVideoControlRef.current = false;
+    }
+  }, []);
+
+  const emitCheckpointPassed = useCallback((lessonId: string, checkpointId: string) => {
+    setLocalPassedCheckpointIds((prev) =>
+      prev.includes(checkpointId) ? prev : [...prev, checkpointId],
+    );
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('hea:video-checkpoint-passed', {
+          detail: { lessonId, checkpointId },
+        }),
+      );
+    }
+  }, []);
+
+  const openFocusForCheckpoint = useCallback(
+    (
+      checkpoint: VideoCheckpointItem,
+      source: 'auto' | 'manual' | 'challenge',
+      telemetryOverride?: HeaVideoTelemetryPayload | null,
+    ) => {
+      focusRecognitionRef.current?.stop();
+      setIsFocusMicListening(false);
+
+      const telemetryPayload = telemetryOverride ?? activeVideo?.payload ?? null;
+      const targetLesson =
+        (telemetryPayload?.lessonId ? getLessonById(telemetryPayload.lessonId) : undefined) ??
+        activeTodayLesson;
+      const timestampSec = Math.max(
+        0,
+        Math.floor(telemetryPayload?.currentTimeSec ?? checkpoint.timeSec),
+      );
+      const videoTitleAr = telemetryPayload?.titleAr?.trim() || targetLesson.titleAr;
+
+      let initialMode: FocusQuestionMode = 'mcq';
+      if (source === 'challenge') {
+        initialMode = checkpoint.checkpointMode === 'oral' ? 'oral' : 'written';
+      } else if (checkpoint.checkpointMode === 'written') {
+        initialMode = 'written';
+      } else if (checkpoint.checkpointMode === 'oral') {
+        initialMode = 'oral';
+      }
+
+      dispatchVideoControl({
+        action: 'pause',
+        reasonAr: 'توقيف ذكي من نحول للتركيز وطرح سؤال',
+      });
+      playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
+
+      setFocusQuestionMode(initialMode);
+      setFocusSelectedOptionIdx(null);
+      setFocusWrittenInput('');
+      setFocusOralTranscript('');
+      setFocusOralAccuracyPct(null);
+      setFocusOralFeedbackAr(null);
+      setFocusFeedback(null);
+      setFocusSession({
+        checkpoint,
+        lesson: targetLesson,
+        videoTitleAr,
+        timestampSec,
+        source,
+      });
+    },
+    [activeTodayLesson, activeVideo, audioPrefs?.soundEffects, dispatchVideoControl],
+  );
+
+  const handleTriggerManualFocus = useCallback(
+    (
+      source: 'manual' | 'challenge' = 'manual',
+      hints?: {
+        lessonId?: string;
+        checkpointId?: string;
+        currentTimeSec?: number;
+        telemetryOverride?: HeaVideoTelemetryPayload | null;
+      },
+    ) => {
+      const payload = hints?.telemetryOverride ?? activeVideo?.payload ?? null;
+      const targetLesson =
+        (hints?.lessonId ? getLessonById(hints.lessonId) : undefined) ??
+        (payload?.lessonId ? getLessonById(payload.lessonId) : undefined) ??
+        activeTodayLesson;
+      const candidates = resolveCandidateCheckpoints(
+        activeVideo,
+        targetLesson,
+        hints?.telemetryOverride,
+      );
+      const passedSet = new Set<string>([
+        ...(payload?.passedCheckpointIds ?? []),
+        ...(state.lessonGates?.[targetLesson.id]?.videoCheckpointsPassed ?? []),
+        ...localPassedCheckpointIds,
+      ]);
+
+      const explicitCp = hints?.checkpointId
+        ? candidates.find((cp) => cp.id === hints.checkpointId)
+        : undefined;
+      const chosen =
+        explicitCp ??
+        pickCheckpointForFocus(
+          candidates,
+          passedSet,
+          hints?.currentTimeSec ?? payload?.currentTimeSec ?? 0,
+        );
+
+      openFocusForCheckpoint(chosen, source, payload);
+    },
+    [
+      activeTodayLesson,
+      activeVideo,
+      localPassedCheckpointIds,
+      openFocusForCheckpoint,
+      state.lessonGates,
+    ],
+  );
+
   // Welcome fresh on mount / role switch
   useEffect(() => {
     if (lastWelcomedRoleRef.current === role) return;
@@ -345,7 +700,7 @@ export function BeeTeacher3DAvatar({
       setMessages((prev) => [
         ...prev.slice(-14),
         {
-          id: `bee-welcome-${role}-${Date.now()}`,
+          id: `nahool-welcome-${role}-${Date.now()}`,
           sender: 'bee',
           textAr: `${welcomeSummary.greetingAr}\n${welcomeSummary.summaryAr}`,
           speakEn: welcomeSummary.speakTextEn,
@@ -356,12 +711,118 @@ export function BeeTeacher3DAvatar({
     }
 
     if (voiceEnabled && welcomeSummary.speakTextEn) {
-      // Avoid unprompted network TTS fetches on mount; browser speech fallback stays quiet if blocked
       speakBeeText(welcomeSummary.speakTextEn, undefined, {
         useNeuralTts: false,
       });
     }
   }, [role, welcomeSummary, voiceEnabled, speakBeeText]);
+
+  // Subscribe to live video telemetry and optional external focus triggers
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleTelemetry = (event: Event) => {
+      const custom = event as CustomEvent<HeaVideoTelemetryPayload>;
+      if (!custom.detail || typeof custom.detail.currentTimeSec !== 'number') return;
+      setActiveVideo({
+        payload: custom.detail,
+        lastUpdated: Date.now(),
+      });
+    };
+
+    const handleExternalFocus = (event: Event) => {
+      if (role !== 'student') return;
+      const custom = event as CustomEvent<
+        Partial<HeaVideoTelemetryPayload> & {
+          checkpointId?: string;
+        }
+      >;
+      const detail = custom.detail;
+      const telemetryOverride =
+        detail && typeof detail.currentTimeSec === 'number' && typeof detail.titleAr === 'string'
+          ? (detail as HeaVideoTelemetryPayload)
+          : undefined;
+      if (telemetryOverride) {
+        setActiveVideo({
+          payload: telemetryOverride,
+          lastUpdated: Date.now(),
+        });
+      }
+      handleTriggerManualFocus('manual', {
+        lessonId: detail?.lessonId,
+        checkpointId: detail?.checkpointId,
+        currentTimeSec: detail?.currentTimeSec,
+        telemetryOverride,
+      });
+    };
+
+    const handleExternalPauseControl = (event: Event) => {
+      if (isDispatchingVideoControlRef.current || role !== 'student') return;
+      const custom = event as CustomEvent<HeaVideoControlPayload>;
+      if (
+        custom.detail?.action === 'pause' &&
+        custom.detail.reasonAr &&
+        (custom.detail.reasonAr.includes('تركيز') ||
+          custom.detail.reasonAr.includes('نحول'))
+      ) {
+        setFocusSession((current) => {
+          if (current) return current;
+          handleTriggerManualFocus('manual');
+          return current;
+        });
+      }
+    };
+
+    window.addEventListener('hea:video-telemetry', handleTelemetry);
+    window.addEventListener('hea:video-focus-request', handleExternalFocus);
+    window.addEventListener('hea:video-control', handleExternalPauseControl);
+    return () => {
+      window.removeEventListener('hea:video-telemetry', handleTelemetry);
+      window.removeEventListener('hea:video-focus-request', handleExternalFocus);
+      window.removeEventListener('hea:video-control', handleExternalPauseControl);
+    };
+  }, [role, handleTriggerManualFocus]);
+
+  // Smart auto-pause when live playback crosses an unanswered checkpoint within [cp.timeSec, cp.timeSec + 5]
+  useEffect(() => {
+    if (role !== 'student') return;
+    if (!activeVideo || !activeVideo.payload.isPlaying) return;
+    if (focusSession) return;
+
+    const payload = activeVideo.payload;
+    const targetLesson =
+      (payload.lessonId ? getLessonById(payload.lessonId) : undefined) ??
+      activeTodayLesson;
+    const candidates = resolveCandidateCheckpoints(activeVideo, targetLesson);
+    const t = payload.currentTimeSec;
+
+    const passedSet = new Set<string>([
+      ...(payload.passedCheckpointIds ?? []),
+      ...(state.lessonGates?.[targetLesson.id]?.videoCheckpointsPassed ?? []),
+      ...localPassedCheckpointIds,
+    ]);
+
+    const crossed = candidates.find(
+      (cp) =>
+        !passedSet.has(cp.id) &&
+        !autoTriggeredCheckpointIdsRef.current.has(cp.id) &&
+        t >= cp.timeSec &&
+        t <= cp.timeSec + 5,
+    );
+
+    if (crossed) {
+      autoTriggeredCheckpointIdsRef.current.add(crossed.id);
+      openFocusForCheckpoint(crossed, 'auto', payload);
+    }
+  }, [
+    role,
+    activeVideo,
+    focusSession,
+    activeTodayLesson,
+    state.lessonGates,
+    localPassedCheckpointIds,
+    openFocusForCheckpoint,
+  ]);
 
   // Keep chat scrolled to newest turn
   useEffect(() => {
@@ -369,7 +830,7 @@ export function BeeTeacher3DAvatar({
     chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
   }, [messages, isChatOpen, isThinking]);
 
-  // Clamp Bee inside viewport on resize
+  // Clamp Nahool inside viewport on resize
   useEffect(() => {
     const handleResize = () => {
       const bounds = getSafeViewportBounds();
@@ -403,7 +864,7 @@ export function BeeTeacher3DAvatar({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced || isPinned || isHovered || isDragging || isChatOpen) {
+    if (reduced || isPinned || isHovered || isDragging || isChatOpen || focusSession) {
       setBankTilt({ yaw: 0, pitch: 0 });
       return;
     }
@@ -434,7 +895,7 @@ export function BeeTeacher3DAvatar({
         }
         setBankTilt({ yaw: 0, pitch: 0 });
       } else {
-        const speed = 34; // calm gentle flight px/s
+        const speed = 34;
         const step = Math.min(dist, speed * dt);
         const vx = (dx / dist) * step;
         const vy = (dy / dist) * step;
@@ -455,7 +916,7 @@ export function BeeTeacher3DAvatar({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPinned, isHovered, isDragging, isChatOpen]);
+  }, [isPinned, isHovered, isDragging, isChatOpen, focusSession]);
 
   // Pointer drag & drop handlers
   useEffect(() => {
@@ -501,19 +962,30 @@ export function BeeTeacher3DAvatar({
     };
   }, []);
 
-  // Close drawer on Escape & cleanup speech recognition on unmount
+  // Close focus card or drawer on Escape & cleanup speech recognition on unmount
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isChatOpen) {
+      if (e.key !== 'Escape') return;
+      if (focusSession) {
+        focusRecognitionRef.current?.stop();
+        setIsFocusMicListening(false);
+        setFocusSession(null);
+      } else if (isChatOpen) {
         setIsChatOpen(false);
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => {
       window.removeEventListener('keydown', handleKey);
-      recognitionRef.current?.stop();
     };
-  }, [isChatOpen]);
+  }, [isChatOpen, focusSession]);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+      focusRecognitionRef.current?.stop();
+    };
+  }, []);
 
   const handleBeePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -590,7 +1062,7 @@ export function BeeTeacher3DAvatar({
     setMessages((prev) => [
       ...prev.slice(-18),
       {
-        id: `bee-swap-${Date.now()}`,
+        id: `nahool-swap-${Date.now()}`,
         sender: 'bee',
         textAr: confirmationAr,
         speakEn: speakConfirm,
@@ -612,6 +1084,54 @@ export function BeeTeacher3DAvatar({
     }
     setVoiceNoticeAr(null);
 
+    if (role === 'student' && text === 'ركّز معي بالفيديو') {
+      const speakLine = 'Let us pause and focus on this key moment together!';
+      setMessages((prev) => [
+        ...prev.slice(-18),
+        {
+          id: `user-${Date.now()}`,
+          sender: 'user',
+          textAr: text,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: `nahool-${Date.now() + 1}`,
+          sender: 'bee',
+          textAr:
+            'أوقفت لك الفيديو وفتحت بطاقة التركيز الذكي من نحول مع المعلومة والسؤال التفاعلي.',
+          speakEn: speakLine,
+          actionTakenAr: 'تفعيل وضع التركيز على الفيديو مع نحول',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      handleTriggerManualFocus('manual');
+      return;
+    }
+
+    if (role === 'student' && text === 'تحدي شفوي/كتابي') {
+      const speakLine = 'Awesome! Let us try a quick written or spoken challenge now.';
+      setMessages((prev) => [
+        ...prev.slice(-18),
+        {
+          id: `user-${Date.now()}`,
+          sender: 'user',
+          textAr: text,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: `nahool-${Date.now() + 1}`,
+          sender: 'bee',
+          textAr:
+            'جهزت لك تحدياً سريعاً من درسنا الحالي؛ يمكنك كتابة الإجابة بالإنجليزية أو التبديل للنطق الشفوي بالمايكروفون.',
+          speakEn: speakLine,
+          actionTakenAr: 'فتح تحدي نحول الكتابي والشفوي',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      handleTriggerManualFocus('challenge');
+      return;
+    }
+
     if (role === 'student' && text === 'ابدأ الدرس الآن') {
       const targetLesson = activeTodayLesson;
       const speakLine = `Let's start ${targetLesson.titleEn} right now!`;
@@ -624,7 +1144,7 @@ export function BeeTeacher3DAvatar({
           createdAt: new Date().toISOString(),
         },
         {
-          id: `bee-${Date.now() + 1}`,
+          id: `nahool-${Date.now() + 1}`,
           sender: 'bee',
           textAr: `هيا نبدأ الآن مع درس: ${targetLesson.titleAr} (${targetLesson.cefrLevel}).`,
           speakEn: speakLine,
@@ -658,7 +1178,7 @@ export function BeeTeacher3DAvatar({
       }
 
       const beeBubble: BeeThreadMessage = {
-        id: `bee-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: `nahool-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         sender: 'bee',
         textAr: res.replyAr,
         speakEn: res.speakEn,
@@ -680,13 +1200,202 @@ export function BeeTeacher3DAvatar({
     void handleSendPrompt();
   };
 
-  // Compute safe placement for greeting bubble & chat drawer relative to Bee position
+  // Focus card interactive handlers
+  const handleSelectFocusMcq = (optIdx: number) => {
+    if (!focusSession) return;
+    const cp = focusSession.checkpoint;
+    setFocusSelectedOptionIdx(optIdx);
+    const isCorrect = optIdx === cp.correctIndex;
+    playFeedbackTone(isCorrect ? 'success' : 'error', audioPrefs?.soundEffects ?? true);
+
+    if (isCorrect) {
+      setFocusFeedback({
+        kind: 'success',
+        messageAr: `أحسنت! إجابة صحيحة — ${cp.explanationAr}`,
+      });
+      emitCheckpointPassed(focusSession.lesson.id, cp.id);
+      if (voiceEnabled) {
+        speakBeeText(cp.keyPhraseEn || cp.explanationEn);
+      }
+    } else {
+      setFocusFeedback({
+        kind: 'error',
+        messageAr: 'محاولة قريبة — راجع تركيز نحول على المعلومة بالأعلى ثم جرّب خياراً آخر.',
+      });
+    }
+  };
+
+  const handleSubmitFocusWritten = (e: FormEvent) => {
+    e.preventDefault();
+    if (!focusSession) return;
+    const cp = focusSession.checkpoint;
+    const trimmed = focusWrittenInput.trim();
+    if (!trimmed) return;
+
+    const ok = isWrittenCheckpointAnswerValid(trimmed, cp);
+    playFeedbackTone(ok ? 'success' : 'error', audioPrefs?.soundEffects ?? true);
+
+    if (ok) {
+      setFocusFeedback({
+        kind: 'success',
+        messageAr: `ممتاز في الكتابة! إجابتك دقيقة — ${cp.explanationAr}`,
+      });
+      emitCheckpointPassed(focusSession.lesson.id, cp.id);
+    } else {
+      const sample = cp.acceptedAnswers?.[0] || cp.keyPhraseEn || cp.options[cp.correctIndex];
+      setFocusFeedback({
+        kind: 'error',
+        messageAr: `قريبة جداً! اكتبها مثل: "${sample}" ثم تحقق مرة أخرى.`,
+      });
+    }
+  };
+
+  const handleToggleFocusOralMic = () => {
+    if (!focusSession) return;
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setFocusOralFeedbackAr(
+        'المايكروفون غير متاح في هذا المتصفح — استمع للنطق البطيء (0.75x) ثم اضغط زر التأكيد بالأسفل.',
+      );
+      return;
+    }
+    if (isFocusMicListening) {
+      focusRecognitionRef.current?.stop();
+      setIsFocusMicListening(false);
+      return;
+    }
+
+    const targetSpeech = resolveCheckpointTargetSpeech(
+      focusSession.checkpoint,
+      focusSession.lesson,
+    );
+
+    try {
+      const rec = new Ctor();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript?.trim() ?? '';
+        setFocusOralTranscript(transcript);
+        const evalRes = evaluateSpokenTranscript(targetSpeech, transcript);
+        setFocusOralAccuracyPct(evalRes.accuracyPct);
+        setFocusOralFeedbackAr(evalRes.feedbackAr);
+
+        if (evalRes.accuracyPct >= 60) {
+          playFeedbackTone('success', audioPrefs?.soundEffects ?? true);
+          setFocusFeedback({
+            kind: 'success',
+            messageAr: `نطق رائع (${evalRes.accuracyPct}٪)! ${focusSession.checkpoint.explanationAr}`,
+          });
+          emitCheckpointPassed(focusSession.lesson.id, focusSession.checkpoint.id);
+        } else {
+          playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
+          setFocusFeedback({
+            kind: 'info',
+            messageAr: `التقطنا "${transcript}" (${evalRes.accuracyPct}٪) — اسمعها بسرعة 0.75x وأعد المحاولة أو أكد إذا نطقتها بوضوح.`,
+          });
+        }
+      };
+      rec.onerror = () => {
+        setIsFocusMicListening(false);
+        setFocusOralFeedbackAr('تعذر التقاط الصوت من المايكروفون — يمكنك استخدام زر التأكيد اليدوي.');
+      };
+      rec.onend = () => setIsFocusMicListening(false);
+      focusRecognitionRef.current = rec;
+      setFocusOralFeedbackAr(null);
+      setIsFocusMicListening(true);
+      rec.start();
+    } catch {
+      setIsFocusMicListening(false);
+      setFocusOralFeedbackAr('تعذر فتح المايكروفون الآن.');
+    }
+  };
+
+  const handleConfirmOralFallback = () => {
+    if (!focusSession) return;
+    playFeedbackTone('success', audioPrefs?.soundEffects ?? true);
+    setFocusFeedback({
+      kind: 'success',
+      messageAr: `أحسنت! تم اعتماد التدريب الشفوي للقطة بنجاح — ${focusSession.checkpoint.explanationAr}`,
+    });
+    emitCheckpointPassed(focusSession.lesson.id, focusSession.checkpoint.id);
+  };
+
+  const handleRewind10Seconds = () => {
+    if (!focusSession) return;
+    const baseTime =
+      activeVideo?.payload.currentTimeSec ?? focusSession.timestampSec ?? focusSession.checkpoint.timeSec;
+    const rewindSec = Math.max(0, Math.floor(baseTime - 10));
+    dispatchVideoControl({
+      action: 'seek',
+      seconds: rewindSec,
+      reasonAr: 'إعادة آخر ١٠ ثوانٍ مع نحول',
+    });
+    dispatchVideoControl({
+      action: 'play',
+      reasonAr: 'تشغيل بعد إعادة ١٠ ثوانٍ',
+    });
+    playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
+    setFocusFeedback({
+      kind: 'info',
+      messageAr: `تمت إعادة الفيديو إلى الدقيقة ${formatSecondsMMSS(rewindSec)} وتشغيل المقطع لتثبيت الفهم.`,
+    });
+  };
+
+  const handleSaveFocusPhraseToFsrs = () => {
+    if (!focusSession) return;
+    const cp = focusSession.checkpoint;
+    const { frontEn, backAr, exampleEn } = resolveCheckpointFsrsPayload(
+      cp,
+      focusSession.lesson,
+    );
+    const targetLessonId = activeVideo?.payload.lessonId ?? focusSession.lesson.id;
+
+    if (onSaveFsrsCard) {
+      onSaveFsrsCard({
+        frontEn,
+        backAr,
+        lessonId: targetLessonId,
+        exampleEn,
+      });
+    } else {
+      const fsrsPayload: CreateFsrsCardInput = {
+        id: `fsrs-nahool-${cp.id}`,
+        frontEn,
+        backAr,
+        lessonId: targetLessonId,
+        exampleEn,
+        kind: 'chunk',
+      };
+      onUpdateState(upsertFsrsCardInState(state, fsrsPayload));
+    }
+
+    setSavedFsrsCheckpointIds((prev) => ({ ...prev, [cp.id]: true }));
+    playFeedbackTone('success', audioPrefs?.soundEffects ?? true);
+    setFocusFeedback({
+      kind: 'success',
+      messageAr: `تم حفظ عبارة "${frontEn}" في دفتر نحول للمراجعة المتباعدة (FSRS).`,
+    });
+  };
+
+  const handleResumeVideoFromFocus = () => {
+    focusRecognitionRef.current?.stop();
+    setIsFocusMicListening(false);
+    dispatchVideoControl({
+      action: 'play',
+      reasonAr: 'استئناف المشاهدة بعد التركيز مع نحول',
+    });
+    setFocusSession(null);
+  };
+
+  // Compute safe placement for greeting bubble & chat drawer relative to Nahool position
   const bounds = getSafeViewportBounds();
   const isBeeInLowerHalf = pos.y > bounds.vh * 0.45;
   const isBeeOnLeftSide = pos.x < bounds.vw * 0.5;
-  const BEE_WIDGET_HEIGHT = 152;
+  const BEE_WIDGET_HEIGHT = activeVideo ? 192 : 172;
 
-  const bubbleWidth = Math.min(286, bounds.vw - 24);
+  const bubbleWidth = Math.min(292, bounds.vw - 24);
   const bubblePositionStyle: CSSProperties =
     bounds.vw >= 520
       ? {
@@ -742,8 +1451,8 @@ export function BeeTeacher3DAvatar({
             ),
           };
 
-  const drawerWidth = Math.min(410, bounds.vw - 24);
-  const drawerHeightEstimate = Math.min(540, bounds.vh - HEADER_SAFE_TOP - 24);
+  const drawerWidth = Math.min(420, bounds.vw - 24);
+  const drawerHeightEstimate = Math.min(580, bounds.vh - HEADER_SAFE_TOP - 20);
   const drawerStyle: CSSProperties =
     bounds.vw >= 580
       ? {
@@ -782,13 +1491,32 @@ export function BeeTeacher3DAvatar({
         transform: `rotateY(${bankTilt.yaw.toFixed(1)}deg) rotateX(${bankTilt.pitch.toFixed(1)}deg)`,
       };
 
+  const liveVideoTimeLabel = activeVideo
+    ? formatSecondsMMSS(activeVideo.payload.currentTimeSec)
+    : null;
+
+  const focusCp = focusSession?.checkpoint ?? null;
+  const focusFsrsPreview = focusSession
+    ? resolveCheckpointFsrsPayload(focusSession.checkpoint, focusSession.lesson)
+    : null;
+  const isFocusPhraseAlreadySaved = Boolean(
+    focusCp &&
+      (savedFsrsCheckpointIds[focusCp.id] ||
+        (focusFsrsPreview &&
+          (state.fsrsCards ?? []).some(
+            (card) =>
+              card.id === `fsrs-nahool-${focusCp.id}` ||
+              card.frontEn.toLowerCase() === focusFsrsPreview.frontEn.toLowerCase(),
+          ))),
+  );
+
   return (
     <div
       dir="ltr"
       data-testid="bee-teacher-3d-root"
       className="fixed inset-0 pointer-events-none z-40 overflow-hidden"
     >
-      {/* Floating Animated 3D Bee Teacher Character */}
+      {/* Floating Animated 3D Nahool Character */}
       <div
         style={{
           zIndex: 43,
@@ -803,7 +1531,7 @@ export function BeeTeacher3DAvatar({
         <button
           type="button"
           data-testid="bee-teacher-avatar-trigger"
-          aria-label="النحلة المعلمة 3D AI — اضغط للمحادثة الصوتية والنصية أو اسحب للتحريك"
+          aria-label="نحول — المعلم الذكي 3D — اضغط للمحادثة الصوتية والنصية أو اسحب للتحريك"
           aria-expanded={isChatOpen}
           onPointerDown={handleBeePointerDown}
           onKeyDown={(e) => {
@@ -929,7 +1657,7 @@ export function BeeTeacher3DAvatar({
               }`}
               aria-hidden="true"
             />
-            <span>النحلة 3D</span>
+            <span>نحول 3D</span>
             {isSpeaking ? (
               <span
                 className="inline-flex items-end gap-0.5 h-3 text-warning-hover"
@@ -947,13 +1675,30 @@ export function BeeTeacher3DAvatar({
           </span>
         </button>
 
+        {/* Live Video Telemetry Pill */}
+        {activeVideo && liveVideoTimeLabel ? (
+          <span
+            dir="rtl"
+            className="mt-1 inline-flex items-center gap-1 rounded-full border border-primary-border bg-primary-tint/95 px-2 py-0.5 text-[10px] font-extrabold text-primary shadow-xs"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                activeVideo.payload.isPlaying ? 'bg-success animate-pulse' : 'bg-warning'
+              }`}
+              aria-hidden="true"
+            />
+            <Video className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>نحول يتابع الفيديو: {liveVideoTimeLabel}</span>
+          </span>
+        ) : null}
+
         {/* Quick Pin / Free-Roam Micro-Button */}
         <button
           type="button"
           dir="rtl"
           data-testid="bee-pin-toggle-pill"
           onClick={() => setIsPinned((prev) => !prev)}
-          title={isPinned ? 'تفعيل التحليق الحر' : 'تثبيت النحلة بالمكان'}
+          title={isPinned ? 'تفعيل التحليق الحر لنحول' : 'تثبيت نحول بالمكان'}
           className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold shadow-xs transition-opacity ${
             isHovered || isPinned
               ? 'opacity-100'
@@ -976,10 +1721,37 @@ export function BeeTeacher3DAvatar({
             </>
           )}
         </button>
+
+        {/* Subtle Quick Video Focus Trigger Pill (when chat drawer is closed) */}
+        {!isChatOpen && role === 'student' ? (
+          <button
+            type="button"
+            dir="rtl"
+            data-testid="nahool-video-focus-trigger"
+            onClick={() => handleTriggerManualFocus('manual')}
+            title={
+              activeVideo
+                ? 'أوقف الفيديو واسألني الآن'
+                : 'ركّز معي في الفيديو واختبر فهمك لدرس اليوم'
+            }
+            className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold shadow-xs transition-all ${
+              activeVideo
+                ? 'border-warning-border bg-warning-tint text-warning-hover hover:bg-warning/20 opacity-100'
+                : isHovered
+                  ? 'border-primary-border bg-surface/95 text-primary opacity-100'
+                  : 'border-border-strong bg-surface/85 text-ink-muted hover:text-primary opacity-80 group-hover:opacity-100 focus-visible:opacity-100'
+            }`}
+          >
+            <PauseCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span>
+              {activeVideo ? 'أوقف الفيديو واسألني الآن' : 'ركّز معي في الفيديو'}
+            </span>
+          </button>
+        ) : null}
       </div>
 
       {/* Floating Non-Intrusive Greeting Bubble */}
-      {!isChatOpen && !greetingDismissed ? (
+      {!isChatOpen && !greetingDismissed && !focusSession ? (
         <aside
           dir="rtl"
           style={bubblePositionStyle}
@@ -990,12 +1762,12 @@ export function BeeTeacher3DAvatar({
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-extrabold text-warning-hover">
               <Sparkles className="h-3.5 w-3.5 text-warning shrink-0" aria-hidden="true" />
-              <span>النحلة المعلمة 3D AI</span>
+              <span>نحول — المعلم الذكي 3D</span>
             </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                aria-label="استماع لملخص الترحيب"
+                aria-label="استماع لملخص الترحيب من نحول"
                 onClick={() =>
                   speakBeeText(welcomeSummary.speakTextEn, welcomeSummary.summaryAr)
                 }
@@ -1014,6 +1786,13 @@ export function BeeTeacher3DAvatar({
             </div>
           </div>
 
+          {activeVideo && liveVideoTimeLabel ? (
+            <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-primary-border bg-primary-tint px-2 py-0.5 text-[10px] font-extrabold text-primary">
+              <Video className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>نحول يتابع الفيديو: {liveVideoTimeLabel}</span>
+            </div>
+          ) : null}
+
           <p className="mt-1 text-xs font-extrabold text-ink leading-snug">
             {welcomeSummary.greetingAr}
           </p>
@@ -1031,7 +1810,7 @@ export function BeeTeacher3DAvatar({
               className="studio-btn studio-btn-primary py-1 px-2.5 text-[11px] font-bold rounded-xl"
             >
               <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>تحدّث وغيّر الدرس</span>
+              <span>تحدّث مع نحول</span>
             </button>
             {role === 'student' && onOpenTodayLesson ? (
               <button
@@ -1052,7 +1831,7 @@ export function BeeTeacher3DAvatar({
         <section
           dir="rtl"
           role="dialog"
-          aria-label="مساعد النحلة المعلمة 3D AI"
+          aria-label="مساعد نحول — المعلم الذكي 3D"
           data-testid="bee-teacher-chat-panel"
           style={drawerStyle}
           className="pointer-events-auto bee-glass-drawer rounded-2xl flex flex-col overflow-hidden animate-modal-pop"
@@ -1065,13 +1844,20 @@ export function BeeTeacher3DAvatar({
               </span>
               <div className="min-w-0">
                 <h2 className="text-xs sm:text-sm font-extrabold text-ink truncate">
-                  النحلة المعلمة 3D AI
+                  نحول — المعلم الذكي 3D
                 </h2>
-                <p className="text-[11px] text-ink-muted truncate">
-                  {role === 'student'
-                    ? 'مساعدتك الذكية · صوت وشات وتغيير الدرس'
-                    : 'مساعدة المعلم · ملخص حي وتقارير فورية'}
-                </p>
+                {activeVideo && liveVideoTimeLabel ? (
+                  <p className="text-[11px] font-bold text-primary truncate flex items-center gap-1">
+                    <Video className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>نحول يتابع الفيديو: {liveVideoTimeLabel}</span>
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-ink-muted truncate">
+                    {role === 'student'
+                      ? 'رفيقك الذكي · صوت وشات وتغيير الدرس ومتابعة الفيديو'
+                      : 'مساعد المعلم · ملخص حي وتقارير فورية'}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1081,7 +1867,7 @@ export function BeeTeacher3DAvatar({
                 aria-pressed={voiceEnabled}
                 onClick={handleToggleVoice}
                 title={
-                  voiceEnabled ? 'صوت النحلة: مفعّل' : 'صوت النحلة: صامت'
+                  voiceEnabled ? 'صوت نحول: مفعّل' : 'صوت نحول: صامت'
                 }
                 className={`studio-btn py-1 px-2 text-[11px] rounded-lg min-h-[30px] ${
                   voiceEnabled
@@ -1095,7 +1881,7 @@ export function BeeTeacher3DAvatar({
                   <VolumeX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 )}
                 <span className="hidden sm:inline">
-                  {voiceEnabled ? 'صوت النحلة: مفعّل' : 'صوت النحلة: صامت'}
+                  {voiceEnabled ? 'صوت نحول: مفعّل' : 'صوت نحول: صامت'}
                 </span>
               </button>
 
@@ -1116,13 +1902,13 @@ export function BeeTeacher3DAvatar({
                   <Move className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 )}
                 <span className="hidden sm:inline">
-                  {isPinned ? 'تثبيت بالمكان' : 'تحليق حر'}
+                  {isPinned ? 'مثبّت' : 'تحليق حر'}
                 </span>
               </button>
 
               <button
                 type="button"
-                aria-label="إغلاق نافذة النحلة المعلمة"
+                aria-label="إغلاق نافذة نحول"
                 onClick={() => setIsChatOpen(false)}
                 className="studio-btn studio-btn-ghost p-1.5 rounded-lg min-h-[30px]"
               >
@@ -1135,6 +1921,40 @@ export function BeeTeacher3DAvatar({
           <div className="px-3.5 py-2.5 border-b border-border-hairline bg-surface/80 space-y-2">
             {role === 'student' ? (
               <>
+                {/* Live Video Focus Companion Strip */}
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 ${
+                    activeVideo
+                      ? 'border-warning-border bg-warning-tint/60'
+                      : 'border-border-hairline bg-surface-muted/60'
+                  }`}
+                >
+                  <div className="min-w-0 flex items-center gap-1.5 text-[11px]">
+                    <Video
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        activeVideo ? 'text-warning-hover' : 'text-primary'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate font-bold text-ink">
+                      {activeVideo && liveVideoTimeLabel
+                        ? `نحول يتابع الفيديو: ${liveVideoTimeLabel} · ${activeVideo.payload.titleAr}`
+                        : `وضع التركيز الفوري: ${activeTodayLesson.titleAr}`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="nahool-video-focus-trigger"
+                    onClick={() => handleTriggerManualFocus('manual')}
+                    className="studio-btn shrink-0 py-1 px-2.5 text-[11px] font-extrabold rounded-lg border-warning-border bg-warning-tint text-warning-hover hover:bg-warning/20"
+                  >
+                    <PauseCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {activeVideo ? 'أوقف الفيديو واسألني الآن' : 'ركّز معي في الفيديو'}
+                    </span>
+                  </button>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-1.5">
                   {STUDENT_QUICK_CHIPS.map((chip) => (
                     <button
@@ -1144,7 +1964,9 @@ export function BeeTeacher3DAvatar({
                       className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
                         chip === 'ابدأ الدرس الآن'
                           ? 'border-primary bg-primary text-primary-foreground hover:bg-primary-hover'
-                          : 'border-border-strong bg-surface-muted text-ink hover:border-primary-border hover:bg-primary-tint hover:text-primary'
+                          : chip === 'ركّز معي بالفيديو'
+                            ? 'border-warning-border bg-warning-tint text-warning-hover hover:bg-warning/20'
+                            : 'border-border-strong bg-surface-muted text-ink hover:border-primary-border hover:bg-primary-tint hover:text-primary'
                       }`}
                     >
                       {chip}
@@ -1209,7 +2031,7 @@ export function BeeTeacher3DAvatar({
           {/* Messages Thread */}
           <div
             ref={chatScrollRef}
-            className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5 min-h-[170px] max-h-[260px]"
+            className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5 min-h-[150px] max-h-[250px]"
           >
             {messages.map((msg) => (
               <div
@@ -1253,7 +2075,7 @@ export function BeeTeacher3DAvatar({
                       <button
                         type="button"
                         onClick={() => speakBeeText(msg.speakEn, msg.textAr)}
-                        aria-label="استماع لصوت النحلة على هذه الرسالة"
+                        aria-label="استماع لصوت نحول على هذه الرسالة"
                         className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
                       >
                         <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1276,7 +2098,7 @@ export function BeeTeacher3DAvatar({
             {isThinking ? (
               <div className="flex items-center gap-2 text-xs text-ink-muted px-1">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
-                <span>النحلة المعلمة تفكر وتجهّز الرد...</span>
+                <span>نحول يفكر ويجهز الرد...</span>
               </div>
             ) : null}
           </div>
@@ -1300,7 +2122,7 @@ export function BeeTeacher3DAvatar({
               title={
                 isListening
                   ? 'جاري الاستماع — اضغط للإيقاف'
-                  : 'تحدث بالمايكروفون مع النحلة'
+                  : 'تحدث بالمايكروفون مع نحول'
               }
               className={`studio-btn p-2 rounded-xl min-h-[36px] shrink-0 ${
                 isListening
@@ -1332,8 +2154,8 @@ export function BeeTeacher3DAvatar({
               onChange={(e) => setInputText(e.target.value)}
               placeholder={
                 role === 'student'
-                  ? 'اكتب سؤالك أو رغبتك في تغيير الدرس...'
-                  : 'اسأل عن نشاط حسام أو التقرير...'
+                  ? 'اسأل نحول أو اطلب تغيير الدرس أو التركيز في الفيديو...'
+                  : 'اسأل نحول عن نشاط حسام أو التقرير...'
               }
               className="studio-input py-1.5 px-2.5 text-xs min-h-[36px]"
             />
@@ -1341,13 +2163,342 @@ export function BeeTeacher3DAvatar({
             <button
               type="submit"
               disabled={!inputText.trim() || isThinking}
-              aria-label="إرسال للنحلة المعلمة"
+              aria-label="إرسال إلى نحول"
               className="studio-btn studio-btn-primary p-2 rounded-xl min-h-[36px] shrink-0"
             >
               <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
             </button>
           </form>
         </section>
+      ) : null}
+
+      {/* Nahool Smart Video Focus Overlay / Panel */}
+      {focusSession && focusCp ? (
+        <div
+          dir="rtl"
+          className="pointer-events-auto fixed inset-0 z-[48] flex items-center justify-center bg-slate-950/45 backdrop-blur-[2px] p-3 sm:p-5"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              handleResumeVideoFromFocus();
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="نحول أوقف الفيديو للتركيز معك"
+            data-testid="nahool-video-focus-card"
+            className="w-full max-w-[500px] max-h-[88vh] overflow-y-auto rounded-2xl border border-warning-border bg-surface p-4 sm:p-5 shadow-2xl space-y-3.5 animate-modal-pop"
+          >
+            {/* (a) Focus Badge + Video Title + Timestamp */}
+            <header className="flex items-start justify-between gap-2 border-b border-border-hairline pb-3">
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-warning-border bg-warning-tint px-2.5 py-0.5 text-[11px] font-extrabold text-warning-hover">
+                    <PauseCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>نحول أوقف الفيديو للتركيز معك</span>
+                  </span>
+                  <span className="inline-flex items-center rounded-full border border-primary-border bg-primary-tint px-2 py-0.5 text-[11px] font-extrabold text-primary tabular-nums">
+                    {formatSecondsMMSS(focusSession.timestampSec)}
+                  </span>
+                  <span className="inline-flex items-center rounded-full border border-border-strong bg-surface-muted px-2 py-0.5 text-[10px] font-extrabold text-ink-muted">
+                    {focusSession.lesson.cefrLevel}
+                  </span>
+                </div>
+                <h3 className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                  {focusSession.videoTitleAr}
+                </h3>
+              </div>
+
+              <button
+                type="button"
+                aria-label="إغلاق بطاقة التركيز ومتابعة الفيديو"
+                onClick={handleResumeVideoFromFocus}
+                className="studio-btn studio-btn-ghost p-1.5 rounded-lg min-h-[32px] shrink-0"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </header>
+
+            {/* (b) Nahool's Focused Concept Note + Bilingual Tip */}
+            <div className="rounded-xl border border-primary-border/70 bg-primary-tint/35 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-primary">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>تركيز نحول على المعلومة</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    speakBeeText(
+                      resolveCheckpointTargetSpeech(focusCp, focusSession.lesson),
+                      focusCp.explanationEn,
+                      { rateOverride: 0.75 },
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
+                >
+                  <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>استمع ببطء (0.75x)</span>
+                </button>
+              </div>
+              <p className="text-xs font-bold text-ink leading-relaxed">
+                {focusCp.focusNoteAr || focusCp.explanationAr}
+              </p>
+              <p className="text-[11px] font-medium text-ink-muted leading-relaxed">
+                {buildBilingualFocusTipAr(focusCp, focusSession.lesson)}
+              </p>
+            </div>
+
+            {/* (c) Interactive Mini-Question (MCQ / Written / Oral) */}
+            <div className="rounded-xl border border-border-strong bg-surface-muted/40 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-ink">
+                  اختبر فهمك للقطة الآن
+                </span>
+                <div
+                  role="tablist"
+                  aria-label="تبديل نمط الإجابة: إجابة كتابية / اختيار / نطق شفوي"
+                  className="inline-flex items-center rounded-lg border border-border-strong bg-surface p-0.5 gap-0.5"
+                >
+                  {(
+                    [
+                      { id: 'mcq', label: 'اختيار' },
+                      { id: 'written', label: 'إجابة كتابية' },
+                      { id: 'oral', label: 'تحدي شفوي' },
+                    ] as const
+                  ).map((modeTab) => (
+                    <button
+                      key={modeTab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={focusQuestionMode === modeTab.id}
+                      onClick={() => {
+                        setFocusQuestionMode(modeTab.id);
+                        setFocusFeedback(null);
+                      }}
+                      className={`rounded-md px-2 py-1 text-[11px] font-bold transition-colors ${
+                        focusQuestionMode === modeTab.id
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {modeTab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-start justify-between gap-2 rounded-lg bg-surface p-2.5 border border-border-hairline">
+                <p
+                  dir="ltr"
+                  className="text-xs sm:text-sm font-bold text-ink font-latin leading-snug"
+                >
+                  {focusCp.promptEn}
+                </p>
+                <button
+                  type="button"
+                  aria-label="استماع لسؤال نحول"
+                  onClick={() => speakBeeText(focusCp.promptEn)}
+                  className="studio-btn p-1.5 rounded-lg min-h-[28px] shrink-0"
+                >
+                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              {focusQuestionMode === 'mcq' ? (
+                <div className="space-y-1.5">
+                  {focusCp.options.map((opt, idx) => {
+                    const isPicked = focusSelectedOptionIdx === idx;
+                    const isCorrect = idx === focusCp.correctIndex;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        dir="ltr"
+                        onClick={() => handleSelectFocusMcq(idx)}
+                        className={`w-full text-left rounded-xl border px-3 py-2 text-xs font-bold transition-colors flex items-center justify-between gap-2 ${
+                          isPicked
+                            ? isCorrect
+                              ? 'border-success bg-success-tint text-success'
+                              : 'border-danger bg-danger-tint text-danger'
+                            : 'border-border-strong bg-surface hover:border-primary-border hover:bg-primary-tint/40 text-ink'
+                        }`}
+                      >
+                        <span className="font-latin">{opt}</span>
+                        {isPicked && isCorrect ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {focusQuestionMode === 'written' ? (
+                <form onSubmit={handleSubmitFocusWritten} className="space-y-2">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      data-testid="nahool-written-answer-input"
+                      value={focusWrittenInput}
+                      onChange={(e) => setFocusWrittenInput(e.target.value)}
+                      placeholder="Type your English answer here..."
+                      className="studio-input py-2 px-3 text-xs font-latin flex-1 min-h-[38px]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!focusWrittenInput.trim()}
+                      className="studio-btn studio-btn-primary py-2 px-3 text-xs font-extrabold rounded-xl min-h-[38px]"
+                    >
+                      تحقق من الكتابة
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-ink-muted">
+                    اكتب الكلمة أو العبارة بالإنجليزية (لا يشترط حساسية الأحرف الكبيرة).
+                  </p>
+                </form>
+              ) : null}
+
+              {focusQuestionMode === 'oral' ? (
+                <div className="space-y-2">
+                  <div className="rounded-lg border border-border-hairline bg-surface p-2.5">
+                    <span className="text-[10px] font-bold text-ink-muted block mb-1">
+                      الجملة المستهدفة للنطق:
+                    </span>
+                    <p dir="ltr" className="text-xs sm:text-sm font-extrabold text-primary font-latin">
+                      {resolveCheckpointTargetSpeech(focusCp, focusSession.lesson)}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakBeeText(
+                          resolveCheckpointTargetSpeech(focusCp, focusSession.lesson),
+                          undefined,
+                          { rateOverride: 0.75 },
+                        )
+                      }
+                      className="studio-btn py-1.5 px-2.5 text-xs font-bold rounded-xl"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>استمع ببطء (0.75x)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="nahool-oral-mic-btn"
+                      onClick={handleToggleFocusOralMic}
+                      className={`studio-btn py-1.5 px-3 text-xs font-bold rounded-xl ${
+                        isFocusMicListening
+                          ? 'border-danger bg-danger-tint text-danger animate-pulse'
+                          : 'border-primary-border bg-primary-tint text-primary'
+                      }`}
+                    >
+                      {isFocusMicListening ? (
+                        <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isFocusMicListening ? 'إيقاف المايك' : 'انطق الآن بالمايك'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="nahool-oral-confirm-btn"
+                      onClick={handleConfirmOralFallback}
+                      className="studio-btn py-1.5 px-2.5 text-xs font-bold rounded-xl border-success-border bg-success-tint text-success"
+                    >
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>نطقتها بوضوح (تأكيد)</span>
+                    </button>
+                  </div>
+
+                  {focusOralTranscript ? (
+                    <div className="rounded-lg border border-border-hairline bg-surface p-2 text-[11px] space-y-0.5">
+                      <p className="font-bold text-ink">
+                        ما سمعه نحول: <bdi dir="ltr">{focusOralTranscript}</bdi>
+                        {focusOralAccuracyPct !== null ? ` (${focusOralAccuracyPct}٪)` : ''}
+                      </p>
+                      {focusOralFeedbackAr ? (
+                        <p className="text-ink-muted">{focusOralFeedbackAr}</p>
+                      ) : null}
+                    </div>
+                  ) : focusOralFeedbackAr ? (
+                    <p className="text-[11px] font-bold text-warning-hover">
+                      {focusOralFeedbackAr}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {focusFeedback ? (
+                <div
+                  className={`rounded-xl border px-3 py-2 text-xs font-bold leading-relaxed ${
+                    focusFeedback.kind === 'success'
+                      ? 'border-success-border bg-success-tint text-success'
+                      : focusFeedback.kind === 'error'
+                        ? 'border-danger/50 bg-danger-tint text-danger'
+                        : 'border-primary-border bg-primary-tint text-primary'
+                  }`}
+                >
+                  {focusFeedback.messageAr}
+                </div>
+              ) : null}
+            </div>
+
+            {/* (d, e, f) 3 Smart Video Innovation Actions */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="nahool-rewind-10s-btn"
+                onClick={handleRewind10Seconds}
+                className="studio-btn py-2 px-2.5 text-xs font-bold rounded-xl justify-center"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>إعادة آخر ١٠ ثوانٍ</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="nahool-save-fsrs-btn"
+                onClick={handleSaveFocusPhraseToFsrs}
+                className={`studio-btn py-2 px-2.5 text-xs font-bold rounded-xl justify-center ${
+                  isFocusPhraseAlreadySaved
+                    ? 'border-success-border bg-success-tint text-success'
+                    : 'border-primary-border bg-primary-tint text-primary'
+                }`}
+              >
+                {isFocusPhraseAlreadySaved ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>تم الحفظ بدفتر نحول</span>
+                  </>
+                ) : (
+                  <>
+                    <BookMarked className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>حفظ بدفتر نحول (FSRS)</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="nahool-resume-video-btn"
+                onClick={handleResumeVideoFromFocus}
+                className="studio-btn studio-btn-primary py-2 px-3 text-xs font-extrabold rounded-xl justify-center"
+              >
+                <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>أكمل مشاهدة الفيديو</span>
+              </button>
+            </div>
+          </section>
+        </div>
       ) : null}
     </div>
   );

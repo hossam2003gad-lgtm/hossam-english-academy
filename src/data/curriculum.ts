@@ -4889,6 +4889,33 @@ export interface VideoCheckpointItem {
   correctIndex: number;
   explanationEn: string;
   explanationAr: string;
+  focusNoteAr?: string;
+  keyPhraseEn?: string;
+  keyPhraseMeaningAr?: string;
+  checkpointMode?: 'mcq' | 'written' | 'oral' | 'bilingual_bridge';
+  acceptedAnswers?: string[];
+}
+
+export interface HeaVideoTelemetryPayload {
+  source: 'youtube_studio' | 'lesson_modal';
+  resourceId?: string;
+  lessonId?: string;
+  videoId?: string;
+  titleAr: string;
+  titleEn?: string;
+  currentTimeSec: number;
+  durationSec: number;
+  isPlaying: boolean;
+  playbackRate: number;
+  checkpoints?: VideoCheckpointItem[];
+  passedCheckpointIds?: string[];
+}
+
+export interface HeaVideoControlPayload {
+  action: 'pause' | 'play' | 'seek' | 'rate';
+  seconds?: number;
+  rate?: number;
+  reasonAr?: string;
 }
 
 export function buildYouTubeEmbedAtTimeUrl(
@@ -4897,6 +4924,12 @@ export function buildYouTubeEmbedAtTimeUrl(
   endSec?: number,
 ): string {
   const params = new URLSearchParams({ rel: '0', enablejsapi: '1' });
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.origin?.startsWith('http')
+  ) {
+    params.set('origin', window.location.origin);
+  }
   if (typeof startSec === 'number' && startSec > 0) {
     params.set('start', String(Math.floor(startSec)));
   }

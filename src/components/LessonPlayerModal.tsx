@@ -33,9 +33,11 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Pause,
   PhoneCall,
   Plus,
   RotateCcw,
+  Sparkles,
   Unlock,
   Volume2,
   X,
@@ -60,6 +62,8 @@ import {
   buildYouTubeEmbedAtTimeUrl,
   buildYouTubeEmbedUrl,
   getResourceById,
+  type HeaVideoControlPayload,
+  type HeaVideoTelemetryPayload,
 } from '@/data/curriculum';
 import {
   buildWorkbookYouGlishUrl,
@@ -85,6 +89,7 @@ import type { SocraticDiscussionEvaluation } from '@/utils/aiTutor';
 import {
   createMicAudioMonitor,
   diagnosePronunciationIssues,
+  evaluateSpokenTranscript,
   getSpeechRecognitionCtor,
   normalizeSpeechWords,
   playFeedbackTone,
@@ -160,6 +165,15 @@ function isFormOrInteractiveTarget(target: EventTarget | null): boolean {
       'input, textarea, select, button, a, summary, [contenteditable="true"], [role="button"], [role="tab"], [role="link"]',
     ),
   );
+}
+
+function normalizeCheckpointAnswer(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[^a-z0-9\s']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function PrimaryEnterKeyHint() {
@@ -294,6 +308,19 @@ export function LessonPlayerModal({
   const [checkpointChoices, setCheckpointChoices] = useState<Record<string, number>>({});
   const [checkpointIdx, setCheckpointIdx] = useState(0);
   const [stage1ManualConfirmed, setStage1ManualConfirmed] = useState(false);
+  const [modalVideoTimeSec, setModalVideoTimeSec] = useState(0);
+  const [modalVideoDurationSec, setModalVideoDurationSec] = useState(0);
+  const [modalVideoPlaying, setModalVideoPlaying] = useState(false);
+  const [modalVideoPlaybackRate, setModalVideoPlaybackRate] = useState(1);
+  const [checkpointWrittenInputs, setCheckpointWrittenInputs] = useState<Record<string, string>>({});
+  const [checkpointWrittenFeedback, setCheckpointWrittenFeedback] = useState<
+    Record<string, { passed: boolean; messageAr: string }>
+  >({});
+  const [checkpointOralListeningId, setCheckpointOralListeningId] = useState<string | null>(null);
+  const [checkpointOralFeedback, setCheckpointOralFeedback] = useState<
+    Record<string, { transcript: string; accuracyPct: number; passed: boolean; messageAr: string }>
+  >({});
+  const [checkpointShowMcqFallback, setCheckpointShowMcqFallback] = useState<Record<string, boolean>>({});
 
   // Stage 2: Interactive Workbook + PDF + Click-to-Save FSRS + Step-by-Step Carousel
   const [pdfDownloadedNotice, setPdfDownloadedNotice] = useState(false);
@@ -351,6 +378,12 @@ export function LessonPlayerModal({
     useState<SocraticDiscussionEvaluation | null>(null);
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
 
+  const stage1IframeRef = useRef<HTMLIFrameElement | null>(null);
+  const checkpointSpeechRecRef = useRef<{ stop: () => void } | null>(null);
+  const passedCheckpointIdsRef = useRef<string[]>([]);
+  const checkpointPassedHandlerRef = useRef<(checkpointId: string, lessonId?: string) => void>(
+    () => {},
+  );
   const checkpointAdvanceTimerRef = useRef<number | null>(null);
   const micMonitorRef = useRef<MicAudioMonitor | null>(null);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
@@ -528,9 +561,25 @@ export function LessonPlayerModal({
     setActiveBundleIdx(0);
     setVideoSeekSec(undefined);
     setPassedCheckpointIds(initPassedCheckpoints);
+    passedCheckpointIdsRef.current = initPassedCheckpoints;
     setCheckpointChoices({});
     setCheckpointIdx(0);
     setStage1ManualConfirmed(Boolean(savedDraft?.videoTakeawaysConfirmed));
+    setModalVideoTimeSec(0);
+    setModalVideoDurationSec(0);
+    setModalVideoPlaying(false);
+    setModalVideoPlaybackRate(1);
+    setCheckpointWrittenInputs({});
+    setCheckpointWrittenFeedback({});
+    setCheckpointOralListeningId(null);
+    setCheckpointOralFeedback({});
+    setCheckpointShowMcqFallback({});
+    try {
+      checkpointSpeechRecRef.current?.stop();
+    } catch {
+      // Ignore
+    }
+    checkpointSpeechRecRef.current = null;
 
     setPdfDownloadedNotice(false);
     const defaultControls: Record<string, string> = {};
@@ -593,6 +642,11 @@ export function LessonPlayerModal({
     return () => {
       if (checkpointAdvanceTimerRef.current !== null) {
         window.clearTimeout(checkpointAdvanceTimerRef.current);
+      }
+      try {
+        checkpointSpeechRecRef.current?.stop();
+      } catch {
+        // Ignore
       }
       try {
         speechRecRef.current?.stop();
@@ -805,6 +859,200 @@ export function LessonPlayerModal({
     return () => window.clearTimeout(timer);
   }, [isOpen, currentLessonId, currentLessonOrderIndex, step]);
 
+  const prescription = useMemo(
+    () => (lesson ? getLessonTeacherPrescription(lesson) : undefined),
+    [lesson],
+  );
+  const primaryVideoRes = useMemo(
+    () =>
+      prescription
+        ? getResourceById(prescription.primaryVideoResourceId, customResources)
+        : undefined,
+    [prescription, customResources],
+  );
+  const activeBundleItem = videoBundle[activeBundleIdx];
+
+  const sendStage1YouTubeCommand = (func: string, args: unknown[] = []) => {
+    const targetWindow = stage1IframeRef.current?.contentWindow;
+    if (!targetWindow) return;
+    try {
+      targetWindow.postMessage(
+        JSON.stringify({ event: 'command', func, args }),
+        'https://www.youtube.com',
+      );
+    } catch {
+      // Ignore cross-origin frame cleanup timing errors
+    }
+  };
+
+  useEffect(() => {
+    passedCheckpointIdsRef.current = passedCheckpointIds;
+  }, [passedCheckpointIds]);
+
+  useEffect(() => {
+    if (!isOpen || step !== 1) {
+      setModalVideoPlaying(false);
+      try {
+        checkpointSpeechRecRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      checkpointSpeechRecRef.current = null;
+      setCheckpointOralListeningId(null);
+    }
+  }, [isOpen, step]);
+
+  useEffect(() => {
+    setModalVideoPlaying(false);
+    setModalVideoTimeSec(videoSeekSec ?? activeBundleItem?.startSec ?? 0);
+  }, [activeBundleIdx, videoSeekSec, activeBundleItem?.startSec]);
+
+  useEffect(() => {
+    setModalVideoDurationSec(0);
+    setModalVideoPlaybackRate(1);
+  }, [currentLessonId, activeBundleIdx]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isOpen || !currentLessonId || step !== 1) {
+      return;
+    }
+
+    const handleYouTubeMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== 'https://www.youtube.com' &&
+        event.origin !== 'https://www.youtube-nocookie.com'
+      ) {
+        return;
+      }
+      if (typeof event.data !== 'string' || !event.data.startsWith('{')) return;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(event.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (
+        parsed.event !== 'infoDelivery' ||
+        !parsed.info ||
+        typeof parsed.info !== 'object'
+      ) {
+        return;
+      }
+      const info = parsed.info as Record<string, unknown>;
+      if (typeof info.currentTime === 'number' && Number.isFinite(info.currentTime)) {
+        setModalVideoTimeSec(info.currentTime);
+      }
+      if (
+        typeof info.duration === 'number' &&
+        Number.isFinite(info.duration) &&
+        info.duration > 0
+      ) {
+        setModalVideoDurationSec(info.duration);
+      }
+      if (typeof info.playerState === 'number' && Number.isInteger(info.playerState)) {
+        setModalVideoPlaying(info.playerState === 1);
+      }
+      if (typeof info.playbackRate === 'number' && Number.isFinite(info.playbackRate)) {
+        setModalVideoPlaybackRate(info.playbackRate);
+      }
+    };
+
+    const handleVideoControl = (event: Event) => {
+      const detail = (event as CustomEvent<HeaVideoControlPayload>).detail;
+      if (!detail) return;
+      if (detail.action === 'pause') {
+        sendStage1YouTubeCommand('pauseVideo');
+        setModalVideoPlaying(false);
+      } else if (detail.action === 'play') {
+        sendStage1YouTubeCommand('playVideo');
+        setModalVideoPlaying(true);
+      } else if (
+        detail.action === 'seek' &&
+        typeof detail.seconds === 'number' &&
+        Number.isFinite(detail.seconds)
+      ) {
+        const targetSec = Math.max(0, Math.floor(detail.seconds));
+        sendStage1YouTubeCommand('seekTo', [targetSec, true]);
+        setModalVideoTimeSec(targetSec);
+      } else if (
+        detail.action === 'rate' &&
+        typeof detail.rate === 'number' &&
+        Number.isFinite(detail.rate)
+      ) {
+        sendStage1YouTubeCommand('setPlaybackRate', [detail.rate]);
+        setModalVideoPlaybackRate(detail.rate);
+      }
+    };
+
+    window.addEventListener('message', handleYouTubeMessage);
+    window.addEventListener('hea:video-control', handleVideoControl);
+    return () => {
+      window.removeEventListener('message', handleYouTubeMessage);
+      window.removeEventListener('hea:video-control', handleVideoControl);
+    };
+  }, [isOpen, currentLessonId, step]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isOpen || !currentLessonId) return;
+    const handleCheckpointPassedEvent = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ lessonId?: string; checkpointId?: string }>
+      ).detail;
+      if (!detail?.checkpointId) return;
+      if (detail.lessonId && detail.lessonId !== currentLessonId) return;
+      checkpointPassedHandlerRef.current(detail.checkpointId, detail.lessonId);
+    };
+    window.addEventListener('hea:video-checkpoint-passed', handleCheckpointPassedEvent);
+    return () => {
+      window.removeEventListener(
+        'hea:video-checkpoint-passed',
+        handleCheckpointPassedEvent,
+      );
+    };
+  }, [isOpen, currentLessonId]);
+
+  const currentModalTelemetryDetail = useMemo<HeaVideoTelemetryPayload | null>(() => {
+    if (!isOpen || !lesson || step !== 1) return null;
+    return {
+      source: 'lesson_modal',
+      resourceId: activeBundleItem?.linkedResourceId ?? primaryVideoRes?.id,
+      lessonId: lesson.id,
+      videoId: activeBundleItem?.videoId ?? primaryVideoRes?.videoId,
+      titleAr:
+        activeBundleItem?.titleAr ?? primaryVideoRes?.titleAr ?? lesson.titleAr,
+      titleEn:
+        activeBundleItem?.titleEn ?? primaryVideoRes?.titleEn ?? lesson.titleEn,
+      currentTimeSec: modalVideoTimeSec,
+      durationSec:
+        modalVideoDurationSec || (activeBundleItem?.estMinutes ?? 10) * 60,
+      isPlaying: modalVideoPlaying,
+      playbackRate: modalVideoPlaybackRate,
+      checkpoints: videoCheckpoints,
+      passedCheckpointIds,
+    };
+  }, [
+    isOpen,
+    lesson,
+    step,
+    activeBundleItem,
+    primaryVideoRes,
+    modalVideoTimeSec,
+    modalVideoDurationSec,
+    modalVideoPlaying,
+    modalVideoPlaybackRate,
+    videoCheckpoints,
+    passedCheckpointIds,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentModalTelemetryDetail) return;
+    window.dispatchEvent(
+      new CustomEvent<HeaVideoTelemetryPayload>('hea:video-telemetry', {
+        detail: currentModalTelemetryDetail,
+      }),
+    );
+  }, [currentModalTelemetryDetail]);
+
   if (!isOpen || !lesson) {
     keyboardShortcutRef.current = null;
     return null;
@@ -815,12 +1063,7 @@ export function LessonPlayerModal({
   const reviewModeUnlocked =
     Boolean(existingVerification?.passed) || strictStepLock === false;
 
-  const prescription = getLessonTeacherPrescription(lesson);
-  const primaryVideoRes = getResourceById(
-    prescription.primaryVideoResourceId,
-    customResources,
-  );
-  const prescribedBook = getFreeBookById(prescription.primaryBookId);
+  const prescribedBook = prescription ? getFreeBookById(prescription.primaryBookId) : undefined;
   const isPrescribedBookRead = Boolean(
     prescribedBook && readBookIds.includes(prescribedBook.id),
   );
@@ -922,7 +1165,11 @@ export function LessonPlayerModal({
   const canAdvanceStage1Checkpoint =
     videoCheckpoints.length > 1 &&
     safeCheckpointIdx < videoCheckpoints.length - 1 &&
-    Boolean(activeCheckpoint && checkpointChoices[activeCheckpoint.id] !== undefined);
+    Boolean(
+      activeCheckpoint &&
+        (checkpointChoices[activeCheckpoint.id] !== undefined ||
+          passedCheckpointIds.includes(activeCheckpoint.id)),
+    );
 
   const canAdvanceStage2Drill =
     stage2Exercises.length > 1 && safeStage2DrillIdx < stage2Exercises.length - 1;
@@ -1007,7 +1254,6 @@ export function LessonPlayerModal({
   };
 
   // Stage 1 helpers
-  const activeBundleItem = videoBundle[activeBundleIdx];
   const activeVideoEmbedUrl = activeBundleItem
     ? buildYouTubeEmbedAtTimeUrl(
         activeBundleItem.videoId,
@@ -1015,8 +1261,59 @@ export function LessonPlayerModal({
         activeBundleItem.endSec,
       )
     : primaryVideoRes
-      ? buildYouTubeEmbedUrl(primaryVideoRes)
+      ? buildYouTubeEmbedUrl(primaryVideoRes, {
+          enableJsApi: true,
+          origin:
+            typeof window !== 'undefined' ? window.location.origin : undefined,
+        })
       : '';
+
+  const markCheckpointPassed = (
+    cp: VideoCheckpointItem,
+    autoAdvance = true,
+  ) => {
+    if (checkpointAdvanceTimerRef.current !== null) {
+      window.clearTimeout(checkpointAdvanceTimerRef.current);
+      checkpointAdvanceTimerRef.current = null;
+    }
+    const nextPassed = passedCheckpointIdsRef.current.includes(cp.id)
+      ? passedCheckpointIdsRef.current
+      : [...passedCheckpointIdsRef.current, cp.id];
+    passedCheckpointIdsRef.current = nextPassed;
+    setPassedCheckpointIds(nextPassed);
+
+    const reachedThreshold = nextPassed.length >= requiredCheckpointsCount;
+    onUpdateLessonGate?.(lesson.id, {
+      videoCheckpointsPassed: nextPassed,
+      videoWatchedPct: reachedThreshold
+        ? 100
+        : Math.round(
+            (nextPassed.length / Math.max(1, videoCheckpoints.length)) * 100,
+          ),
+    });
+    if (reachedThreshold) {
+      persistDraft({ videoTakeawaysConfirmed: true });
+    }
+
+    if (autoAdvance) {
+      const cpIdx = videoCheckpoints.findIndex((item) => item.id === cp.id);
+      if (cpIdx >= 0 && cpIdx < videoCheckpoints.length - 1) {
+        checkpointAdvanceTimerRef.current = window.setTimeout(() => {
+          setCheckpointIdx((prev) =>
+            Math.min(videoCheckpoints.length - 1, Math.max(prev + 1, cpIdx + 1)),
+          );
+          checkpointAdvanceTimerRef.current = null;
+        }, 850);
+      }
+    }
+  };
+
+  checkpointPassedHandlerRef.current = (checkpointId, targetLessonId) => {
+    if (targetLessonId && targetLessonId !== lesson.id) return;
+    const matchedCp = videoCheckpoints.find((item) => item.id === checkpointId);
+    if (!matchedCp) return;
+    markCheckpointPassed(matchedCp, false);
+  };
 
   const handleSelectCheckpoint = (cp: VideoCheckpointItem) => {
     const targetIdx = resolveCheckpointVideoIndex({ videoBundle }, cp);
@@ -1033,30 +1330,194 @@ export function LessonPlayerModal({
       checkpointAdvanceTimerRef.current = null;
     }
     if (correct) {
-      const nextPassed = passedCheckpointIds.includes(cp.id)
-        ? passedCheckpointIds
-        : [...passedCheckpointIds, cp.id];
-      setPassedCheckpointIds(nextPassed);
-      const reachedThreshold = nextPassed.length >= requiredCheckpointsCount;
-      onUpdateLessonGate?.(lesson.id, {
-        videoCheckpointsPassed: nextPassed,
-        videoWatchedPct: reachedThreshold
-          ? 100
-          : Math.round((nextPassed.length / Math.max(1, videoCheckpoints.length)) * 100),
-      });
-      if (reachedThreshold) {
-        persistDraft({ videoTakeawaysConfirmed: true });
-      }
-      const cpIdx = videoCheckpoints.findIndex((item) => item.id === cp.id);
-      if (cpIdx >= 0 && cpIdx < videoCheckpoints.length - 1) {
-        checkpointAdvanceTimerRef.current = window.setTimeout(() => {
-          setCheckpointIdx((prev) =>
-            Math.min(videoCheckpoints.length - 1, Math.max(prev + 1, cpIdx + 1)),
-          );
-          checkpointAdvanceTimerRef.current = null;
-        }, 850);
-      }
+      markCheckpointPassed(cp, true);
     }
+  };
+
+  const handleAnswerWrittenCheckpoint = (cp: VideoCheckpointItem) => {
+    const rawInput = (checkpointWrittenInputs[cp.id] ?? '').trim();
+    if (!rawInput) return;
+    const normalizedInput = normalizeCheckpointAnswer(rawInput);
+    const speechInput = normalizeSpeechWords(rawInput).join(' ');
+    const acceptedPool = Array.from(
+      new Set(
+        [
+          ...(cp.acceptedAnswers ?? []),
+          cp.options[cp.correctIndex] ?? '',
+          cp.keyPhraseEn ?? '',
+        ]
+          .map((item) => item.trim())
+          .filter(Boolean),
+      ),
+    );
+    const isCorrect = acceptedPool.some((candidate) => {
+      const normCand = normalizeCheckpointAnswer(candidate);
+      const speechCand = normalizeSpeechWords(candidate).join(' ');
+      return (
+        (normCand.length > 0 && normCand === normalizedInput) ||
+        (speechCand.length > 0 && speechCand === speechInput)
+      );
+    });
+    if (isCorrect) {
+      setCheckpointWrittenFeedback((prev) => ({
+        ...prev,
+        [cp.id]: {
+          passed: true,
+          messageAr: 'إجابة كتابية صحيحة! أحسنت يا بطل.',
+        },
+      }));
+      playFeedbackTone('success', audio.soundEffects);
+      markCheckpointPassed(cp, true);
+    } else {
+      setCheckpointWrittenFeedback((prev) => ({
+        ...prev,
+        [cp.id]: {
+          passed: false,
+          messageAr:
+            'الإجابة غير مطابقة بعد — راجع الملاحظة أو جرّب الخيارات المساعدة بالأسفل.',
+        },
+      }));
+      playFeedbackTone('error', audio.soundEffects);
+    }
+  };
+
+  const handleOralCheckpointSpeak = (cp: VideoCheckpointItem) => {
+    if (checkpointOralListeningId === cp.id) {
+      try {
+        checkpointSpeechRecRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      checkpointSpeechRecRef.current = null;
+      setCheckpointOralListeningId(null);
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setCheckpointOralFeedback((prev) => ({
+        ...prev,
+        [cp.id]: {
+          transcript: '',
+          accuracyPct: 0,
+          passed: false,
+          messageAr:
+            'التعرف الصوتي غير متاح هنا — استمع للنطق ثم اضغط «نطقتها بوضوح (تأكيد)».',
+        },
+      }));
+      return;
+    }
+
+    try {
+      checkpointSpeechRecRef.current?.stop();
+    } catch {
+      // Ignore
+    }
+    const targetSpeech =
+      cp.keyPhraseEn?.trim() || cp.options[cp.correctIndex] || cp.promptEn;
+
+    try {
+      let handled = false;
+      const rec = new Ctor();
+      checkpointSpeechRecRef.current = rec;
+      rec.lang = audio.accent;
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      setCheckpointOralListeningId(cp.id);
+
+      rec.onresult = (ev) => {
+        handled = true;
+        const transcript = ev.results?.[0]?.[0]?.transcript ?? '';
+        const evalRes = evaluateSpokenTranscript(targetSpeech, transcript);
+        const normTranscript = normalizeCheckpointAnswer(transcript);
+        const matchedAccepted = (cp.acceptedAnswers ?? []).some(
+          (ans) => normalizeCheckpointAnswer(ans) === normTranscript,
+        );
+        const passed = evalRes.accuracyPct >= 55 || matchedAccepted;
+        setCheckpointOralFeedback((prev) => ({
+          ...prev,
+          [cp.id]: {
+            transcript,
+            accuracyPct: matchedAccepted
+              ? Math.max(evalRes.accuracyPct, 90)
+              : evalRes.accuracyPct,
+            passed,
+            messageAr: passed
+              ? `نطق رائع (${matchedAccepted ? 100 : evalRes.accuracyPct}%)! تم اجتياز نقطة الفهم.`
+              : evalRes.feedbackAr,
+          },
+        }));
+        checkpointSpeechRecRef.current = null;
+        setCheckpointOralListeningId(null);
+        if (passed) {
+          playFeedbackTone('success', audio.soundEffects);
+          markCheckpointPassed(cp, true);
+        } else {
+          playFeedbackTone('step', audio.soundEffects);
+        }
+      };
+
+      rec.onerror = () => {
+        if (handled) return;
+        checkpointSpeechRecRef.current = null;
+        setCheckpointOralListeningId(null);
+        setCheckpointOralFeedback((prev) => ({
+          ...prev,
+          [cp.id]: {
+            transcript: '',
+            accuracyPct: 0,
+            passed: false,
+            messageAr:
+              'تعذر التقاط الصوت — يمكنك المحاولة مرة أخرى أو الضغط على «نطقتها بوضوح (تأكيد)».',
+          },
+        }));
+      };
+
+      rec.onend = () => {
+        checkpointSpeechRecRef.current = null;
+        setCheckpointOralListeningId(null);
+      };
+
+      rec.start();
+    } catch {
+      checkpointSpeechRecRef.current = null;
+      setCheckpointOralListeningId(null);
+    }
+  };
+
+  const handlePauseWithNahoolFocus = () => {
+    sendStage1YouTubeCommand('pauseVideo');
+    setModalVideoPlaying(false);
+    const focusDetail: HeaVideoTelemetryPayload = {
+      source: 'lesson_modal',
+      resourceId: activeBundleItem?.linkedResourceId ?? primaryVideoRes?.id,
+      lessonId: lesson.id,
+      videoId: activeBundleItem?.videoId ?? primaryVideoRes?.videoId,
+      titleAr:
+        activeBundleItem?.titleAr ?? primaryVideoRes?.titleAr ?? lesson.titleAr,
+      titleEn:
+        activeBundleItem?.titleEn ?? primaryVideoRes?.titleEn ?? lesson.titleEn,
+      currentTimeSec: modalVideoTimeSec,
+      durationSec:
+        modalVideoDurationSec || (activeBundleItem?.estMinutes ?? 10) * 60,
+      isPlaying: false,
+      playbackRate: modalVideoPlaybackRate,
+      checkpoints: videoCheckpoints,
+      passedCheckpointIds,
+    };
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent<HeaVideoTelemetryPayload>('hea:video-telemetry', {
+          detail: focusDetail,
+        }),
+      );
+      window.dispatchEvent(
+        new CustomEvent<HeaVideoTelemetryPayload>('hea:video-focus-request', {
+          detail: focusDetail,
+        }),
+      );
+    }
+    playFeedbackTone('step', audio.soundEffects);
   };
 
   // Stage 2 helpers
@@ -1689,9 +2150,26 @@ export function LessonPlayerModal({
                       <div className="studio-card overflow-hidden">
                         <div className="aspect-video w-full bg-slate-950">
                           <iframe
+                            ref={stage1IframeRef}
                             key={activeVideoEmbedUrl}
                             src={activeVideoEmbedUrl}
                             title={activeBundleItem?.titleAr ?? lesson.titleAr}
+                            onLoad={() => {
+                              const targetWindow = stage1IframeRef.current?.contentWindow;
+                              if (!targetWindow) return;
+                              try {
+                                targetWindow.postMessage(
+                                  JSON.stringify({
+                                    event: 'listening',
+                                    id: 'modal-stage1',
+                                    channel: 'widget',
+                                  }),
+                                  'https://www.youtube.com',
+                                );
+                              } catch {
+                                // Ignore cross-origin frame cleanup timing errors
+                              }
+                            }}
                             className="h-full w-full border-0"
                             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                             allowFullScreen
@@ -1730,6 +2208,15 @@ export function LessonPlayerModal({
                                   <span>استوديو الفيديو</span>
                                 </button>
                               ) : null}
+                              <button
+                                type="button"
+                                data-testid="lesson-modal-nahool-focus-btn"
+                                onClick={handlePauseWithNahoolFocus}
+                                className="studio-btn py-1 px-2.5 text-xs border-primary-border bg-primary-tint/50 text-primary font-bold"
+                              >
+                                <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>إيقاف مؤقت مع نحول للتركيز</span>
+                              </button>
                             </div>
                           </div>
                           {activeBundleItem?.focusSummaryAr ? (
@@ -1823,6 +2310,22 @@ export function LessonPlayerModal({
                             const isPassed = passedCheckpointIds.includes(cp.id);
                             const mins = Math.floor(cp.timeSec / 60);
                             const secs = String(cp.timeSec % 60).padStart(2, '0');
+                            const cpMode = cp.checkpointMode ?? 'mcq';
+                            const writtenFeedback = checkpointWrittenFeedback[cp.id];
+                            const oralFeedback = checkpointOralFeedback[cp.id];
+                            const isOralListening = checkpointOralListeningId === cp.id;
+                            const showMcqOptions =
+                              cpMode === 'mcq' ||
+                              cpMode === 'bilingual_bridge' ||
+                              Boolean(checkpointShowMcqFallback[cp.id]);
+                            const modeBadgeLabel =
+                              cpMode === 'written'
+                                ? 'اختبار كتابي'
+                                : cpMode === 'oral'
+                                  ? 'اختبار شفوي بالمايك'
+                                  : cpMode === 'bilingual_bridge'
+                                    ? 'دمج عربي-إنجليزي'
+                                    : null;
 
                             return (
                               <div
@@ -1834,16 +2337,23 @@ export function LessonPlayerModal({
                                 }`}
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSelectCheckpoint(cp)}
-                                    className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums cursor-pointer"
-                                  >
-                                    <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                    <span>
-                                      اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi>
-                                    </span>
-                                  </button>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSelectCheckpoint(cp)}
+                                      className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums cursor-pointer"
+                                    >
+                                      <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      <span>
+                                        اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi>
+                                      </span>
+                                    </button>
+                                    {modeBadgeLabel ? (
+                                      <span className="studio-badge bg-surface text-ink border-border-hairline text-[10px]">
+                                        {modeBadgeLabel}
+                                      </span>
+                                    ) : null}
+                                  </div>
                                   {isPassed ? (
                                     <span className="studio-badge bg-success text-white border-success text-[10px]">
                                       تم الاجتياز
@@ -1860,36 +2370,222 @@ export function LessonPlayerModal({
                                   compact
                                 />
 
-                                <div dir="ltr" className="space-y-2">
-                                  {cp.options.map((opt, oIdx) => {
-                                    const pickedThis = chosen === oIdx;
-                                    const rightOpt = oIdx === cp.correctIndex;
-                                    return (
-                                      <button
-                                        key={oIdx}
-                                        type="button"
-                                        data-stepper-option-answered={
-                                          chosen !== undefined ? 'true' : undefined
+                                {cp.focusNoteAr || cp.keyPhraseEn ? (
+                                  <div
+                                    data-testid="checkpoint-focus-note"
+                                    className="rounded-xl border border-primary-border/60 bg-primary-tint/35 px-3 py-2.5 text-xs space-y-1.5"
+                                  >
+                                    {cp.focusNoteAr ? (
+                                      <>
+                                        <p className="font-extrabold text-primary flex items-center gap-1.5">
+                                          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                          <span>تركيز نحول على المعلومة:</span>
+                                        </p>
+                                        <p className="text-ink leading-relaxed">{cp.focusNoteAr}</p>
+                                      </>
+                                    ) : null}
+                                    {cp.keyPhraseEn ? (
+                                      <p className="text-[11px] text-ink-muted flex flex-wrap items-center gap-1.5 pt-0.5">
+                                        <span className="font-bold text-ink">العبارة المفتاحية:</span>
+                                        <bdi dir="ltr" className="font-latin font-bold text-primary">
+                                          {cp.keyPhraseEn}
+                                        </bdi>
+                                        {cp.keyPhraseMeaningAr ? (
+                                          <span>— {cp.keyPhraseMeaningAr}</span>
+                                        ) : null}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+
+                                {cpMode === 'written' ? (
+                                  <div className="space-y-2">
+                                    <form
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        handleAnswerWrittenCheckpoint(cp);
+                                      }}
+                                      className="flex flex-col sm:flex-row gap-2"
+                                    >
+                                      <input
+                                        type="text"
+                                        dir="ltr"
+                                        value={checkpointWrittenInputs[cp.id] ?? ''}
+                                        onChange={(e) =>
+                                          setCheckpointWrittenInputs((prev) => ({
+                                            ...prev,
+                                            [cp.id]: e.target.value,
+                                          }))
                                         }
-                                        onClick={() => handleAnswerCheckpoint(cp, oIdx)}
-                                        className={`studio-card-interactive w-full min-h-[42px] p-3 text-xs font-latin font-semibold text-start flex items-center justify-between gap-2 ${
-                                          pickedThis && rightOpt
-                                            ? 'border-success bg-success-tint/40 text-success'
-                                            : pickedThis && !rightOpt
-                                              ? 'border-danger bg-danger-tint/40 text-danger'
-                                              : 'bg-surface text-ink'
+                                        placeholder="Type your English answer..."
+                                        aria-label="إجابة نقطة الفهم الكتابية"
+                                        className="flex-1 min-h-[40px] rounded-xl border border-border-strong bg-surface px-3 py-2 text-xs font-latin font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-primary"
+                                      />
+                                      <button
+                                        type="submit"
+                                        className="studio-btn studio-btn-primary min-h-[40px] px-3.5 text-xs font-bold shrink-0"
+                                      >
+                                        تحقق من الكتابة
+                                      </button>
+                                    </form>
+                                    {writtenFeedback ? (
+                                      <p
+                                        className={`text-xs font-semibold ${
+                                          writtenFeedback.passed ? 'text-success' : 'text-danger'
                                         }`}
                                       >
-                                        <bdi dir="ltr">{opt}</bdi>
-                                        {pickedThis && rightOpt ? (
-                                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                        ) : null}
+                                        {writtenFeedback.messageAr}
+                                      </p>
+                                    ) : null}
+                                    {cp.options.length > 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCheckpointShowMcqFallback((prev) => ({
+                                            ...prev,
+                                            [cp.id]: !prev[cp.id],
+                                          }))
+                                        }
+                                        className="text-[11px] font-bold text-primary underline-offset-4 hover:underline"
+                                      >
+                                        {checkpointShowMcqFallback[cp.id]
+                                          ? 'إخفاء الخيارات المساعدة'
+                                          : 'إظهار خيارات مساعدة'}
                                       </button>
-                                    );
-                                  })}
-                                </div>
+                                    ) : null}
+                                  </div>
+                                ) : null}
 
-                                {chosen !== undefined ? (
+                                {cpMode === 'oral' ? (
+                                  <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          speakWithFemaleVoice(
+                                            cp.keyPhraseEn?.trim() ||
+                                              cp.options[cp.correctIndex] ||
+                                              cp.promptEn,
+                                            0.75,
+                                          )
+                                        }
+                                        className="studio-btn min-h-[38px] px-3 text-xs bg-surface border-primary-border text-primary"
+                                      >
+                                        <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        <span>استمع للنطق ببطء (0.75x)</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOralCheckpointSpeak(cp)}
+                                        className={`studio-btn min-h-[38px] px-3 text-xs font-bold ${
+                                          isOralListening
+                                            ? 'bg-danger-tint border-danger text-danger'
+                                            : 'studio-btn-primary'
+                                        }`}
+                                      >
+                                        {isOralListening ? (
+                                          <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        ) : (
+                                          <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        )}
+                                        <span>
+                                          {isOralListening
+                                            ? 'إيقاف الاستماع'
+                                            : 'اختبار شفوي بالمايك'}
+                                        </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          playFeedbackTone('success', audio.soundEffects);
+                                          setCheckpointOralFeedback((prev) => ({
+                                            ...prev,
+                                            [cp.id]: {
+                                              transcript: '',
+                                              accuracyPct: 100,
+                                              passed: true,
+                                              messageAr: 'تم تأكيد النطق الشفهي بنجاح.',
+                                            },
+                                          }));
+                                          markCheckpointPassed(cp, true);
+                                        }}
+                                        className="studio-btn min-h-[38px] px-3 text-xs bg-surface"
+                                      >
+                                        <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" aria-hidden="true" />
+                                        <span>نطقتها بوضوح (تأكيد)</span>
+                                      </button>
+                                    </div>
+                                    {oralFeedback ? (
+                                      <div
+                                        className={`rounded-xl border px-3 py-2 text-xs space-y-1 ${
+                                          oralFeedback.passed
+                                            ? 'border-success-border bg-success-tint/30 text-success'
+                                            : 'border-border-hairline bg-surface text-ink-muted'
+                                        }`}
+                                      >
+                                        {oralFeedback.transcript ? (
+                                          <p>
+                                            المسموع:{' '}
+                                            <bdi dir="ltr" className="font-latin font-bold">
+                                              {oralFeedback.transcript}
+                                            </bdi>{' '}
+                                            ({oralFeedback.accuracyPct}%)
+                                          </p>
+                                        ) : null}
+                                        <p className="font-semibold">{oralFeedback.messageAr}</p>
+                                      </div>
+                                    ) : null}
+                                    {cp.options.length > 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCheckpointShowMcqFallback((prev) => ({
+                                            ...prev,
+                                            [cp.id]: !prev[cp.id],
+                                          }))
+                                        }
+                                        className="text-[11px] font-bold text-primary underline-offset-4 hover:underline"
+                                      >
+                                        {checkpointShowMcqFallback[cp.id]
+                                          ? 'إخفاء الخيارات المساعدة'
+                                          : 'إظهار خيارات مساعدة'}
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+
+                                {showMcqOptions ? (
+                                  <div dir="ltr" className="space-y-2">
+                                    {cp.options.map((opt, oIdx) => {
+                                      const pickedThis = chosen === oIdx;
+                                      const rightOpt = oIdx === cp.correctIndex;
+                                      return (
+                                        <button
+                                          key={oIdx}
+                                          type="button"
+                                          data-stepper-option-answered={
+                                            chosen !== undefined ? 'true' : undefined
+                                          }
+                                          onClick={() => handleAnswerCheckpoint(cp, oIdx)}
+                                          className={`studio-card-interactive w-full min-h-[42px] p-3 text-xs font-latin font-semibold text-start flex items-center justify-between gap-2 ${
+                                            pickedThis && rightOpt
+                                              ? 'border-success bg-success-tint/40 text-success'
+                                              : pickedThis && !rightOpt
+                                                ? 'border-danger bg-danger-tint/40 text-danger'
+                                                : 'bg-surface text-ink'
+                                          }`}
+                                        >
+                                          <bdi dir="ltr">{opt}</bdi>
+                                          {pickedThis && rightOpt ? (
+                                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                          ) : null}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                ) : null}
+
+                                {chosen !== undefined || isPassed ? (
                                   <p className="text-xs text-ink leading-relaxed pt-2 border-t border-border-hairline">
                                     {cp.explanationAr}
                                   </p>

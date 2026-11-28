@@ -919,6 +919,8 @@ export interface ExternalPlatformVisitStat {
   lastVisitedAt: string;
 }
 
+export type ChallengeResponseType = 'mcq' | 'written' | 'oral' | 'bilingual_bridge';
+
 export interface DailyMicroChallenge {
   id: string;
   titleAr: string;
@@ -926,11 +928,16 @@ export interface DailyMicroChallenge {
   cefrLevel: CefrLevel;
   learningGoals: LearningGoal[];
   xpReward: number;
+  responseType?: ChallengeResponseType;
   promptEn: string;
   promptAr: string;
+  bilingualBridgeArEn?: string;
   hintAr: string;
   options: string[];
   correctIndex: number;
+  acceptedAnswers?: string[];
+  targetSpeechEn?: string;
+  sampleAnswerEn?: string;
   explanationAr: string;
   linkedChannelId?: string;
 }

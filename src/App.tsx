@@ -174,6 +174,7 @@ import {
   BeeTeacher3DAvatar,
   type BeeTeacherTabTarget,
 } from '@/components/BeeTeacher3DAvatar';
+import { AppVersionFooter } from '@/components/AppVersionFooter';
 import { SpeakingVoiceBar } from '@/components/MotionPrimitives';
 import {
   buildPathFromAppRoute,
@@ -3192,6 +3193,8 @@ export function App() {
         </div>
       </main>
 
+      <AppVersionFooter />
+
       {liveVoiceState.isOpen ? (
         <LiveVoiceCallModal
           isOpen={liveVoiceState.isOpen}
@@ -3217,6 +3220,19 @@ export function App() {
         role="student"
         onUpdateState={handleBeeUpdateState}
         onOpenTodayLesson={handleBeeOpenTodayLesson}
+        onSaveFsrsCard={(cardInput) =>
+          handleAddFsrsCard({
+            id: `fsrs-nahool-${cardInput.lessonId}-${
+              cardInput.frontEn
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '')
+                .slice(0, 32) || String(Date.now())
+            }`,
+            kind: 'chunk',
+            ...cardInput,
+          })
+        }
       />
 
       <SpeakingVoiceBar />

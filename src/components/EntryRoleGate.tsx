@@ -14,6 +14,7 @@ import {
   User,
 } from 'lucide-react';
 import type { AppState } from '@/types/coach';
+import { AppVersionFooter } from '@/components/AppVersionFooter';
 import { ENGLISH_LEVEL_METADATA } from '@/data/curriculum';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
@@ -526,10 +527,12 @@ export function EntryRoleGate({
         </div>
       </div>
 
-      <footer className="mx-auto w-full max-w-5xl pt-6 text-center text-xs text-ink-subtle">
-        أكاديمية حسام — كل بيانات الطالب وتوجيهات المعلم محفوظة بأمان ويمكن التبديل
-        بين الدورين في أي وقت.
-      </footer>
+      <div className="mx-auto w-full max-w-5xl">
+        <AppVersionFooter
+          compact
+          noteAr="كل بيانات الطالب وتوجيهات المعلم محفوظة بأمان ويمكن التبديل بين الدورين في أي وقت."
+        />
+      </div>
     </div>
   );
 }

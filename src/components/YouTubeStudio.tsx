@@ -18,6 +18,7 @@ import {
   ListVideo,
   Loader2,
   Mic,
+  Pause,
   Play,
   PlusCircle,
   RefreshCw,
@@ -25,11 +26,13 @@ import {
   SlidersHorizontal,
   Sparkles,
   Timer,
+  Volume2,
 } from 'lucide-react';
 import type {
   AiSourceAndLessonRecommendation,
   AppState,
   CefrLevel,
+  ChallengeResponseType,
   CuratedExternalChannel,
   DailyMicroChallenge,
   EpisodeRange,
@@ -56,6 +59,8 @@ import {
   getResourceById,
   getSelectedEpisodes,
   resolveVideoCefrLevel,
+  type HeaVideoControlPayload,
+  type HeaVideoTelemetryPayload,
 } from '@/data/curriculum';
 import {
   getFluencyRoadmapProgress,
@@ -77,7 +82,6 @@ import {
   CURATED_EXTERNAL_CHANNELS,
   DAILY_MICRO_CHALLENGES,
   FREE_ENGLISH_BOOKS_LIBRARY,
-  INTERACTIVE_CHALLENGES_LIBRARY,
   buildComprehensionQuestionsForResource,
   filterFreeBooksLibrary,
 } from '@/data/learningLibrary';
@@ -89,7 +93,14 @@ import {
   type PostVideoUnderstandingEvaluation,
 } from '@/utils/aiTutor';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
-import { playFeedbackTone } from '@/utils/audio';
+import {
+  evaluateSpokenTranscript,
+  extractEnglishForSpeech,
+  getSpeechRecognitionCtor,
+  playFeedbackTone,
+  speakEnglish,
+  type SpeechRecognitionCtor,
+} from '@/utils/audio';
 import {
   hasSeenGuidedTour,
   isGuidedTourActive,
@@ -329,6 +340,73 @@ const EXTERNAL_KIND_LABELS: Record<Exclude<ExternalChannelKindFilter, 'all'>, st
   challenge: 'تحدي تفاعلي',
 };
 
+const CHALLENGE_TYPE_BADGES: Record<
+  ChallengeResponseType,
+  { labelAr: string; filterLabelAr: string; badgeClass: string }
+> = {
+  mcq: {
+    labelAr: 'اختيار من متعدد',
+    filterLabelAr: 'اختيار',
+    badgeClass: 'bg-surface-muted text-ink-muted border-border-hairline',
+  },
+  written: {
+    labelAr: 'كتابي',
+    filterLabelAr: 'كتابي',
+    badgeClass: 'bg-primary-tint text-primary border-primary-border',
+  },
+  oral: {
+    labelAr: 'شفوي بالمايكروفون',
+    filterLabelAr: 'شفوي',
+    badgeClass: 'bg-warning-tint text-warning-hover border-warning-border',
+  },
+  bilingual_bridge: {
+    labelAr: 'دمج عربي-إنجليزي',
+    filterLabelAr: 'دمج عربي-إنجليزي',
+    badgeClass: 'bg-success-tint text-success border-success-border',
+  },
+};
+
+function resolveChallengeType(ch: DailyMicroChallenge): ChallengeResponseType {
+  if (ch.responseType) return ch.responseType;
+  if (ch.bilingualBridgeArEn) return 'bilingual_bridge';
+  return 'mcq';
+}
+
+function normalizeChallengeAnswer(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/[.,!?;:'"()[\]{}\-—–/\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isWrittenAnswerMatch(
+  input: string,
+  ch: DailyMicroChallenge,
+): boolean {
+  const normInput = normalizeChallengeAnswer(input);
+  if (!normInput) return false;
+  const candidates =
+    ch.acceptedAnswers && ch.acceptedAnswers.length > 0
+      ? ch.acceptedAnswers
+      : [ch.sampleAnswerEn, ch.options[ch.correctIndex]].filter(
+          (v): v is string => Boolean(v && v.trim()),
+        );
+  return candidates.some((acc) => {
+    const normAcc = normalizeChallengeAnswer(acc);
+    return Boolean(normAcc && normInput === normAcc);
+  });
+}
+
+function resolveOralTargetSpeech(ch: DailyMicroChallenge): string {
+  if (ch.targetSpeechEn?.trim()) return ch.targetSpeechEn.trim();
+  if (ch.sampleAnswerEn?.trim()) return ch.sampleAnswerEn.trim();
+  const opt = ch.options[ch.correctIndex];
+  if (opt?.trim()) return opt.trim();
+  return extractEnglishForSpeech(ch.promptEn) || ch.promptEn;
+}
+
 export function YouTubeStudio({
   resources,
   activeResourceId,
@@ -525,8 +603,29 @@ export function YouTubeStudio({
   const lastSampleSecRef = useRef<number>(0);
 
   // In-app Interactive Challenges state (one-challenge-at-a-time stepper)
+  const [challengeModeFilter, setChallengeModeFilter] = useState<'all' | ChallengeResponseType>('all');
   const [challengeAnswers, setChallengeAnswers] = useState<Record<string, number>>({});
   const [challengeSubmitted, setChallengeSubmitted] = useState<Record<string, boolean>>({});
+  const [challengeWrittenInputs, setChallengeWrittenInputs] = useState<Record<string, string>>({});
+  const [challengeWrittenPassed, setChallengeWrittenPassed] = useState<Record<string, boolean>>({});
+  const [challengeShowHelpOptions, setChallengeShowHelpOptions] = useState<Record<string, boolean>>({});
+  const [challengeOralTranscripts, setChallengeOralTranscripts] = useState<Record<string, string>>({});
+  const [challengeOralResults, setChallengeOralResults] = useState<
+    Record<
+      string,
+      {
+        accuracyPct: number;
+        passed: boolean;
+        feedbackAr: string;
+        usedManualConfirm?: boolean;
+      }
+    >
+  >({});
+  const [challengeListeningId, setChallengeListeningId] = useState<string | null>(null);
+  const [challengeSpeechNoticeAr, setChallengeSpeechNoticeAr] = useState<
+    Record<string, string>
+  >({});
+  const challengeRecognitionRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
   const [challengeStepIdx, setChallengeStepIdx] = useState(0);
   const [bookCefrFilter, setBookCefrFilter] = useState<'all' | CefrLevel | 'A0-B1'>('all');
   const [bookPlanOnly, setBookPlanOnly] = useState(false);
@@ -914,6 +1013,159 @@ export function YouTubeStudio({
     onVideoWatchProgress,
   ]);
 
+  const resolvedTelemetryVideoId =
+    activeBundleVideo?.item.videoId ?? currentEpisode?.videoId ?? activeResource?.videoId;
+  const resolvedTelemetryTitleAr =
+    activeBundleVideo?.item.titleAr ?? currentEpisode?.titleAr ?? activeResource?.titleAr ?? '';
+  const resolvedTelemetryTitleEn =
+    activeBundleVideo?.item.titleEn ?? currentEpisode?.title ?? activeResource?.titleEn;
+
+  const buildStudioTelemetryPayload = (overrides?: {
+    isPlaying?: boolean;
+    currentTimeSec?: number;
+  }): HeaVideoTelemetryPayload | null => {
+    if (!activeResource) return null;
+    return {
+      source: 'youtube_studio',
+      resourceId: activeResource.id,
+      lessonId: linkedLessonForVideo?.id,
+      videoId: resolvedTelemetryVideoId,
+      titleAr: resolvedTelemetryTitleAr,
+      titleEn: resolvedTelemetryTitleEn,
+      currentTimeSec: overrides?.currentTimeSec ?? liveTimeSec,
+      durationSec: liveDurationSec || (activeResource.estMinutes || 10) * 60,
+      isPlaying: overrides?.isPlaying ?? livePlayerState === 1,
+      playbackRate,
+      checkpoints: lessonCheckpoints,
+      passedCheckpointIds: passedStudioCheckpoints,
+    };
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || libraryTab !== 'videos' || !activeResource) return;
+    const detail = buildStudioTelemetryPayload();
+    if (!detail) return;
+    window.dispatchEvent(
+      new CustomEvent<HeaVideoTelemetryPayload>('hea:video-telemetry', { detail }),
+    );
+  }, [
+    libraryTab,
+    activeResource,
+    linkedLessonForVideo?.id,
+    resolvedTelemetryVideoId,
+    resolvedTelemetryTitleAr,
+    resolvedTelemetryTitleEn,
+    liveTimeSec,
+    liveDurationSec,
+    livePlayerState,
+    playbackRate,
+    lessonCheckpoints,
+    passedStudioCheckpoints,
+  ]);
+
+  const checkpointBridgeRef = useRef({
+    linkedLessonForVideo,
+    lessonCheckpoints,
+    passedStudioCheckpoints,
+    onUpdateLessonGate,
+  });
+  checkpointBridgeRef.current = {
+    linkedLessonForVideo,
+    lessonCheckpoints,
+    passedStudioCheckpoints,
+    onUpdateLessonGate,
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleVideoControl = (event: Event) => {
+      const detail = (event as CustomEvent<HeaVideoControlPayload>).detail;
+      if (!detail || !detail.action) return;
+      if (detail.action === 'pause') {
+        sendYouTubeCommand('pauseVideo');
+        setLivePlayerState(2);
+        if (detail.reasonAr) setActionBannerAr(detail.reasonAr);
+      } else if (detail.action === 'play') {
+        sendYouTubeCommand('playVideo');
+        setLivePlayerState(1);
+      } else if (
+        detail.action === 'seek' &&
+        typeof detail.seconds === 'number' &&
+        Number.isFinite(detail.seconds)
+      ) {
+        const targetSec = Math.max(0, Math.floor(detail.seconds));
+        sendYouTubeCommand('seekTo', [targetSec, true]);
+        setLiveTimeSec(targetSec);
+      } else if (
+        detail.action === 'rate' &&
+        typeof detail.rate === 'number' &&
+        Number.isFinite(detail.rate)
+      ) {
+        setPlaybackRate(detail.rate);
+        sendYouTubeCommand('setPlaybackRate', [detail.rate]);
+      }
+    };
+
+    const handleCheckpointPassedFromNahool = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ lessonId?: string; checkpointId?: string }>
+      ).detail;
+      if (!detail?.checkpointId) return;
+      const {
+        linkedLessonForVideo: activeLesson,
+        lessonCheckpoints: activeCheckpoints,
+        passedStudioCheckpoints: currentPassed,
+        onUpdateLessonGate: updateGate,
+      } = checkpointBridgeRef.current;
+      if (detail.lessonId && activeLesson && detail.lessonId !== activeLesson.id) {
+        return;
+      }
+      const matchedCp = activeCheckpoints.find(
+        (item) => item.id === detail.checkpointId,
+      );
+      if (!matchedCp) return;
+
+      setStudioCheckpointAnswers((prev) => ({
+        ...prev,
+        [matchedCp.id]: matchedCp.correctIndex,
+      }));
+      const nextPassed = currentPassed.includes(matchedCp.id)
+        ? currentPassed
+        : [...currentPassed, matchedCp.id];
+      if (nextPassed !== currentPassed) {
+        setPassedStudioCheckpoints(nextPassed);
+        if (activeLesson) {
+          const reachedThreshold =
+            activeCheckpoints.length > 0 &&
+            nextPassed.length >=
+              Math.max(1, Math.ceil(activeCheckpoints.length * 0.7));
+          updateGate?.(activeLesson.id, {
+            videoCheckpointsPassed: nextPassed,
+            videoWatchedPct: reachedThreshold
+              ? 100
+              : Math.round(
+                  (nextPassed.length / Math.max(1, activeCheckpoints.length)) *
+                    100,
+                ),
+          });
+        }
+      }
+    };
+
+    window.addEventListener('hea:video-control', handleVideoControl);
+    window.addEventListener(
+      'hea:video-checkpoint-passed',
+      handleCheckpointPassedFromNahool,
+    );
+    return () => {
+      window.removeEventListener('hea:video-control', handleVideoControl);
+      window.removeEventListener(
+        'hea:video-checkpoint-passed',
+        handleCheckpointPassedFromNahool,
+      );
+    };
+  }, []);
+
   const sortedDailyChallenges = useMemo<DailyMicroChallenge[]>(() => {
     const goal = settings.learningGoal;
     return [...DAILY_MICRO_CHALLENGES].sort((a, b) => {
@@ -924,28 +1176,165 @@ export function YouTubeStudio({
     });
   }, [settings.learningGoal]);
 
-  const sortedChallengePlatforms = useMemo(() => {
-    const goal = settings.learningGoal;
-    return [...INTERACTIVE_CHALLENGES_LIBRARY].sort(
-      (a, b) => (b.planPriorityByGoal?.[goal] ?? 70) - (a.planPriorityByGoal?.[goal] ?? 70),
+  const challengeModeCounts = useMemo(() => {
+    const counts: Record<'all' | ChallengeResponseType, number> = {
+      all: sortedDailyChallenges.length,
+      written: 0,
+      oral: 0,
+      bilingual_bridge: 0,
+      mcq: 0,
+    };
+    for (const ch of sortedDailyChallenges) {
+      counts[resolveChallengeType(ch)] += 1;
+    }
+    return counts;
+  }, [sortedDailyChallenges]);
+
+  const filteredDailyChallenges = useMemo<DailyMicroChallenge[]>(() => {
+    if (challengeModeFilter === 'all') return sortedDailyChallenges;
+    return sortedDailyChallenges.filter(
+      (ch) => resolveChallengeType(ch) === challengeModeFilter,
     );
-  }, [settings.learningGoal]);
+  }, [sortedDailyChallenges, challengeModeFilter]);
 
   useEffect(() => {
     setChallengeStepIdx(0);
-  }, [settings.learningGoal]);
+  }, [settings.learningGoal, challengeModeFilter]);
 
   const safeChallengeIdx =
-    sortedDailyChallenges.length > 0
-      ? Math.min(challengeStepIdx, sortedDailyChallenges.length - 1)
+    filteredDailyChallenges.length > 0
+      ? Math.min(challengeStepIdx, filteredDailyChallenges.length - 1)
       : 0;
-  const activeChallenge = sortedDailyChallenges[safeChallengeIdx];
+  const activeChallenge = filteredDailyChallenges[safeChallengeIdx];
   const activeChallengeChecked = activeChallenge
     ? Boolean(challengeSubmitted[activeChallenge.id])
     : false;
 
+  const stopStudioChallengeMic = () => {
+    try {
+      challengeRecognitionRef.current?.stop();
+    } catch {
+      // ignore stop timing errors
+    }
+    challengeRecognitionRef.current = null;
+    setChallengeListeningId(null);
+  };
+
   useEffect(() => {
-    if (libraryTab !== 'challenges' || sortedDailyChallenges.length <= 1) return;
+    stopStudioChallengeMic();
+  }, [activeChallenge?.id, libraryTab]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        challengeRecognitionRef.current?.stop();
+      } catch {
+        // ignore cleanup errors
+      }
+      challengeRecognitionRef.current = null;
+    };
+  }, []);
+
+  const handleToggleOralStudioChallenge = (
+    ch: DailyMicroChallenge,
+    targetSpeech: string,
+  ) => {
+    if (challengeListeningId === ch.id) {
+      stopStudioChallengeMic();
+      return;
+    }
+    stopStudioChallengeMic();
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setChallengeSpeechNoticeAr((prev) => ({
+        ...prev,
+        [ch.id]:
+          'التعرّف الصوتي غير متاح في هذا المتصفح — استمع للنطق ببطء ثم اضغط «نطقتها بوضوح (تأكيد)».',
+      }));
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = 'en-US';
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      challengeRecognitionRef.current = rec;
+      setChallengeListeningId(ch.id);
+      setChallengeSpeechNoticeAr((prev) => ({
+        ...prev,
+        [ch.id]: 'جاري الاستماع باللغة الإنجليزية... تحدث بهدوء ووضوح.',
+      }));
+
+      let latestTranscript = '';
+      rec.onresult = (ev) => {
+        const parts: string[] = [];
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const item = ev.results[i]?.[0]?.transcript;
+          if (item) parts.push(item);
+        }
+        const spoken = parts.join(' ').trim();
+        if (!spoken) return;
+        latestTranscript = spoken;
+        setChallengeOralTranscripts((prev) => ({ ...prev, [ch.id]: spoken }));
+        const evalRes = evaluateSpokenTranscript(targetSpeech, spoken);
+        const passed = evalRes.accuracyPct >= 60;
+        setChallengeOralResults((prev) => ({
+          ...prev,
+          [ch.id]: {
+            accuracyPct: evalRes.accuracyPct,
+            passed,
+            feedbackAr: evalRes.feedbackAr,
+          },
+        }));
+        if (passed) {
+          setChallengeSubmitted((prev) => ({ ...prev, [ch.id]: true }));
+        }
+      };
+
+      rec.onerror = (ev) => {
+        setChallengeListeningId((prev) => (prev === ch.id ? null : prev));
+        challengeRecognitionRef.current = null;
+        const msg =
+          ev.error === 'not-allowed'
+            ? 'المايكروفون غير مسموح في المتصفح — يمكنك استخدام زر «نطقتها بوضوح (تأكيد)».'
+            : 'تعذر التقاط الصوت من المايكروفون — جرّب مرة أخرى أو اضغط «نطقتها بوضوح (تأكيد)».';
+        setChallengeSpeechNoticeAr((prev) => ({ ...prev, [ch.id]: msg }));
+      };
+
+      rec.onend = () => {
+        setChallengeListeningId((prev) => (prev === ch.id ? null : prev));
+        challengeRecognitionRef.current = null;
+        if (latestTranscript) {
+          const evalRes = evaluateSpokenTranscript(targetSpeech, latestTranscript);
+          const passed = evalRes.accuracyPct >= 60;
+          playFeedbackTone(
+            passed ? 'success' : 'error',
+            settings.audio?.soundEffects,
+          );
+          if (passed && onCompleteChallenge) {
+            onCompleteChallenge(ch.id, evalRes.accuracyPct, ch.xpReward, ch.titleAr);
+          }
+          setChallengeSpeechNoticeAr((prev) => ({
+            ...prev,
+            [ch.id]: evalRes.feedbackAr,
+          }));
+        }
+      };
+
+      rec.start();
+    } catch {
+      setChallengeListeningId(null);
+      challengeRecognitionRef.current = null;
+      setChallengeSpeechNoticeAr((prev) => ({
+        ...prev,
+        [ch.id]:
+          'تعذر تشغيل المايكروفون الآن — يمكنك الاستماع ثم تأكيد النطق يدوياً.',
+      }));
+    }
+  };
+
+  useEffect(() => {
+    if (libraryTab !== 'challenges' || filteredDailyChallenges.length <= 1) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.repeat) return;
       if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -963,14 +1352,14 @@ export function YouTubeStudio({
           if (!isAnsweredChallengeOpt) return;
         }
       }
-      if (safeChallengeIdx < sortedDailyChallenges.length - 1) {
+      if (safeChallengeIdx < filteredDailyChallenges.length - 1) {
         e.preventDefault();
-        setChallengeStepIdx((prev) => Math.min(sortedDailyChallenges.length - 1, prev + 1));
+        setChallengeStepIdx((prev) => Math.min(filteredDailyChallenges.length - 1, prev + 1));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [libraryTab, safeChallengeIdx, sortedDailyChallenges.length, activeChallengeChecked]);
+  }, [libraryTab, safeChallengeIdx, filteredDailyChallenges.length, activeChallengeChecked]);
 
   const [customStartMin, setCustomStartMin] = useState<string>('0');
   const [customEndMin, setCustomEndMin] = useState<string>('45');
@@ -1579,7 +1968,7 @@ export function YouTubeStudio({
                 }`}
               >
                 <Award className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>التحديات التفاعلية ({DAILY_MICRO_CHALLENGES.length + sortedChallengePlatforms.length})</span>
+                <span>التحديات التفاعلية ({DAILY_MICRO_CHALLENGES.length})</span>
               </button>
               <button
                 type="button"
@@ -1730,15 +2119,15 @@ export function YouTubeStudio({
             </div>
           </div>
         ) : libraryTab === 'challenges' ? (
-          <div data-tour="studio-challenges" className="space-y-6 pt-3 border-t border-border-hairline">
+          <div data-tour="studio-challenges" className="space-y-5 pt-3 border-t border-border-hairline">
             <div className="rounded-xl border border-primary-border/60 bg-primary-tint/20 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
                 <p className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-2">
                   <Flame className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-                  <span>التحديات التفاعلية اليومية وأقوى منصات الألعاب اللغوية</span>
+                  <span>التحديات التفاعلية المدمجة داخل الأكاديمية (100% هنا بالموقع)</span>
                 </p>
                 <p className="text-xs sm:text-sm text-ink-muted">
-                  تحدٍ واحد مركّز في كل مرة حسب خطتك ({goalMeta.shortAr} · <bdi dir="ltr">{settings.currentLevel}</bdi>) لتكسب نقاط <bdi dir="ltr">XP</bdi> بدون زحام.
+                  تحدٍ واحد مركّز في كل مرة (كتابي، شفوي، ودمج تدريجي عربي-إنجليزي) حسب خطتك ({goalMeta.shortAr} · <bdi dir="ltr">{settings.currentLevel}</bdi>) لتكسب نقاط <bdi dir="ltr">XP</bdi> داخل المنصة فقط.
                 </p>
               </div>
               <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums">
@@ -1746,15 +2135,61 @@ export function YouTubeStudio({
               </span>
             </div>
 
+            {/* Challenge Mode Filter Pills */}
+            <div
+              role="group"
+              aria-label="تصفية التحديات حسب نوع التمرين"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {(
+                [
+                  { id: 'all' as const, label: `الكل (${challengeModeCounts.all})` },
+                  { id: 'written' as const, label: `كتابي (${challengeModeCounts.written})` },
+                  { id: 'oral' as const, label: `شفوي (${challengeModeCounts.oral})` },
+                  {
+                    id: 'bilingual_bridge' as const,
+                    label: `دمج عربي-إنجليزي (${challengeModeCounts.bilingual_bridge})`,
+                  },
+                  { id: 'mcq' as const, label: `اختيار (${challengeModeCounts.mcq})` },
+                ] as const
+              ).map((pill) => {
+                const isActive = challengeModeFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    data-testid={`studio-challenge-filter-${pill.id}`}
+                    aria-pressed={isActive}
+                    onClick={() => setChallengeModeFilter(pill.id)}
+                    className={`studio-btn min-h-[38px] py-1.5 px-3 text-xs ${
+                      isActive ? 'studio-btn-primary' : 'bg-surface'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Built-in Interactive Micro-Challenges: ONE-CHALLENGE-AT-A-TIME Focus View */}
             {activeChallenge ? (() => {
               const ch = activeChallenge;
+              const chMode = resolveChallengeType(ch);
+              const typeBadge = CHALLENGE_TYPE_BADGES[chMode];
               const picked = challengeAnswers[ch.id];
               const checked = Boolean(challengeSubmitted[ch.id]);
               const alreadySaved = (state?.studyTelemetry?.completedChallengeIds ?? []).includes(ch.id);
               const matchesPlan = ch.learningGoals.includes(settings.learningGoal);
-              const totalChallenges = sortedDailyChallenges.length;
+              const totalChallenges = filteredDailyChallenges.length;
               const progressPct = ((safeChallengeIdx + 1) / Math.max(1, totalChallenges)) * 100;
+              const writtenVal = challengeWrittenInputs[ch.id] ?? '';
+              const writtenPassed = Boolean(challengeWrittenPassed[ch.id]);
+              const showHelpOptions = Boolean(challengeShowHelpOptions[ch.id]);
+              const oralTarget = resolveOralTargetSpeech(ch);
+              const oralTranscript = challengeOralTranscripts[ch.id] ?? '';
+              const oralResult = challengeOralResults[ch.id];
+              const isListeningThis = challengeListeningId === ch.id;
+              const speechNotice = challengeSpeechNoticeAr[ch.id];
 
               return (
                 <div data-tour="challenges-card" className="max-w-3xl mx-auto space-y-4">
@@ -1765,7 +2200,7 @@ export function YouTubeStudio({
                         التحدي {safeChallengeIdx + 1} من {totalChallenges}
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {sortedDailyChallenges.map((item, idx) => {
+                        {filteredDailyChallenges.map((item, idx) => {
                           const isCurrent = idx === safeChallengeIdx;
                           const isItemDone =
                             Boolean(challengeSubmitted[item.id]) ||
@@ -1809,6 +2244,12 @@ export function YouTubeStudio({
                         <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs">
                           <bdi dir="ltr">{ch.cefrLevel}</bdi> · {ch.skillLabelAr}
                         </span>
+                        <span
+                          data-testid="studio-challenge-type-badge"
+                          className={`studio-badge text-[11px] ${typeBadge.badgeClass}`}
+                        >
+                          {typeBadge.labelAr}
+                        </span>
                         {matchesPlan ? (
                           <span className="studio-badge bg-success-tint text-success border-success-border text-[11px]">
                             مناسب لخطتك
@@ -1820,7 +2261,7 @@ export function YouTubeStudio({
                       </span>
                     </div>
 
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <h3 className="text-base sm:text-lg font-extrabold text-ink">{ch.titleAr}</h3>
                       <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">{ch.promptAr}</p>
                       <p
@@ -1829,44 +2270,312 @@ export function YouTubeStudio({
                       >
                         {ch.promptEn}
                       </p>
+
+                      {ch.bilingualBridgeArEn ? (
+                        <div
+                          data-testid="studio-bilingual-bridge-box"
+                          className="rounded-xl border border-success-border/70 bg-success-tint/20 p-3.5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-success">
+                              بيئة الدمج التدريجي عربي-إنجليزي
+                            </span>
+                            {extractEnglishForSpeech(ch.bilingualBridgeArEn) ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  speakEnglish(
+                                    extractEnglishForSpeech(ch.bilingualBridgeArEn!),
+                                    {
+                                      accent: settings.audio?.accent,
+                                      rate: 0.85,
+                                      preferredVoiceName: settings.audio?.preferredVoiceName,
+                                      preferredNeuralVoiceId:
+                                        settings.audio?.preferredNeuralVoiceId,
+                                    },
+                                  )
+                                }
+                                className="studio-btn min-h-[32px] py-1 px-2.5 text-[11px] bg-surface"
+                              >
+                                <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                                <span>استمع للكلمات الإنجليزية</span>
+                              </button>
+                            ) : null}
+                          </div>
+                          <p className="text-sm sm:text-base font-bold text-ink leading-relaxed">
+                            {ch.bilingualBridgeArEn}
+                          </p>
+                        </div>
+                      ) : null}
                     </div>
 
-                    <div dir="ltr" className="space-y-2">
-                      {ch.options.map((opt, idx) => {
-                        const isPicked = picked === idx;
-                        const isRight = idx === ch.correctIndex;
-                        return (
+                    {chMode === 'written' ? (
+                      <div className="space-y-3">
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!writtenVal.trim()) return;
+                            const ok = isWrittenAnswerMatch(writtenVal, ch);
+                            setChallengeSubmitted((prev) => ({ ...prev, [ch.id]: true }));
+                            setChallengeWrittenPassed((prev) => ({ ...prev, [ch.id]: ok }));
+                            playFeedbackTone(
+                              ok ? 'success' : 'error',
+                              settings.audio?.soundEffects,
+                            );
+                            if (ok && onCompleteChallenge) {
+                              onCompleteChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
+                            }
+                          }}
+                          className="flex flex-col sm:flex-row gap-2.5"
+                        >
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={writtenVal}
+                            onChange={(e) =>
+                              setChallengeWrittenInputs((prev) => ({
+                                ...prev,
+                                [ch.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Type your English answer here..."
+                            aria-label="اكتب إجابتك بالإنجليزية"
+                            className="studio-input min-h-[46px] text-sm font-latin flex-1"
+                          />
                           <button
-                            key={idx}
+                            type="submit"
+                            disabled={!writtenVal.trim()}
+                            className="studio-btn studio-btn-primary min-h-[46px] py-2 px-5 text-xs sm:text-sm shrink-0"
+                          >
+                            <span>تحقق من الكتابة</span>
+                          </button>
+                        </form>
+
+                        {checked ? (
+                          <div
+                            role="status"
+                            className={`rounded-xl border p-3 text-xs sm:text-sm ${
+                              writtenPassed
+                                ? 'border-success-border bg-success-tint/30 text-success font-bold'
+                                : 'border-danger-border bg-danger-tint/30 text-danger font-semibold'
+                            }`}
+                          >
+                            {writtenPassed
+                              ? `إجابة كتابية صحيحة! تم احتساب +${ch.xpReward} XP.`
+                              : 'راجع الإملاء أو الكلمات المطلوبة ثم أعد المحاولة.'}
+                          </div>
+                        ) : null}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
                             type="button"
-                            data-challenge-option="true"
+                            aria-expanded={showHelpOptions}
+                            onClick={() =>
+                              setChallengeShowHelpOptions((prev) => ({
+                                ...prev,
+                                [ch.id]: !prev[ch.id],
+                              }))
+                            }
+                            className="studio-btn min-h-[38px] py-1.5 px-3 text-xs"
+                          >
+                            <span>
+                              {showHelpOptions ? 'إخفاء خيارات مساعدة' : 'إظهار خيارات مساعدة'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {showHelpOptions ? (
+                          <div dir="ltr" className="space-y-2 pt-1">
+                            {ch.options.map((opt, idx) => {
+                              const isPicked = picked === idx;
+                              const isRight = idx === ch.correctIndex;
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  data-challenge-option="true"
+                                  onClick={() => {
+                                    setChallengeAnswers((prev) => ({ ...prev, [ch.id]: idx }));
+                                    setChallengeSubmitted((prev) => ({ ...prev, [ch.id]: true }));
+                                    const ok = idx === ch.correctIndex;
+                                    setChallengeWrittenPassed((prev) => ({
+                                      ...prev,
+                                      [ch.id]: ok,
+                                    }));
+                                    if (ok) {
+                                      setChallengeWrittenInputs((prev) => ({
+                                        ...prev,
+                                        [ch.id]: opt,
+                                      }));
+                                    }
+                                    playFeedbackTone(
+                                      ok ? 'success' : 'error',
+                                      settings.audio?.soundEffects,
+                                    );
+                                    if (ok && onCompleteChallenge) {
+                                      onCompleteChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
+                                    }
+                                  }}
+                                  className={`studio-card-interactive w-full min-h-[46px] p-3.5 text-start text-xs sm:text-sm font-latin font-semibold flex items-center justify-between gap-2 ${
+                                    checked && isRight
+                                      ? 'border-success bg-success-tint/40 text-success'
+                                      : checked && isPicked && !isRight
+                                        ? 'border-danger bg-danger-tint/40 text-danger'
+                                        : isPicked
+                                          ? 'is-selected border-primary bg-primary-tint/30'
+                                          : 'bg-surface-muted/40 text-ink'
+                                  }`}
+                                >
+                                  <bdi dir="ltr">{opt}</bdi>
+                                  {checked && isRight ? (
+                                    <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                  ) : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : chMode === 'oral' ? (
+                      <div className="space-y-3">
+                        <div
+                          dir="ltr"
+                          className="rounded-xl border border-primary-border/60 bg-primary-tint/15 px-4 py-3 text-sm sm:text-base font-latin font-bold text-ink"
+                        >
+                          {oralTarget}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakEnglish(oralTarget, {
+                                accent: settings.audio?.accent,
+                                rate: 0.75,
+                                preferredVoiceName: settings.audio?.preferredVoiceName,
+                                preferredNeuralVoiceId: settings.audio?.preferredNeuralVoiceId,
+                              })
+                            }
+                            className="studio-btn min-h-[44px] py-2 px-3.5 text-xs sm:text-sm bg-surface"
+                          >
+                            <Volume2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                            <span>استمع للنطق ببطء (0.75x)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleOralStudioChallenge(ch, oralTarget)}
+                            className={`studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm ${
+                              isListeningThis ? 'studio-btn-warning' : 'studio-btn-primary'
+                            }`}
+                          >
+                            <Mic className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>
+                              {isListeningThis ? 'إيقاف التسجيل الآن' : 'اختبار شفوي — انطق الآن'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => {
-                              setChallengeAnswers((prev) => ({ ...prev, [ch.id]: idx }));
+                              stopStudioChallengeMic();
                               setChallengeSubmitted((prev) => ({ ...prev, [ch.id]: true }));
-                              const ok = idx === ch.correctIndex;
-                              playFeedbackTone(ok ? 'success' : 'error', settings.audio?.soundEffects);
-                              if (ok && onCompleteChallenge) {
+                              setChallengeOralResults((prev) => ({
+                                ...prev,
+                                [ch.id]: {
+                                  accuracyPct: 100,
+                                  passed: true,
+                                  feedbackAr: 'تم تأكيد النطق بوضوح — أحسنت!',
+                                  usedManualConfirm: true,
+                                },
+                              }));
+                              playFeedbackTone('success', settings.audio?.soundEffects);
+                              if (onCompleteChallenge) {
                                 onCompleteChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
                               }
                             }}
-                            className={`studio-card-interactive w-full min-h-[46px] p-3.5 text-start text-xs sm:text-sm font-latin font-semibold flex items-center justify-between gap-2 ${
-                              checked && isRight
-                                ? 'border-success bg-success-tint/40 text-success'
-                                : checked && isPicked && !isRight
-                                  ? 'border-danger bg-danger-tint/40 text-danger'
-                                  : isPicked
-                                    ? 'is-selected border-primary bg-primary-tint/30'
-                                    : 'bg-surface-muted/40 text-ink'
+                            className="studio-btn min-h-[44px] py-2 px-3.5 text-xs sm:text-sm bg-surface border-success-border text-success"
+                          >
+                            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>نطقتها بوضوح (تأكيد)</span>
+                          </button>
+                        </div>
+
+                        {speechNotice ? (
+                          <div
+                            role="status"
+                            className="rounded-xl border border-border-hairline bg-surface-muted/45 p-3 text-xs sm:text-sm text-ink-muted"
+                          >
+                            {speechNotice}
+                          </div>
+                        ) : null}
+
+                        {oralTranscript || oralResult ? (
+                          <div
+                            role="status"
+                            className={`rounded-xl border p-3.5 text-xs sm:text-sm space-y-1.5 ${
+                              oralResult?.passed
+                                ? 'border-success-border bg-success-tint/25 text-ink'
+                                : 'border-warning-border bg-warning-tint/25 text-ink'
                             }`}
                           >
-                            <bdi dir="ltr">{opt}</bdi>
-                            {checked && isRight ? (
-                              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            {oralTranscript ? (
+                              <p>
+                                سمعتك تقول:{' '}
+                                <bdi dir="ltr" className="font-latin font-bold">
+                                  {oralTranscript}
+                                </bdi>
+                              </p>
                             ) : null}
-                          </button>
-                        );
-                      })}
-                    </div>
+                            {oralResult ? (
+                              <p className="font-semibold">
+                                تطابق النطق: {oralResult.accuracyPct}% — {oralResult.feedbackAr}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div dir="ltr" className="space-y-2">
+                        {ch.options.map((opt, idx) => {
+                          const isPicked = picked === idx;
+                          const isRight = idx === ch.correctIndex;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              data-challenge-option="true"
+                              onClick={() => {
+                                setChallengeAnswers((prev) => ({ ...prev, [ch.id]: idx }));
+                                setChallengeSubmitted((prev) => ({ ...prev, [ch.id]: true }));
+                                const ok = idx === ch.correctIndex;
+                                playFeedbackTone(
+                                  ok ? 'success' : 'error',
+                                  settings.audio?.soundEffects,
+                                );
+                                if (ok && onCompleteChallenge) {
+                                  onCompleteChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
+                                }
+                              }}
+                              className={`studio-card-interactive w-full min-h-[46px] p-3.5 text-start text-xs sm:text-sm font-latin font-semibold flex items-center justify-between gap-2 ${
+                                checked && isRight
+                                  ? 'border-success bg-success-tint/40 text-success'
+                                  : checked && isPicked && !isRight
+                                    ? 'border-danger bg-danger-tint/40 text-danger'
+                                    : isPicked
+                                      ? 'is-selected border-primary bg-primary-tint/30'
+                                      : 'bg-surface-muted/40 text-ink'
+                              }`}
+                            >
+                              <bdi dir="ltr">{opt}</bdi>
+                              {checked && isRight ? (
+                                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {checked ? (
                       <div
@@ -1923,58 +2632,20 @@ export function YouTubeStudio({
                   </article>
                 </div>
               );
-            })() : null}
-
-            {/* External Verified Interactive Challenge Platforms */}
-            <div data-tour="challenges-platforms" className="space-y-3 pt-3 border-t border-border-hairline">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm sm:text-base font-extrabold text-ink">
-                  أقوى منصات التحديات والألعاب اللغوية العالمية ({sortedChallengePlatforms.length})
-                </h3>
-                <span className="text-xs text-ink-muted">مفحوصة حياً ومرتبة لخطتك ({goalMeta.shortAr})</span>
+            })() : (
+              <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-6 text-center space-y-3">
+                <p className="text-sm font-bold text-ink">
+                  لا توجد تحديات ضمن هذا التصنيف حالياً.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setChallengeModeFilter('all')}
+                  className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-4 text-xs"
+                >
+                  عرض كل التحديات
+                </button>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {sortedChallengePlatforms.map((plat) => {
-                  const visitedCount = state?.studyTelemetry?.externalPlatformHits?.[plat.id]?.clicks ?? 0;
-                  const priorityScore = plat.planPriorityByGoal?.[settings.learningGoal] ?? 75;
-                  return (
-                    <article
-                      key={plat.id}
-                      className="studio-card p-3.5 bg-surface-muted/35 flex flex-col justify-between gap-2.5"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
-                            <bdi dir="ltr">{plat.levelRangeAr}</bdi> · {priorityScore}%
-                          </span>
-                          {visitedCount > 0 ? (
-                            <span className="text-success font-bold tabular-nums">
-                              زيارات: {visitedCount}
-                            </span>
-                          ) : null}
-                        </div>
-                        <h4 className="text-sm font-extrabold text-ink">
-                          <bdi dir="ltr">{plat.name}</bdi>
-                        </h4>
-                        <p className="text-xs font-semibold text-primary">{plat.accentLabelAr}</p>
-                        <p className="text-xs text-ink-muted leading-relaxed">{plat.focusAr}</p>
-                      </div>
-                      <a
-                        href={plat.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => onVisitExternalPlatform?.(plat.id, plat.name)}
-                        className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3 text-xs w-full"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>ابدأ التحدي على المنصة</span>
-                      </a>
-                    </article>
-                  );
-                })}
-              </div>
-            </div>
+            )}
           </div>
         ) : (
           <>
@@ -2783,6 +3454,39 @@ export function YouTubeStudio({
                   </div>
 
                   <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      data-testid="studio-nahool-focus-btn"
+                      onClick={() => {
+                        sendYouTubeCommand('pauseVideo');
+                        setLivePlayerState(2);
+                        const telemetry = buildStudioTelemetryPayload({
+                          isPlaying: false,
+                          currentTimeSec: displayPos,
+                        });
+                        if (typeof window !== 'undefined' && telemetry) {
+                          window.dispatchEvent(
+                            new CustomEvent<HeaVideoTelemetryPayload>('hea:video-telemetry', {
+                              detail: telemetry,
+                            }),
+                          );
+                          window.dispatchEvent(
+                            new CustomEvent<HeaVideoTelemetryPayload>('hea:video-focus-request', {
+                              detail: telemetry,
+                            }),
+                          );
+                        }
+                        playFeedbackTone('step', settings.audio?.soundEffects);
+                        setActionBannerAr(
+                          'تم إيقاف الفيديو مؤقتاً وتوجيه نحول للتركيز معك على هذه اللقطة.',
+                        );
+                      }}
+                      className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-primary-tint border-primary-border text-primary font-bold"
+                    >
+                      <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>اطلب من نحول التركيز وإيقاف الفيديو</span>
+                    </button>
+
                     {onStartLiveVoiceForVideo ? (
                       <button
                         type="button"

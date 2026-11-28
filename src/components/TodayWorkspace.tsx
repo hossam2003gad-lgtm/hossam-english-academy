@@ -22,12 +22,14 @@ import {
   Loader2,
   Lock,
   MessageSquare,
+  Mic,
   PhoneCall,
   Play,
   RefreshCw,
   Send,
   Sparkles,
   UserCheck,
+  Volume2,
 } from 'lucide-react';
 import type {
   AdaptivePlanAnalysis,
@@ -37,6 +39,8 @@ import type {
   AppState,
   AudioSettings,
   CefrLevel,
+  ChallengeResponseType,
+  DailyMicroChallenge,
   DailyMood,
   InteractiveLesson,
   LearnerMemoryProfile,
@@ -85,7 +89,14 @@ import {
   getScheduleMetrics,
   reorderPlanByLiveProgress,
 } from '@/utils/scheduler';
-import { playFeedbackTone } from '@/utils/audio';
+import {
+  evaluateSpokenTranscript,
+  extractEnglishForSpeech,
+  getSpeechRecognitionCtor,
+  playFeedbackTone,
+  speakEnglish,
+  type SpeechRecognitionCtor,
+} from '@/utils/audio';
 import {
   hasSeenGuidedTour,
   isGuidedTourActive,
@@ -177,6 +188,69 @@ const CEFR_BADGE_STYLES: Record<CefrLevel, string> = {
   B2: 'bg-primary-tint text-primary border-primary-border',
   C1: 'bg-success text-white border-success',
 };
+
+const CHALLENGE_TYPE_BADGES: Record<
+  ChallengeResponseType,
+  { labelAr: string; badgeClass: string }
+> = {
+  mcq: {
+    labelAr: 'اختيار من متعدد',
+    badgeClass: 'bg-surface-muted text-ink-muted border-border-hairline',
+  },
+  written: {
+    labelAr: 'كتابي',
+    badgeClass: 'bg-primary-tint text-primary border-primary-border',
+  },
+  oral: {
+    labelAr: 'شفوي بالمايكروفون',
+    badgeClass: 'bg-warning-tint text-warning-hover border-warning-border',
+  },
+  bilingual_bridge: {
+    labelAr: 'دمج عربي-إنجليزي',
+    badgeClass: 'bg-success-tint text-success border-success-border',
+  },
+};
+
+function resolveChallengeType(ch: DailyMicroChallenge): ChallengeResponseType {
+  if (ch.responseType) return ch.responseType;
+  if (ch.bilingualBridgeArEn) return 'bilingual_bridge';
+  return 'mcq';
+}
+
+function normalizeChallengeAnswer(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/[.,!?;:'"()[\]{}\-—–/\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isWrittenAnswerMatch(
+  input: string,
+  ch: DailyMicroChallenge,
+): boolean {
+  const normInput = normalizeChallengeAnswer(input);
+  if (!normInput) return false;
+  const candidates =
+    ch.acceptedAnswers && ch.acceptedAnswers.length > 0
+      ? ch.acceptedAnswers
+      : [ch.sampleAnswerEn, ch.options[ch.correctIndex]].filter(
+          (v): v is string => Boolean(v && v.trim()),
+        );
+  return candidates.some((acc) => {
+    const normAcc = normalizeChallengeAnswer(acc);
+    return Boolean(normAcc && normInput === normAcc);
+  });
+}
+
+function resolveOralTargetSpeech(ch: DailyMicroChallenge): string {
+  if (ch.targetSpeechEn?.trim()) return ch.targetSpeechEn.trim();
+  if (ch.sampleAnswerEn?.trim()) return ch.sampleAnswerEn.trim();
+  const opt = ch.options[ch.correctIndex];
+  if (opt?.trim()) return opt.trim();
+  return extractEnglishForSpeech(ch.promptEn) || ch.promptEn;
+}
 
 const CEFR_SHORT_LABELS: Record<CefrLevel, string> = {
   A0: 'من الصفر',
@@ -371,6 +445,40 @@ export function TodayWorkspace({
   const [evolveFeedbackAr, setEvolveFeedbackAr] = useState<string | null>(null);
   const [challengePick, setChallengePick] = useState<number | null>(null);
   const [challengeChecked, setChallengeChecked] = useState(false);
+  const [challengeWrittenInput, setChallengeWrittenInput] = useState('');
+  const [challengeWrittenPassed, setChallengeWrittenPassed] = useState(false);
+  const [challengeShowHelpOptions, setChallengeShowHelpOptions] = useState(false);
+  const [challengeOralTranscript, setChallengeOralTranscript] = useState('');
+  const [challengeOralResult, setChallengeOralResult] = useState<{
+    accuracyPct: number;
+    passed: boolean;
+    feedbackAr: string;
+    usedManualConfirm?: boolean;
+  } | null>(null);
+  const [isChallengeListening, setIsChallengeListening] = useState(false);
+  const [challengeSpeechNoticeAr, setChallengeSpeechNoticeAr] = useState<string | null>(null);
+  const challengeRecognitionRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
+
+  const stopChallengeRecognition = () => {
+    try {
+      challengeRecognitionRef.current?.stop();
+    } catch {
+      // ignore stop timing errors
+    }
+    challengeRecognitionRef.current = null;
+    setIsChallengeListening(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      try {
+        challengeRecognitionRef.current?.stop();
+      } catch {
+        // ignore cleanup errors
+      }
+      challengeRecognitionRef.current = null;
+    };
+  }, []);
 
   const orderedStarterChallenges = useMemo(() => {
     const learnerRank = CEFR_RANK[report.currentCefrLevel] ?? 0;
@@ -398,6 +506,18 @@ export function TodayWorkspace({
   );
   const recommendedChallenge =
     orderedStarterChallenges[safeStarterIdx] ?? DAILY_MICRO_CHALLENGES[0];
+
+  useEffect(() => {
+    stopChallengeRecognition();
+    setChallengePick(null);
+    setChallengeChecked(false);
+    setChallengeWrittenInput('');
+    setChallengeWrittenPassed(false);
+    setChallengeShowHelpOptions(false);
+    setChallengeOralTranscript('');
+    setChallengeOralResult(null);
+    setChallengeSpeechNoticeAr(null);
+  }, [recommendedChallenge?.id]);
   const completedChallengeIds = useMemo(
     () => new Set(effectiveState.studyTelemetry?.completedChallengeIds ?? []),
     [effectiveState.studyTelemetry?.completedChallengeIds],
@@ -984,126 +1104,462 @@ export function TodayWorkspace({
       </section>
 
       {/* 3. ONE Calm Starter Quick Challenge (CEFR-aligned first, 1 at a time) */}
-      <section
-        aria-label="التحدي التفاعلي اليومي السريع"
-        className="studio-card p-4 sm:p-5 bg-surface space-y-3"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border text-xs">
-              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>التحدي السريع لمستواك</span>
-            </span>
-            <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px] tabular-nums">
-              التحدي {safeStarterIdx + 1} من {orderedStarterChallenges.length} ·{' '}
-              <bdi dir="ltr">{recommendedChallenge.cefrLevel}</bdi> · +{recommendedChallenge.xpReward} XP
-            </span>
-          </div>
+      {(() => {
+        const ch = recommendedChallenge;
+        const chMode = resolveChallengeType(ch);
+        const typeBadge = CHALLENGE_TYPE_BADGES[chMode];
+        const oralTarget = resolveOralTargetSpeech(ch);
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={safeStarterIdx === 0}
-              onClick={() => {
-                setStarterChallengeIdx((prev) => Math.max(0, prev - 1));
-                setChallengePick(null);
-                setChallengeChecked(false);
-              }}
-              aria-label="التحدي السابق"
-              className="studio-btn min-h-[34px] py-1 px-2.5 text-xs"
-            >
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>السابق</span>
-            </button>
-            <button
-              type="button"
-              disabled={safeStarterIdx >= orderedStarterChallenges.length - 1}
-              onClick={() => {
-                setStarterChallengeIdx((prev) =>
-                  Math.min(orderedStarterChallenges.length - 1, prev + 1),
-                );
-                setChallengePick(null);
-                setChallengeChecked(false);
-              }}
-              aria-label="التحدي التالي"
-              className="studio-btn min-h-[34px] py-1 px-2.5 text-xs"
-            >
-              <span>التالي</span>
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
+        const resetQuickChallengeLocal = () => {
+          stopChallengeRecognition();
+          setChallengePick(null);
+          setChallengeChecked(false);
+          setChallengeWrittenInput('');
+          setChallengeWrittenPassed(false);
+          setChallengeShowHelpOptions(false);
+          setChallengeOralTranscript('');
+          setChallengeOralResult(null);
+          setChallengeSpeechNoticeAr(null);
+        };
 
-        <div className="space-y-1">
-          <h3 className="text-sm sm:text-base font-extrabold text-ink leading-snug">
-            {recommendedChallenge.titleAr}
-          </h3>
-          <p className="text-xs text-ink-muted">{recommendedChallenge.promptAr}</p>
-          <p dir="ltr" className="text-xs sm:text-sm font-latin font-bold text-ink pt-0.5">
-            {recommendedChallenge.promptEn}
-          </p>
-        </div>
-
-        <div dir="ltr" className="space-y-1.5">
-          {recommendedChallenge.options.map((opt, idx) => {
-            const picked = challengePick === idx;
-            const isRight = idx === recommendedChallenge.correctIndex;
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setChallengePick(idx);
-                  setChallengeChecked(true);
-                  const ok = idx === recommendedChallenge.correctIndex;
-                  playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
-                  if (ok && onCompleteMicroChallenge) {
-                    onCompleteMicroChallenge(
-                      recommendedChallenge.id,
-                      100,
-                      recommendedChallenge.xpReward,
-                      recommendedChallenge.titleAr,
-                    );
-                  }
-                }}
-                className={`studio-card-interactive w-full p-2.5 text-start text-xs sm:text-sm font-latin font-semibold ${
-                  challengeChecked && isRight
-                    ? 'border-success bg-success-tint/40 text-success'
-                    : challengeChecked && picked && !isRight
-                      ? 'border-danger bg-danger-tint/40 text-danger'
-                      : picked
-                        ? 'is-selected border-primary bg-primary-tint/30'
-                        : 'bg-surface-muted/40 text-ink'
-                }`}
-              >
-                <bdi dir="ltr">{opt}</bdi>
-              </button>
+        const handleStartQuickOral = () => {
+          if (isChallengeListening) {
+            stopChallengeRecognition();
+            return;
+          }
+          stopChallengeRecognition();
+          const Ctor = getSpeechRecognitionCtor();
+          if (!Ctor) {
+            setChallengeSpeechNoticeAr(
+              'التعرّف الصوتي غير متاح في هذا المتصفح — استمع للنطق ببطء ثم اضغط «نطقتها بوضوح (تأكيد)».',
             );
-          })}
-        </div>
+            return;
+          }
+          try {
+            const rec = new Ctor();
+            rec.lang = 'en-US';
+            rec.interimResults = true;
+            rec.maxAlternatives = 1;
+            challengeRecognitionRef.current = rec;
+            setIsChallengeListening(true);
+            setChallengeSpeechNoticeAr('جاري الاستماع باللغة الإنجليزية... تحدث بهدوء ووضوح.');
 
-        {challengeChecked ? (
-          <p className="text-xs text-ink-muted bg-surface-muted/50 rounded-lg p-2.5">
-            {recommendedChallenge.explanationAr}
-          </p>
-        ) : null}
+            let latestTranscript = '';
+            rec.onresult = (ev) => {
+              const parts: string[] = [];
+              for (let i = 0; i < ev.results.length; i += 1) {
+                const item = ev.results[i]?.[0]?.transcript;
+                if (item) parts.push(item);
+              }
+              const spoken = parts.join(' ').trim();
+              if (!spoken) return;
+              latestTranscript = spoken;
+              setChallengeOralTranscript(spoken);
+              const evalRes = evaluateSpokenTranscript(oralTarget, spoken);
+              const passed = evalRes.accuracyPct >= 60;
+              setChallengeOralResult({
+                accuracyPct: evalRes.accuracyPct,
+                passed,
+                feedbackAr: evalRes.feedbackAr,
+              });
+              if (passed) {
+                setChallengeChecked(true);
+              }
+            };
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border-hairline">
-          <span className="text-[11px] text-ink-muted">
-            منجز: {completedChallengeIds.size}/{DAILY_MICRO_CHALLENGES.length} تحديات
-          </span>
-          {onOpenInteractiveChallenges ? (
-            <button
-              type="button"
-              onClick={onOpenInteractiveChallenges}
-              className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-primary-tint border-primary-border text-primary"
-            >
-              <span>كل التحديات التفاعلية والمنصات</span>
-              <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
-      </section>
+            rec.onerror = (ev) => {
+              setIsChallengeListening(false);
+              challengeRecognitionRef.current = null;
+              setChallengeSpeechNoticeAr(
+                ev.error === 'not-allowed'
+                  ? 'المايكروفون غير مسموح في المتصفح — يمكنك الضغط على «نطقتها بوضوح (تأكيد)».'
+                  : 'تعذر التقاط الصوت من المايكروفون — جرّب مرة أخرى أو اضغط «نطقتها بوضوح (تأكيد)».',
+              );
+            };
+
+            rec.onend = () => {
+              setIsChallengeListening(false);
+              challengeRecognitionRef.current = null;
+              if (latestTranscript) {
+                const evalRes = evaluateSpokenTranscript(oralTarget, latestTranscript);
+                const passed = evalRes.accuracyPct >= 60;
+                playFeedbackTone(passed ? 'success' : 'error', audio.soundEffects);
+                if (passed && onCompleteMicroChallenge) {
+                  onCompleteMicroChallenge(
+                    ch.id,
+                    evalRes.accuracyPct,
+                    ch.xpReward,
+                    ch.titleAr,
+                  );
+                }
+                setChallengeSpeechNoticeAr(evalRes.feedbackAr);
+              }
+            };
+
+            rec.start();
+          } catch {
+            setIsChallengeListening(false);
+            challengeRecognitionRef.current = null;
+            setChallengeSpeechNoticeAr(
+              'تعذر تشغيل المايكروفون الآن — يمكنك الاستماع ثم تأكيد النطق يدوياً.',
+            );
+          }
+        };
+
+        return (
+          <section
+            aria-label="التحدي التفاعلي اليومي السريع"
+            className="studio-card p-4 sm:p-5 bg-surface space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border text-xs">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>التحدي السريع لمستواك</span>
+                </span>
+                <span
+                  data-testid="today-challenge-type-badge"
+                  className={`studio-badge text-[11px] ${typeBadge.badgeClass}`}
+                >
+                  {typeBadge.labelAr}
+                </span>
+                <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px] tabular-nums">
+                  التحدي {safeStarterIdx + 1} من {orderedStarterChallenges.length} ·{' '}
+                  <bdi dir="ltr">{ch.cefrLevel}</bdi> · +{ch.xpReward} XP
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safeStarterIdx === 0}
+                  onClick={() => {
+                    setStarterChallengeIdx((prev) => Math.max(0, prev - 1));
+                    resetQuickChallengeLocal();
+                  }}
+                  aria-label="التحدي السابق"
+                  className="studio-btn min-h-[34px] py-1 px-2.5 text-xs"
+                >
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>السابق</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={safeStarterIdx >= orderedStarterChallenges.length - 1}
+                  onClick={() => {
+                    setStarterChallengeIdx((prev) =>
+                      Math.min(orderedStarterChallenges.length - 1, prev + 1),
+                    );
+                    resetQuickChallengeLocal();
+                  }}
+                  aria-label="التحدي التالي"
+                  className="studio-btn min-h-[34px] py-1 px-2.5 text-xs"
+                >
+                  <span>التالي</span>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-sm sm:text-base font-extrabold text-ink leading-snug">
+                {ch.titleAr}
+              </h3>
+              <p className="text-xs text-ink-muted">{ch.promptAr}</p>
+              <p dir="ltr" className="text-xs sm:text-sm font-latin font-bold text-ink pt-0.5">
+                {ch.promptEn}
+              </p>
+
+              {ch.bilingualBridgeArEn ? (
+                <div
+                  data-testid="today-bilingual-bridge-box"
+                  className="rounded-xl border border-success-border/70 bg-success-tint/20 p-3 space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold text-success">
+                      بيئة الدمج التدريجي عربي-إنجليزي
+                    </span>
+                    {extractEnglishForSpeech(ch.bilingualBridgeArEn) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          speakEnglish(extractEnglishForSpeech(ch.bilingualBridgeArEn!), {
+                            accent: audio.accent,
+                            rate: 0.85,
+                            preferredVoiceName: audio.preferredVoiceName,
+                            preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
+                          })
+                        }
+                        className="studio-btn min-h-[30px] py-0.5 px-2 text-[11px] bg-surface"
+                      >
+                        <Volume2 className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
+                        <span>استمع للنطق</span>
+                      </button>
+                    ) : null}
+                  </div>
+                  <p className="text-xs sm:text-sm font-bold text-ink leading-relaxed">
+                    {ch.bilingualBridgeArEn}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+
+            {chMode === 'written' ? (
+              <div className="space-y-2.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!challengeWrittenInput.trim()) return;
+                    const ok = isWrittenAnswerMatch(challengeWrittenInput, ch);
+                    setChallengeChecked(true);
+                    setChallengeWrittenPassed(ok);
+                    playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
+                    if (ok && onCompleteMicroChallenge) {
+                      onCompleteMicroChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
+                    }
+                  }}
+                  className="flex flex-col sm:flex-row gap-2"
+                >
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={challengeWrittenInput}
+                    onChange={(e) => setChallengeWrittenInput(e.target.value)}
+                    placeholder="Type your English answer..."
+                    aria-label="اكتب إجابتك بالإنجليزية"
+                    className="studio-input min-h-[42px] text-xs sm:text-sm font-latin flex-1"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!challengeWrittenInput.trim()}
+                    className="studio-btn studio-btn-primary min-h-[42px] py-1.5 px-4 text-xs shrink-0"
+                  >
+                    <span>تحقق من الكتابة</span>
+                  </button>
+                </form>
+
+                {challengeChecked ? (
+                  <div
+                    role="status"
+                    className={`rounded-lg border p-2.5 text-xs ${
+                      challengeWrittenPassed
+                        ? 'border-success-border bg-success-tint/30 text-success font-bold'
+                        : 'border-danger-border bg-danger-tint/30 text-danger font-semibold'
+                    }`}
+                  >
+                    {challengeWrittenPassed
+                      ? `إجابة كتابية صحيحة! تم احتساب +${ch.xpReward} XP.`
+                      : `حاول مرة أخرى مع الانتباه للإملاء. تلميح: ${ch.hintAr}`}
+                  </div>
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={challengeShowHelpOptions}
+                    onClick={() => setChallengeShowHelpOptions((prev) => !prev)}
+                    className="studio-btn min-h-[34px] py-1 px-3 text-[11px]"
+                  >
+                    <span>
+                      {challengeShowHelpOptions ? 'إخفاء خيارات مساعدة' : 'إظهار خيارات مساعدة'}
+                    </span>
+                  </button>
+                </div>
+
+                {challengeShowHelpOptions ? (
+                  <div dir="ltr" className="space-y-1.5 pt-1">
+                    {ch.options.map((opt, idx) => {
+                      const picked = challengePick === idx;
+                      const isRight = idx === ch.correctIndex;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setChallengePick(idx);
+                            setChallengeChecked(true);
+                            const ok = idx === ch.correctIndex;
+                            setChallengeWrittenPassed(ok);
+                            if (ok) setChallengeWrittenInput(opt);
+                            playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
+                            if (ok && onCompleteMicroChallenge) {
+                              onCompleteMicroChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
+                            }
+                          }}
+                          className={`studio-card-interactive w-full p-2.5 text-start text-xs sm:text-sm font-latin font-semibold ${
+                            challengeChecked && isRight
+                              ? 'border-success bg-success-tint/40 text-success'
+                              : challengeChecked && picked && !isRight
+                                ? 'border-danger bg-danger-tint/40 text-danger'
+                                : picked
+                                  ? 'is-selected border-primary bg-primary-tint/30'
+                                  : 'bg-surface-muted/40 text-ink'
+                          }`}
+                        >
+                          <bdi dir="ltr">{opt}</bdi>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            ) : chMode === 'oral' ? (
+              <div className="space-y-2.5">
+                <div
+                  dir="ltr"
+                  className="rounded-xl border border-primary-border/50 bg-primary-tint/15 px-3.5 py-2.5 text-xs sm:text-sm font-latin font-bold text-ink"
+                >
+                  {oralTarget}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      speakEnglish(oralTarget, {
+                        accent: audio.accent,
+                        rate: 0.75,
+                        preferredVoiceName: audio.preferredVoiceName,
+                        preferredNeuralVoiceId: audio.preferredNeuralVoiceId,
+                      })
+                    }
+                    className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-surface"
+                  >
+                    <Volume2 className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                    <span>استمع للنطق ببطء (0.75x)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleStartQuickOral}
+                    className={`studio-btn min-h-[38px] py-1.5 px-3 text-xs ${
+                      isChallengeListening ? 'studio-btn-warning' : 'studio-btn-primary'
+                    }`}
+                  >
+                    <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isChallengeListening ? 'إيقاف الاستماع' : 'اختبار شفوي — انطق الآن'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopChallengeRecognition();
+                      setChallengeChecked(true);
+                      setChallengeOralResult({
+                        accuracyPct: 100,
+                        passed: true,
+                        feedbackAr: 'تم تأكيد النطق بوضوح — ممتاز!',
+                        usedManualConfirm: true,
+                      });
+                      playFeedbackTone('success', audio.soundEffects);
+                      if (onCompleteMicroChallenge) {
+                        onCompleteMicroChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
+                      }
+                    }}
+                    className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-surface border-success-border text-success"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>نطقتها بوضوح (تأكيد)</span>
+                  </button>
+                </div>
+
+                {challengeSpeechNoticeAr ? (
+                  <p role="status" className="text-xs text-ink-muted bg-surface-muted/50 rounded-lg p-2">
+                    {challengeSpeechNoticeAr}
+                  </p>
+                ) : null}
+
+                {challengeOralTranscript || challengeOralResult ? (
+                  <div
+                    role="status"
+                    className={`rounded-lg border p-2.5 text-xs space-y-1 ${
+                      challengeOralResult?.passed
+                        ? 'border-success-border bg-success-tint/30 text-ink'
+                        : 'border-warning-border bg-warning-tint/30 text-ink'
+                    }`}
+                  >
+                    {challengeOralTranscript ? (
+                      <p>
+                        سمعتك تقول:{' '}
+                        <bdi dir="ltr" className="font-latin font-bold">
+                          {challengeOralTranscript}
+                        </bdi>
+                      </p>
+                    ) : null}
+                    {challengeOralResult ? (
+                      <p className="font-semibold">
+                        تطابق النطق: {challengeOralResult.accuracyPct}% — {challengeOralResult.feedbackAr}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div dir="ltr" className="space-y-1.5">
+                {ch.options.map((opt, idx) => {
+                  const picked = challengePick === idx;
+                  const isRight = idx === ch.correctIndex;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        setChallengePick(idx);
+                        setChallengeChecked(true);
+                        const ok = idx === ch.correctIndex;
+                        playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
+                        if (ok && onCompleteMicroChallenge) {
+                          onCompleteMicroChallenge(
+                            ch.id,
+                            100,
+                            ch.xpReward,
+                            ch.titleAr,
+                          );
+                        }
+                      }}
+                      className={`studio-card-interactive w-full p-2.5 text-start text-xs sm:text-sm font-latin font-semibold ${
+                        challengeChecked && isRight
+                          ? 'border-success bg-success-tint/40 text-success'
+                          : challengeChecked && picked && !isRight
+                            ? 'border-danger bg-danger-tint/40 text-danger'
+                            : picked
+                              ? 'is-selected border-primary bg-primary-tint/30'
+                              : 'bg-surface-muted/40 text-ink'
+                      }`}
+                    >
+                      <bdi dir="ltr">{opt}</bdi>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {challengeChecked ? (
+              <p className="text-xs text-ink-muted bg-surface-muted/50 rounded-lg p-2.5">
+                {ch.explanationAr}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border-hairline">
+              <span className="text-[11px] text-ink-muted">
+                منجز: {completedChallengeIds.size}/{DAILY_MICRO_CHALLENGES.length} تحديات
+              </span>
+              {onOpenInteractiveChallenges ? (
+                <button
+                  type="button"
+                  onClick={onOpenInteractiveChallenges}
+                  className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-primary-tint border-primary-border text-primary"
+                >
+                  <span>كل التحديات والتمارين المدمجة</span>
+                  <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* 4. Secondary Sections Organized Behind Crisp Toggle Tabs (Zero Wall of Boxes) */}
       <section

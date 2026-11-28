@@ -17,7 +17,7 @@ import {
   getSelectedEpisodes,
 } from '@/data/curriculum';
 import { CURATED_EXTERNAL_CHANNELS } from '@/data/learningLibrary';
-import { INTERACTIVE_LESSONS, getLessonById } from '@/data/lessons';
+import { INTERACTIVE_LESSONS, getLessonById, getLessonCheckpoints } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
 import {
   diagnosePronunciationIssues,
@@ -517,6 +517,46 @@ export function isFoundationalZeroBeginner(
   return state.settings.currentLevel === 'A1-A2' && completedSet.size < 3;
 }
 
+type AdaptiveBilingualTier =
+  | 'a0_heavy_arabic'
+  | 'a1_balanced_mix'
+  | 'a2_plus_english';
+
+function resolveAdaptiveBilingualTier(
+  state: AppState,
+  lessonOrContext?: InteractiveLesson | StudyTask | VideoResource | null,
+): AdaptiveBilingualTier {
+  if (isFoundationalZeroBeginner(state, lessonOrContext)) {
+    return 'a0_heavy_arabic';
+  }
+  if (lessonOrContext && 'cefrLevel' in lessonOrContext) {
+    if (lessonOrContext.cefrLevel === 'A0') return 'a0_heavy_arabic';
+    if (lessonOrContext.cefrLevel === 'A1') return 'a1_balanced_mix';
+    if (
+      lessonOrContext.cefrLevel === 'A2' ||
+      lessonOrContext.cefrLevel === 'B1' ||
+      lessonOrContext.cefrLevel === 'B2' ||
+      lessonOrContext.cefrLevel === 'C1'
+    ) {
+      return 'a2_plus_english';
+    }
+  }
+  if (state.settings.currentLevel === 'A1-A2') {
+    return 'a1_balanced_mix';
+  }
+  return 'a2_plus_english';
+}
+
+function buildAdaptiveBilingualRuleDirective(tier: AdaptiveBilingualTier): string {
+  if (tier === 'a0_heavy_arabic') {
+    return 'ADAPTIVE BILINGUAL CODE-SWITCHING RULE (A0 / Lessons 1-3): Blend Arabic and English naturally in the SAME sentence (~70% Arabic scaffolding + core English starter words like Book, Pen, Name, Hello). As Hossam advances to A1 blend ~50/50 Arabic+English, and fade to 100% English by A2/B1+.';
+  }
+  if (tier === 'a1_balanced_mix') {
+    return 'ADAPTIVE BILINGUAL CODE-SWITCHING RULE (A1 Balanced Mix): Blend Arabic and English naturally ~50/50 inside the SAME sentence (Arabic scaffolding + everyday English chunks), fading toward 100% English as level advances to A2/B1+.';
+  }
+  return 'ADAPTIVE BILINGUAL CODE-SWITCHING RULE (A2/B1+ Fade to 100% English): Fade Arabic scaffolding out and teach in 100% clear, natural English (provide brief Arabic only if Hossam explicitly asks for a translation).';
+}
+
 /**
  * Builds the v2 Unified Pedagogical System Prompt activating all 8 Affective Skills,
  * LearnerMemoryProfile, mood/hesitation adaptation, Hossam's personal work domains,
@@ -536,6 +576,7 @@ export function buildUnifiedTutorSystemPrompt(
     fsrsDueWords,
   } = options;
   const foundationalZero = isFoundationalZeroBeginner(state, lesson ?? lessonContext);
+  const bilingualTier = resolveAdaptiveBilingualTier(state, lesson ?? lessonContext);
   const userName = state.settings.userName || 'حسام';
   const level = state.settings.currentLevel || 'A2-B1';
   const goal = state.settings.learningGoal || 'daily_fluency';
@@ -653,6 +694,7 @@ export function buildUnifiedTutorSystemPrompt(
     foundationalZero
       ? 'FOUNDATIONAL ZERO (A0) STRICT RULE: Hossam is at absolute-zero beginner stage (Lesson 1-3 or < 3 completed A1-A2 lessons). Teach ONLY letter sounds (A, E, I, O, U, P vs B) and 1-2 simple starter words (Book, Pen, Name, Hello) with patient Arabic explanation first. STRICTLY FORBID open-ended English conversation questions or multi-sentence prompts on Lesson 1 / A0.'
       : '',
+    buildAdaptiveBilingualRuleDirective(bilingualTier),
     'Active Affective Coaching Skills (8 Modular Skills):',
     ...activeSkillLines,
     modeDirectives[mode],
@@ -776,6 +818,7 @@ export function generateLocalCoachReply(options: {
   const metrics = getScheduleMetrics(state);
   const trimmed = message.trim();
   const foundationalZero = isFoundationalZeroBeginner(state, lesson ?? lessonContext);
+  const bilingualTier = resolveAdaptiveBilingualTier(state, lesson ?? lessonContext);
 
   const guard = checkClientEducationalGuardrail(trimmed);
   if (!guard.allowed) {
@@ -892,44 +935,74 @@ export function generateLocalCoachReply(options: {
     }
   }
 
-  if (foundationalZero && mode === 'daily_chat') {
+  if (bilingualTier === 'a0_heavy_arabic' && mode === 'daily_chat') {
     const cleanEcho = trimmed.toLowerCase();
     if (/^(book|pen|name|hello|hi|a|e|i|o|u)$/i.test(cleanEcho)) {
       return [
         `ممتاز يا ${userName}! نطقت وكتبت "${trimmed}" بشكل صحيح.`,
-        'لنثبت الآن صوتاً وكلمة واحدة فقط: B -> Book (بوك = كتاب)، و P -> Pen (پين = قلم بنفخة هواء).',
-        'اسمع وردّد كلمة واحدة: Pen أو Name.',
+        'ندمج العربية والإنجليزية (~70% عربي + كلمات البداية): افتح الـ Book (كتاب) وامسك الـ Pen (قلم) وقل Hello (مرحباً).',
+        'تذكّر: B في Book خفيفة، و P في Pen بنفخة هواء — اسمع وردّد كلمة واحدة: Pen أو Name.',
       ].join('\n');
     }
     return [
       `أهلاً بك يا ${userName} في بداية التأسيس الهادئ من الصفر!`,
-      'الحروف المتحركة الخمسة: A, E, I, O, U — والكلمات المفردة الأولى: Book (كتاب)، Pen (قلم)، Name (اسم)، Hello (مرحباً).',
-      'لا داعي لتكوين جمل طويلة الآن؛ فقط اسمع وردّد كلمة واحدة: Book أو Hello.',
+      'نطبق هنا الدمج التدريجي (~70% شرح عربي + كلمات English starter): الحروف المتحركة هي A, E, I, O, U، وكلماتك الأولى هي Book (كتاب)، Pen (قلم)، Name (اسم)، Hello (مرحباً).',
+      'مثال مدمج في نفس الجملة: «أمسك الـ Pen واكتب Name ثم قل Hello!» — اسمع وردّد كلمة واحدة: Book أو Hello.',
     ].join('\n');
   }
 
+  const englishLearnerName = /[\u0600-\u06FF]/.test(userName)
+    ? userName.includes('حسام')
+      ? 'Hossam'
+      : 'friend'
+    : userName;
+
   if (/hello|hi|hey|good morning|good evening|مرحبا|اهلا|السلام/i.test(trimmed)) {
+    if (bilingualTier === 'a1_balanced_mix') {
+      return [
+        `Hello ${userName}! اليوم مستواك A1 فندمج 50% عربي و 50% English في نفس الجملة: how is your energy today وهل بدأت تدريب «${lessonLabel || 'المحادثة اليومية'}»؟`,
+        '',
+        `جرّب الرد بجملة مدمجة أو إنجليزية بسيطة مثل: "Today I study English." (${progressNote})`,
+      ].join('\n');
+    }
+    const cleanEnFocus = lesson?.titleEn || lessonContext?.titleEn || '';
     return [
-      `Hello ${userName}! Great to study with you today. How is your energy right now, and what English phrase did you learn today?`,
+      `Hello ${englishLearnerName}! Great to study with you today. Since your level is ${state.settings.currentLevel}, let us keep our chat 100% in natural English: how is your energy right now, and what English phrase did you practice today?`,
       '',
-      `${progressNote}${lessonLabel ?`(تركيزنا: ${lessonLabel})`:''}`,
+      `Progress: ${metrics.completedTasks}/${metrics.totalTasks} tasks completed (${metrics.completionPct}%)${cleanEnFocus ? ` · Focus: ${cleanEnFocus}` : ''}.`,
     ].join('\n');
   }
 
   if (/introduce|myself|hossam|my name/i.test(trimmed)) {
+    if (bilingualTier === 'a1_balanced_mix') {
+      return [
+        `Great start, ${userName}! ندمج هنا 50% عربي و 50% English: جملتك الجاهزة هي "Hello, my name is Hossam." وبعدها تقدر تقول "I am learning English step by step."`,
+        '',
+        'جرّب كتابتها بصوت واضح الآن!',
+      ].join('\n');
+    }
     return [
-      `Great start, ${userName}! Here is a smooth natural version you can practice:`,
+      `Great start, ${englishLearnerName}! Here is a smooth natural version you can practice:`,
       `"Hi, I'm Hossam. I'm currently improving my English (${state.settings.currentLevel}) and I enjoy practicing daily conversations."`,
       '',
       'What topics do you enjoy talking about most in English?',
     ].join('\n');
   }
 
+  if (bilingualTier === 'a1_balanced_mix') {
+    return [
+      `Nice effort, ${userName}! وصلتني رسالتك "${trimmed}" — في مستوى A1 ندمج 50% عربي مع 50% English: try adding "because..." أو "every day" لنطوّر الجملة معاً.`,
+      '',
+      `${progressNote}${lessonLabel ? `\n درسنا الحالي: ${lessonLabel}` : ''}`,
+    ].join('\n');
+  }
+
+  const cleanEnFocus = lesson?.titleEn || lessonContext?.titleEn || '';
   return [
-    `Nice effort, ${userName}! I understood your message: "${trimmed}".`,
-    'Let us practice one step deeper: try adding a reason using "because..." or tell me what you did yesterday using Past Simple.',
+    `Nice effort, ${englishLearnerName}! I understood your message: "${trimmed}".`,
+    'Let us practice one step deeper in 100% natural English: try adding a reason using "because..." or share one specific detail about what you did today.',
     '',
-    `${progressNote}${lessonLabel ?`\n درسنا الحالي: ${lessonLabel}`:''}`,
+    `Progress: ${metrics.completedTasks}/${metrics.totalTasks} tasks completed (${metrics.completionPct}%)${cleanEnFocus ? ` · Current focus: ${cleanEnFocus}` : ''}.`,
   ].join('\n');
 }
 
@@ -4463,7 +4536,7 @@ export function buildRoleWelcomeSummaryAr(
 
   if (role === 'teacher') {
     const greetingAr = cleanCoachOutputText(
-      `أهلاً بك يا ${teacherName}! أنا النحلة المعلمة الذكية لمتابعة تقدم ${userName}.`,
+      `أهلاً بك يا ${teacherName}! أنا المعلم الذكي نحول 3D AI لمتابعة تقدم ${userName}.`,
     );
     const summaryAr = cleanCoachOutputText(
       `حالة الطالب الآن: ${presenceInfo.statusLabelAr}. أنجز ${userName} ${progress.completedStepsCount} من ${progress.totalStepsCount} درساً (المستوى ${progress.currentCefrLevel} · إنجاز الخطة ${metrics.completionPct}٪ · متوسط الاختبارات ${progress.averageQuizScorePct}٪).`,
@@ -4494,7 +4567,7 @@ export function buildRoleWelcomeSummaryAr(
     .find((m) => m.senderRole === 'teacher');
 
   const greetingAr = cleanCoachOutputText(
-    `أهلاً يا ${userName}! أنا النحلة المعلمة 3D معك خطوة بخطوة اليوم.`,
+    `أهلاً يا ${userName}! أنا نحول — المعلم الذكي 3D معك خطوة بخطوة اليوم.`,
   );
   const summaryAr = cleanCoachOutputText(
     `درسنا اليوم هو «${todayLesson.titleAr}» (${todayLesson.cefrLevel}). أنجزت حتى الآن ${progress.completedStepsCount} من ${progress.totalStepsCount} درساً بنسبة نجاح ${progress.overallSuccessRatePct}٪. يمكنك دائماً أن تطلب مني تغيير درس اليوم إذا أردت درساً أسهل أو محادثة أو استماعاً.`,
@@ -4688,6 +4761,73 @@ function buildLocalBeeAssistantReply(
     };
   }
 
+  // Video companion & interactive written/oral checks for Nahool (نحول)
+  if (/وقف\s*الفيديو|أوقف\s*الفيديو|إيقاف\s*الفيديو|رك[ّ]?ز\s*معي|pause\s*video|focus\s*video/i.test(trimmed)) {
+    const lessonCps = getLessonCheckpoints(todayLesson.id);
+    const focusCp = lessonCps[0];
+    const focusDetail =
+      focusCp?.focusNoteAr ||
+      focusCp?.explanationAr ||
+      todayLesson.ruleExplanationAr;
+    const keyPhrase = focusCp?.keyPhraseEn ?? todayLesson.correctFormEn;
+    return {
+      replyAr: cleanCoachOutputText(
+        `نحول أوقف التركيز على فيديو «${todayLesson.titleAr}» يا ${userName}. ${focusDetail} العبارة المحورية: "${keyPhrase}". جاهز تجاوب أو تكررها بصوتك؟`,
+      ),
+      speakEn: keyPhrase,
+    };
+  }
+
+  if (/لخص\s*اللقطة|ملخص\s*اللقطة|اشرح\s*اللقطة|summarize\s*clip|explain\s*scene/i.test(trimmed)) {
+    const lessonCps = getLessonCheckpoints(todayLesson.id);
+    const focusCp = lessonCps[0];
+    const takeaway =
+      focusCp?.focusNoteAr ||
+      todayLesson.videoTakeawaysAr?.[0] ||
+      todayLesson.ruleExplanationAr;
+    const keyPhrase = focusCp?.keyPhraseEn ?? todayLesson.correctFormEn;
+    const meaningAr = focusCp?.keyPhraseMeaningAr ?? todayLesson.goalAr;
+    return {
+      replyAr: cleanCoachOutputText(
+        `ملخص اللقطة الحالية في درس «${todayLesson.titleAr}»: ${takeaway} — ركّز على حفظ عبارة "${keyPhrase}" (${meaningAr}).`,
+      ),
+      speakEn: keyPhrase,
+    };
+  }
+
+  if (/اختبار\s*كتابي|تحدي\s*كتابي|تدريب\s*كتابي|شفوي\s*\/\s*كتابي|written\s*(?:test|quiz)/i.test(trimmed)) {
+    const lessonCps = getLessonCheckpoints(todayLesson.id);
+    const writtenCp = lessonCps.find(
+      (cp) => cp.checkpointMode === 'written' || (cp.acceptedAnswers && cp.acceptedAnswers.length > 0),
+    );
+    const targetEn = writtenCp?.keyPhraseEn ?? todayLesson.dictationSentenceEn;
+    return {
+      replyAr: cleanCoachOutputText(
+        `اختبار كتابي سريع مع نحول (${todayLesson.titleAr}): ${writtenCp?.promptEn ?? todayLesson.aiVerificationPromptAr} اكتب بالإنجليزية: "${targetEn}" (ملاحظة: ${writtenCp?.focusNoteAr ?? todayLesson.dictationHintAr}).`,
+      ),
+      speakEn: targetEn,
+    };
+  }
+
+  if (/اختبار\s*شفوي|تحدي\s*شفوي|تدريب\s*شفوي|نطق\s*شفوي|oral\s*(?:test|quiz)|speaking\s*test/i.test(trimmed)) {
+    const lessonCps = getLessonCheckpoints(todayLesson.id);
+    const oralCp = lessonCps.find((cp) => cp.checkpointMode === 'oral');
+    const phrase =
+      oralCp?.keyPhraseEn ??
+      todayLesson.speakingPhrases[0]?.en ??
+      todayLesson.correctFormEn;
+    const phraseAr =
+      oralCp?.keyPhraseMeaningAr ??
+      todayLesson.speakingPhrases[0]?.ar ??
+      todayLesson.goalAr;
+    return {
+      replyAr: cleanCoachOutputText(
+        `اختبار شفوي مع نحول (${todayLesson.titleAr}): استمع للعبارة ثم انطقها بالمايكروفون بوضوح: "${phrase}" (${phraseAr}). ${oralCp?.focusNoteAr ?? todayLesson.pronunciationSecretAr ?? ''}`,
+      ),
+      speakEn: phrase,
+    };
+  }
+
   const coachReply = cleanCoachOutputText(
     generateLocalCoachReply({
       message: trimmed,
@@ -4768,8 +4908,8 @@ export async function askBeeAssistant(
       role: 'system',
       content: [
         role === 'teacher'
-          ? 'You are the 3D Bee Teacher AI Assistant helping the supervising Teacher monitor Hossam. Answer warmly in concise Arabic with zero Unicode emojis, plus a short optional English spoken summary (speakEn).'
-          : 'You are the 3D Bee Teacher AI Assistant helping Hossam learn English (A0->B1). Answer warmly in concise Arabic with zero Unicode emojis, plus a short optional natural English phrase (speakEn) for voice playback.',
+          ? 'You are Nahool (نحول), the 3D Bee Teacher AI Assistant helping the supervising Teacher monitor Hossam. Answer warmly in concise Arabic with zero Unicode emojis, plus a short optional English spoken summary (speakEn).'
+          : 'You are Nahool (نحول), the 3D Bee Teacher AI Assistant helping Hossam learn English (A0->B1). Apply adaptive bilingual code-switching (~70% Arabic + starter English words at A0, ~50/50 at A1, fading to 100% English at A2/B1+). Answer warmly in concise Arabic with zero Unicode emojis, plus a short optional natural English phrase (speakEn) for voice playback.',
         `Telemetry: Level=${progress.currentCefrLevel}, Lessons=${progress.completedStepsCount}/12, PlanCompletion=${metrics.completionPct}%, AvgQuiz=${progress.averageQuizScorePct}%, TodayLesson=${todayLesson.titleAr}, Presence=${presenceInfo.statusLabelAr}, WeakAreas=${weak.weakAreasAr.slice(0, 3).join(' | ') || 'None'}, TeacherResources=${(state.teacherResources ?? []).length}, TeacherChatMsgs=${(state.teacherChatMessages ?? []).length}`,
         'Respond ONLY with valid JSON: {"replyAr": string, "speakEn": string}',
       ].join('\n'),
