@@ -29,7 +29,9 @@ import {
 } from '@/data/curriculum';
 import {
   CURATED_EXTERNAL_CHANNELS,
+  DAILY_MICRO_CHALLENGES,
   FREE_ENGLISH_BOOKS_LIBRARY,
+  INTERACTIVE_CHALLENGES_LIBRARY,
   buildComprehensionQuestionsForResource,
   buildYouGlishUrl,
   filterFreeBooksLibrary,
@@ -539,5 +541,28 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
         (a.planPriorityByGoal?.general_foundation ?? 0),
     )[0];
     expect(workTopChannel.id).not.toBe(foundationTopChannel.id);
+
+    // Interactive challenges catalog & daily micro-challenges must be complete and emoji-free
+    expect(INTERACTIVE_CHALLENGES_LIBRARY.length).toBeGreaterThanOrEqual(10);
+    expect(DAILY_MICRO_CHALLENGES.length).toBeGreaterThanOrEqual(6);
+    for (const ch of DAILY_MICRO_CHALLENGES) {
+      expect(ch.options.length).toBeGreaterThanOrEqual(3);
+      expect(ch.correctIndex).toBeGreaterThanOrEqual(0);
+      expect(ch.correctIndex).toBeLessThan(ch.options.length);
+      expect(ch.learningGoals.length).toBeGreaterThan(0);
+      expect(coloredEmojiRe.test(`${ch.titleAr} ${ch.promptAr} ${ch.explanationAr}`)).toBe(false);
+    }
+
+    // Opt-in JS API embed URL builds enablejsapi=1 cleanly without altering default behavior
+    const firstPlaylist = CURRICULUM_RESOURCES.find((r) => r.kind === 'playlist');
+    if (firstPlaylist) {
+      expect(buildYouTubeEmbedUrl(firstPlaylist)).not.toContain('enablejsapi=1');
+      expect(
+        buildYouTubeEmbedUrl(firstPlaylist, {
+          enableJsApi: true,
+          origin: 'https://hossam-english-academy.vercel.app',
+        }),
+      ).toContain('enablejsapi=1');
+    }
   });
 });

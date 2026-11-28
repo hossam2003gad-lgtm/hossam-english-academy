@@ -7,6 +7,7 @@ import { INTERACTIVE_LESSONS } from '@/data/lessons';
 import { hydrateCloudState, reconcileStates } from '@/utils/cloudSync';
 import {
   buildLocalAiSourceAndLessonRecommendation,
+  buildUnifiedTutorSystemPrompt,
   rankSourcesAndPickNextLessonWithAi,
 } from '@/utils/aiTutor';
 import {
@@ -14,8 +15,10 @@ import {
   State,
   adaptScheduleToProgress,
   addCustomResource,
+  analyzeProgressAndEvolvePlan,
   analyzeWeakSpots,
   applyAiBrainPlanChanges,
+  applyPlanEvolution,
   applySettingsAndReschedule,
   applyStreakFreezeIfNeeded,
   createFsrsCardRecord,
@@ -41,11 +44,15 @@ import {
   recordActiveStudySeconds,
   recordAiLessonVerification,
   recordCapstoneExamProgress,
+  recordChallengeCompletion,
   recordCheckpointProgress,
+  recordExternalPlatformVisit,
   recordLearnerMemoryError,
   recordPostVideoComprehension,
   recordPronunciationScore,
   recordQuizResult,
+  recordSiteActivityEvent,
+  recordVideoWatchProgress,
   rescheduleOnDelay,
   reviewFsrsCardInState,
   sanitizeStudyTelemetry,
@@ -2052,5 +2059,87 @@ describe('In-App AI Source Ranking & Next Lesson Picker', () => {
     expect(
       CURATED_EXTERNAL_CHANNELS.some((c) => c.id === validatedRec.topExternalChannelId),
     ).toBe(true);
+  });
+
+  it('tracks live YouTube video watch %, challenges, site-wide events, feeds AI prompt, and evolves plan', () => {
+    let state = createInitialAppState({ currentLevel: 'A1-A2', learningGoal: 'daily_fluency' });
+
+    // Partial watch (<80%) records telemetry & boosts continue-watching score without marking complete
+    state = recordVideoWatchProgress(state, {
+      resourceId: 'res-all-ears-english-b2',
+      videoId: 'FRpY0CJAqkQ',
+      titleAr: 'حوار بودكاست أمريكي عن العمل',
+      episodeIndex: 1,
+      lastPositionSec: 240,
+      durationSec: 800,
+      deltaWatchedSeconds: 120,
+      playbackRate: 0.9,
+    });
+    expect(state.studyTelemetry?.videoWatchLogs?.['res-all-ears-english-b2']?.watchPct).toBe(30);
+    expect(state.studyTelemetry?.completedVideoIds).not.toContain('res-all-ears-english-b2');
+
+    // Finishing >= 80% automatically marks episode & completedVideoIds
+    state = recordVideoWatchProgress(state, {
+      resourceId: 'res-all-ears-english-b2',
+      videoId: 'FRpY0CJAqkQ',
+      titleAr: 'حوار بودكاست أمريكي عن العمل',
+      episodeIndex: 1,
+      lastPositionSec: 680,
+      durationSec: 800,
+      deltaWatchedSeconds: 180,
+      playbackRate: 1,
+    });
+    expect(state.studyTelemetry?.videoWatchLogs?.['res-all-ears-english-b2']?.watchPct).toBe(85);
+    expect(state.studyTelemetry?.completedVideoIds).toContain('res-all-ears-english-b2');
+    expect(state.watchedEpisodes['res-all-ears-english-b2']).toContain(1);
+
+    // Record interactive challenge + external platform visit + generic tab activity
+    state = recordChallengeCompletion(state, 'mc-a1-listening-connected', 100, 30, 'تحدي أذن المتحدث');
+    state = recordExternalPlatformVisit(state, 'plat-voscreen', 'Voscreen Interactive Video Challenges');
+    state = recordSiteActivityEvent(state, {
+      kind: 'tab_visit',
+      titleAr: 'انتقلت إلى مختبر الكتابة السريعة بالكيبورد',
+      routeTab: 'typing',
+    });
+
+    expect(state.studyTelemetry?.completedChallengeIds).toContain('mc-a1-listening-connected');
+    expect(state.studyTelemetry?.externalPlatformHits?.['plat-voscreen']?.clicks).toBe(1);
+    expect((state.studyTelemetry?.recentEvents ?? []).length).toBeGreaterThanOrEqual(4);
+
+    // Unified AI prompt sees live watched video & site activity
+    const prompt = buildUnifiedTutorSystemPrompt({
+      state,
+      mode: 'daily_chat',
+    });
+    expect(prompt).toContain('حوار بودكاست أمريكي عن العمل');
+    expect(prompt).toContain('Completed challenges=1');
+    expect(prompt).toContain('Recent site-wide activity feed');
+
+    // Sanitize & merge preserve all new telemetry structures cleanly
+    const rehydrated = sanitizeStudyTelemetry(JSON.parse(JSON.stringify(state.studyTelemetry)));
+    expect(rehydrated?.videoWatchLogs?.['res-all-ears-english-b2']?.watchPct).toBe(85);
+    expect(rehydrated?.completedChallengeIds).toEqual(['mc-a1-listening-connected']);
+    const merged = mergeStudyTelemetry(rehydrated, createInitialAppState().studyTelemetry);
+    expect(merged?.externalPlatformHits?.['plat-voscreen']?.clicks).toBe(1);
+
+    // Completing early A0-A1 lessons triggers Plan Evolution readiness A1-A2 -> A2-B1
+    for (let i = 0; i < 6; i += 1) {
+      state = recordAiLessonVerification(state, {
+        lessonId: INTERACTIVE_LESSONS[i].id,
+        passed: true,
+        scorePct: 88,
+        feedbackAr: 'ممتاز',
+        studentAnswerEn: INTERACTIVE_LESSONS[i].aiVerificationSampleEn,
+        verifiedAt: '2026-11-28T10:00:00Z',
+      });
+    }
+    const evolution = analyzeProgressAndEvolvePlan(state);
+    expect(evolution.shouldUpgradeLevel).toBe(true);
+    expect(evolution.suggestedNextLevel).toBe('A2-B1');
+
+    const evolved = applyPlanEvolution(state);
+    expect(evolved.evolved).toBe(true);
+    expect(evolved.nextLevel).toBe('A2-B1');
+    expect(evolved.state.settings.currentLevel).toBe('A2-B1');
   });
 });

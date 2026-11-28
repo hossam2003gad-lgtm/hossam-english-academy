@@ -568,7 +568,7 @@ export interface AiRankedExternalPlatform {
   url: string;
   score: number;
   rank: number;
-  kind: 'youtube' | 'platform' | 'podcast';
+  kind: 'youtube' | 'platform' | 'podcast' | 'challenge';
   reasonAr: string;
 }
 
@@ -858,7 +858,91 @@ export interface CuratedExternalChannel {
   bestForPlans?: LearningGoal[];
   cefrLevels?: CefrLevel[];
   planPriorityByGoal?: Partial<Record<LearningGoal, number>>;
-  kind?: 'youtube' | 'platform' | 'podcast';
+  kind?: 'youtube' | 'platform' | 'podcast' | 'challenge';
+}
+
+export interface VideoWatchRecord {
+  resourceId: string;
+  videoId?: string;
+  titleAr: string;
+  episodeIndex?: number;
+  segmentId?: string;
+  lastPositionSec: number;
+  maxPositionSec: number;
+  durationSec: number;
+  watchedSeconds: number;
+  watchPct: number;
+  playbackRate?: number;
+  completedCount?: number;
+  lastWatchedAt: string;
+}
+
+export type ActivityEventKind =
+  | 'video_progress'
+  | 'video_completed'
+  | 'book_read'
+  | 'challenge_completed'
+  | 'platform_visit'
+  | 'lesson_stage'
+  | 'quiz_completed'
+  | 'typing_completed'
+  | 'speaking_drill'
+  | 'ai_tutor_turn'
+  | 'plan_evolved'
+  | 'tab_visit';
+
+export interface ActivityEvent {
+  id: string;
+  kind: ActivityEventKind;
+  titleAr: string;
+  detailAr?: string;
+  routeTab?: string;
+  resourceId?: string;
+  lessonId?: string;
+  quizId?: string;
+  challengeId?: string;
+  scorePct?: number;
+  durationSec?: number;
+  timestamp: string;
+}
+
+export interface ExternalPlatformVisitStat {
+  clicks: number;
+  lastVisitedAt: string;
+}
+
+export interface DailyMicroChallenge {
+  id: string;
+  titleAr: string;
+  skillLabelAr: string;
+  cefrLevel: CefrLevel;
+  learningGoals: LearningGoal[];
+  xpReward: number;
+  promptEn: string;
+  promptAr: string;
+  hintAr: string;
+  options: string[];
+  correctIndex: number;
+  explanationAr: string;
+  linkedChannelId?: string;
+}
+
+export interface AiPlanEvolutionReport {
+  observedSummaryAr: string;
+  watchedVideosSummaryAr: string;
+  completedVideosCount: number;
+  watchedMinutesTotal: number;
+  completedChallengesCount: number;
+  recentEventsCount: number;
+  shouldUpgradeLevel: boolean;
+  suggestedNextLevel?: EnglishLevel;
+  upgradeReasonAr: string;
+  suggestedGoal?: LearningGoal;
+  suggestedPace?: 'light' | 'balanced' | 'intensive';
+  focusPillarsAr: string[];
+  recommendedChallengeId?: string;
+  recommendedVideoId?: string;
+  activityHighlightsAr: string[];
 }
 
 export interface StudyTelemetry {
@@ -871,6 +955,16 @@ export interface StudyTelemetry {
   readBookIds: string[];
   completedVideoIds: string[];
   postVideoChecks: Record<string, PostVideoComprehensionRecord>;
+  /** Real-time per-video playback tracking (watch %, seconds watched, playback speed) */
+  videoWatchLogs?: Record<string, VideoWatchRecord>;
+  /** Completed in-app & external interactive challenge IDs */
+  completedChallengeIds?: string[];
+  /** Best score per completed challenge ID */
+  challengeScores?: Record<string, number>;
+  /** Visits to external learning & challenge platforms */
+  externalPlatformHits?: Record<string, ExternalPlatformVisitStat>;
+  /** Capped rolling site-wide activity feed read by AI tutor & plan engine */
+  recentEvents?: ActivityEvent[];
 }
 
 export interface LearnerRecurringError {

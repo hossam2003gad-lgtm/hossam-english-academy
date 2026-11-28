@@ -45,6 +45,7 @@ import {
 } from '@/data/curriculum';
 import {
   CURATED_EXTERNAL_CHANNELS,
+  DAILY_MICRO_CHALLENGES,
   getFreeBookById,
   getLessonTeacherPrescription,
 } from '@/data/learningLibrary';
@@ -59,6 +60,7 @@ import {
   rankSourcesAndPickNextLessonWithAi,
 } from '@/utils/aiTutor';
 import {
+  analyzeProgressAndEvolvePlan,
   formatArabicDate,
   getArabicDayName,
   getDaySummaries,
@@ -117,6 +119,14 @@ export interface TodayWorkspaceProps {
   onChangeAiSourceFocusNote?: (note: string) => void;
   isRankingSources?: boolean;
   onRankSourcesWithAi?: (focusNoteAr?: string) => Promise<AiSourceAndLessonRecommendation>;
+  onEvolvePlanFromActivity?: () => { summaryAr: string; nextLevel?: string };
+  onCompleteMicroChallenge?: (
+    challengeId: string,
+    scorePct: number,
+    xpReward: number,
+    titleAr: string,
+  ) => void;
+  onOpenInteractiveChallenges?: () => void;
 }
 
 const CEFR_BADGE_STYLES: Record<CefrLevel, string> = {
@@ -163,6 +173,9 @@ export function TodayWorkspace({
   onChangeAiSourceFocusNote,
   isRankingSources = false,
   onRankSourcesWithAi,
+  onEvolvePlanFromActivity,
+  onCompleteMicroChallenge,
+  onOpenInteractiveChallenges,
 }: TodayWorkspaceProps) {
   const effectiveMemory = learnerMemory ?? state.learnerMemory;
   const userName = effectiveMemory?.learnerName || state.settings.userName || 'حسام';
@@ -270,6 +283,24 @@ export function TodayWorkspace({
   const report = useMemo(
     () => progressReport ?? getLearnerProgressReport(effectiveState),
     [progressReport, effectiveState],
+  );
+  const planEvolution = useMemo(
+    () => analyzeProgressAndEvolvePlan(effectiveState),
+    [effectiveState],
+  );
+  const [evolveFeedbackAr, setEvolveFeedbackAr] = useState<string | null>(null);
+  const [challengePick, setChallengePick] = useState<number | null>(null);
+  const [challengeChecked, setChallengeChecked] = useState(false);
+
+  const recommendedChallenge = useMemo(
+    () =>
+      DAILY_MICRO_CHALLENGES.find((c) => c.id === planEvolution.recommendedChallengeId) ??
+      DAILY_MICRO_CHALLENGES[0],
+    [planEvolution.recommendedChallengeId],
+  );
+  const completedChallengeIds = useMemo(
+    () => new Set(effectiveState.studyTelemetry?.completedChallengeIds ?? []),
+    [effectiveState.studyTelemetry?.completedChallengeIds],
   );
   const fluencyRoadmap = useMemo(
     () => getFluencyRoadmapProgress(effectiveState),
@@ -850,6 +881,164 @@ export function TodayWorkspace({
           </div>
         </div>
       </section>
+
+      {/* 2.6 Site-Wide AI Activity Observer, Auto Plan Evolution & Quick Interactive Challenge */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <section
+          aria-label="المراقب الذكي لنشاطك وتطوير الخطة"
+          className="studio-card p-4 sm:p-5 bg-surface space-y-3.5 lg:col-span-7"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>المراقب الذكي لكل نشاطك في الموقع</span>
+              </span>
+              <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
+                {planEvolution.completedVideosCount} فيديو · {planEvolution.watchedMinutesTotal} د ·{' '}
+                {planEvolution.completedChallengesCount} تحدٍ
+              </span>
+            </div>
+            {planEvolution.shouldUpgradeLevel && planEvolution.suggestedNextLevel ? (
+              <span className="studio-badge bg-success-tint text-success border-success-border text-[11px]">
+                جاهز للترقية إلى <bdi dir="ltr">{planEvolution.suggestedNextLevel}</bdi>
+              </span>
+            ) : null}
+          </div>
+
+          <p className="text-xs sm:text-sm font-bold text-ink leading-relaxed">
+            {planEvolution.observedSummaryAr}
+          </p>
+          <p className="text-xs text-ink-muted leading-relaxed">
+            {planEvolution.watchedVideosSummaryAr}
+          </p>
+
+          <ul className="space-y-1 text-[11px] text-ink-muted">
+            {planEvolution.activityHighlightsAr.slice(0, 3).map((hl, i) => (
+              <li key={i} className="flex items-start gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{hl}</span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="rounded-xl border border-border-hairline bg-surface-muted/45 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <p className="text-xs text-ink leading-relaxed flex-1">
+              <strong className="text-primary">تطوير الخطة: </strong>
+              {planEvolution.upgradeReasonAr}
+            </p>
+            {onEvolvePlanFromActivity ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const res = onEvolvePlanFromActivity();
+                  setEvolveFeedbackAr(res.summaryAr);
+                  playFeedbackTone('success', audio.soundEffects);
+                }}
+                className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs shrink-0"
+              >
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {planEvolution.shouldUpgradeLevel && planEvolution.suggestedNextLevel
+                    ? `ترقية الخطة إلى ${planEvolution.suggestedNextLevel}`
+                    : 'طوّر خطتي ومصادرها الآن'}
+                </span>
+              </button>
+            ) : null}
+          </div>
+
+          {evolveFeedbackAr ? (
+            <p role="status" className="text-xs font-bold text-success">
+              {evolveFeedbackAr}
+            </p>
+          ) : null}
+        </section>
+
+        <section
+          aria-label="التحدي التفاعلي اليومي السريع"
+          className="studio-card p-4 sm:p-5 bg-surface space-y-3 lg:col-span-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border text-xs">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>التحدي التفاعلي السريع</span>
+            </span>
+            <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px] tabular-nums">
+              <bdi dir="ltr">{recommendedChallenge.cefrLevel}</bdi> · +{recommendedChallenge.xpReward} XP
+            </span>
+          </div>
+
+          <div className="space-y-1">
+            <h3 className="text-sm font-extrabold text-ink leading-snug">
+              {recommendedChallenge.titleAr}
+            </h3>
+            <p className="text-xs text-ink-muted">{recommendedChallenge.promptAr}</p>
+            <p dir="ltr" className="text-xs font-latin font-bold text-ink pt-0.5">
+              {recommendedChallenge.promptEn}
+            </p>
+          </div>
+
+          <div dir="ltr" className="space-y-1.5">
+            {recommendedChallenge.options.map((opt, idx) => {
+              const picked = challengePick === idx;
+              const isRight = idx === recommendedChallenge.correctIndex;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => {
+                    setChallengePick(idx);
+                    setChallengeChecked(true);
+                    const ok = idx === recommendedChallenge.correctIndex;
+                    playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
+                    if (ok && onCompleteMicroChallenge) {
+                      onCompleteMicroChallenge(
+                        recommendedChallenge.id,
+                        100,
+                        recommendedChallenge.xpReward,
+                        recommendedChallenge.titleAr,
+                      );
+                    }
+                  }}
+                  className={`studio-card-interactive w-full p-2 text-start text-xs font-latin font-semibold ${
+                    challengeChecked && isRight
+                      ? 'border-success bg-success-tint/40 text-success'
+                      : challengeChecked && picked && !isRight
+                        ? 'border-danger bg-danger-tint/40 text-danger'
+                        : picked
+                          ? 'is-selected border-primary bg-primary-tint/30'
+                          : 'bg-surface-muted/40 text-ink'
+                  }`}
+                >
+                  <bdi dir="ltr">{opt}</bdi>
+                </button>
+              );
+            })}
+          </div>
+
+          {challengeChecked ? (
+            <p className="text-[11px] text-ink-muted bg-surface-muted/50 rounded-lg p-2">
+              {recommendedChallenge.explanationAr}
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border-hairline">
+            <span className="text-[11px] text-ink-muted">
+              منجز: {completedChallengeIds.size}/{DAILY_MICRO_CHALLENGES.length} تحديات
+            </span>
+            {onOpenInteractiveChallenges ? (
+              <button
+                type="button"
+                onClick={onOpenInteractiveChallenges}
+                className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-primary-tint border-primary-border text-primary"
+              >
+                <span>كل التحديات التفاعلية والمنصات</span>
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        </section>
+      </div>
 
       {/* 3. Today's Focused Tasks + Compact Unified AI Brain */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

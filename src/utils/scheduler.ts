@@ -27,13 +27,17 @@ import {
   getLessonForDay,
 } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
+import { DAILY_MICRO_CHALLENGES } from '@/data/learningLibrary';
 import { TYPING_LESSONS } from '@/data/typingLessons';
 import { WORK_TERM_ITEMS } from '@/data/workEnglish';
 import type {
+  ActivityEvent,
+  ActivityEventKind,
   AdaptivePlanAnalysis,
   AiBrainPlanDecision,
   AiBrainTaskSpec,
   AiLessonVerification,
+  AiPlanEvolutionReport,
   AiTutorSettings,
   AppState,
   AudioSettings,
@@ -46,6 +50,7 @@ import type {
   DelayRescheduleOptions,
   EnglishLevel,
   EpisodeRange,
+  ExternalPlatformVisitStat,
   FluencyRoadmapProgress,
   FluencyRoadmapTierStat,
   FsrsCardKind,
@@ -73,6 +78,7 @@ import type {
   TaskPriority,
   TaskStatus,
   TeacherSessionStage,
+  VideoWatchRecord,
   TimeSlot,
   TypingLessonResult,
   UserSettings,
@@ -4479,7 +4485,120 @@ export function createEmptyStudyTelemetry(dateIso?: string): StudyTelemetry {
     readBookIds: [],
     completedVideoIds: [],
     postVideoChecks: {},
+    videoWatchLogs: {},
+    completedChallengeIds: [],
+    challengeScores: {},
+    externalPlatformHits: {},
+    recentEvents: [],
   };
+}
+
+const VALID_ACTIVITY_KINDS: ReadonlySet<ActivityEventKind> = new Set([
+  'video_progress',
+  'video_completed',
+  'book_read',
+  'challenge_completed',
+  'platform_visit',
+  'lesson_stage',
+  'quiz_completed',
+  'typing_completed',
+  'speaking_drill',
+  'ai_tutor_turn',
+  'plan_evolved',
+  'tab_visit',
+]);
+
+function sanitizeVideoWatchLogs(raw: unknown): Record<string, VideoWatchRecord> {
+  const out: Record<string, VideoWatchRecord> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const item = val as Record<string, unknown>;
+    const watchPct =
+      typeof item.watchPct === 'number' && Number.isFinite(item.watchPct)
+        ? Math.max(0, Math.min(100, Math.round(item.watchPct)))
+        : 0;
+    const durationSec =
+      typeof item.durationSec === 'number' && Number.isFinite(item.durationSec)
+        ? Math.max(0, Math.round(item.durationSec))
+        : 0;
+    const lastPositionSec =
+      typeof item.lastPositionSec === 'number' && Number.isFinite(item.lastPositionSec)
+        ? Math.max(0, Math.round(item.lastPositionSec))
+        : 0;
+    const maxPositionSec =
+      typeof item.maxPositionSec === 'number' && Number.isFinite(item.maxPositionSec)
+        ? Math.max(lastPositionSec, Math.round(item.maxPositionSec))
+        : lastPositionSec;
+    const watchedSeconds =
+      typeof item.watchedSeconds === 'number' && Number.isFinite(item.watchedSeconds)
+        ? Math.max(0, Math.round(item.watchedSeconds))
+        : 0;
+    out[key] = {
+      resourceId: typeof item.resourceId === 'string' && item.resourceId.trim() ? item.resourceId : key,
+      videoId: typeof item.videoId === 'string' && item.videoId.trim() ? item.videoId : undefined,
+      titleAr: typeof item.titleAr === 'string' ? item.titleAr : '',
+      episodeIndex:
+        typeof item.episodeIndex === 'number' && Number.isInteger(item.episodeIndex) && item.episodeIndex >= 1
+          ? item.episodeIndex
+          : undefined,
+      segmentId: typeof item.segmentId === 'string' ? item.segmentId : undefined,
+      lastPositionSec,
+      maxPositionSec,
+      durationSec,
+      watchedSeconds,
+      watchPct,
+      playbackRate:
+        typeof item.playbackRate === 'number' && Number.isFinite(item.playbackRate)
+          ? Math.max(0.5, Math.min(2, item.playbackRate))
+          : 1,
+      completedCount:
+        typeof item.completedCount === 'number' && Number.isFinite(item.completedCount)
+          ? Math.max(0, Math.round(item.completedCount))
+          : watchPct >= 80
+            ? 1
+            : 0,
+      lastWatchedAt:
+        typeof item.lastWatchedAt === 'string' ? item.lastWatchedAt : new Date().toISOString(),
+    };
+  }
+  return out;
+}
+
+function sanitizeRecentEvents(raw: unknown): ActivityEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: ActivityEvent[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const kind = typeof obj.kind === 'string' ? (obj.kind as ActivityEventKind) : 'tab_visit';
+    if (!VALID_ACTIVITY_KINDS.has(kind)) continue;
+    const titleAr = typeof obj.titleAr === 'string' ? obj.titleAr.trim() : '';
+    if (!titleAr) continue;
+    cleaned.push({
+      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id : `ev-${cleaned.length + 1}`,
+      kind,
+      titleAr,
+      detailAr: typeof obj.detailAr === 'string' ? obj.detailAr : undefined,
+      routeTab: typeof obj.routeTab === 'string' ? obj.routeTab : undefined,
+      resourceId: typeof obj.resourceId === 'string' ? obj.resourceId : undefined,
+      lessonId: typeof obj.lessonId === 'string' ? obj.lessonId : undefined,
+      quizId: typeof obj.quizId === 'string' ? obj.quizId : undefined,
+      challengeId: typeof obj.challengeId === 'string' ? obj.challengeId : undefined,
+      scorePct:
+        typeof obj.scorePct === 'number' && Number.isFinite(obj.scorePct)
+          ? Math.max(0, Math.min(100, Math.round(obj.scorePct)))
+          : undefined,
+      durationSec:
+        typeof obj.durationSec === 'number' && Number.isFinite(obj.durationSec)
+          ? Math.max(0, Math.round(obj.durationSec))
+          : undefined,
+      timestamp:
+        typeof obj.timestamp === 'string' ? obj.timestamp : new Date().toISOString(),
+    });
+    if (cleaned.length >= 40) break;
+  }
+  return cleaned;
 }
 
 export function sanitizeStudyTelemetry(raw: unknown): StudyTelemetry | undefined {
@@ -4520,6 +4639,36 @@ export function sanitizeStudyTelemetry(raw: unknown): StudyTelemetry | undefined
   const completedVideoIds = Array.isArray(obj.completedVideoIds)
     ? Array.from(new Set(obj.completedVideoIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)))
     : [];
+  const completedChallengeIds = Array.isArray(obj.completedChallengeIds)
+    ? Array.from(
+        new Set(
+          obj.completedChallengeIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0),
+        ),
+      )
+    : [];
+  const challengeScores: Record<string, number> = {};
+  if (obj.challengeScores && typeof obj.challengeScores === 'object') {
+    for (const [k, v] of Object.entries(obj.challengeScores as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        challengeScores[k] = Math.max(0, Math.min(100, Math.round(v)));
+      }
+    }
+  }
+  const externalPlatformHits: Record<string, ExternalPlatformVisitStat> = {};
+  if (obj.externalPlatformHits && typeof obj.externalPlatformHits === 'object') {
+    for (const [k, v] of Object.entries(obj.externalPlatformHits as Record<string, unknown>)) {
+      if (!v || typeof v !== 'object') continue;
+      const hit = v as Record<string, unknown>;
+      externalPlatformHits[k] = {
+        clicks:
+          typeof hit.clicks === 'number' && Number.isFinite(hit.clicks)
+            ? Math.max(1, Math.round(hit.clicks))
+            : 1,
+        lastVisitedAt:
+          typeof hit.lastVisitedAt === 'string' ? hit.lastVisitedAt : new Date().toISOString(),
+      };
+    }
+  }
   const activeDates = Array.isArray(obj.activeDates)
     ? Array.from(
         new Set([
@@ -4574,6 +4723,11 @@ export function sanitizeStudyTelemetry(raw: unknown): StudyTelemetry | undefined
     readBookIds,
     completedVideoIds,
     postVideoChecks,
+    videoWatchLogs: sanitizeVideoWatchLogs(obj.videoWatchLogs),
+    completedChallengeIds,
+    challengeScores,
+    externalPlatformHits,
+    recentEvents: sanitizeRecentEvents(obj.recentEvents),
   };
 }
 
@@ -4608,6 +4762,48 @@ export function mergeStudyTelemetry(
     }
   }
 
+  const videoWatchLogs: Record<string, VideoWatchRecord> = { ...(b.videoWatchLogs ?? {}) };
+  for (const [k, v] of Object.entries(a.videoWatchLogs ?? {})) {
+    const existing = videoWatchLogs[k];
+    if (!existing || v.watchPct >= existing.watchPct || v.watchedSeconds >= existing.watchedSeconds) {
+      videoWatchLogs[k] = {
+        ...v,
+        watchedSeconds: Math.max(v.watchedSeconds, existing?.watchedSeconds ?? 0),
+        maxPositionSec: Math.max(v.maxPositionSec, existing?.maxPositionSec ?? 0),
+        watchPct: Math.max(v.watchPct, existing?.watchPct ?? 0),
+      };
+    }
+  }
+
+  const challengeScores: Record<string, number> = { ...(b.challengeScores ?? {}) };
+  for (const [k, v] of Object.entries(a.challengeScores ?? {})) {
+    challengeScores[k] = Math.max(challengeScores[k] ?? 0, v);
+  }
+
+  const externalPlatformHits: Record<string, ExternalPlatformVisitStat> = {
+    ...(b.externalPlatformHits ?? {}),
+  };
+  for (const [k, v] of Object.entries(a.externalPlatformHits ?? {})) {
+    const existing = externalPlatformHits[k];
+    externalPlatformHits[k] = {
+      clicks: Math.max(v.clicks, existing?.clicks ?? 0),
+      lastVisitedAt:
+        existing && existing.lastVisitedAt > v.lastVisitedAt
+          ? existing.lastVisitedAt
+          : v.lastVisitedAt,
+    };
+  }
+
+  const seenEvIds = new Set<string>();
+  const mergedEvents = [...(a.recentEvents ?? []), ...(b.recentEvents ?? [])]
+    .sort((x, y) => y.timestamp.localeCompare(x.timestamp))
+    .filter((ev) => {
+      if (seenEvIds.has(ev.id)) return false;
+      seenEvIds.add(ev.id);
+      return true;
+    })
+    .slice(0, 40);
+
   const totalFromDates = Object.values(byDateSeconds).reduce((s, n) => s + n, 0);
   const totalActiveSeconds = Math.max(a.totalActiveSeconds, b.totalActiveSeconds, totalFromDates);
 
@@ -4621,6 +4817,13 @@ export function mergeStudyTelemetry(
     readBookIds: Array.from(new Set([...a.readBookIds, ...b.readBookIds])),
     completedVideoIds: Array.from(new Set([...a.completedVideoIds, ...b.completedVideoIds])),
     postVideoChecks,
+    videoWatchLogs,
+    completedChallengeIds: Array.from(
+      new Set([...(a.completedChallengeIds ?? []), ...(b.completedChallengeIds ?? [])]),
+    ),
+    challengeScores,
+    externalPlatformHits,
+    recentEvents: mergedEvents,
   };
 }
 
@@ -5934,5 +6137,459 @@ export function getFluencyRoadmapProgress(
     overallFluencyPct,
     tiers: tierStats,
     nextRecommendedResourceId: activeTier.recommendedResourceId,
+  };
+}
+
+// ===========================================================================
+// V2 Site-Wide Activity Telemetry, Live Video Watch Tracker & Plan Evolution
+// ===========================================================================
+
+export function recordSiteActivityEvent(
+  state: AppState,
+  event: Omit<ActivityEvent, 'id' | 'timestamp'> & {
+    id?: string;
+    timestamp?: string;
+  },
+): AppState {
+  const cleanTitle = event.titleAr.trim();
+  if (!cleanTitle) return state;
+
+  const nowIso = event.timestamp ?? new Date().toISOString();
+  const today = nowIso.slice(0, 10);
+  const base = state.studyTelemetry ?? createEmptyStudyTelemetry(today);
+  const prevEvents = base.recentEvents ?? [];
+
+  // Collapse repeated tab_visit events to avoid flooding AI context
+  if (event.kind === 'tab_visit' && prevEvents[0]?.kind === 'tab_visit' && prevEvents[0]?.routeTab === event.routeTab) {
+    return state;
+  }
+
+  const nextEvent: ActivityEvent = {
+    ...event,
+    id: event.id ?? `ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    titleAr: cleanTitle,
+    timestamp: nowIso,
+  };
+
+  const nextDates = base.activeDates.includes(today)
+    ? base.activeDates
+    : [...base.activeDates, today].sort();
+
+  return {
+    ...state,
+    studyTelemetry: {
+      ...base,
+      lastActiveDate: today,
+      activeDates: nextDates,
+      recentEvents: [nextEvent, ...prevEvents].slice(0, 40),
+    },
+    updatedAt: nowIso,
+  };
+}
+
+export interface VideoWatchUpdateInput {
+  resourceId: string;
+  videoId?: string;
+  titleAr: string;
+  episodeIndex?: number;
+  segmentId?: string;
+  lastPositionSec: number;
+  durationSec: number;
+  deltaWatchedSeconds?: number;
+  playbackRate?: number;
+  ended?: boolean;
+}
+
+export function recordVideoWatchProgress(
+  state: AppState,
+  input: VideoWatchUpdateInput,
+): AppState {
+  const cleanResId = input.resourceId.trim();
+  if (!cleanResId) return state;
+
+  const nowIso = new Date().toISOString();
+  const today = nowIso.slice(0, 10);
+  let nextState = state;
+  const deltaSec = Math.max(0, Math.round(input.deltaWatchedSeconds ?? 0));
+  if (deltaSec > 0) {
+    nextState = recordActiveStudySeconds(nextState, 'video_books', deltaSec, today);
+  }
+
+  const base = nextState.studyTelemetry ?? createEmptyStudyTelemetry(today);
+  const logs = base.videoWatchLogs ?? {};
+  const existing = logs[cleanResId];
+
+  const durationSec = Math.max(0, Math.round(input.durationSec || existing?.durationSec || 0));
+  const lastPositionSec = Math.max(0, Math.round(input.lastPositionSec));
+  const maxPositionSec = Math.max(lastPositionSec, existing?.maxPositionSec ?? 0);
+  const computedPct = input.ended
+    ? 100
+    : durationSec > 0
+      ? Math.min(100, Math.round((maxPositionSec / durationSec) * 100))
+      : Math.min(100, existing?.watchPct ?? 0);
+  const watchPct = Math.max(existing?.watchPct ?? 0, computedPct);
+  const wasCompleted = (existing?.watchPct ?? 0) >= 80 || base.completedVideoIds.includes(cleanResId);
+  const reachedCompletion = input.ended || watchPct >= 80;
+
+  const updatedLog: VideoWatchRecord = {
+    resourceId: cleanResId,
+    videoId: input.videoId ?? existing?.videoId,
+    titleAr: input.titleAr || existing?.titleAr || cleanResId,
+    episodeIndex: input.episodeIndex ?? existing?.episodeIndex,
+    segmentId: input.segmentId ?? existing?.segmentId,
+    lastPositionSec,
+    maxPositionSec,
+    durationSec,
+    watchedSeconds: (existing?.watchedSeconds ?? 0) + deltaSec,
+    watchPct,
+    playbackRate: input.playbackRate ?? existing?.playbackRate ?? 1,
+    completedCount:
+      (existing?.completedCount ?? 0) + (!wasCompleted && reachedCompletion ? 1 : 0),
+    lastWatchedAt: nowIso,
+  };
+
+  let nextWatchedEpisodes = nextState.watchedEpisodes;
+  if (reachedCompletion && typeof input.episodeIndex === 'number') {
+    const prevEps = nextWatchedEpisodes[cleanResId] ?? [];
+    if (!prevEps.includes(input.episodeIndex)) {
+      nextWatchedEpisodes = {
+        ...nextWatchedEpisodes,
+        [cleanResId]: [...prevEps, input.episodeIndex].sort((a, b) => a - b),
+      };
+    }
+  }
+
+  let nextWatchedSegments = nextState.watchedSegments;
+  if (reachedCompletion && input.segmentId) {
+    const prevSegs = nextWatchedSegments[cleanResId] ?? [];
+    if (!prevSegs.includes(input.segmentId)) {
+      nextWatchedSegments = {
+        ...nextWatchedSegments,
+        [cleanResId]: [...prevSegs, input.segmentId],
+      };
+    }
+  }
+
+  const nextCompletedVideos = reachedCompletion
+    ? Array.from(new Set([...base.completedVideoIds, cleanResId]))
+    : base.completedVideoIds;
+
+  const updatedTelemetry: StudyTelemetry = {
+    ...base,
+    completedVideoIds: nextCompletedVideos,
+    videoWatchLogs: {
+      ...logs,
+      [cleanResId]: updatedLog,
+    },
+  };
+
+  let out: AppState = {
+    ...nextState,
+    watchedEpisodes: nextWatchedEpisodes,
+    watchedSegments: nextWatchedSegments,
+    studyTelemetry: updatedTelemetry,
+    xpPoints:
+      (nextState.xpPoints ?? 0) + (!wasCompleted && reachedCompletion ? 25 : 0),
+    updatedAt: nowIso,
+  };
+
+  // Record meaningful activity milestone event (completed or started/progressed)
+  const prevTopEvent = (base.recentEvents ?? [])[0];
+  const shouldLogCompleted = !wasCompleted && reachedCompletion;
+  const shouldLogProgress =
+    !shouldLogCompleted &&
+    (prevTopEvent?.resourceId !== cleanResId || prevTopEvent?.kind !== 'video_progress');
+
+  if (shouldLogCompleted || shouldLogProgress) {
+    out = recordSiteActivityEvent(out, {
+      kind: shouldLogCompleted ? 'video_completed' : 'video_progress',
+      titleAr: shouldLogCompleted
+        ? `أنهيت مشاهدة: ${updatedLog.titleAr}`
+        : `تشاهد الآن: ${updatedLog.titleAr}`,
+      detailAr: `${watchPct}% · ${Math.max(1, Math.round(updatedLog.watchedSeconds / 60))} دقيقة مشاهدة`,
+      routeTab: 'studio',
+      resourceId: cleanResId,
+      scorePct: watchPct,
+      durationSec: updatedLog.watchedSeconds,
+    });
+  }
+
+  return out;
+}
+
+export function recordChallengeCompletion(
+  state: AppState,
+  challengeId: string,
+  scorePct: number,
+  xpReward = 30,
+  titleAr?: string,
+): AppState {
+  const cleanId = challengeId.trim();
+  if (!cleanId) return state;
+
+  const cleanScore = Math.max(0, Math.min(100, Math.round(scorePct)));
+  const nowIso = new Date().toISOString();
+  const base =
+    state.studyTelemetry ?? createEmptyStudyTelemetry(state.settings.currentDate);
+  const alreadyCompleted = (base.completedChallengeIds ?? []).includes(cleanId);
+  const prevBest = (base.challengeScores ?? {})[cleanId] ?? 0;
+
+  let next = recordActiveStudySeconds(state, 'quizzes', 90, nowIso.slice(0, 10));
+  const nextTelemetry =
+    next.studyTelemetry ?? createEmptyStudyTelemetry(state.settings.currentDate);
+
+  next = {
+    ...next,
+    studyTelemetry: {
+      ...nextTelemetry,
+      completedChallengeIds: Array.from(
+        new Set([...(nextTelemetry.completedChallengeIds ?? []), cleanId]),
+      ),
+      challengeScores: {
+        ...(nextTelemetry.challengeScores ?? {}),
+        [cleanId]: Math.max(prevBest, cleanScore),
+      },
+    },
+    xpPoints:
+      (next.xpPoints ?? 0) +
+      (!alreadyCompleted ? xpReward : cleanScore > prevBest ? 10 : 0),
+    updatedAt: nowIso,
+  };
+
+  return recordSiteActivityEvent(next, {
+    kind: 'challenge_completed',
+    titleAr: titleAr ? `أنجزت التحدي: ${titleAr}` : `أكملت تحدياً تفاعلياً (${cleanId})`,
+    detailAr: `النتيجة: ${cleanScore}%`,
+    routeTab: 'studio',
+    challengeId: cleanId,
+    scorePct: cleanScore,
+  });
+}
+
+export function recordExternalPlatformVisit(
+  state: AppState,
+  channelId: string,
+  channelName: string,
+): AppState {
+  const cleanId = channelId.trim();
+  if (!cleanId) return state;
+  const nowIso = new Date().toISOString();
+  const base =
+    state.studyTelemetry ?? createEmptyStudyTelemetry(state.settings.currentDate);
+  const hits = base.externalPlatformHits ?? {};
+  const prev = hits[cleanId];
+
+  const next: AppState = {
+    ...state,
+    studyTelemetry: {
+      ...base,
+      externalPlatformHits: {
+        ...hits,
+        [cleanId]: {
+          clicks: (prev?.clicks ?? 0) + 1,
+          lastVisitedAt: nowIso,
+        },
+      },
+    },
+    xpPoints: (state.xpPoints ?? 0) + (!prev ? 10 : 0),
+    updatedAt: nowIso,
+  };
+
+  return recordSiteActivityEvent(next, {
+    kind: 'platform_visit',
+    titleAr: `فتحت منصة/تحدياً خارجياً: ${channelName}`,
+    routeTab: 'studio',
+    challengeId: cleanId,
+  });
+}
+
+const LEVEL_PROGRESSION_CHAIN: EnglishLevel[] = [
+  'A1-A2',
+  'A2-B1',
+  'B1-B2',
+  'B2-C1',
+];
+
+export function analyzeProgressAndEvolvePlan(
+  state: AppState,
+): AiPlanEvolutionReport {
+  const report = getLearnerProgressReport(state);
+  const weak = analyzeWeakSpots(state);
+  const fluency = getFluencyRoadmapProgress(state);
+  const telemetry = state.studyTelemetry;
+  const watchLogs = Object.values(telemetry?.videoWatchLogs ?? {}).sort((a, b) =>
+    b.lastWatchedAt.localeCompare(a.lastWatchedAt),
+  );
+  const watchedEpTotal = Object.values(state.watchedEpisodes ?? {}).reduce(
+    (sum, arr) => sum + arr.length,
+    0,
+  );
+  const completedVideoSet = new Set([
+    ...(telemetry?.completedVideoIds ?? []),
+    ...watchLogs.filter((l) => l.watchPct >= 80).map((l) => l.resourceId),
+    ...Object.entries(state.watchedEpisodes ?? {})
+      .filter(([, eps]) => eps.length > 0)
+      .map(([id]) => id),
+  ]);
+
+  const totalWatchSeconds =
+    watchLogs.reduce((sum, l) => sum + l.watchedSeconds, 0) +
+    (telemetry?.byBucketSeconds?.video_books ?? 0);
+  const watchedMinutesTotal = Math.round(totalWatchSeconds / 60);
+  const completedChallengeIds = new Set(telemetry?.completedChallengeIds ?? []);
+  const recentEvents = telemetry?.recentEvents ?? [];
+
+  const currentLevel = state.settings.currentLevel ?? 'A1-A2';
+  const currentIdx = LEVEL_PROGRESSION_CHAIN.indexOf(currentLevel);
+  let suggestedNextLevel: EnglishLevel | undefined;
+  let shouldUpgradeLevel = false;
+  let upgradeReasonAr =
+    'مستواك الحالي متوازن مع الخطة؛ استمر في مشاهدة الفيديوهات وحل التحديات لتفتح الترقية التلقائية التالية.';
+
+  if (currentLevel === 'A1-A2') {
+    const a0a1Stat = report.cefrBreakdown
+      .filter((c) => c.level === 'A0' || c.level === 'A1')
+      .reduce((sum, c) => sum + c.completedLessons, 0);
+    if (
+      a0a1Stat >= 5 ||
+      report.unlockedStepNumber >= 7 ||
+      (completedVideoSet.size >= 4 && report.overallSuccessRatePct >= 75)
+    ) {
+      shouldUpgradeLevel = true;
+      suggestedNextLevel = 'A2-B1';
+      upgradeReasonAr =
+        'أتقنت الأساسيات الأولى ومشاهدة الفيديوهات بنسبة قوية؛ الخطة جاهزة للترقية إلى A2-B1 لتكثيف الحوارات الواقعية مع الأجانب.';
+    }
+  } else if (currentLevel === 'A2-B1') {
+    if (
+      report.completedStepsCount >= 10 ||
+      report.unlockedStepNumber >= 11 ||
+      (completedVideoSet.size >= 8 && fluency.overallFluencyPct >= 50)
+    ) {
+      shouldUpgradeLevel = true;
+      suggestedNextLevel = 'B1-B2';
+      upgradeReasonAr =
+        'قطعت مسافة ممتازة في حوارات الحياة اليومية؛ نوصي بالانتقال إلى B1-B2 لإدخال بودكاست الأجانب السريع ومقابلات العمل.';
+    }
+  } else if (currentLevel === 'B1-B2' && currentIdx >= 0) {
+    const b2Tier = fluency.tiers.find((t) => t.level === 'B2');
+    if (
+      (report.completedStepsCount >= 12 && (b2Tier?.watchedCount ?? 0) >= 2) ||
+      (completedVideoSet.size >= 14 && report.overallSuccessRatePct >= 82)
+    ) {
+      shouldUpgradeLevel = true;
+      suggestedNextLevel = 'B2-C1';
+      upgradeReasonAr =
+        'أداؤك وصل لعتبة الطلاقة المتقدمة؛ حان وقت الانتقال إلى B2-C1 (بودكاست C1 غير المكتوب وTED وتحليل التقنية والأعمال).';
+    }
+  }
+
+  const latestWatchedTitles = watchLogs
+    .slice(0, 3)
+    .map((l) => `${l.titleAr} (${l.watchPct}%)`);
+  const watchedVideosSummaryAr =
+    latestWatchedTitles.length > 0
+      ? `تم رصد ${completedVideoSet.size} مورد فيديو مكتمل (${watchedEpTotal} حلقة) — آخر ما شاهدته: ${latestWatchedTitles.join('، ')}.`
+      : completedVideoSet.size > 0
+        ? `تم تسجيل ${completedVideoSet.size} مورد فيديو (${watchedEpTotal} حلقة مكتملة).`
+        : 'لم تبدأ مشاهدة فيديو مسجل بعد — شغّل أول فيديو في الاستوديو وسيبدأ AI تتبع الدقيقة ونسبة الإنجاز تلقائياً.';
+
+  const pendingChallenge =
+    DAILY_MICRO_CHALLENGES.find(
+      (c) =>
+        !completedChallengeIds.has(c.id) &&
+        c.learningGoals.includes(state.settings.learningGoal),
+    ) ??
+    DAILY_MICRO_CHALLENGES.find((c) => !completedChallengeIds.has(c.id)) ??
+    DAILY_MICRO_CHALLENGES[0];
+
+  const allVideos = [...CURRICULUM_RESOURCES, ...(state.customResources ?? [])];
+  const recommendedVideo =
+    allVideos.find(
+      (v) =>
+        !completedVideoSet.has(v.id) &&
+        (watchLogs.some((l) => l.resourceId === v.id && l.watchPct < 80) ||
+          getResourcePlanFit(v, state.settings).score >= 78),
+    ) ?? allVideos[0];
+
+  const goalShort =
+    LEARNING_GOAL_METADATA[state.settings.learningGoal]?.shortAr ??
+    state.settings.learningGoal;
+  const observedSummaryAr = `يتابع المعلم الذكي تقدمك عبر الموقع (${recentEvents.length} نشاطاً مسجلاً، ${completedVideoSet.size} فيديو، ${completedChallengeIds.size} تحدياً تفاعلياً، و${report.completedStepsCount}/${report.totalStepsCount} دروس متقنة في خطة ${goalShort}).`;
+
+  const highlights: string[] = [];
+  if (watchLogs[0]) {
+    highlights.push(
+      `فيديو نشط: ${watchLogs[0].titleAr} — وصلت إلى ${watchLogs[0].watchPct}%`,
+    );
+  }
+  if (completedChallengeIds.size > 0) {
+    highlights.push(`تحديات تفاعلية منجزة: ${completedChallengeIds.size}`);
+  }
+  for (const ev of recentEvents.slice(0, 3)) {
+    highlights.push(ev.detailAr ? `${ev.titleAr} (${ev.detailAr})` : ev.titleAr);
+  }
+  if (highlights.length === 0) {
+    highlights.push('كل نقرة، مشاهدة فيديو، تحدٍ، أو تدريب نطق تسجل تلقائياً لتحديث خطتك.');
+  }
+
+  return {
+    observedSummaryAr,
+    watchedVideosSummaryAr,
+    completedVideosCount: completedVideoSet.size,
+    watchedMinutesTotal,
+    completedChallengesCount: completedChallengeIds.size,
+    recentEventsCount: recentEvents.length,
+    shouldUpgradeLevel,
+    suggestedNextLevel,
+    upgradeReasonAr,
+    focusPillarsAr: [
+      ...weak.weakAreasAr.slice(0, 2),
+      ...(pendingChallenge ? [`تحدي مقترح: ${pendingChallenge.titleAr}`] : []),
+    ].slice(0, 3),
+    recommendedChallengeId: pendingChallenge?.id,
+    recommendedVideoId: recommendedVideo?.id,
+    activityHighlightsAr: Array.from(new Set(highlights)).slice(0, 4),
+  };
+}
+
+export function applyPlanEvolution(state: AppState): {
+  state: AppState;
+  evolved: boolean;
+  summaryAr: string;
+  nextLevel?: EnglishLevel;
+} {
+  const analysis = analyzeProgressAndEvolvePlan(state);
+  const nextLevel =
+    analysis.shouldUpgradeLevel && analysis.suggestedNextLevel
+      ? analysis.suggestedNextLevel
+      : state.settings.currentLevel;
+
+  const nextSettingsPatch: Partial<UserSettings> = {
+    currentLevel: nextLevel,
+    lockActiveTracks: false,
+  };
+  const nextIds = getRecommendedTrackIdsForPlan(
+    { ...state.settings, ...nextSettingsPatch },
+    [...CURRICULUM_RESOURCES, ...(state.customResources ?? [])],
+  );
+  nextSettingsPatch.activeTrackIds = nextIds;
+
+  const rescheduled = updateSettingsAndRebalance(state, nextSettingsPatch);
+  const summaryAr = analysis.shouldUpgradeLevel && analysis.suggestedNextLevel
+    ? `تمت ترقية خطتك تلقائياً إلى مستوى ${analysis.suggestedNextLevel} وتحديث مصادر اليوتيوب والمنصات (${nextIds.length} مساراً نشطاً)!`
+    : `تم تطوير وتحديث مصادر خطتك الحالية (${nextLevel}) استناداً إلى آخر نشاطك (${analysis.completedVideosCount} فيديو، ${analysis.completedChallengesCount} تحدٍ).`;
+
+  const updatedState = recordSiteActivityEvent(rescheduled.state, {
+    kind: 'plan_evolved',
+    titleAr: summaryAr,
+    routeTab: 'today',
+  });
+
+  return {
+    state: updatedState,
+    evolved: Boolean(analysis.shouldUpgradeLevel && analysis.suggestedNextLevel),
+    summaryAr,
+    nextLevel,
   };
 }

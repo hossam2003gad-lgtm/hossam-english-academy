@@ -1131,6 +1131,42 @@ export function ProfilePage({
                   يبدأ العداد التلقائي بحساب دقائقك وساعاتك الفعلية فور تنقلك بين الدروس، الفيديو، الكتب، والاختبارات.
                 </p>
               )}
+
+              {(Object.values(telemetry?.videoWatchLogs ?? {}).length > 0 ||
+                (telemetry?.recentEvents ?? []).length > 0) ? (
+                <div className="pt-3 border-t border-border-hairline space-y-2">
+                  <p className="text-xs font-extrabold text-ink">
+                    آخر الفيديوهات والنشاطات التي يراقبها AI ({telemetry?.completedChallengeIds?.length ?? 0} تحديات):
+                  </p>
+                  <div className="space-y-1.5">
+                    {Object.values(telemetry?.videoWatchLogs ?? {})
+                      .sort((a, b) => b.lastWatchedAt.localeCompare(a.lastWatchedAt))
+                      .slice(0, 3)
+                      .map((log) => (
+                        <div
+                          key={log.resourceId}
+                          className="rounded-lg bg-surface-muted/50 border border-border-hairline px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="font-semibold text-ink truncate">{log.titleAr}</span>
+                          <span className="text-primary font-bold tabular-nums shrink-0">
+                            {log.watchPct}%
+                          </span>
+                        </div>
+                      ))}
+                    {(telemetry?.recentEvents ?? []).slice(0, 3).map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="rounded-lg bg-surface-muted/30 px-2.5 py-1 flex items-center justify-between gap-2 text-[11px] text-ink-muted"
+                      >
+                        <span className="truncate">{ev.titleAr}</span>
+                        {ev.detailAr ? (
+                          <span className="font-semibold text-ink shrink-0">{ev.detailAr}</span>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </section>
           </div>
 

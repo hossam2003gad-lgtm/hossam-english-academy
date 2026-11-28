@@ -25,6 +25,7 @@ import {
   normalizeSpeechWords,
 } from '@/utils/audio';
 import {
+  analyzeProgressAndEvolvePlan,
   analyzeWeakSpots,
   getLearnerProgressReport,
   getResourcePlanFit,
@@ -520,6 +521,16 @@ export function buildUnifiedTutorSystemPrompt(
           .slice(0, 6)
           .map((c) => `${c.frontEn} (${c.backAr})`);
 
+  const siteEvolution = analyzeProgressAndEvolvePlan(state);
+  const recentActivitySummary = (state.studyTelemetry?.recentEvents ?? [])
+    .slice(0, 5)
+    .map((ev) => (ev.detailAr ? `${ev.titleAr} [${ev.detailAr}]` : ev.titleAr))
+    .join(' | ');
+  const bestTypingWpm = Object.values(state.typingProgress ?? {}).reduce(
+    (max, t) => Math.max(max, t.bestWpm ?? 0),
+    0,
+  );
+
   const recurringErrorSummary =
     memory?.recurringErrors && memory.recurringErrors.length > 0
       ? memory.recurringErrors
@@ -574,6 +585,13 @@ export function buildUnifiedTutorSystemPrompt(
       : '',
     derivedFsrsDue.length > 0
       ? `FSRS due cards to weave naturally if helpful: ${derivedFsrsDue.join(' | ')}.`
+      : '',
+    `Live YouTube watch monitor: ${siteEvolution.watchedVideosSummaryAr} Total watch/study minutes=${siteEvolution.watchedMinutesTotal}m, Completed challenges=${siteEvolution.completedChallengesCount}, Best typing WPM=${bestTypingWpm}.`,
+    recentActivitySummary
+      ? `Recent site-wide activity feed (every tab/challenge/video Hossam just interacted with): ${recentActivitySummary}.`
+      : '',
+    siteEvolution.shouldUpgradeLevel && siteEvolution.suggestedNextLevel
+      ? `Plan evolution advisor: Hossam is ready to upgrade from ${level} to ${siteEvolution.suggestedNextLevel} — mention/encourage this progression naturally.`
       : '',
     moodGuidance,
     'Active Affective Coaching Skills (8 Modular Skills):',
@@ -3054,7 +3072,10 @@ export function buildLocalAiSourceAndLessonRecommendation(
   const watchedEpisodes = state.watchedEpisodes ?? {};
   const watchedSegments = state.watchedSegments ?? {};
   const postVideoChecks = state.studyTelemetry?.postVideoChecks ?? {};
+  const videoWatchLogs = state.studyTelemetry?.videoWatchLogs ?? {};
   const completedVideoIds = new Set(state.studyTelemetry?.completedVideoIds ?? []);
+  const completedChallengeIds = new Set(state.studyTelemetry?.completedChallengeIds ?? []);
+  const recentEvents = state.studyTelemetry?.recentEvents ?? [];
   const pronScores = state.pronunciationScores ?? {};
   const hasWeakPronunciation = Object.values(pronScores).some(
     (s) => typeof s === 'number' && Number.isFinite(s) && s < 75,
@@ -3089,6 +3110,8 @@ export function buildLocalAiSourceAndLessonRecommendation(
       const watchedEps = watchedEpisodes[res.id] ?? [];
       const watchedSegs = watchedSegments[res.id] ?? [];
       const checkRec = postVideoChecks[res.id];
+      const liveWatch = videoWatchLogs[res.id];
+      const liveWatchPct = liveWatch?.watchPct ?? 0;
       const selectedEps =
         res.kind === 'playlist'
           ? getSelectedEpisodes(res, settings.playlistLimits?.[res.id])
@@ -3098,9 +3121,13 @@ export function buildLocalAiSourceAndLessonRecommendation(
         selectedEps.length > 0 &&
         selectedEps.every((ep) => watchedEps.includes(ep.index));
       const isFinished =
-        completedVideoIds.has(res.id) || Boolean(checkRec?.passed) || allEpsDone;
+        completedVideoIds.has(res.id) ||
+        Boolean(checkRec?.passed) ||
+        allEpsDone ||
+        liveWatchPct >= 85;
       const isInProgress =
-        !isFinished && (watchedEps.length > 0 || watchedSegs.length > 0);
+        !isFinished &&
+        (watchedEps.length > 0 || watchedSegs.length > 0 || liveWatchPct >= 5);
 
       if (nextLessonResourceId === res.id) {
         rawScore += 15;
@@ -3110,8 +3137,12 @@ export function buildLocalAiSourceAndLessonRecommendation(
         rawScore += 14;
         reasons.unshift(`تحتاج لإعادة تثبيت الفهم (${checkRec.scorePct}%)`);
       } else if (isInProgress) {
-        rawScore += 10;
-        reasons.unshift('جارٍ التقدم فيه حالياً — واصل من حيث توقفت');
+        rawScore += liveWatchPct >= 15 ? 14 : 10;
+        reasons.unshift(
+          liveWatchPct >= 5
+            ? `شاهدت منه ${liveWatchPct}% — استكمل المشاهدة الآن`
+            : 'جارٍ التقدم فيه حالياً — واصل من حيث توقفت',
+        );
       } else if (isFinished) {
         rawScore -= 24;
         reasons.push('مكتمل مسبقاً');
@@ -3219,6 +3250,13 @@ export function buildLocalAiSourceAndLessonRecommendation(
       if (weakQuizIds.size > 0 && /zamerican|engvid|voa|bbc|elllo|randall/.test(chLower)) {
         progressAndNotePts += 9;
         chReasons.push('يساعد في تثبيت القواعد والفهم');
+      }
+      if (ch.kind === 'challenge' && completedChallengeIds.size < 3) {
+        progressAndNotePts += 5;
+        chReasons.push('تحدي تفاعلي عملي لتثبيت التقدم');
+      }
+      if (recentEvents.some((ev) => ev.kind === 'typing_completed' && /write|wordwall|gamestolearnenglish/.test(chLower))) {
+        progressAndNotePts += 4;
       }
       if (dailyHours <= 2 && /bbc|voa|rachel/.test(chLower)) {
         progressAndNotePts += 5;
@@ -3354,27 +3392,34 @@ export async function rankSourcesAndPickNextLessonWithAi(
     isLessonUnlocked(state, l.orderIndex),
   ).map((l) => `${l.id} (#${l.orderIndex} ${l.cefrLevel}): ${l.titleEn} — ${l.titleAr}`);
 
+  const siteEvolution = analyzeProgressAndEvolvePlan(state);
   const candidateVideos = localFallback.rankedVideoSources
     .slice(0, 14)
     .map((rv) => {
       const v = videoById.get(rv.resourceId);
       const watchedCount = (state.watchedEpisodes?.[rv.resourceId] ?? []).length;
-      return `${rv.resourceId} [local=${rv.score}, ${rv.cefrLevel}, cat=${v?.category ?? 'general'}, watchedEps=${watchedCount}]: ${v?.titleEn ?? v?.titleAr ?? rv.resourceId}`;
+      const watchPct = state.studyTelemetry?.videoWatchLogs?.[rv.resourceId]?.watchPct ?? 0;
+      return `${rv.resourceId} [local=${rv.score}, ${rv.cefrLevel}, cat=${v?.category ?? 'general'}, watchedEps=${watchedCount}, liveWatchPct=${watchPct}%]: ${v?.titleEn ?? v?.titleAr ?? rv.resourceId}`;
     });
 
   const candidateChannels = localFallback.rankedExternalChannels
     .slice(0, 12)
     .map((rc) => {
       const c = channelById.get(rc.channelId);
-      return `${rc.channelId} [local=${rc.score}, ${c?.levelRangeAr ?? ''}]: ${rc.name} — ${c?.focusAr ?? ''}`;
+      return `${rc.channelId} [local=${rc.score}, kind=${rc.kind}, ${c?.levelRangeAr ?? ''}]: ${rc.name} — ${c?.focusAr ?? ''}`;
     });
+
+  const recentEventsLine = (state.studyTelemetry?.recentEvents ?? [])
+    .slice(0, 5)
+    .map((ev) => (ev.detailAr ? `${ev.titleAr} (${ev.detailAr})` : ev.titleAr))
+    .join(' | ');
 
   const rankingMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     {
       role: 'system',
       content: [
         'You are Hossam’s intelligent bilingual English learning advisor.',
-        'Rank YouTube VideoResources and External Channels and pick the single best next interactive lesson based on Hossam’s active Plan, progress, and weak spots.',
+        'Rank YouTube VideoResources and External Channels and pick the single best next interactive lesson based on Hossam’s active Plan, live YouTube watch history, completed interactive challenges, site activity, and weak spots.',
         'STRICT RULES:',
         '1. Use ONLY exact IDs present in the provided candidate lists (nextLessonId, topVideoResourceId, topExternalChannelId, rankedVideoSources[].resourceId, rankedExternalChannels[].channelId). Never invent IDs.',
         '2. Zero Unicode emojis anywhere in any text field.',
@@ -3387,13 +3432,15 @@ export async function rankSourcesAndPickNextLessonWithAi(
       role: 'user',
       content: [
         `Active Plan: goal=${state.settings.learningGoal}, level=${state.settings.currentLevel}, dailyHours=${state.settings.dailyHours}, pace=${state.settings.pacePreset ?? 'balanced'}`,
-        `Progress: CEFR=${progress.currentCefrLevel}, unlockedStep=${progress.unlockedStepNumber}/${progress.totalStepsCount}, completedLessons=${progress.completedStepsCount}, avgQuiz=${progress.averageQuizScorePct}%, avgPron=${progress.averagePronunciationScorePct}%`,
+        `Progress: CEFR=${progress.currentCefrLevel}, unlockedStep=${progress.unlockedStepNumber}/${progress.totalStepsCount}, completedLessons=${progress.completedStepsCount}, avgQuiz=${progress.averageQuizScorePct}%, avgPron=${progress.averagePronunciationScorePct}%, challengesDone=${siteEvolution.completedChallengesCount}, watchedVideos=${siteEvolution.completedVideosCount}`,
+        `Video watch monitor: ${siteEvolution.watchedVideosSummaryAr}`,
+        recentEventsLine ? `Recent site-wide activity: ${recentEventsLine}` : '',
         `Weak spots: ${weak.weakAreasAr.join(' | ') || 'None'}`,
         userFocusNoteAr?.trim() ? `User custom focus request: "${userFocusNoteAr.trim()}"` : 'No custom focus note.',
         `Eligible Lessons:\n${candidateLessons.join('\n')}`,
         `Candidate VideoResources:\n${candidateVideos.join('\n')}`,
         `Candidate ExternalChannels:\n${candidateChannels.join('\n')}`,
-      ].join('\n\n'),
+      ].filter(Boolean).join('\n\n'),
     },
   ];
 

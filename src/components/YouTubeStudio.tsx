@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   BookOpen,
   Check,
   CheckCircle2,
@@ -8,11 +9,13 @@ import {
   Compass,
   ExternalLink,
   Film,
+  Flame,
   GraduationCap,
   Layers,
   Link2,
   ListVideo,
   Loader2,
+  Mic,
   Play,
   PlusCircle,
   RefreshCw,
@@ -26,6 +29,7 @@ import type {
   AppState,
   CefrLevel,
   CuratedExternalChannel,
+  DailyMicroChallenge,
   EpisodeRange,
   InteractiveLesson,
   LessonStageGateState,
@@ -55,6 +59,7 @@ import {
   getFluencyRoadmapProgress,
   getRecommendedTrackIdsForPlan,
   getResourcePlanFit,
+  type VideoWatchUpdateInput,
 } from '@/utils/scheduler';
 import {
   INTERACTIVE_LESSONS,
@@ -68,7 +73,9 @@ import {
 import { buildWorkbookYouGlishUrl } from '@/data/interactiveWorkbooks';
 import {
   CURATED_EXTERNAL_CHANNELS,
+  DAILY_MICRO_CHALLENGES,
   FREE_ENGLISH_BOOKS_LIBRARY,
+  INTERACTIVE_CHALLENGES_LIBRARY,
   buildComprehensionQuestionsForResource,
   filterFreeBooksLibrary,
 } from '@/data/learningLibrary';
@@ -124,6 +131,22 @@ export interface YouTubeStudioProps {
   onOpenLesson?: (lesson: InteractiveLesson, initialStep?: 1 | 2 | 3 | 4) => void;
   initialEpisodeIndex?: number;
   initialSegmentId?: string;
+  initialStudioTab?: 'videos' | 'books' | 'challenges';
+  onVideoWatchProgress?: (update: VideoWatchUpdateInput) => void;
+  onStartLiveVoiceForVideo?: (resource: VideoResource, episode?: PlaylistEpisode) => void;
+  onSaveVideoMomentToFsrs?: (card: {
+    frontEn: string;
+    backAr: string;
+    lessonId: string;
+    exampleEn?: string;
+  }) => void;
+  onCompleteChallenge?: (
+    challengeId: string,
+    scorePct: number,
+    xpReward: number,
+    titleAr: string,
+  ) => void;
+  onVisitExternalPlatform?: (channelId: string, name: string) => void;
 }
 
 interface ParsedYouTubeTarget {
@@ -283,12 +306,18 @@ function formatSecondsHMS(totalSec: number): string {
 }
 
 type TrackFilter = 'my_plan' | 'all' | 'recommended' | 'optional' | 'custom';
-type ExternalChannelKindFilter = 'all' | 'youtube' | 'platform' | 'podcast';
+type ExternalChannelKindFilter =
+  | 'all'
+  | 'youtube'
+  | 'platform'
+  | 'podcast'
+  | 'challenge';
 
 const EXTERNAL_KIND_LABELS: Record<Exclude<ExternalChannelKindFilter, 'all'>, string> = {
   youtube: 'قناة يوتيوب',
   platform: 'منصة تفاعلية',
   podcast: 'بودكاست',
+  challenge: 'تحدي تفاعلي',
 };
 
 export function YouTubeStudio({
@@ -324,6 +353,12 @@ export function YouTubeStudio({
   onOpenLesson,
   initialEpisodeIndex,
   initialSegmentId,
+  initialStudioTab = 'videos',
+  onVideoWatchProgress,
+  onStartLiveVoiceForVideo,
+  onSaveVideoMomentToFsrs,
+  onCompleteChallenge,
+  onVisitExternalPlatform,
 }: YouTubeStudioProps) {
   const catalog = useMemo(() => {
     const base = resources && resources.length > 0 ? resources : CURRICULUM_RESOURCES;
@@ -462,7 +497,27 @@ export function YouTubeStudio({
     useState<ExternalChannelKindFilter>('all');
   const [cefrVideoFilter, setCefrVideoFilter] = useState<'all' | CefrLevel>('all');
   const [nativeConversationOnly, setNativeConversationOnly] = useState(false);
-  const [libraryTab, setLibraryTab] = useState<'videos' | 'books'>('videos');
+  const [libraryTab, setLibraryTab] = useState<'videos' | 'books' | 'challenges'>(
+    initialStudioTab,
+  );
+  useEffect(() => {
+    setLibraryTab(initialStudioTab);
+  }, [initialStudioTab]);
+
+  // Real-time YouTube IFrame postMessage Watch Monitor + Shadowing speed controls
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [liveTimeSec, setLiveTimeSec] = useState<number>(0);
+  const [liveDurationSec, setLiveDurationSec] = useState<number>(0);
+  const [livePlayerState, setLivePlayerState] = useState<number>(-1);
+  const [fsrsPhraseEn, setFsrsPhraseEn] = useState('');
+  const [fsrsMeaningAr, setFsrsMeaningAr] = useState('');
+  const lastWatchFlushRef = useRef<number>(0);
+  const lastSampleSecRef = useRef<number>(0);
+
+  // In-app Interactive Challenges state
+  const [challengeAnswers, setChallengeAnswers] = useState<Record<string, number>>({});
+  const [challengeSubmitted, setChallengeSubmitted] = useState<Record<string, boolean>>({});
   const [bookCefrFilter, setBookCefrFilter] = useState<'all' | CefrLevel | 'A0-B1'>('all');
   const [bookPlanOnly, setBookPlanOnly] = useState(false);
   const [pendingTargetJump, setPendingTargetJump] = useState<{
@@ -693,6 +748,140 @@ export function YouTubeStudio({
     return undefined;
   }, [activeResource, taskScopedTimeRange, activeTask?.resourceId, settings.videoTimeLimits]);
 
+  const sendYouTubeCommand = (func: string, args: unknown[] = []) => {
+    const targetWindow = iframeRef.current?.contentWindow;
+    if (!targetWindow) return;
+    try {
+      targetWindow.postMessage(
+        JSON.stringify({ event: 'command', func, args }),
+        'https://www.youtube.com',
+      );
+    } catch {
+      // Ignore cross-origin frame cleanup timing errors
+    }
+  };
+
+  useEffect(() => {
+    setLiveTimeSec(0);
+    setLiveDurationSec(0);
+    setLivePlayerState(-1);
+    lastSampleSecRef.current = 0;
+  }, [activeResource?.id, currentEpisode?.index, activeBundleVideo?.item.id]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !activeResource) return;
+
+    const handleYouTubeMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== 'https://www.youtube.com' &&
+        event.origin !== 'https://www.youtube-nocookie.com'
+      ) {
+        return;
+      }
+      if (typeof event.data !== 'string' || !event.data.startsWith('{')) return;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(event.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (parsed.event !== 'infoDelivery' || !parsed.info || typeof parsed.info !== 'object') {
+        return;
+      }
+      const info = parsed.info as Record<string, unknown>;
+      const rawTime =
+        typeof info.currentTime === 'number' && Number.isFinite(info.currentTime)
+          ? info.currentTime
+          : undefined;
+      const rawDur =
+        typeof info.duration === 'number' && Number.isFinite(info.duration) && info.duration > 0
+          ? info.duration
+          : undefined;
+      const rawPlayerState =
+        typeof info.playerState === 'number' && Number.isInteger(info.playerState)
+          ? info.playerState
+          : undefined;
+      const rawRate =
+        typeof info.playbackRate === 'number' && Number.isFinite(info.playbackRate)
+          ? info.playbackRate
+          : undefined;
+
+      if (rawDur !== undefined) setLiveDurationSec(rawDur);
+      if (rawRate !== undefined) setPlaybackRate(rawRate);
+      if (rawPlayerState !== undefined) setLivePlayerState(rawPlayerState);
+
+      if (rawTime !== undefined) {
+        setLiveTimeSec(rawTime);
+        const now = Date.now();
+        const isPausedOrEnded = rawPlayerState === 2 || rawPlayerState === 0;
+        if (isPausedOrEnded || now - lastWatchFlushRef.current >= 4500) {
+          const prevSample = lastSampleSecRef.current;
+          const delta =
+            rawTime > prevSample && rawTime - prevSample <= 15
+              ? Math.round(rawTime - prevSample)
+              : 0;
+          lastSampleSecRef.current = rawTime;
+          lastWatchFlushRef.current = now;
+          onVideoWatchProgress?.({
+            resourceId: activeResource.id,
+            videoId: activeBundleVideo?.item.videoId ?? currentEpisode?.videoId ?? activeResource.videoId,
+            titleAr: currentEpisode?.titleAr ?? activeResource.titleAr,
+            episodeIndex: currentEpisode?.index,
+            segmentId: effectiveTimeRange?.segmentId,
+            lastPositionSec: Math.floor(rawTime),
+            durationSec: Math.floor(rawDur ?? liveDurationSec ?? (activeResource.estMinutes || 10) * 60),
+            deltaWatchedSeconds: delta,
+            playbackRate: rawRate ?? playbackRate,
+            ended: rawPlayerState === 0,
+          });
+        }
+      } else if (rawPlayerState === 0) {
+        onVideoWatchProgress?.({
+          resourceId: activeResource.id,
+          videoId: activeBundleVideo?.item.videoId ?? currentEpisode?.videoId ?? activeResource.videoId,
+          titleAr: currentEpisode?.titleAr ?? activeResource.titleAr,
+          episodeIndex: currentEpisode?.index,
+          segmentId: effectiveTimeRange?.segmentId,
+          lastPositionSec: Math.floor(liveTimeSec),
+          durationSec: Math.floor(liveDurationSec || (activeResource.estMinutes || 10) * 60),
+          playbackRate,
+          ended: true,
+        });
+      }
+    };
+
+    window.addEventListener('message', handleYouTubeMessage);
+    return () => window.removeEventListener('message', handleYouTubeMessage);
+  }, [
+    activeResource,
+    activeBundleVideo?.item.videoId,
+    currentEpisode?.videoId,
+    currentEpisode?.titleAr,
+    currentEpisode?.index,
+    effectiveTimeRange?.segmentId,
+    liveDurationSec,
+    liveTimeSec,
+    playbackRate,
+    onVideoWatchProgress,
+  ]);
+
+  const sortedDailyChallenges = useMemo<DailyMicroChallenge[]>(() => {
+    const goal = settings.learningGoal;
+    return [...DAILY_MICRO_CHALLENGES].sort((a, b) => {
+      const aMatch = a.learningGoals.includes(goal) ? 1 : 0;
+      const bMatch = b.learningGoals.includes(goal) ? 1 : 0;
+      if (bMatch !== aMatch) return bMatch - aMatch;
+      return a.xpReward - b.xpReward;
+    });
+  }, [settings.learningGoal]);
+
+  const sortedChallengePlatforms = useMemo(() => {
+    const goal = settings.learningGoal;
+    return [...INTERACTIVE_CHALLENGES_LIBRARY].sort(
+      (a, b) => (b.planPriorityByGoal?.[goal] ?? 70) - (a.planPriorityByGoal?.[goal] ?? 70),
+    );
+  }, [settings.learningGoal]);
+
   const [customStartMin, setCustomStartMin] = useState<string>('0');
   const [customEndMin, setCustomEndMin] = useState<string>('45');
 
@@ -837,7 +1026,9 @@ export function YouTubeStudio({
     );
   }
 
-  // Build iframe & fallback watch URLs
+  const jsApiOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+
+  // Build iframe & fallback watch URLs (with enablejsapi=1 for real-time playback monitoring)
   const embedUrl = activeBundleVideo
     ? buildYouTubeEmbedAtTimeUrl(
         activeBundleVideo.item.videoId,
@@ -845,10 +1036,16 @@ export function YouTubeStudio({
         activeBundleVideo.item.endSec,
       )
     : activeResource.kind === 'playlist'
-      ? buildYouTubeEmbedUrl(activeResource, { episode: currentEpisode })
+      ? buildYouTubeEmbedUrl(activeResource, {
+          episode: currentEpisode,
+          enableJsApi: true,
+          origin: jsApiOrigin,
+        })
       : buildYouTubeEmbedUrl(activeResource, {
           startSec: effectiveTimeRange?.startSec,
           endSec: effectiveTimeRange?.endSec,
+          enableJsApi: true,
+          origin: jsApiOrigin,
         });
 
   const watchUrl = activeBundleVideo
@@ -1104,11 +1301,27 @@ export function YouTubeStudio({
     } else if (activeResource.kind === 'video' && effectiveTimeRange?.segmentId) {
       onToggleSegmentWatched(activeResource.id, effectiveTimeRange.segmentId, true);
     }
+    const estDurSec = Math.max(
+      60,
+      Math.round(liveDurationSec || (activeResource.estMinutes || 10) * 60),
+    );
+    onVideoWatchProgress?.({
+      resourceId: activeResource.id,
+      videoId: activeBundleVideo?.item.videoId ?? currentEpisode?.videoId ?? activeResource.videoId,
+      titleAr: currentEpisode?.titleAr ?? activeResource.titleAr,
+      episodeIndex: currentEpisode?.index,
+      segmentId: effectiveTimeRange?.segmentId,
+      lastPositionSec: estDurSec,
+      durationSec: estDurSec,
+      deltaWatchedSeconds: liveTimeSec > 10 ? 0 : Math.min(300, Math.round(estDurSec * 0.25)),
+      playbackRate,
+      ended: true,
+    });
     if (matchedTask && onCompleteTask) {
       onCompleteTask(matchedTask.id);
       setActionBannerAr('تم تسجيل إنهاء المشاهدة وإكمال الجلسة بنجاح! يمكنك الآن اختبار نفسك.');
     } else {
-      setActionBannerAr('تم تسجيل تقدمك في المشاهدة! جرّب الاختبار التفاعلي لتثبيت المعلومات.');
+      setActionBannerAr('تم تسجيل تقدمك في المشاهدة بنسبة 100%! جرّب الاختبار التفاعلي أو التحدي لتثبيت المعلومات.');
     }
   };
 
@@ -1225,16 +1438,18 @@ export function YouTubeStudio({
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-tint text-primary">
               {libraryTab === 'books' ? (
                 <BookOpen className="h-5 w-5" aria-hidden="true" />
+              ) : libraryTab === 'challenges' ? (
+                <Award className="h-5 w-5" aria-hidden="true" />
               ) : (
                 <Film className="h-5 w-5" aria-hidden="true" />
               )}
             </span>
             <div className="min-w-0">
               <h2 className="text-lg font-bold text-ink">
-                مكتبة الكتب المجانية واستوديو الفيديو (<bdi dir="ltr">Open Library & Video</bdi>)
+                مكتبة الكتب المجانية واستوديو الفيديو والتحديات (<bdi dir="ltr">Open Library, Video & Challenges</bdi>)
               </h2>
               <p className="text-xs sm:text-sm text-ink-muted">
-                اقرأ كتباً وملفات PDF مجانية من الإنترنت، شاهد فيديوهات من مصادر متنوعة، واختبر فهمك بعد كل فيديو ليحدّث المعلم خطتك
+                شاهد الفيديوهات مع مراقبة نسبة المشاهدة الفورية، تدرّب بالتحديات التفاعلية، واقرأ الكتب المجانية ليطوّر المعلم الذكي خطتك
               </p>
             </div>
           </div>
@@ -1250,6 +1465,16 @@ export function YouTubeStudio({
               >
                 <Film className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>استوديو الفيديو + اختبار الفهم</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLibraryTab('challenges')}
+                className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm py-1.5 px-3.5 ${
+                  libraryTab === 'challenges' ? 'studio-btn-primary' : ''
+                }`}
+              >
+                <Award className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>التحديات التفاعلية ({DAILY_MICRO_CHALLENGES.length + sortedChallengePlatforms.length})</span>
               </button>
               <button
                 type="button"
@@ -1383,6 +1608,158 @@ export function YouTubeStudio({
                   </article>
                 );
               })}
+            </div>
+          </div>
+        ) : libraryTab === 'challenges' ? (
+          <div className="space-y-5 pt-2 border-t border-border-hairline">
+            <div className="rounded-xl border border-primary-border/60 bg-primary-tint/20 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-sm font-extrabold text-ink flex items-center gap-2">
+                  <Flame className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                  <span>التحديات التفاعلية اليومية وأقوى منصات الألعاب اللغوية</span>
+                </p>
+                <p className="text-xs text-ink-muted">
+                  تتكيّف التحديات حسب خطتك ({goalMeta.shortAr} · {settings.currentLevel}) وتُرسل نتائجك فوراً لمراقب الذكاء الاصطناعي لتطوير خطتك.
+                </p>
+              </div>
+              <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums">
+                منجز: {(state?.studyTelemetry?.completedChallengeIds ?? []).length} / {DAILY_MICRO_CHALLENGES.length}
+              </span>
+            </div>
+
+            {/* Built-in Interactive Micro-Challenges */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {sortedDailyChallenges.map((ch) => {
+                const picked = challengeAnswers[ch.id];
+                const checked = Boolean(challengeSubmitted[ch.id]);
+                const alreadySaved = (state?.studyTelemetry?.completedChallengeIds ?? []).includes(ch.id);
+                const matchesPlan = ch.learningGoals.includes(settings.learningGoal);
+                return (
+                  <article
+                    key={ch.id}
+                    className={`studio-card p-4 space-y-3 ${
+                      alreadySaved ? 'border-success-border bg-success-tint/15' : 'bg-surface'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
+                          <bdi dir="ltr">{ch.cefrLevel}</bdi> · {ch.skillLabelAr}
+                        </span>
+                        {matchesPlan ? (
+                          <span className="studio-badge bg-success-tint text-success border-success-border text-[10px]">
+                            مناسب لخطتك
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="text-[11px] font-extrabold text-primary tabular-nums">
+                        +{ch.xpReward} XP {alreadySaved ? '· مكتمل' : ''}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-sm font-extrabold text-ink">{ch.titleAr}</h3>
+                      <p className="text-xs text-ink-muted">{ch.promptAr}</p>
+                      <p dir="ltr" className="text-xs font-latin font-bold text-ink pt-0.5">
+                        {ch.promptEn}
+                      </p>
+                    </div>
+
+                    <div dir="ltr" className="space-y-1.5">
+                      {ch.options.map((opt, idx) => {
+                        const isPicked = picked === idx;
+                        const isRight = idx === ch.correctIndex;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              setChallengeAnswers((prev) => ({ ...prev, [ch.id]: idx }));
+                              setChallengeSubmitted((prev) => ({ ...prev, [ch.id]: true }));
+                              const ok = idx === ch.correctIndex;
+                              playFeedbackTone(ok ? 'success' : 'error', settings.audio?.soundEffects);
+                              if (ok && onCompleteChallenge) {
+                                onCompleteChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
+                              }
+                            }}
+                            className={`studio-card-interactive w-full p-2.5 text-start text-xs font-latin font-semibold ${
+                              checked && isRight
+                                ? 'border-success bg-success-tint/40 text-success'
+                                : checked && isPicked && !isRight
+                                  ? 'border-danger bg-danger-tint/40 text-danger'
+                                  : isPicked
+                                    ? 'is-selected border-primary bg-primary-tint/30'
+                                    : 'bg-surface-muted/40 text-ink'
+                            }`}
+                          >
+                            <bdi dir="ltr">{opt}</bdi>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {checked ? (
+                      <div className="rounded-lg border border-border-hairline bg-surface-muted/40 p-2.5 text-xs text-ink-muted">
+                        <strong className="text-ink">الشرح: </strong>
+                        {ch.explanationAr}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-ink-subtle">تلميح: {ch.hintAr}</p>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* External Verified Interactive Challenge Platforms */}
+            <div className="space-y-3 pt-2 border-t border-border-hairline">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                  أقوى منصات التحديات والألعاب اللغوية العالمية ({sortedChallengePlatforms.length})
+                </h3>
+                <span className="text-xs text-ink-muted">مفحوصة حياً ومرتبة لخطتك ({goalMeta.shortAr})</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {sortedChallengePlatforms.map((plat) => {
+                  const visitedCount = state?.studyTelemetry?.externalPlatformHits?.[plat.id]?.clicks ?? 0;
+                  const priorityScore = plat.planPriorityByGoal?.[settings.learningGoal] ?? 75;
+                  return (
+                    <article
+                      key={plat.id}
+                      className="studio-card p-3.5 bg-surface-muted/35 flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+                            <bdi dir="ltr">{plat.levelRangeAr}</bdi> · {priorityScore}%
+                          </span>
+                          {visitedCount > 0 ? (
+                            <span className="text-success font-bold tabular-nums">
+                              زيارات: {visitedCount}
+                            </span>
+                          ) : null}
+                        </div>
+                        <h4 className="text-sm font-extrabold text-ink">
+                          <bdi dir="ltr">{plat.name}</bdi>
+                        </h4>
+                        <p className="text-xs font-semibold text-primary">{plat.accentLabelAr}</p>
+                        <p className="text-xs text-ink-muted leading-relaxed">{plat.focusAr}</p>
+                      </div>
+                      <a
+                        href={plat.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => onVisitExternalPlatform?.(plat.id, plat.name)}
+                        className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3 text-xs w-full"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>ابدأ التحدي على المنصة</span>
+                      </a>
+                    </article>
+                  );
+                })}
+              </div>
             </div>
           </div>
         ) : (
@@ -1638,6 +2015,7 @@ export function YouTubeStudio({
                       { id: 'youtube', label: 'يوتيوب' },
                       { id: 'platform', label: 'منصات' },
                       { id: 'podcast', label: 'بودكاست' },
+                      { id: 'challenge', label: 'تحديات تفاعلية' },
                     ] as const
                   ).map((k) => (
                     <button
@@ -1662,6 +2040,7 @@ export function YouTubeStudio({
                     href={meta.url}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => onVisitExternalPlatform?.(meta.id, meta.name)}
                     title={`${meta.accentLabelAr} — ${meta.focusAr}`}
                     className={`studio-card studio-card-interactive p-2.5 text-start flex flex-col justify-between gap-1.5 bg-surface ${
                       idx === 0 ? 'border-primary ring-1 ring-primary/25' : ''
@@ -2096,15 +2475,160 @@ export function YouTubeStudio({
               className="relative aspect-video w-full bg-slate-950"
             >
               <iframe
+                ref={iframeRef}
                 key={embedUrl}
                 src={embedUrl}
                 title={activeResource.titleAr}
+                onLoad={() => {
+                  const targetWindow = iframeRef.current?.contentWindow;
+                  if (!targetWindow) return;
+                  try {
+                    targetWindow.postMessage(
+                      JSON.stringify({ event: 'listening', id: activeResource.id, channel: 'widget' }),
+                      'https://www.youtube.com',
+                    );
+                  } catch {
+                    // ignore
+                  }
+                }}
                 className="h-full w-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
                 referrerPolicy="strict-origin-when-cross-origin"
               />
             </div>
+
+            {/* Real-Time Video Watch Monitor & Shadowing Speed Bar */}
+            {(() => {
+              const savedWatch = state?.studyTelemetry?.videoWatchLogs?.[activeResource.id];
+              const displayDur = Math.max(
+                liveDurationSec || savedWatch?.durationSec || (activeResource.estMinutes || 10) * 60,
+                1,
+              );
+              const displayPos = Math.round(liveTimeSec || savedWatch?.lastPositionSec || 0);
+              const displayPct =
+                liveTimeSec > 0 && liveDurationSec > 0
+                  ? Math.min(100, Math.round((liveTimeSec / liveDurationSec) * 100))
+                  : savedWatch?.watchPct ?? 0;
+              const isPlayingNow = livePlayerState === 1;
+              return (
+                <div className="px-4 py-3 bg-primary-tint/20 border-t border-primary-border/40 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="studio-badge bg-surface text-primary border-primary-border tabular-nums">
+                        مراقب المشاهدة الفوري: {displayPct}%
+                      </span>
+                      <span className="text-ink-muted tabular-nums">
+                        <bdi dir="ltr">
+                          {formatSecondsHMS(displayPos)} / {formatSecondsHMS(displayDur)}
+                        </bdi>
+                        {isPlayingNow ? ' · قيد التشغيل' : displayPct >= 80 ? ' · مكتمل تلقائياً' : ''}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-ink-muted">السرعة:</span>
+                      {[0.75, 0.9, 1, 1.15].map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => {
+                            setPlaybackRate(rate);
+                            sendYouTubeCommand('setPlaybackRate', [rate]);
+                          }}
+                          className={`studio-btn min-h-[30px] py-0.5 px-2 text-[11px] tabular-nums ${
+                            Math.abs(playbackRate - rate) < 0.05 ? 'is-selected' : 'bg-surface'
+                          }`}
+                        >
+                          <bdi dir="ltr">{rate}x</bdi>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const seekTarget = Math.max(0, Math.floor((liveTimeSec || displayPos) - 10));
+                          sendYouTubeCommand('seekTo', [seekTarget, true]);
+                          sendYouTubeCommand('playVideo');
+                          setActionBannerAr(
+                            `تم إرجاع الفيديو ١٠ ثوانٍ (إلى ${formatSecondsHMS(seekTarget)}) للتكرار والتظليل.`,
+                          );
+                        }}
+                        className="studio-btn min-h-[30px] py-0.5 px-2.5 text-[11px] bg-surface"
+                      >
+                        <RotateCcw className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>أعد ١٠ ثوانٍ (Shadowing)</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-primary transition-all"
+                      style={{ width: `${Math.max(displayPct, isPlayingNow ? 5 : 0)}%` }}
+                    />
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 pt-0.5">
+                    {onStartLiveVoiceForVideo ? (
+                      <button
+                        type="button"
+                        onClick={() => onStartLiveVoiceForVideo(activeResource, currentEpisode)}
+                        className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-surface border-primary-border text-primary"
+                      >
+                        <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>ناقش هذا الفيديو صوتياً مع المعلم</span>
+                      </button>
+                    ) : null}
+
+                    {onSaveVideoMomentToFsrs ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!fsrsPhraseEn.trim()) return;
+                          onSaveVideoMomentToFsrs({
+                            frontEn: fsrsPhraseEn.trim(),
+                            backAr: fsrsMeaningAr.trim() || `عبارة من: ${activeResource.titleAr}`,
+                            lessonId: linkedLessonForVideo?.id ?? activeResource.id,
+                            exampleEn: `Watched at ${formatSecondsHMS(displayPos)} (${activeResource.channel})`,
+                          });
+                          setFsrsPhraseEn('');
+                          setFsrsMeaningAr('');
+                          playFeedbackTone('success', settings.audio?.soundEffects);
+                          setActionBannerAr('تم حفظ العبارة مباشرة في مراجعات الذاكرة المتباعدة FSRS.');
+                        }}
+                        className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[14rem]"
+                      >
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={fsrsPhraseEn}
+                          onChange={(e) => setFsrsPhraseEn(e.target.value)}
+                          placeholder="Save heard phrase to FSRS..."
+                          aria-label="احفظ جملة إنجليزية من الفيديو للمراجعة"
+                          className="studio-input min-h-[34px] text-xs flex-1 min-w-[9rem] bg-surface"
+                        />
+                        <input
+                          type="text"
+                          value={fsrsMeaningAr}
+                          onChange={(e) => setFsrsMeaningAr(e.target.value)}
+                          placeholder="المعنى (اختياري)"
+                          aria-label="المعنى بالعربية"
+                          className="studio-input min-h-[34px] text-xs w-32 bg-surface"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!fsrsPhraseEn.trim()}
+                          className="studio-btn min-h-[34px] py-1 px-2.5 text-[11px] bg-surface"
+                        >
+                          <PlusCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>حفظ FSRS</span>
+                        </button>
+                      </form>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Player Footer Controls: Watch status, Delay, Quiz, Open in YouTube */}
             <div className="p-4 bg-surface-muted/40 border-t border-border-hairline space-y-3.5">

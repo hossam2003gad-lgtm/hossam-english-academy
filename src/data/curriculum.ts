@@ -4321,7 +4321,7 @@ export const LEARNING_GOAL_METADATA: Record<
   listening_speaking: {
     labelAr: 'الاستماع السريع والنطق الصحيح',
     shortAr: 'استماع ونطق',
-    descriptionAr: 'تدريب الأذن على سرعة المتحدثين الأصليين وتحسين النطق عبر الصوتيات وShadowing.',
+    descriptionAr: 'تدريب الأذن على سرعة المتحدثين الأصليين وتحسين النطق عبر الصوتيات والتظليل (Shadowing).',
   },
   work_career: {
     labelAr: 'إنجليزية العمل والتواصل المهني',
@@ -4591,18 +4591,27 @@ export function buildYouTubeWatchUrl(
 
 export function buildYouTubeEmbedUrl(
   resource: VideoResource,
-  options?: { episode?: PlaylistEpisode; startSec?: number; endSec?: number },
+  options?: {
+    episode?: PlaylistEpisode;
+    startSec?: number;
+    endSec?: number;
+    enableJsApi?: boolean;
+    origin?: string;
+  },
 ): string {
+  const jsApiSuffix = options?.enableJsApi
+    ? `&enablejsapi=1${options.origin ? `&origin=${encodeURIComponent(options.origin)}` : ''}`
+    : '';
   if (resource.kind === 'playlist') {
     const ep =
       options?.episode ?? getSelectedEpisodes(resource)[0] ?? resource.episodes?.[0];
     if (ep) {
       return resource.playlistId
-        ? `https://www.youtube.com/embed/${ep.videoId}?list=${resource.playlistId}&rel=0`
-        : `https://www.youtube.com/embed/${ep.videoId}?rel=0`;
+        ? `https://www.youtube.com/embed/${ep.videoId}?list=${resource.playlistId}&rel=0${jsApiSuffix}`
+        : `https://www.youtube.com/embed/${ep.videoId}?rel=0${jsApiSuffix}`;
     }
     if (resource.playlistId) {
-      return `https://www.youtube.com/embed/videoseries?list=${resource.playlistId}&rel=0`;
+      return `https://www.youtube.com/embed/videoseries?list=${resource.playlistId}&rel=0${jsApiSuffix}`;
     }
   }
   const vid = resource.videoId ?? '';
@@ -4614,6 +4623,12 @@ export function buildYouTubeEmbedUrl(
   }
   if (typeof end === 'number' && end > (start ?? 0)) {
     params.set('end', String(Math.floor(end)));
+  }
+  if (options?.enableJsApi) {
+    params.set('enablejsapi', '1');
+    if (options.origin) {
+      params.set('origin', options.origin);
+    }
   }
   return `https://www.youtube.com/embed/${vid}?${params.toString()}`;
 }

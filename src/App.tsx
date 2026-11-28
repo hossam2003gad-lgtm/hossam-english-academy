@@ -67,6 +67,7 @@ import {
   addDays,
   analyzeWeakSpots,
   applyAiBrainPlanChanges,
+  applyPlanEvolution,
   applyStreakFreezeIfNeeded,
   generateWeeklyGrowthReport,
   getCurrentStreakDays,
@@ -78,12 +79,16 @@ import {
   recordActiveStudySeconds,
   recordAiLessonVerification,
   recordCapstoneExamProgress,
+  recordChallengeCompletion,
   recordCheckpointProgress,
+  recordExternalPlatformVisit,
   recordLearnerMemoryError,
   recordPostVideoComprehension,
   recordPronunciationScore,
   recordQuizResult,
+  recordSiteActivityEvent,
   recordTypingResult,
+  recordVideoWatchProgress,
   removeCustomResource,
   rescheduleOnDelay,
   reviewFsrsCardInState,
@@ -103,6 +108,7 @@ import {
   updateVideoTimeLimit,
   upsertFsrsCardInState,
   type CreateFsrsCardInput,
+  type VideoWatchUpdateInput,
 } from '@/utils/scheduler';
 import {
   buildLocalAiSourceAndLessonRecommendation,
@@ -210,6 +216,8 @@ function buildAiSourcePlanSignature(targetState: AppState): string {
     watchedEpsCount,
     watchedSegsCount,
     Object.keys(targetState.studyTelemetry?.postVideoChecks ?? {}).length,
+    Object.keys(targetState.studyTelemetry?.videoWatchLogs ?? {}).length,
+    (targetState.studyTelemetry?.completedChallengeIds ?? []).length,
     Object.keys(targetState.quizProgress ?? {}).length,
     Object.keys(targetState.pronunciationScores ?? {}).length,
   ].join('|');
@@ -273,6 +281,7 @@ export function App() {
   const [studioResourceId, setStudioResourceId] = useState<string | undefined>(
     initialRoute.studioResourceId,
   );
+  const [studioInitialTab, setStudioInitialTab] = useState<'videos' | 'books' | 'challenges'>('videos');
   const [studioTaskId, setStudioTaskId] = useState<string | undefined>(undefined);
   const [studioEpisodeHint, setStudioEpisodeHint] = useState<number | undefined>(undefined);
   const [studioSegmentHint, setStudioSegmentHint] = useState<string | undefined>(undefined);
@@ -1215,6 +1224,28 @@ export function App() {
     setActiveLessonModal(null);
   };
 
+  const logTabActivity = (nextTab: ActiveTab) => {
+    const TAB_LABELS: Record<ActiveTab, string> = {
+      today: 'صفحة حصتي الآن',
+      lessons: 'خريطة الدروس التفاعلية',
+      studio: 'استوديو الفيديو والتحديات',
+      typing: 'مختبر الكتابة السريعة بالكيبورد',
+      quiz: 'الاختبارات والامتحانات الشاملة',
+      ai: 'محادثة المعلم الذكي AI',
+      work: 'إنجليزية العمل والتداول والذكاء الاصطناعي',
+      phonetics: 'مختبر النطق والصوتيات',
+      timeline: 'الجدول الزمني للخطة',
+      profile: 'تقدمي وإعدادات الخطة',
+    };
+    setState((prev) =>
+      recordSiteActivityEvent(prev, {
+        kind: 'tab_visit',
+        titleAr: `انتقلت إلى ${TAB_LABELS[nextTab] ?? nextTab}`,
+        routeTab: nextTab,
+      }),
+    );
+  };
+
   const openSubView = (nextTab: ActiveTab, returnTo?: 'today' | 'profile') => {
     clearActiveLessonState();
     if (returnTo) {
@@ -1224,7 +1255,11 @@ export function App() {
     } else if (activeTab === 'today') {
       setSubViewReturnTab('today');
     }
+    if (nextTab === 'studio') {
+      setStudioInitialTab('videos');
+    }
     setActiveTab(nextTab);
+    logTabActivity(nextTab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1240,7 +1275,11 @@ export function App() {
     } else if (activeTab === 'today') {
       setSubViewReturnTab('today');
     }
+    if (nextTab === 'studio') {
+      setStudioInitialTab('videos');
+    }
     setActiveTab(nextTab);
+    logTabActivity(nextTab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1415,7 +1454,17 @@ export function App() {
   };
 
   const handleRecordPronunciationScore = (drillId: string, scorePct: number) => {
-    setState((prev) => recordPronunciationScore(prev, drillId, scorePct));
+    setState((prev) => {
+      let next = recordPronunciationScore(prev, drillId, scorePct);
+      next = recordSiteActivityEvent(next, {
+        kind: 'speaking_drill',
+        titleAr: `تدريب نطق (${drillId})`,
+        detailAr: `دقة النطق: ${Math.round(scorePct)}%`,
+        routeTab: 'phonetics',
+        scorePct,
+      });
+      return next;
+    });
   };
 
   const handleRecordTypingResult = (
@@ -1423,7 +1472,17 @@ export function App() {
     wpm: number,
     accuracyPct: number,
   ) => {
-    setState((prev) => recordTypingResult(prev, lessonId, wpm, accuracyPct));
+    setState((prev) => {
+      let next = recordTypingResult(prev, lessonId, wpm, accuracyPct);
+      next = recordSiteActivityEvent(next, {
+        kind: 'typing_completed',
+        titleAr: `تدريب كيبورد (${lessonId})`,
+        detailAr: `${wpm} WPM · دقة ${accuracyPct}%`,
+        routeTab: 'typing',
+        scorePct: accuracyPct,
+      });
+      return next;
+    });
   };
 
   const handleUpdateAudioSettings = (patch: Partial<AudioSettings>) => {
@@ -1443,11 +1502,23 @@ export function App() {
 
   const handleAppendChatMessages = (messages: AiChatMessage[]) => {
     if (messages.length === 0) return;
-    setState((prev) => ({
-      ...prev,
-      aiChatHistory: [...(prev.aiChatHistory ?? []), ...messages].slice(-100),
-      updatedAt: new Date().toISOString(),
-    }));
+    setState((prev) => {
+      const next: AppState = {
+        ...prev,
+        aiChatHistory: [...(prev.aiChatHistory ?? []), ...messages].slice(-100),
+        updatedAt: new Date().toISOString(),
+      };
+      const userMsg = [...messages].reverse().find((m) => m.role === 'user');
+      if (userMsg) {
+        return recordSiteActivityEvent(next, {
+          kind: 'ai_tutor_turn',
+          titleAr: 'حوار مع المعلم الذكي AI',
+          detailAr: userMsg.content.slice(0, 70),
+          routeTab: 'ai',
+        });
+      }
+      return next;
+    });
   };
 
   const handleClearChatHistory = () => {
@@ -1500,7 +1571,18 @@ export function App() {
     episodeIndex: number,
     watched?: boolean,
   ) => {
-    setState((prev) => toggleEpisodeWatched(prev, resourceId, episodeIndex, watched));
+    setState((prev) => {
+      let next = toggleEpisodeWatched(prev, resourceId, episodeIndex, watched);
+      if (watched !== false) {
+        next = recordSiteActivityEvent(next, {
+          kind: 'video_completed',
+          titleAr: `أتممت حلقة فيديو #${episodeIndex} في ${resourceId}`,
+          routeTab: 'studio',
+          resourceId,
+        });
+      }
+      return next;
+    });
   };
 
   const handleToggleSegmentWatched = (
@@ -1508,7 +1590,42 @@ export function App() {
     segmentId: string,
     watched?: boolean,
   ) => {
-    setState((prev) => markSegmentWatched(prev, resourceId, segmentId, watched ?? true));
+    setState((prev) => {
+      let next = markSegmentWatched(prev, resourceId, segmentId, watched ?? true);
+      if (watched !== false) {
+        next = recordSiteActivityEvent(next, {
+          kind: 'video_completed',
+          titleAr: `أكملت مقطعاً من فيديو في الاستوديو`,
+          routeTab: 'studio',
+          resourceId,
+        });
+      }
+      return next;
+    });
+  };
+
+  const handleRecordVideoWatchProgress = (update: VideoWatchUpdateInput) => {
+    setState((prev) => recordVideoWatchProgress(prev, update));
+  };
+
+  const handleCompleteChallenge = (
+    challengeId: string,
+    scorePct: number,
+    xpReward: number,
+    titleAr: string,
+  ) => {
+    setState((prev) => recordChallengeCompletion(prev, challengeId, scorePct, xpReward, titleAr));
+  };
+
+  const handleVisitExternalPlatform = (channelId: string, name: string) => {
+    setState((prev) => recordExternalPlatformVisit(prev, channelId, name));
+  };
+
+  const handleEvolvePlanFromActivity = (): { summaryAr: string; nextLevel?: string } => {
+    const result = applyPlanEvolution(latestStateRef.current);
+    setState(result.state);
+    setShowRescheduleBanner(true);
+    return { summaryAr: result.summaryAr, nextLevel: result.nextLevel };
   };
 
   const handleCompleteTask = (taskId: string) => {
@@ -1892,6 +2009,16 @@ export function App() {
             onChangeAiSourceFocusNote={setAiSourceFocusNote}
             isRankingSources={isRankingSources}
             onRankSourcesWithAi={handleRankSourcesAndPickNext}
+            onEvolvePlanFromActivity={handleEvolvePlanFromActivity}
+            onCompleteMicroChallenge={handleCompleteChallenge}
+            onOpenInteractiveChallenges={() => {
+              clearActiveLessonState();
+              setStudioInitialTab('challenges');
+              setSubViewReturnTab('today');
+              setActiveTab('studio');
+              logTabActivity('studio');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         ) : null}
 
@@ -2074,6 +2201,32 @@ export function App() {
             onOpenLesson={handleOpenLessonPage}
             initialEpisodeIndex={studioEpisodeHint}
             initialSegmentId={studioSegmentHint}
+            initialStudioTab={studioInitialTab}
+            onVideoWatchProgress={handleRecordVideoWatchProgress}
+            onStartLiveVoiceForVideo={(videoRes, episode) =>
+              handleOpenLiveVoiceCall({
+                lesson: currentUnlockedLesson,
+                lessonContext: episode
+                  ? {
+                      ...videoRes,
+                      titleAr: `${videoRes.titleAr} — الحلقة #${episode.index}: ${episode.titleAr ?? episode.title}`,
+                    }
+                  : videoRes,
+                mode: 'daily_chat',
+              })
+            }
+            onSaveVideoMomentToFsrs={(card) => {
+              handleAddFsrsCard({
+                id: `chunk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                frontEn: card.frontEn,
+                backAr: card.backAr,
+                lessonId: card.lessonId,
+                kind: 'chunk',
+                exampleEn: card.exampleEn,
+              });
+            }}
+            onCompleteChallenge={handleCompleteChallenge}
+            onVisitExternalPlatform={handleVisitExternalPlatform}
           />
         ) : null}
 
