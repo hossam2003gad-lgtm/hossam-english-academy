@@ -893,6 +893,7 @@ export type ActivityEventKind =
   | 'speaking_drill'
   | 'ai_tutor_turn'
   | 'plan_evolved'
+  | 'teacher_directive'
   | 'tab_visit';
 
 export interface ActivityEvent {
@@ -1113,6 +1114,37 @@ export interface PlacementDiagnosticResult {
   prioritizedTrackIds: string[];
 }
 
+export type EntryRole = 'student' | 'teacher';
+
+export interface TeacherDirective {
+  id: string;
+  teacherName: string;
+  messageAr: string;
+  priorityLessonId?: string;
+  focusSkillAr?: string;
+  recommendedLevel?: EnglishLevel;
+  status: 'active' | 'acknowledged' | 'completed';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeacherMonitorConfig {
+  roomCode: string;
+  teacherPinHash: string;
+  studentNameAr: string;
+  teacherNameAr?: string;
+  cloudShareEnabled: boolean;
+  lastSyncedToTeacherAt?: string;
+  lastTeacherSeenAt?: string;
+}
+
+export interface VoiceSessionMetrics {
+  turnsCount: number;
+  durationSec: number;
+  spokeWordsCount: number;
+  lessonId?: string;
+}
+
 export interface AppState {
   version: number;
   settings: UserSettings;
@@ -1173,5 +1205,9 @@ export interface AppState {
   placementResult?: PlacementDiagnosticResult;
   /** Ordered live plan adaptation notes displayed to the learner */
   smartPlanNotesAr?: string[];
+  /** Cross-device Teacher Supervision room configuration & PIN hash */
+  teacherMonitor?: TeacherMonitorConfig;
+  /** Directives & custom priorities sent by the supervising teacher */
+  teacherDirectives?: TeacherDirective[];
   updatedAt: string;
 }

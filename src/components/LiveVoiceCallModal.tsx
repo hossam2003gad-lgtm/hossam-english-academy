@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   CheckCircle2,
+  Keyboard,
   Languages,
   Loader2,
   Mic,
@@ -9,6 +10,7 @@ import {
   Radio,
   Send,
   Sparkles,
+  Turtle,
   Volume2,
   Zap,
 } from 'lucide-react';
@@ -20,13 +22,18 @@ import type {
   InteractiveLesson,
   StudyTask,
   VideoResource,
+  VoiceSessionMetrics,
 } from '@/types/coach';
 import {
   evaluateSocraticDiscussion,
+  isFoundationalZeroBeginner,
   type SocraticDiscussionEvaluation,
 } from '@/utils/aiTutor';
+import { speakEnglish, stopSpeaking } from '@/utils/audio';
 import {
   createLiveVoiceController,
+  stripMarkdownFormatting,
+  type LiveInputMode,
   type LiveTranscriptTurn,
   type LiveVoicePhase,
   type LiveVoiceSessionController,
@@ -42,9 +49,11 @@ export interface LiveVoiceCallModalProps {
   mode?: AiTutorMode;
   activeWorkbookSummary?: string;
   roleplayScenarioTitleEn?: string;
+  inputMode?: LiveInputMode;
   onAppendChatMessages?: (messages: AiChatMessage[]) => void;
   onUpdateAudioSettings?: (patch: Partial<AudioSettings>) => void;
   onSocraticComplete?: (evaluation: SocraticDiscussionEvaluation) => void;
+  onCallSummaryMetrics?: (summary: VoiceSessionMetrics) => void;
   onClose: () => void;
 }
 
@@ -68,6 +77,32 @@ const TRACK_BADGE_META: Record<
   },
 };
 
+const A2_PLUS_STARTER_STEMS = [
+  "I'm doing well, thanks! How about you?",
+  'In my opinion, daily practice helps a lot.',
+  'Could you say that again a bit slower?',
+] as const;
+
+/** Isolates embedded English runs inside RTL Arabic lines so BiDi punctuation never scrambles. */
+function renderRtlTextWithLtrIslands(rawText: string): ReactNode {
+  const clean = stripMarkdownFormatting(rawText);
+  if (!clean) return null;
+  const parts = clean.split(
+    /([A-Za-z][A-Za-z0-9'’.,!?:;\-/ ]*[A-Za-z0-9.!?]|[A-Za-z][A-Za-z0-9'’]*)/g,
+  );
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (/^[A-Za-z]/.test(part)) {
+      return (
+        <bdi key={idx} dir="ltr" className="font-latin font-medium">
+          {part}
+        </bdi>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
 export function LiveVoiceCallModal({
   isOpen,
   state,
@@ -76,8 +111,10 @@ export function LiveVoiceCallModal({
   mode = 'daily_chat',
   activeWorkbookSummary,
   roleplayScenarioTitleEn,
+  inputMode: initialInputMode = 'hands_free',
   onAppendChatMessages,
   onSocraticComplete,
+  onCallSummaryMetrics,
   onClose,
 }: LiveVoiceCallModalProps) {
   const [phase, setPhase] = useState<LiveVoicePhase>('connecting');
@@ -87,7 +124,9 @@ export function LiveVoiceCallModal({
   const [partialUserText, setPartialUserText] = useState('');
   const [partialAiText, setPartialAiText] = useState('');
   const [micLevel, setMicLevel] = useState(0);
-  const [isMuted, setIsMuted] = useState(false);
+  const [inputMode, setInputMode] = useState<LiveInputMode>(initialInputMode);
+  const [pushToTalkActive, setPushToTalkActive] = useState(false);
+  const [isMuted, setIsMuted] = useState(initialInputMode === 'push_to_talk');
   const [showArabicTranscript, setShowArabicTranscript] = useState(true);
   const [bargeInActive, setBargeInActive] = useState(false);
   const [hesitant, setHesitant] = useState(false);
@@ -95,17 +134,62 @@ export function LiveVoiceCallModal({
   const [noticeAr, setNoticeAr] = useState<string | null>(null);
   const [quickInput, setQuickInput] = useState('');
   const [endingEvalBusy, setEndingEvalBusy] = useState(false);
+  const [replayingKey, setReplayingKey] = useState<string | null>(null);
   const [socraticSummary, setSocraticSummary] =
     useState<SocraticDiscussionEvaluation | null>(null);
 
   const controllerRef = useRef<LiveVoiceSessionController | null>(null);
   const bargeInTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const replayResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const callStartedAtMsRef = useRef<number>(Date.now());
+  const callSummaryReportedRef = useRef<boolean>(false);
+  const inputModeRef = useRef<LiveInputMode>(initialInputMode);
+  const pushToTalkActiveRef = useRef<boolean>(false);
+  const isMutedRef = useRef<boolean>(initialInputMode === 'push_to_talk');
+  const manualMutedRef = useRef<boolean>(initialInputMode === 'push_to_talk');
+  const replayTokenRef = useRef<number>(0);
+  const replayWasHandsFreeUnmutedRef = useRef<boolean>(false);
 
   const dailyMood = state.dailyMood ?? state.settings.dailyMood ?? 'steady';
   const activeTrackMeta = TRACK_BADGE_META[track];
   const activeBadgeText =
     phase === 'connecting' ? trackLabelAr : activeTrackMeta.label;
+  const normalReplayRate = state.settings.audio?.rate ?? 0.95;
+
+  const foundationalZero = useMemo(
+    () => isFoundationalZeroBeginner(state, lesson ?? lessonContext),
+    [state, lesson, lessonContext],
+  );
+
+  const starterChips = useMemo(() => {
+    if (!foundationalZero) {
+      return [...A2_PLUS_STARTER_STEMS];
+    }
+    const rawName = (state.settings.userName || '').trim();
+    const englishName = /^[A-Za-z][A-Za-z0-9\s'-]*$/.test(rawName)
+      ? rawName
+      : 'Hossam';
+    const chips: string[] = [];
+    for (const card of lesson?.vocabCards ?? []) {
+      const rawWord = card.wordEn.trim();
+      if (!rawWord) continue;
+      if (/^a,\s*e,\s*i,\s*o,\s*u$/i.test(rawWord)) continue;
+      let candidate = rawWord.split('/')[0].trim();
+      if (/^my name is$/i.test(candidate)) {
+        candidate = `My name is ${englishName}`;
+      } else if (/^name$/i.test(candidate)) {
+        continue;
+      }
+      if (candidate && !chips.includes(candidate)) {
+        chips.push(candidate);
+      }
+      if (chips.length >= 5) break;
+    }
+    if (chips.length > 0) return chips;
+    return ['Book', 'Pen', 'Hello', `My name is ${englishName}`];
+  }, [foundationalZero, lesson?.vocabCards, state.settings.userName]);
 
   const fsrsDueWords = useMemo(
     () =>
@@ -115,20 +199,63 @@ export function LiveVoiceCallModal({
     [state.fsrsCards],
   );
 
+  const clearReplayResumeTimer = () => {
+    if (replayResumeTimerRef.current !== null) {
+      clearTimeout(replayResumeTimerRef.current);
+      replayResumeTimerRef.current = null;
+    }
+  };
+
+  const stopActiveReplay = (resumeMicIfNeeded = false) => {
+    clearReplayResumeTimer();
+    replayTokenRef.current += 1;
+    stopSpeaking();
+    setReplayingKey(null);
+    if (
+      resumeMicIfNeeded &&
+      replayWasHandsFreeUnmutedRef.current &&
+      inputModeRef.current === 'hands_free' &&
+      !manualMutedRef.current
+    ) {
+      replayResumeTimerRef.current = setTimeout(() => {
+        replayResumeTimerRef.current = null;
+        if (inputModeRef.current === 'hands_free' && !manualMutedRef.current) {
+          controllerRef.current?.setMuted(false);
+          setIsMuted(false);
+          isMutedRef.current = false;
+        }
+        replayWasHandsFreeUnmutedRef.current = false;
+      }, 450);
+    } else {
+      replayWasHandsFreeUnmutedRef.current = false;
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) return;
+
+    const startingMode = initialInputMode;
+    callStartedAtMsRef.current = Date.now();
+    callSummaryReportedRef.current = false;
+    inputModeRef.current = startingMode;
+    pushToTalkActiveRef.current = false;
+    isMutedRef.current = startingMode === 'push_to_talk';
+    manualMutedRef.current = startingMode === 'push_to_talk';
 
     setPhase('connecting');
     setTurns([]);
     setPartialUserText('');
     setPartialAiText('');
     setMicLevel(0);
-    setIsMuted(false);
+    setInputMode(startingMode);
+    setPushToTalkActive(false);
+    setIsMuted(startingMode === 'push_to_talk');
     setBargeInActive(false);
     setHesitant(false);
     setNoticeAr(null);
     setSocraticSummary(null);
     setEndingEvalBusy(false);
+    setReplayingKey(null);
 
     const controller = createLiveVoiceController({
       state,
@@ -139,6 +266,7 @@ export function LiveVoiceCallModal({
       dailyMood,
       fsrsDueWords,
       useLocalKokoro,
+      inputMode: startingMode,
       roleplayScenarioTitleEn,
       onPhaseChange: setPhase,
       onTrackChange: (nextTrack, label) => {
@@ -163,6 +291,9 @@ export function LiveVoiceCallModal({
 
     return () => {
       if (bargeInTimerRef.current) clearTimeout(bargeInTimerRef.current);
+      clearReplayResumeTimer();
+      replayTokenRef.current += 1;
+      stopSpeaking();
       void controller.stop();
       controllerRef.current = null;
     };
@@ -172,25 +303,128 @@ export function LiveVoiceCallModal({
     scrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [turns.length, partialUserText, partialAiText]);
 
+  const startPushToTalk = () => {
+    if (
+      inputModeRef.current !== 'push_to_talk' ||
+      pushToTalkActiveRef.current ||
+      endingEvalBusy ||
+      Boolean(socraticSummary)
+    ) {
+      return;
+    }
+    stopActiveReplay(false);
+    pushToTalkActiveRef.current = true;
+    setPushToTalkActive(true);
+    setIsMuted(false);
+    isMutedRef.current = false;
+    controllerRef.current?.setPushToTalkActive(true);
+  };
+
+  const stopPushToTalk = () => {
+    if (!pushToTalkActiveRef.current) return;
+    pushToTalkActiveRef.current = false;
+    setPushToTalkActive(false);
+    setIsMuted(true);
+    isMutedRef.current = true;
+    controllerRef.current?.setPushToTalkActive(false);
+  };
+
   useEffect(() => {
     if (!isOpen) return;
+
+    const isSpaceKey = (e: KeyboardEvent) => e.code === 'Space' || e.key === ' ';
+    const canCaptureSpace = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      if (!el) return true;
+      if (
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable
+      ) {
+        return false;
+      }
+      const interactive = el.closest('button, a');
+      if (interactive && !interactive.closest('[data-ptt-hold-btn="true"]')) {
+        return false;
+      }
+      return true;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         void handleEndCall();
+        return;
+      }
+      if (
+        inputModeRef.current === 'push_to_talk' &&
+        !socraticSummary &&
+        isSpaceKey(e) &&
+        canCaptureSpace(e.target)
+      ) {
+        e.preventDefault();
+        if (!e.repeat) {
+          startPushToTalk();
+        }
       }
     };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (
+        inputModeRef.current === 'push_to_talk' &&
+        isSpaceKey(e) &&
+        pushToTalkActiveRef.current
+      ) {
+        e.preventDefault();
+        stopPushToTalk();
+      }
+    };
+
+    const onReleaseAll = () => {
+      if (pushToTalkActiveRef.current) {
+        stopPushToTalk();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('pointerup', onReleaseAll);
+    window.addEventListener('blur', onReleaseAll);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointerup', onReleaseAll);
+      window.removeEventListener('blur', onReleaseAll);
+    };
   });
 
   if (!isOpen) return null;
 
+  const handleSelectInputMode = (nextMode: LiveInputMode) => {
+    if (nextMode === inputModeRef.current) return;
+    stopActiveReplay(false);
+    inputModeRef.current = nextMode;
+    setInputMode(nextMode);
+    pushToTalkActiveRef.current = false;
+    setPushToTalkActive(false);
+    const nextMuted = nextMode === 'push_to_talk';
+    setIsMuted(nextMuted);
+    isMutedRef.current = nextMuted;
+    manualMutedRef.current = nextMuted;
+    controllerRef.current?.setInputMode(nextMode);
+  };
+
   const handleToggleMute = () => {
+    if (inputModeRef.current === 'push_to_talk') return;
+    clearReplayResumeTimer();
     const nextMuted = controllerRef.current?.toggleMute() ?? !isMuted;
     setIsMuted(nextMuted);
+    isMutedRef.current = nextMuted;
+    manualMutedRef.current = nextMuted;
   };
 
   const handleInterrupt = () => {
+    stopActiveReplay(false);
     controllerRef.current?.interruptPlayback();
     setBargeInActive(true);
     if (bargeInTimerRef.current) clearTimeout(bargeInTimerRef.current);
@@ -201,27 +435,124 @@ export function LiveVoiceCallModal({
     const text = (textOverride ?? quickInput).trim();
     if (!text) return;
     if (!textOverride) setQuickInput('');
+    stopActiveReplay(false);
     await controllerRef.current?.sendTextTurn(text);
+  };
+
+  const handleReplayTurn = (turn: LiveTranscriptTurn, rate: number) => {
+    const cleanText = stripMarkdownFormatting(turn.textEn);
+    if (!cleanText) return;
+    const key = `${turn.id}-${rate}`;
+
+    if (replayingKey === key) {
+      stopActiveReplay(true);
+      return;
+    }
+
+    clearReplayResumeTimer();
+    const token = ++replayTokenRef.current;
+
+    if (!replayingKey) {
+      replayWasHandsFreeUnmutedRef.current =
+        inputModeRef.current === 'hands_free' && !isMutedRef.current;
+    }
+
+    controllerRef.current?.interruptPlayback();
+    controllerRef.current?.setMuted(true);
+    setIsMuted(true);
+    isMutedRef.current = true;
+    setReplayingKey(key);
+
+    const finishReplay = () => {
+      if (replayTokenRef.current !== token) return;
+      setReplayingKey(null);
+      if (
+        replayWasHandsFreeUnmutedRef.current &&
+        inputModeRef.current === 'hands_free' &&
+        !manualMutedRef.current
+      ) {
+        replayResumeTimerRef.current = setTimeout(() => {
+          replayResumeTimerRef.current = null;
+          if (replayTokenRef.current !== token) return;
+          if (inputModeRef.current === 'hands_free' && !manualMutedRef.current) {
+            controllerRef.current?.setMuted(false);
+            setIsMuted(false);
+            isMutedRef.current = false;
+          }
+          replayWasHandsFreeUnmutedRef.current = false;
+        }, 450);
+      } else {
+        replayWasHandsFreeUnmutedRef.current = false;
+      }
+    };
+
+    speakEnglish(cleanText, {
+      accent: state.settings.audio?.accent ?? 'en-US',
+      rate,
+      voicePreference: state.settings.audio?.voicePreference ?? 'female',
+      preferredVoiceName: state.settings.audio?.preferredVoiceName,
+      preferredNeuralVoiceId: state.settings.audio?.preferredNeuralVoiceId,
+      onEnd: finishReplay,
+      onError: finishReplay,
+    });
   };
 
   const handleEndCall = async () => {
     if (endingEvalBusy) return;
+    stopActiveReplay(false);
+    pushToTalkActiveRef.current = false;
+    setPushToTalkActive(false);
+
     const finalTurns = (await controllerRef.current?.stop()) ?? turns;
     controllerRef.current = null;
 
-    if (onAppendChatMessages && finalTurns.length > 0) {
-      const mapped: AiChatMessage[] = finalTurns.map((t) => ({
-        id: `call-${t.id}`,
-        role: t.role,
-        content: t.textAr ? `${t.textEn}\n${t.textAr}` : t.textEn,
-        createdAt: t.timestamp,
-        mode,
-        lessonTagAr: lesson?.titleAr ?? lessonContext?.titleAr,
-      }));
-      onAppendChatMessages(mapped);
+    if (finalTurns.length > 0 && !callSummaryReportedRef.current) {
+      callSummaryReportedRef.current = true;
+      const durationSec = Math.max(
+        1,
+        Math.round((Date.now() - callStartedAtMsRef.current) / 1000),
+      );
+      const spokeWordsCount = finalTurns
+        .filter((t) => t.role === 'user')
+        .reduce(
+          (sum, t) =>
+            sum + stripMarkdownFormatting(t.textEn).split(/\s+/).filter(Boolean).length,
+          0,
+        );
+      const lessonId =
+        lesson?.id ??
+        (lessonContext && 'id' in lessonContext ? lessonContext.id : undefined);
+      try {
+        onCallSummaryMetrics?.({
+          turnsCount: finalTurns.length,
+          durationSec,
+          spokeWordsCount,
+          lessonId,
+        });
+      } catch {
+        // Non-fatal callback error
+      }
     }
 
-    const studentTurns = finalTurns.filter((t) => t.role === 'user' && t.textEn.trim().length > 0);
+    if (onAppendChatMessages && finalTurns.length > 0) {
+      const mapped: AiChatMessage[] = finalTurns
+        .map((t) => ({
+          id: `call-${t.id}`,
+          role: t.role,
+          content: [t.textEn, t.textAr].filter(Boolean).join('\n'),
+          createdAt: t.timestamp,
+          mode,
+          lessonTagAr: lesson?.titleAr ?? lessonContext?.titleAr,
+        }))
+        .filter((m) => m.content.trim().length > 0);
+      if (mapped.length > 0) {
+        onAppendChatMessages(mapped);
+      }
+    }
+
+    const studentTurns = finalTurns.filter(
+      (t) => t.role === 'user' && t.textEn.trim().length > 0,
+    );
     if (lesson && studentTurns.length > 0 && !socraticSummary) {
       setEndingEvalBusy(true);
       try {
@@ -229,7 +560,7 @@ export function LiveVoiceCallModal({
           lesson,
           dialogueTurns: finalTurns.map((t) => ({
             role: t.role === 'user' ? 'student' : 'tutor',
-            text: t.textEn,
+            text: t.textEn || t.textAr || '',
           })),
           targetGrammarFocus: lesson.correctFormEn,
           state,
@@ -299,6 +630,36 @@ export function LiveVoiceCallModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Hands-Free vs Push-to-Talk Mode Toggle */}
+            <div
+              role="group"
+              aria-label="وضع المايكروفون"
+              className="inline-flex items-center rounded-xl border border-border-hairline bg-surface p-0.5 gap-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => handleSelectInputMode('hands_free')}
+                aria-pressed={inputMode === 'hands_free'}
+                className={`studio-btn py-1 px-2.5 text-[11px] rounded-lg ${
+                  inputMode === 'hands_free' ? 'is-selected' : 'border-transparent bg-transparent'
+                }`}
+              >
+                <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>تلقائي (Hands-Free)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectInputMode('push_to_talk')}
+                aria-pressed={inputMode === 'push_to_talk'}
+                className={`studio-btn py-1 px-2.5 text-[11px] rounded-lg ${
+                  inputMode === 'push_to_talk' ? 'is-selected' : 'border-transparent bg-transparent'
+                }`}
+              >
+                <Keyboard className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>اضغط للتحدث</span>
+              </button>
+            </div>
+
             <label className="studio-btn py-1.5 px-2.5 text-[11px] cursor-pointer">
               <input
                 type="checkbox"
@@ -339,25 +700,50 @@ export function LiveVoiceCallModal({
               />
               <button
                 type="button"
-                onClick={phase === 'speaking' ? handleInterrupt : handleToggleMute}
-                aria-label={
-                  phase === 'speaking'
-                    ? 'قاطع المعلم وتحدث الآن'
-                    : isMuted
-                      ? 'إلغاء كتم المايكروفون'
-                      : 'كتم المايكروفون'
-                }
-                className={`relative z-10 h-16 w-16 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer ${
-                  isMuted
-                    ? 'bg-surface-muted text-ink-muted border-2 border-border-strong'
+                data-ptt-hold-btn={inputMode === 'push_to_talk' ? 'true' : undefined}
+                onClick={
+                  inputMode === 'push_to_talk'
+                    ? undefined
                     : phase === 'speaking'
-                      ? 'bg-primary text-primary-foreground ring-4 ring-primary/25'
-                      : phase === 'thinking'
-                        ? 'bg-primary-tint text-primary border-2 border-primary'
-                        : 'bg-primary text-primary-foreground'
+                      ? handleInterrupt
+                      : handleToggleMute
+                }
+                onPointerDown={
+                  inputMode === 'push_to_talk'
+                    ? (e) => {
+                        e.preventDefault();
+                        startPushToTalk();
+                      }
+                    : undefined
+                }
+                onPointerUp={inputMode === 'push_to_talk' ? () => stopPushToTalk() : undefined}
+                onPointerCancel={
+                  inputMode === 'push_to_talk' ? () => stopPushToTalk() : undefined
+                }
+                aria-label={
+                  inputMode === 'push_to_talk'
+                    ? 'اضغط مطولاً للتحدث وأفلت للإرسال'
+                    : phase === 'speaking'
+                      ? 'قاطع المعلم وتحدث الآن'
+                      : isMuted
+                        ? 'إلغاء كتم المايكروفون'
+                        : 'كتم المايكروفون'
+                }
+                className={`relative z-10 h-16 w-16 rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer select-none ${
+                  pushToTalkActive
+                    ? 'bg-primary text-primary-foreground ring-4 ring-primary/35 scale-105'
+                    : isMuted
+                      ? 'bg-surface-muted text-ink-muted border-2 border-border-strong'
+                      : phase === 'speaking'
+                        ? 'bg-primary text-primary-foreground ring-4 ring-primary/25'
+                        : phase === 'thinking'
+                          ? 'bg-primary-tint text-primary border-2 border-primary'
+                          : 'bg-primary text-primary-foreground'
                 }`}
               >
-                {isMuted ? (
+                {pushToTalkActive ? (
+                  <Mic className="h-7 w-7 animate-pulse" aria-hidden="true" />
+                ) : isMuted ? (
                   <MicOff className="h-7 w-7" aria-hidden="true" />
                 ) : phase === 'speaking' ? (
                   <Volume2 className="h-7 w-7 animate-pulse" aria-hidden="true" />
@@ -373,49 +759,65 @@ export function LiveVoiceCallModal({
               <p className="text-sm font-extrabold text-ink">
                 {phase === 'connecting'
                   ? 'جاري فتح قناة الصوت المباشرة...'
-                  : isMuted
-                    ? 'المايكروفون مكتوم مؤقتاً'
-                    : phase === 'speaking'
-                      ? 'المعلم يتحدث — يمكنك مقاطعته في أي لحظة بالتحدث!'
-                      : phase === 'thinking'
-                        ? 'المعلم يصوغ رده الطبيعي...'
-                        : 'أستمع لك الآن بحرية (Hands-Free)... تحدّث بالإنجليزية!'}
+                  : replayingKey
+                    ? 'إعادة تشغيل نطق المعلم (المايك متوقف مؤقتاً لمنع الصدى)'
+                    : inputMode === 'push_to_talk'
+                      ? pushToTalkActive
+                        ? 'أتحدث الآن — أفلت للإرسال إلى المعلم'
+                        : phase === 'speaking'
+                          ? 'المعلم يتحدث — اضغط للتحدث لمقاطعته فوراً'
+                          : phase === 'thinking'
+                            ? 'المعلم يصوغ رده الطبيعي...'
+                            : 'وضع الضغط للتحدث: اضغط مطولاً على الزر أو مفتاح Space'
+                      : isMuted
+                        ? 'المايكروفون مكتوم مؤقتاً'
+                        : phase === 'speaking'
+                          ? 'المعلم يتحدث — يمكنك مقاطعته في أي لحظة بالتحدث!'
+                          : phase === 'thinking'
+                            ? 'المعلم يصوغ رده الطبيعي...'
+                            : 'أستمع لك الآن بحرية (Hands-Free)... تحدّث بالإنجليزية!'}
               </p>
               {noticeAr ? (
                 <p className="text-xs font-semibold text-warning-hover">{noticeAr}</p>
               ) : (
                 <p className="text-xs text-ink-muted">
-                  تحدث جملة قصيرة وانتظر ثانية للرد التلقائي بدون تكرار الكلام السابق.
+                  {inputMode === 'push_to_talk'
+                    ? 'اضغط للتحدث وأفلت لإرسال جملتك بدون أي تداخل مع صوت السماعة.'
+                    : 'تحدث جملة قصيرة وانتظر لحظة للرد التلقائي بدون صدى أو تكرار.'}
                 </p>
               )}
             </div>
           </div>
 
-          {/* Hesitation Reassurance + Answer -> Add -> Ask Coach Chip */}
+          {/* Level-Aware Quick Reply Starter Chips + Hesitation Reassurance */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="rounded-2xl border border-primary-border bg-primary-tint/30 p-3.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
                   <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span>
-                    إيقاع الطلاقة: <bdi dir="ltr">Answer → Add → Ask</bdi>
+                    {foundationalZero ? (
+                      'التأسيس الهادئ: كلمات البداية'
+                    ) : (
+                      <>
+                        إيقاع الطلاقة: <bdi dir="ltr">Answer → Add → Ask</bdi>
+                      </>
+                    )}
                   </span>
                 </span>
               </div>
               <p className="text-xs text-ink leading-relaxed">
-                ١. أجب باختصار ← ٢. أضف تفصيلة صغيرة ← ٣. اختم بسؤال بسيط للمعلم!
+                {foundationalZero
+                  ? 'اضغط على كلمة واحدة بسيطة لإرسالها أو اسمع نطق المعلم وكرّرها بهدوء.'
+                  : '١. أجب باختصار ← ٢. أضف تفصيلة صغيرة ← ٣. اختم بسؤال بسيط للمعلم!'}
               </p>
               <div dir="ltr" className="flex flex-wrap gap-1.5 pt-0.5">
-                {[
-                  "I'm doing well, thanks! How about you?",
-                  'In my opinion, daily practice helps a lot.',
-                  'Could you say that again a bit slower?',
-                ].map((stem) => (
+                {starterChips.map((stem) => (
                   <button
                     key={stem}
                     type="button"
                     onClick={() => void handleSendQuickTurn(stem)}
-                    className="studio-btn py-1 px-2 text-[11px] font-latin bg-surface"
+                    className="studio-btn py-1 px-2.5 text-[11px] font-latin bg-surface"
                   >
                     {stem}
                   </button>
@@ -433,13 +835,19 @@ export function LiveVoiceCallModal({
             >
               <span className="text-xs font-extrabold text-ink block">
                 {hesitant
-                  ?'لا تقلق من التردد يا حسام — خذ وقتك!'
-                  :'تلميح التحدث الهادئ:'}
+                  ? 'لا تقلق من التردد يا حسام — خذ وقتك!'
+                  : foundationalZero
+                    ? 'تلميح البداية الهادئة:'
+                    : 'تلميح التحدث الهادئ:'}
               </span>
               <p className="text-xs text-ink-muted leading-relaxed">
                 {hesitant
-                  ? 'ابدأ بعبارة توقف طبيعية مثل "Let me think..." أو "Actually..." ثم قل جملة قصيرة من ٣–٥ كلمات.'
-                  :'إذا سمعت تصحيحاً بسيطاً (خطأ ← صحيح)، أعد نطق الجملة المصححة مرة واحدة بصوت مسموع لتثبيتها في ذاكرتك.'}
+                  ? foundationalZero
+                    ? 'قل كلمة واحدة فقط مثل "Book" أو "Hello" وببطء تام — كل كلمة صحيحة هي خطوة كبيرة.'
+                    : 'ابدأ بعبارة توقف طبيعية مثل "Let me think..." أو "Actually..." ثم قل جملة قصيرة من ٣–٥ كلمات.'
+                  : foundationalZero
+                    ? 'لا تحتاج لجمل طويلة الآن! استخدم زر "بطيء 0.75x" في أي رسالة لسماع مخارج الحروف بوضوح ثم كرّر كلمة واحدة.'
+                    : 'إذا سمعت تصحيحاً بسيطاً (خطأ ← صحيح)، أعد نطق الجملة المصححة مرة واحدة بصوت مسموع أو استمع لها بسرعة 0.75x.'}
               </p>
             </div>
           </div>
@@ -459,13 +867,18 @@ export function LiveVoiceCallModal({
 
             {turns.map((turn) => {
               const isUser = turn.role === 'user';
+              const cleanEn = stripMarkdownFormatting(turn.textEn);
+              const cleanAr = turn.textAr ? stripMarkdownFormatting(turn.textAr) : '';
+              const normalKey = `${turn.id}-${normalReplayRate}`;
+              const slowKey = `${turn.id}-0.75`;
+
               return (
                 <div
                   key={turn.id}
                   className={`flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
                 >
                   <div
-                    className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-1 border ${
+                    className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-1.5 border ${
                       isUser
                         ? 'bg-primary text-primary-foreground border-primary'
                         : 'bg-surface text-ink border-border-hairline'
@@ -481,20 +894,53 @@ export function LiveVoiceCallModal({
                         <bdi dir="ltr">{turn.providerLabel}</bdi>
                       ) : null}
                     </div>
-                    <p dir="ltr" className="font-latin font-semibold text-start break-words">
-                      <bdi dir="ltr">{turn.textEn}</bdi>
-                    </p>
-                    {showArabicTranscript && turn.textAr ? (
+
+                    {cleanEn ? (
+                      <p dir="ltr" className="font-latin font-semibold text-start break-words">
+                        <bdi dir="ltr">{cleanEn}</bdi>
+                      </p>
+                    ) : null}
+
+                    {showArabicTranscript && cleanAr ? (
                       <p
                         dir="rtl"
-                        className={`text-xs pt-1 border-t break-words ${
+                        className={`text-xs pt-1.5 border-t text-start break-words leading-relaxed ${
                           isUser
                             ? 'border-primary-foreground/25 text-primary-foreground/95'
                             : 'border-border-hairline text-ink-muted'
                         }`}
                       >
-                        {turn.textAr}
+                        {renderRtlTextWithLtrIslands(cleanAr)}
                       </p>
+                    ) : null}
+
+                    {!isUser && cleanEn ? (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleReplayTurn(turn, normalReplayRate)}
+                          aria-pressed={replayingKey === normalKey}
+                          className={`studio-btn py-1 px-2.5 text-[11px] min-h-[30px] ${
+                            replayingKey === normalKey ? 'is-selected' : 'bg-surface-muted/60'
+                          }`}
+                        >
+                          <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>استماع</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReplayTurn(turn, 0.75)}
+                          aria-pressed={replayingKey === slowKey}
+                          className={`studio-btn py-1 px-2.5 text-[11px] min-h-[30px] ${
+                            replayingKey === slowKey ? 'is-selected' : 'bg-surface-muted/60'
+                          }`}
+                        >
+                          <Turtle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            بطيء <bdi dir="ltr">0.75x</bdi>
+                          </span>
+                        </button>
+                      </div>
                     ) : null}
                   </div>
                 </div>
@@ -503,17 +949,23 @@ export function LiveVoiceCallModal({
 
             {partialUserText ? (
               <div className="flex items-start">
-                <div className="rounded-xl border border-primary-border bg-primary-tint/30 px-3 py-2 text-xs font-latin text-ink">
+                <div
+                  dir="ltr"
+                  className="rounded-xl border border-primary-border bg-primary-tint/30 px-3 py-2 text-xs font-latin text-ink text-start"
+                >
                   <span className="font-bold text-primary me-1.5">Listening:</span>
-                  <bdi dir="ltr">{partialUserText}...</bdi>
+                  <bdi dir="ltr">{stripMarkdownFormatting(partialUserText)}...</bdi>
                 </div>
               </div>
             ) : null}
 
             {partialAiText ? (
               <div className="flex items-end justify-end">
-                <div className="rounded-xl border border-border-hairline bg-surface px-3 py-2 text-xs font-latin text-ink">
-                  <bdi dir="ltr">{partialAiText}...</bdi>
+                <div
+                  dir="ltr"
+                  className="rounded-xl border border-border-hairline bg-surface px-3 py-2 text-xs font-latin text-ink text-start"
+                >
+                  <bdi dir="ltr">{stripMarkdownFormatting(partialAiText)}...</bdi>
                 </div>
               </div>
             ) : null}
@@ -549,15 +1001,15 @@ export function LiveVoiceCallModal({
                       : 'bg-warning text-white border-warning'
                   }`}
                 >
-                  {socraticSummary.passed ?'اجتياز ناجح':'تحتاج جولة إضافية'}
+                  {socraticSummary.passed ? 'اجتياز ناجح' : 'تحتاج جولة إضافية'}
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-ink leading-relaxed">
-                {socraticSummary.feedbackAr}
+                {stripMarkdownFormatting(socraticSummary.feedbackAr)}
               </p>
               {socraticSummary.nextFollowUpEn ? (
                 <p dir="ltr" className="text-xs font-latin font-bold text-primary">
-                  Next Practice Prompt: {socraticSummary.nextFollowUpEn}
+                  Next Practice Prompt: {stripMarkdownFormatting(socraticSummary.nextFollowUpEn)}
                 </p>
               ) : null}
               <div className="pt-1 flex justify-end">
@@ -604,26 +1056,53 @@ export function LiveVoiceCallModal({
         {/* Bottom Call Action Bar */}
         <footer className="p-4 sm:px-6 border-t border-border-hairline bg-surface-muted/45 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleToggleMute}
-              aria-pressed={isMuted}
-              className={`studio-btn min-h-[44px] px-4 text-xs sm:text-sm ${
-                isMuted ? 'studio-btn-warning' : ''
-              }`}
-            >
-              {isMuted ? (
-                <>
-                  <MicOff className="h-4 w-4" aria-hidden="true" />
-                  <span>تشغيل المايك</span>
-                </>
-              ) : (
-                <>
-                  <Mic className="h-4 w-4 text-primary" aria-hidden="true" />
-                  <span>كتم المايك</span>
-                </>
-              )}
-            </button>
+            {inputMode === 'push_to_talk' ? (
+              <button
+                type="button"
+                data-ptt-hold-btn="true"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  startPushToTalk();
+                }}
+                onPointerUp={() => stopPushToTalk()}
+                onPointerCancel={() => stopPushToTalk()}
+                aria-pressed={pushToTalkActive}
+                className={`studio-btn min-h-[44px] px-5 text-xs sm:text-sm select-none ${
+                  pushToTalkActive ? 'studio-btn-primary ring-2 ring-primary/30' : 'is-selected'
+                }`}
+              >
+                <Mic className={`h-4 w-4 ${pushToTalkActive ? 'animate-pulse' : ''}`} aria-hidden="true" />
+                <span>
+                  {pushToTalkActive
+                    ? 'أتحدث الآن — أفلت للإرسال'
+                    : 'اضغط للتحدث — أفلت للإرسال'}
+                </span>
+                <bdi dir="ltr" className="text-[10px] opacity-80 ms-1">
+                  [Space]
+                </bdi>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                aria-pressed={isMuted}
+                className={`studio-btn min-h-[44px] px-4 text-xs sm:text-sm ${
+                  isMuted ? 'studio-btn-warning' : ''
+                }`}
+              >
+                {isMuted ? (
+                  <>
+                    <MicOff className="h-4 w-4" aria-hidden="true" />
+                    <span>تشغيل المايك</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <span>كتم المايك</span>
+                  </>
+                )}
+              </button>
+            )}
 
             <button
               type="button"

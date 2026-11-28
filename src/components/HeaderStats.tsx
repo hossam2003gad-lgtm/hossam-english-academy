@@ -19,6 +19,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  UserCheck,
   Volume2,
   X,
   type LucideIcon,
@@ -26,6 +27,7 @@ import {
 import { downloadSiteGuidePdf } from '@/utils/workbookPdf';
 import type {
   DailyMood,
+  EntryRole,
   LearnerProgressReport,
   LearningGoal,
   StreakFreezeState,
@@ -82,6 +84,9 @@ export interface HeaderStatsProps {
   onChangeDailyMood?: (mood: DailyMood) => void;
   onOpenFsrsReview?: () => void;
   onOpenLiveVoice?: () => void;
+  activeRole?: EntryRole;
+  hasTeacherAlert?: boolean;
+  onSwitchRole?: () => void;
 }
 
 const THEME_STORAGE_KEY = 'hossam-english-theme';
@@ -167,6 +172,9 @@ export function HeaderStats({
   onRescheduleDelay,
   theme,
   onToggleTheme,
+  activeRole = 'student',
+  hasTeacherAlert = false,
+  onSwitchRole,
 }: HeaderStatsProps) {
   const [simulatorOpen, setSimulatorOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
@@ -389,6 +397,34 @@ export function HeaderStats({
                 </span>
               </button>
             </div>
+
+            {/* Teacher / Role Switcher Pill */}
+            {onSwitchRole ? (
+              <button
+                type="button"
+                data-tour="header-switch-role"
+                onClick={onSwitchRole}
+                title={
+                  activeRole === 'teacher'
+                    ? 'الوضع الحالي: المعلم المشرف — اضغط لتبديل الدور'
+                    : 'تبديل الدور للدخول كطالب أو معلم مشرف'
+                }
+                className={`studio-btn min-h-[38px] py-1.5 px-3 rounded-full text-xs font-bold whitespace-nowrap ${
+                  hasTeacherAlert
+                    ? 'border-primary-border bg-primary-tint text-primary'
+                    : ''
+                }`}
+              >
+                <UserCheck className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                <span>المعلم / تبديل الدور</span>
+                {hasTeacherAlert ? (
+                  <span
+                    className="inline-flex h-2 w-2 rounded-full bg-primary ring-2 ring-primary/25 shrink-0"
+                    aria-hidden="true"
+                  />
+                ) : null}
+              </button>
+            ) : null}
 
             {/* Guided Tour Replay */}
             <button

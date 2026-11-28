@@ -17,6 +17,7 @@ import {
   Rating,
   SMART_PLACEMENT_QUESTIONS,
   State,
+  acknowledgeTeacherDirective,
   adaptScheduleToProgress,
   addCustomResource,
   analyzeProgressAndEvolvePlan,
@@ -25,8 +26,10 @@ import {
   applyPlanEvolution,
   applySettingsAndReschedule,
   applyStreakFreezeIfNeeded,
+  applyTeacherDirectiveToState,
   createFsrsCardRecord,
   createInitialAppState,
+  createTeacherDirective,
   evaluatePlacementAndReorderPlan,
   generateSchedule,
   generateWeeklyGrowthReport,
@@ -46,6 +49,7 @@ import {
   isLessonUnlocked,
   markSegmentWatched,
   mergeStudyTelemetry,
+  rebalancePlanMicroCadence,
   recordActiveStudySeconds,
   recordAiLessonVerification,
   recordCapstoneExamProgress,
@@ -58,6 +62,7 @@ import {
   recordQuizResult,
   recordSiteActivityEvent,
   recordVideoWatchProgress,
+  recordVoiceSessionTelemetry,
   reorderPlanByLiveProgress,
   rescheduleOnDelay,
   reviewFsrsCardInState,
@@ -79,6 +84,10 @@ import {
   updateVideoTimeLimit,
   upsertFsrsCardInState,
 } from '@/utils/scheduler';
+import {
+  buildTeacherSummaryTextAr,
+  generateTeacherProgressPdfBlob,
+} from '@/utils/workbookPdf';
 import {
   CURATED_EXTERNAL_CHANNELS,
   FREE_ENGLISH_BOOKS_LIBRARY,
@@ -2325,5 +2334,163 @@ describe('A0 Foundational Zero Pedagogy, Smart Placement & Live Plan Reordering'
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('Teacher Directives, Voice Session Telemetry, Micro-Cadence Plan & Reports', () => {
+  const emojiRegex = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+  const arabicRegex = /[\u0600-\u06FF]/;
+
+  it('applies teacher directives, honors priorityLessonId & recommendedLevel, acknowledges status, and persists via storage', () => {
+    const storage = createMemoryStorage();
+    let state = createInitialAppState({ currentLevel: 'A1-A2' });
+    state = {
+      ...state,
+      teacherMonitor: {
+        roomCode: 'HOSSAM-4T2P',
+        teacherPinHash: 'a'.repeat(64),
+        studentNameAr: 'حسام',
+        teacherNameAr: 'أستاذ كريم',
+        cloudShareEnabled: true,
+      },
+    };
+
+    const directive = createTeacherDirective({
+      teacherName: 'أستاذ كريم',
+      messageAr: 'ابدأ بمراجعة زمن المضارع البسيط مع تمارين الجمل اليوم.',
+      priorityLessonId: 'lesson-5-daily-routine-present',
+      focusSkillAr: 'المضارع البسيط',
+      recommendedLevel: 'A2-B1',
+    });
+
+    state = applyTeacherDirectiveToState(state, directive);
+    expect(state.settings.currentLevel).toBe('A2-B1');
+    expect(state.teacherDirectives).toHaveLength(1);
+    expect(state.teacherDirectives?.[0].status).toBe('active');
+    expect(state.studyTelemetry?.recentEvents?.[0].kind).toBe('teacher_directive');
+
+    // Assigned lesson resource/quiz or injected teacher task is prioritized to earliest incomplete day
+    const prioritizedTask = state.tasks.find(
+      (t) =>
+        t.status !== 'completed' &&
+        (t.id === `task-ai-teacher-${directive.id}` ||
+          t.resourceId === 'res-zamerican-grammar' ||
+          t.quizId === 'quiz-day2-tenses-sentence-building'),
+    );
+    expect(prioritizedTask).toBeDefined();
+    expect(prioritizedTask?.priority).toBe('critical');
+    expect(prioritizedTask?.dayIndex).toBe(1);
+
+    // Acknowledge persists cleanly across storage save/load and backup JSON import/export
+    state = acknowledgeTeacherDirective(state, directive.id, 'acknowledged');
+    expect(state.teacherDirectives?.[0].status).toBe('acknowledged');
+
+    saveAppState(state, storage);
+    const reloaded = loadAppState(storage);
+    expect(reloaded.teacherMonitor?.roomCode).toBe('HOSSAM-4T2P');
+    expect(reloaded.teacherDirectives?.[0].status).toBe('acknowledged');
+
+    const exported = exportBackupJson(state);
+    const imported = importBackupJson(exported, storage);
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.state.teacherMonitor?.roomCode).toBe('HOSSAM-4T2P');
+      expect(imported.state.teacherDirectives?.[0].id).toBe(directive.id);
+    }
+  });
+
+  it('records voice session telemetry into speaking bucket, lesson gate, XP, and activity events', () => {
+    let state = createInitialAppState();
+    state = recordVoiceSessionTelemetry(state, {
+      turnsCount: 4,
+      durationSec: 180,
+      spokeWordsCount: 38,
+      lessonId: 'lesson-1-alphabet-greetings',
+    });
+
+    expect(state.studyTelemetry?.byBucketSeconds.speaking).toBe(180);
+    expect(state.lessonGates?.['lesson-1-alphabet-greetings']?.discussionTurns).toBe(4);
+    expect(state.lessonGates?.['lesson-1-alphabet-greetings']?.discussionPassed).toBe(true);
+    expect(state.xpPoints).toBeGreaterThanOrEqual(20);
+    expect(state.studyTelemetry?.recentEvents?.[0].kind).toBe('speaking_drill');
+  });
+
+  it('splits oversized tasks (>30m) into <=30m micro-sessions and balances daily Input + Vocabulary + Output cadence', () => {
+    let state = createInitialAppState();
+    expect(state.tasks.some((t) => t.estMinutes > 30)).toBe(true);
+
+    // Complete first task to ensure completed items are preserved intact
+    const completedId = state.tasks[0].id;
+    state = toggleTaskStatus(state, completedId, 'completed');
+    const completedBefore = state.tasks.find((t) => t.id === completedId)!;
+
+    // Add a teacher directive to verify teacher priority stays at the front after micro-cadence rebalance
+    const dir = createTeacherDirective({
+      teacherName: 'المشرف',
+      messageAr: 'أولوية الدرس الأول اليوم.',
+      priorityLessonId: 'lesson-1-alphabet-greetings',
+    });
+    state = applyTeacherDirectiveToState(state, dir);
+
+    const rebalanced = rebalancePlanMicroCadence(state);
+    const incompleteAfter = rebalanced.tasks.filter((t) => t.status !== 'completed');
+    expect(incompleteAfter.length).toBeGreaterThan(0);
+    for (const task of incompleteAfter) {
+      expect(task.estMinutes).toBeLessThanOrEqual(30);
+    }
+
+    const completedAfter = rebalanced.tasks.find((t) => t.id === completedId)!;
+    expect(completedAfter.status).toBe('completed');
+    expect(completedAfter.dayIndex).toBe(completedBefore.dayIndex);
+    expect(completedAfter.estMinutes).toBe(completedBefore.estMinutes);
+
+    // Active days feature balanced cadence (multiple slots / pillars on Day 1+)
+    const day1Incomplete = incompleteAfter.filter((t) => t.dayIndex === 1);
+    expect(day1Incomplete.length).toBeGreaterThanOrEqual(2);
+    expect(rebalanced.lastAiBrainDecision?.model).toBe('micro-cadence-v1');
+    expect(emojiRegex.test(rebalanced.smartPlanNotesAr?.join(' ') ?? '')).toBe(false);
+  });
+
+  it('generates clean Arabic WhatsApp teacher summary without emojis and valid PDF progress report', async () => {
+    let state = createInitialAppState({ userName: 'حسام' });
+    state = {
+      ...state,
+      teacherMonitor: {
+        roomCode: 'HOSSAM-9X4B',
+        teacherPinHash: 'b'.repeat(64),
+        studentNameAr: 'حسام',
+        cloudShareEnabled: true,
+      },
+    };
+    state = recordVideoWatchProgress(state, {
+      resourceId: 'res-zamerican-phonetics',
+      titleAr: 'كورس الصوتيات',
+      lastPositionSec: 450,
+      durationSec: 500,
+      deltaWatchedSeconds: 450,
+    });
+    state = recordVoiceSessionTelemetry(state, {
+      turnsCount: 3,
+      durationSec: 120,
+      spokeWordsCount: 24,
+      lessonId: 'lesson-1-alphabet-greetings',
+    });
+
+    const summaryText = buildTeacherSummaryTextAr(state);
+    expect(summaryText).toContain('تقرير متابعة المعلم');
+    expect(summaryText).toContain('HOSSAM-9X4B');
+    expect(summaryText).toContain('كورس الصوتيات');
+    expect(summaryText).toContain('90%');
+    expect(emojiRegex.test(summaryText)).toBe(false);
+
+    const pdfBlob = generateTeacherProgressPdfBlob(state);
+    expect(pdfBlob).toBeInstanceOf(Blob);
+    expect(pdfBlob.type).toBe('application/pdf');
+    expect(pdfBlob.size).toBeGreaterThan(1500);
+    const pdfText = await pdfBlob.text();
+    expect(pdfText.startsWith('%PDF-')).toBe(true);
+    expect(arabicRegex.test(pdfText)).toBe(false);
+    expect(pdfText).toContain('Teacher Supervision Progress Report');
+    expect(pdfText).toContain('HOSSAM-9X4B');
   });
 });

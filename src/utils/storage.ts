@@ -17,6 +17,8 @@ import {
   sanitizePlacementDiagnosticResult,
   sanitizeStreakFreezeState,
   sanitizeStudyTelemetry,
+  sanitizeTeacherDirectives,
+  sanitizeTeacherMonitorConfig,
 } from '@/utils/scheduler';
 import type {
   AiChatMessage,
@@ -311,6 +313,8 @@ function hydrateAppState(raw: unknown): AppState | null {
           (x): x is string => typeof x === 'string' && x.trim().length > 0,
         )
       : undefined,
+    teacherMonitor: sanitizeTeacherMonitorConfig(raw.teacherMonitor),
+    teacherDirectives: sanitizeTeacherDirectives(raw.teacherDirectives),
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt

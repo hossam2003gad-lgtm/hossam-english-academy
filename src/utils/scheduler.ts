@@ -79,6 +79,8 @@ import type {
   StudyTelemetry,
   TaskPriority,
   TaskStatus,
+  TeacherDirective,
+  TeacherMonitorConfig,
   TeacherSessionStage,
   VideoWatchRecord,
   TimeSlot,
@@ -86,6 +88,7 @@ import type {
   UserSettings,
   VideoResource,
   VideoTimeRange,
+  VoiceSessionMetrics,
   WeeklyGrowthReport,
 } from '@/types/coach';
 
@@ -4507,6 +4510,7 @@ const VALID_ACTIVITY_KINDS: ReadonlySet<ActivityEventKind> = new Set([
   'speaking_drill',
   'ai_tutor_turn',
   'plan_evolved',
+  'teacher_directive',
   'tab_visit',
 ]);
 
@@ -7416,4 +7420,1001 @@ export function reorderPlanByLiveProgress(
   });
 
   return { nextState, summaryAr };
+}
+
+// ===========================================================================
+// V7 Teacher Monitor Directives, Voice Session Telemetry & Micro-Cadence Plan
+// ===========================================================================
+
+const VALID_ENGLISH_LEVELS: ReadonlySet<EnglishLevel> = new Set([
+  'A1-A2',
+  'A2-B1',
+  'B1-B2',
+  'B2-C1',
+]);
+
+export function sanitizeTeacherMonitorConfig(
+  raw: unknown,
+): TeacherMonitorConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const roomCode =
+    typeof obj.roomCode === 'string' ? obj.roomCode.trim().toUpperCase() : '';
+  const teacherPinHash =
+    typeof obj.teacherPinHash === 'string' ? obj.teacherPinHash.trim() : '';
+  if (!roomCode || !teacherPinHash) return undefined;
+
+  const studentNameAr =
+    typeof obj.studentNameAr === 'string' && obj.studentNameAr.trim()
+      ? obj.studentNameAr.trim()
+      : 'حسام';
+
+  return {
+    roomCode,
+    teacherPinHash,
+    studentNameAr,
+    ...(typeof obj.teacherNameAr === 'string' && obj.teacherNameAr.trim()
+      ? { teacherNameAr: obj.teacherNameAr.trim() }
+      : {}),
+    cloudShareEnabled:
+      typeof obj.cloudShareEnabled === 'boolean' ? obj.cloudShareEnabled : true,
+    ...(typeof obj.lastSyncedToTeacherAt === 'string' &&
+    obj.lastSyncedToTeacherAt.trim()
+      ? { lastSyncedToTeacherAt: obj.lastSyncedToTeacherAt.trim() }
+      : {}),
+    ...(typeof obj.lastTeacherSeenAt === 'string' &&
+    obj.lastTeacherSeenAt.trim()
+      ? { lastTeacherSeenAt: obj.lastTeacherSeenAt.trim() }
+      : {}),
+  };
+}
+
+export function sanitizeTeacherDirectives(raw: unknown): TeacherDirective[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, TeacherDirective>();
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const messageAr =
+      typeof obj.messageAr === 'string' ? obj.messageAr.trim() : '';
+    if (!id || !messageAr) continue;
+
+    const teacherName =
+      typeof obj.teacherName === 'string' && obj.teacherName.trim()
+        ? obj.teacherName.trim()
+        : 'المعلم المشرف';
+    const rawStatus = obj.status;
+    const status: TeacherDirective['status'] =
+      rawStatus === 'acknowledged' || rawStatus === 'completed'
+        ? rawStatus
+        : 'active';
+    const rawLevel = obj.recommendedLevel;
+    const recommendedLevel =
+      typeof rawLevel === 'string' &&
+      VALID_ENGLISH_LEVELS.has(rawLevel as EnglishLevel)
+        ? (rawLevel as EnglishLevel)
+        : undefined;
+    const rawLessonId =
+      typeof obj.priorityLessonId === 'string' && obj.priorityLessonId.trim()
+        ? (getLessonById(obj.priorityLessonId.trim())?.id ??
+          obj.priorityLessonId.trim())
+        : undefined;
+    const createdAt =
+      typeof obj.createdAt === 'string' && obj.createdAt.trim()
+        ? obj.createdAt.trim()
+        : new Date().toISOString();
+    const updatedAt =
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+        ? obj.updatedAt.trim()
+        : createdAt;
+
+    const normalized: TeacherDirective = {
+      id,
+      teacherName,
+      messageAr,
+      ...(rawLessonId ? { priorityLessonId: rawLessonId } : {}),
+      ...(typeof obj.focusSkillAr === 'string' && obj.focusSkillAr.trim()
+        ? { focusSkillAr: obj.focusSkillAr.trim() }
+        : {}),
+      ...(recommendedLevel ? { recommendedLevel } : {}),
+      status,
+      createdAt,
+      updatedAt,
+    };
+
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, normalized);
+    } else {
+      const existingTs = Date.parse(existing.updatedAt || '') || 0;
+      const nextTs = Date.parse(normalized.updatedAt || '') || 0;
+      if (nextTs >= existingTs) {
+        byId.set(id, normalized);
+      }
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+    .slice(0, 50);
+}
+
+const DIRECTIVE_STATUS_RANK: Record<TeacherDirective['status'], number> = {
+  active: 0,
+  acknowledged: 1,
+  completed: 2,
+};
+
+export function mergeTeacherDirectives(
+  primary?: TeacherDirective[],
+  secondary?: TeacherDirective[],
+): TeacherDirective[] {
+  const cleanPrimary = sanitizeTeacherDirectives(primary);
+  const cleanSecondary = sanitizeTeacherDirectives(secondary);
+  const byId = new Map<string, TeacherDirective>();
+
+  for (const item of cleanSecondary) {
+    byId.set(item.id, item);
+  }
+  for (const item of cleanPrimary) {
+    const prev = byId.get(item.id);
+    if (!prev) {
+      byId.set(item.id, item);
+    } else {
+      const prevTs = Date.parse(prev.updatedAt || '') || 0;
+      const itemTs = Date.parse(item.updatedAt || '') || 0;
+      if (itemTs > prevTs) {
+        byId.set(item.id, item);
+      } else if (prevTs > itemTs) {
+        byId.set(item.id, prev);
+      } else {
+        byId.set(
+          item.id,
+          DIRECTIVE_STATUS_RANK[item.status] >= DIRECTIVE_STATUS_RANK[prev.status]
+            ? item
+            : prev,
+        );
+      }
+    }
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+    .slice(0, 50);
+}
+
+export interface CreateTeacherDirectiveInput {
+  id?: string;
+  teacherName: string;
+  messageAr: string;
+  priorityLessonId?: string;
+  focusSkillAr?: string;
+  recommendedLevel?: EnglishLevel;
+  status?: TeacherDirective['status'];
+  createdAt?: string;
+}
+
+export function createTeacherDirective(
+  input: CreateTeacherDirectiveInput,
+): TeacherDirective {
+  const nowIso = input.createdAt?.trim() || new Date().toISOString();
+  const cleanLessonId = input.priorityLessonId?.trim()
+    ? (getLessonById(input.priorityLessonId.trim())?.id ??
+      input.priorityLessonId.trim())
+    : undefined;
+  const recommendedLevel =
+    input.recommendedLevel && VALID_ENGLISH_LEVELS.has(input.recommendedLevel)
+      ? input.recommendedLevel
+      : undefined;
+
+  return {
+    id:
+      input.id?.trim() ||
+      `dir-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    teacherName: input.teacherName.trim() || 'المعلم المشرف',
+    messageAr: input.messageAr.trim() || 'توجيه متابعة من المعلم المشرف.',
+    ...(cleanLessonId ? { priorityLessonId: cleanLessonId } : {}),
+    ...(input.focusSkillAr?.trim()
+      ? { focusSkillAr: input.focusSkillAr.trim() }
+      : {}),
+    ...(recommendedLevel ? { recommendedLevel } : {}),
+    status: input.status ?? 'active',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+function getDirectiveSkillKeywords(directive: TeacherDirective): string[] {
+  const hay = `${directive.focusSkillAr ?? ''} ${directive.messageAr}`.toLowerCase();
+  const keywords: string[] = [];
+  if (/نطق|صوت|حروف|phonet|pronounc|vowel|sound/.test(hay)) {
+    keywords.push('phonetics', 'alphabet', 'نطق', 'صوتيات', 'حروف');
+  }
+  if (/استماع|أذن|listen|bbc|podcast|audio/.test(hay)) {
+    keywords.push('listening', 'استماع', 'بودكاست');
+  }
+  if (/محادث|تحدث|تكلم|speak|conversation|shadow|talk/.test(hay)) {
+    keywords.push('conversation', 'shadowing', 'speak', 'محادثة', 'تحدث');
+  }
+  if (/قواعد|جمل|زمن|grammar|tense|preposition/.test(hay)) {
+    keywords.push('grammar', 'قواعد', 'أزمنة');
+  }
+  if (/كيبورد|كتاب|إملاء|typing|writ|dictat/.test(hay)) {
+    keywords.push('typing', 'dictation', 'كتابة', 'كيبورد');
+  }
+  if (/تداول|عمل|ذكاء|برمج|شبك|trading|xauusd|ai|dev|network|work/.test(hay)) {
+    keywords.push('work', 'trading', 'ai', 'programming', 'networking', 'عمل');
+  }
+  return keywords;
+}
+
+/**
+ * Applies a TeacherDirective to Hossam's AppState:
+ * - Saves/upserts the directive in `teacherDirectives`
+ * - Applies `recommendedLevel` if provided (rebalancing active tracks cleanly)
+ * - Honors `priorityLessonId` & `focusSkillAr` by promoting matching tasks to top priority
+ *   (or injecting a focused 20-minute priority task if none exists in the schedule)
+ * - Records a `'teacher_directive'` activity event
+ */
+export function applyTeacherDirectiveToState(
+  state: AppState,
+  directive: TeacherDirective,
+): AppState {
+  const nowIso = new Date().toISOString();
+  const cleanDirective = createTeacherDirective({
+    ...directive,
+    id: directive.id,
+    createdAt: directive.createdAt || nowIso,
+  });
+  cleanDirective.updatedAt = directive.updatedAt || nowIso;
+
+  let nextState = state;
+  if (
+    cleanDirective.recommendedLevel &&
+    cleanDirective.recommendedLevel !== nextState.settings.currentLevel
+  ) {
+    nextState = updateSettingsAndRebalance(nextState, {
+      currentLevel: cleanDirective.recommendedLevel,
+      lockActiveTracks: false,
+    }).state;
+  }
+
+  const lesson = cleanDirective.priorityLessonId
+    ? getLessonById(cleanDirective.priorityLessonId)
+    : undefined;
+  const allResources = getAllAvailableResources(nextState.customResources);
+  const resourcesById = new Map(allResources.map((r) => [r.id, r]));
+  const skillKeywords = getDirectiveSkillKeywords(cleanDirective);
+
+  const isMatchingTask = (task: StudyTask): boolean => {
+    if (task.id === `task-ai-teacher-${cleanDirective.id}`) return true;
+    if (lesson) {
+      if (lesson.linkedResourceId && task.resourceId === lesson.linkedResourceId) {
+        return true;
+      }
+      if (lesson.linkedQuizId && task.quizId === lesson.linkedQuizId) {
+        return true;
+      }
+      if (task.notesAr?.includes(lesson.id)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  let tasksWithTeacherTask = [...nextState.tasks];
+  const hasIncompleteMatch = tasksWithTeacherTask.some(
+    (t) => t.status !== 'completed' && isMatchingTask(t),
+  );
+
+  const studyDates = getStudyDates(
+    nextState.settings.startDate,
+    nextState.settings.targetDate,
+  );
+  const activeDate =
+    studyDates.find((d) => d >= nextState.settings.currentDate) ??
+    studyDates[0] ??
+    nextState.settings.currentDate;
+  const activeDayIndex = Math.max(1, studyDates.indexOf(activeDate) + 1);
+  const injectedTaskId = `task-ai-teacher-${cleanDirective.id}`;
+
+  if (
+    (lesson || cleanDirective.focusSkillAr) &&
+    !hasIncompleteMatch &&
+    !tasksWithTeacherTask.some((t) => t.id === injectedTaskId)
+  ) {
+    const titleTarget =
+      lesson?.titleAr ?? cleanDirective.focusSkillAr ?? 'تكليف المعلم المشرف';
+    tasksWithTeacherTask = [
+      {
+        id: injectedTaskId,
+        dayIndex: activeDayIndex,
+        scheduledDate: activeDate,
+        slot: 'morning1',
+        titleAr: `تكليف المعلم: ${titleTarget}`,
+        titleEn: lesson?.titleEn,
+        descriptionAr: cleanDirective.messageAr,
+        priority: 'critical',
+        estMinutes: 20,
+        kind: 'practice',
+        resourceId: lesson?.linkedResourceId,
+        quizId: lesson?.linkedQuizId,
+        status: 'pending',
+        completedEpisodes: [],
+        completedMinutes: 0,
+        notesAr: lesson
+          ? `توجيه المعلم (${cleanDirective.teacherName}) · ${lesson.id}`
+          : `توجيه المعلم (${cleanDirective.teacherName})`,
+        planSuitabilityScore: 100,
+        planMatchReasonAr: `تكليف مباشر من المعلم ${cleanDirective.teacherName}`,
+      },
+      ...tasksWithTeacherTask,
+    ];
+  }
+
+  const reorderedTasks = reorderIncompleteTasksByScorer(
+    tasksWithTeacherTask,
+    (task) => {
+      const res = task.resourceId ? resourcesById.get(task.resourceId) : undefined;
+      const baseScore = res
+        ? getResourcePlanFit(res, nextState.settings).score
+        : (task.planSuitabilityScore ?? 72);
+
+      if (isMatchingTask(task)) {
+        return {
+          score: 100,
+          priority: 'critical',
+          reasonAr: `أولوية تكليف المعلم (${cleanDirective.teacherName}): ${lesson?.titleAr ?? cleanDirective.focusSkillAr ?? cleanDirective.messageAr}`,
+        };
+      }
+
+      if (skillKeywords.length > 0) {
+        const hay = `${task.titleAr} ${task.titleEn ?? ''} ${task.descriptionAr} ${res?.category ?? ''} ${task.resourceId ?? ''}`.toLowerCase();
+        if (skillKeywords.some((kw) => hay.includes(kw))) {
+          return {
+            score: Math.min(96, baseScore + 32),
+            priority: 'high',
+            reasonAr: `مرتبط بتوصية المعلم (${cleanDirective.focusSkillAr ?? 'مهارة مركّزة'})`,
+          };
+        }
+      }
+
+      return {
+        score: Math.min(88, baseScore),
+        reasonAr: task.planMatchReasonAr,
+        priority: task.priority,
+      };
+    },
+  );
+
+  const mergedDirectives = mergeTeacherDirectives(
+    [cleanDirective],
+    nextState.teacherDirectives,
+  );
+  const summaryHeadline = lesson
+    ? `توجيه المعلم ${cleanDirective.teacherName}: أولوية لدرس «${lesson.titleAr}»`
+    : `توجيه المعلم ${cleanDirective.teacherName}: ${cleanDirective.focusSkillAr ?? 'تحديث الخطة'}`;
+
+  const brainDecision: AiBrainPlanDecision = {
+    reasoningAr: cleanDirective.messageAr,
+    headlineAr: summaryHeadline,
+    difficultyAdjustment: 'steady',
+    focusDomainAr:
+      cleanDirective.focusSkillAr ?? lesson?.titleAr ?? 'متابعة المعلم المشرف',
+    newAdaptiveTasks: [],
+    highlightTipAr: cleanDirective.messageAr,
+    providerId: 'local',
+    model: 'teacher-directive-v1',
+    usedFallback: true,
+    createdAt: nowIso,
+  };
+
+  let out: AppState = {
+    ...nextState,
+    tasks: reorderedTasks,
+    teacherDirectives: mergedDirectives,
+    lastAiBrainDecision: brainDecision,
+    smartPlanNotesAr: [
+      `${summaryHeadline} — ${cleanDirective.messageAr}`,
+      ...(nextState.smartPlanNotesAr ?? [])
+        .filter((n) => !n.includes(cleanDirective.messageAr))
+        .slice(0, 3),
+    ],
+    updatedAt: nowIso,
+  };
+
+  out = recordSiteActivityEvent(out, {
+    kind: 'teacher_directive',
+    titleAr: summaryHeadline,
+    detailAr: cleanDirective.messageAr.slice(0, 140),
+    routeTab: 'today',
+    lessonId: lesson?.id ?? cleanDirective.priorityLessonId,
+    resourceId: lesson?.linkedResourceId,
+    quizId: lesson?.linkedQuizId,
+  });
+
+  return out;
+}
+
+export function acknowledgeTeacherDirective(
+  state: AppState,
+  directiveId: string,
+  nextStatus: 'acknowledged' | 'completed' = 'acknowledged',
+): AppState {
+  const cleanId = directiveId.trim();
+  if (!cleanId) return state;
+  const existing = state.teacherDirectives ?? [];
+  let changed = false;
+  const nowIso = new Date().toISOString();
+
+  const updated = existing.map((d) => {
+    if (d.id !== cleanId) return d;
+    changed = true;
+    return {
+      ...d,
+      status: nextStatus,
+      updatedAt: nowIso,
+    };
+  });
+
+  if (!changed) return state;
+  return {
+    ...state,
+    teacherDirectives: updated,
+    updatedAt: nowIso,
+  };
+}
+
+export function recordVoiceSessionTelemetry(
+  state: AppState,
+  metrics: VoiceSessionMetrics,
+): AppState {
+  const turnsCount = Math.max(0, Math.round(metrics.turnsCount || 0));
+  const durationSec = Math.max(0, Math.round(metrics.durationSec || 0));
+  const spokeWordsCount = Math.max(0, Math.round(metrics.spokeWordsCount || 0));
+
+  if (turnsCount === 0 && durationSec === 0 && spokeWordsCount === 0) {
+    return state;
+  }
+
+  const effectiveDuration =
+    durationSec > 0 ? durationSec : Math.max(15, turnsCount * 15);
+  const nowIso = new Date().toISOString();
+  let next = recordActiveStudySeconds(
+    state,
+    'speaking',
+    effectiveDuration,
+    nowIso.slice(0, 10),
+  );
+
+  const canonicalLesson = metrics.lessonId
+    ? getLessonById(metrics.lessonId)
+    : undefined;
+  const lessonId = canonicalLesson?.id ?? metrics.lessonId?.trim();
+
+  if (lessonId) {
+    const existingGate = next.lessonGates?.[lessonId];
+    const totalTurns = (existingGate?.discussionTurns ?? 0) + turnsCount;
+    next = updateLessonStageGate(next, lessonId, {
+      discussionTurns: totalTurns,
+      ...(totalTurns >= 2 ? { discussionPassed: true } : {}),
+    });
+  }
+
+  const earnedXp = Math.min(
+    35,
+    Math.max(5, turnsCount * 5 + (spokeWordsCount >= 12 ? 10 : 0)),
+  );
+  next = {
+    ...next,
+    xpPoints: (next.xpPoints ?? 0) + earnedXp,
+    updatedAt: nowIso,
+  };
+
+  return recordSiteActivityEvent(next, {
+    kind: 'speaking_drill',
+    titleAr: canonicalLesson
+      ? `جلسة محادثة صوتية حية — ${canonicalLesson.titleAr}`
+      : 'جلسة محادثة صوتية حية مع المعلم الذكي',
+    detailAr: `${turnsCount} جولة · ${spokeWordsCount} كلمة منطوقة · ${Math.max(1, Math.round(effectiveDuration / 60))} دقيقة`,
+    routeTab: 'today',
+    lessonId,
+    durationSec: effectiveDuration,
+  });
+}
+
+type CadencePillar = 'input' | 'vocab' | 'output';
+
+const MICRO_SESSION_CAP_MINUTES = 30;
+
+function stripSessionPartSuffix(title: string): string {
+  return title.replace(/\s*\(جلسة\s+\d+\/\d+\)\s*$/, '').trim();
+}
+
+function classifyCadencePillar(
+  task: StudyTask,
+  resourcesById: Map<string, VideoResource>,
+): CadencePillar {
+  const res = task.resourceId ? resourcesById.get(task.resourceId) : undefined;
+  const hay = `${task.titleAr} ${task.titleEn ?? ''} ${task.descriptionAr} ${task.resourceId ?? ''}`.toLowerCase();
+
+  if (task.kind === 'quiz') {
+    return 'output';
+  }
+  if (task.kind === 'practice') {
+    if (
+      /speak|shadow|conversation|talk|typing|dictation|output|roleplay|interview|محادث|نطق|تحدث|تطبيق|إملاء|كيبورد|مقابل/.test(
+        hay,
+      )
+    ) {
+      return 'output';
+    }
+    return 'vocab';
+  }
+  if (
+    res?.category === 'grammar' ||
+    /grammar|vocab|word|قواعد|مفردات|كلمات|مصطلحات|percentage|نسب/.test(hay)
+  ) {
+    return 'vocab';
+  }
+  if (
+    res?.category === 'shadowing' ||
+    res?.category === 'conversation' ||
+    /shadow|محادث|ترديد/.test(hay)
+  ) {
+    return 'output';
+  }
+  return 'input';
+}
+
+function splitOversizedTaskToMicroSessions(
+  task: StudyTask,
+  resourcesById: Map<string, VideoResource>,
+): StudyTask[] {
+  if (task.status === 'completed' || task.estMinutes <= MICRO_SESSION_CAP_MINUTES) {
+    return [task];
+  }
+
+  const baseTitle = stripSessionPartSuffix(task.titleAr);
+  const res = task.resourceId ? resourcesById.get(task.resourceId) : undefined;
+
+  if (task.kind === 'playlist_slice' && task.episodeRange) {
+    const eps = res
+      ? getSelectedEpisodes(res, task.episodeRange)
+      : (
+          task.episodeRange.selectedEpisodes ??
+          Array.from(
+            {
+              length: Math.max(
+                1,
+                task.episodeRange.endEpisode - task.episodeRange.startEpisode + 1,
+              ),
+            },
+            (_, i) => task.episodeRange!.startEpisode + i,
+          )
+        ).map((index) => ({
+          index,
+          estMinutes: Math.max(
+            8,
+            Math.round(
+              task.estMinutes /
+                Math.max(
+                  1,
+                  (task.episodeRange?.selectedEpisodes?.length ??
+                    task.episodeRange!.endEpisode -
+                      task.episodeRange!.startEpisode +
+                      1),
+                ),
+            ),
+          ),
+        }));
+
+    if (eps.length > 1) {
+      const groups: Array<{ epIndices: number[]; minutes: number }> = [];
+      let curEps: number[] = [];
+      let curMin = 0;
+
+      for (const ep of eps) {
+        const epMin = Math.min(
+          MICRO_SESSION_CAP_MINUTES,
+          Math.max(5, Math.round(ep.estMinutes || 12)),
+        );
+        if (
+          curEps.length > 0 &&
+          curMin + epMin > MICRO_SESSION_CAP_MINUTES
+        ) {
+          groups.push({ epIndices: curEps, minutes: curMin });
+          curEps = [ep.index];
+          curMin = epMin;
+        } else {
+          curEps.push(ep.index);
+          curMin += epMin;
+        }
+      }
+      if (curEps.length > 0) {
+        groups.push({ epIndices: curEps, minutes: curMin });
+      }
+
+      if (groups.length > 1) {
+        const watchedSet = new Set(task.completedEpisodes);
+        return groups.map((g, idx) => {
+          const completedEps = g.epIndices.filter((e) => watchedSet.has(e));
+          const allDone = completedEps.length >= g.epIndices.length;
+          const chunkMinutes = Math.min(
+            MICRO_SESSION_CAP_MINUTES,
+            Math.max(5, g.minutes),
+          );
+          return {
+            ...task,
+            id: `${task.id}-mc${idx + 1}`,
+            titleAr: `${baseTitle} (جلسة ${idx + 1}/${groups.length})`,
+            estMinutes: chunkMinutes,
+            episodeRange: {
+              startEpisode: g.epIndices[0],
+              endEpisode: g.epIndices[g.epIndices.length - 1],
+              selectedEpisodes: g.epIndices,
+            },
+            completedEpisodes: completedEps,
+            completedMinutes: allDone
+              ? chunkMinutes
+              : Math.min(
+                  chunkMinutes,
+                  Math.round(
+                    (completedEps.length / Math.max(1, g.epIndices.length)) *
+                      chunkMinutes,
+                  ),
+                ),
+            status: allDone
+              ? 'completed'
+              : completedEps.length > 0
+                ? 'in_progress'
+                : task.status,
+            notesAr: 'جلسة استماع مركّزة قصيرة (<= ٣٠ دقيقة) لتحسين التركيز.',
+          };
+        });
+      }
+    }
+  }
+
+  const partCount = Math.max(2, Math.ceil(task.estMinutes / 25));
+  const baseChunkMin = Math.floor(task.estMinutes / partCount);
+  const remainder = task.estMinutes - baseChunkMin * partCount;
+  const totalSecSpan =
+    task.videoSegment && task.videoSegment.endSec > task.videoSegment.startSec
+      ? task.videoSegment.endSec - task.videoSegment.startSec
+      : 0;
+  let elapsedProgressMin = task.completedMinutes;
+
+  return Array.from({ length: partCount }, (_, idx) => {
+    const rawMin = baseChunkMin + (idx < remainder ? 1 : 0);
+    const estMinutes = Math.min(MICRO_SESSION_CAP_MINUTES, Math.max(5, rawMin));
+    const allocatedDone = Math.min(estMinutes, Math.max(0, elapsedProgressMin));
+    elapsedProgressMin = Math.max(0, elapsedProgressMin - allocatedDone);
+
+    let videoSegment = task.videoSegment;
+    if (task.videoSegment && totalSecSpan > 0) {
+      const segStart =
+        task.videoSegment.startSec +
+        Math.round((totalSecSpan * idx) / partCount);
+      const segEnd =
+        idx === partCount - 1
+          ? task.videoSegment.endSec
+          : task.videoSegment.startSec +
+            Math.round((totalSecSpan * (idx + 1)) / partCount);
+      videoSegment = {
+        ...task.videoSegment,
+        startSec: segStart,
+        endSec: segEnd,
+        segmentId: task.videoSegment.segmentId
+          ? `${task.videoSegment.segmentId}-mc${idx + 1}`
+          : undefined,
+      };
+    }
+
+    return {
+      ...task,
+      id: `${task.id}-mc${idx + 1}`,
+      titleAr: `${baseTitle} (جلسة ${idx + 1}/${partCount})`,
+      estMinutes,
+      videoSegment,
+      completedMinutes: allocatedDone,
+      status:
+        allocatedDone >= estMinutes
+          ? 'completed'
+          : allocatedDone > 0
+            ? 'in_progress'
+            : task.status,
+      notesAr: 'جلسة مركّزة قصيرة (<= ٣٠ دقيقة) لتعزيز الاستيعاب ومنع الإجهاد.',
+    };
+  });
+}
+
+/**
+ * Upgrades the daily plan by:
+ * 1) Splitting oversized incomplete tasks (>30m single sitting) into <=30m micro-sessions
+ * 2) Balancing incomplete tasks across active days in a natural Input -> Vocabulary -> Gentle Output cadence
+ * 3) Preserving all completed tasks and keeping active teacher directives first
+ */
+export function rebalancePlanMicroCadence(state: AppState): AppState {
+  const incompleteExists = state.tasks.some((t) => t.status !== 'completed');
+  if (!incompleteExists) {
+    return state;
+  }
+
+  const allResources = getAllAvailableResources(state.customResources);
+  const resourcesById = new Map(allResources.map((r) => [r.id, r]));
+
+  const completedTasks: StudyTask[] = [];
+  const rawIncomplete: StudyTask[] = [];
+  for (const task of state.tasks) {
+    if (task.status === 'completed') {
+      completedTasks.push(task);
+    } else {
+      rawIncomplete.push(task);
+    }
+  }
+
+  const microTasks: StudyTask[] = [];
+  for (const task of rawIncomplete) {
+    const pieces = splitOversizedTaskToMicroSessions(task, resourcesById);
+    for (const p of pieces) {
+      if (p.status === 'completed') {
+        completedTasks.push(p);
+      } else {
+        microTasks.push(p);
+      }
+    }
+  }
+
+  if (microTasks.length === 0) {
+    return {
+      ...state,
+      tasks: sortTasksChronologically(completedTasks),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  const activeDirectiveTargets = new Set<string>();
+  for (const dir of state.teacherDirectives ?? []) {
+    if (dir.status === 'completed') continue;
+    activeDirectiveTargets.add(`task-ai-teacher-${dir.id}`);
+    if (dir.priorityLessonId) {
+      const l = getLessonById(dir.priorityLessonId);
+      if (l?.linkedResourceId) activeDirectiveTargets.add(l.linkedResourceId);
+      if (l?.linkedQuizId) activeDirectiveTargets.add(l.linkedQuizId);
+    }
+  }
+
+  const isTeacherPriorityTask = (task: StudyTask): boolean =>
+    task.id.startsWith('task-ai-teacher-') ||
+    activeDirectiveTargets.has(task.id) ||
+    Boolean(task.resourceId && activeDirectiveTargets.has(task.resourceId)) ||
+    Boolean(task.quizId && activeDirectiveTargets.has(task.quizId));
+
+  const queues: Record<CadencePillar, StudyTask[]> = {
+    input: [],
+    vocab: [],
+    output: [],
+  };
+  for (const task of microTasks) {
+    queues[classifyCadencePillar(task, resourcesById)].push(task);
+  }
+
+  const sortQueue = (arr: StudyTask[]): void => {
+    arr.sort((a, b) => {
+      const aTeacher = isTeacherPriorityTask(a) ? 0 : 1;
+      const bTeacher = isTeacherPriorityTask(b) ? 0 : 1;
+      if (aTeacher !== bTeacher) return aTeacher - bTeacher;
+      const prioDiff = PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority];
+      if (prioDiff !== 0) return prioDiff;
+      const fitDiff =
+        (b.planSuitabilityScore ?? 50) - (a.planSuitabilityScore ?? 50);
+      if (fitDiff !== 0) return fitDiff;
+      if (a.dayIndex !== b.dayIndex) return a.dayIndex - b.dayIndex;
+      return a.id.localeCompare(b.id);
+    });
+  };
+  sortQueue(queues.input);
+  sortQueue(queues.vocab);
+  sortQueue(queues.output);
+
+  const studyDates = getStudyDates(
+    state.settings.startDate,
+    state.settings.targetDate,
+  );
+  const dateToDayIndex = new Map<string, number>();
+  studyDates.forEach((d, idx) => dateToDayIndex.set(d, idx + 1));
+
+  const activeStartDate =
+    state.settings.currentDate > studyDates[0]
+      ? state.settings.currentDate
+      : studyDates[0];
+  const activeDates = studyDates.filter((d) => d >= activeStartDate);
+  const effectiveDates =
+    activeDates.length > 0 ? activeDates : [studyDates[studyDates.length - 1]];
+
+  const dailyCap = getDailyCapacityMinutes(state.settings.dailyHours);
+  const maxDayMinutes = getMaxDailyCapacityMinutes(state.settings.dailyHours);
+  const slotCaps = getSlotCapacities(
+    state.settings.dailyHours,
+    state.settings.slotWeights,
+  );
+
+  const dayUsed = new Map<string, number>();
+  const daySlotUsed = new Map<string, Record<TimeSlot, number>>();
+  for (const d of studyDates) {
+    dayUsed.set(d, 0);
+    daySlotUsed.set(d, {
+      morning1: 0,
+      morning2: 0,
+      evening1: 0,
+      evening2: 0,
+    });
+  }
+  for (const ft of completedTasks) {
+    dayUsed.set(ft.scheduledDate, (dayUsed.get(ft.scheduledDate) ?? 0) + ft.estMinutes);
+    const sMap = daySlotUsed.get(ft.scheduledDate);
+    if (sMap) sMap[ft.slot] += ft.estMinutes;
+  }
+
+  const pillarPreferredSlot = (
+    pillar: CadencePillar,
+    task: StudyTask,
+  ): TimeSlot => {
+    if (pillar === 'input') return 'morning1';
+    if (pillar === 'vocab') return 'morning2';
+    return task.kind === 'quiz' ? 'evening2' : 'evening1';
+  };
+
+  const pillarReasonSuffix: Record<CadencePillar, string> = {
+    input: 'تدفق يومي متوازن: مدخلات استماع مركّزة',
+    vocab: 'تدفق يومي متوازن: مفردات وقواعد قصيرة',
+    output: 'تدفق يومي متوازن: تطبيق ومخرجات هادئة',
+  };
+
+  const placedMicroTasks: StudyTask[] = [];
+  const placeTaskOnDate = (
+    task: StudyTask,
+    pillar: CadencePillar,
+    targetDate: string,
+  ): void => {
+    const mins = getRemainingTaskMinutes(task);
+    const slotMap = daySlotUsed.get(targetDate) ?? {
+      morning1: 0,
+      morning2: 0,
+      evening1: 0,
+      evening2: 0,
+    };
+    const chosenSlot = chooseBestSlotForDay(
+      pillarPreferredSlot(pillar, task),
+      mins,
+      slotMap,
+      slotCaps,
+      task.kind,
+    );
+    dayUsed.set(targetDate, (dayUsed.get(targetDate) ?? 0) + mins);
+    slotMap[chosenSlot] += mins;
+
+    const matchReason = isTeacherPriorityTask(task)
+      ? (task.planMatchReasonAr ?? pillarReasonSuffix[pillar])
+      : pillarReasonSuffix[pillar];
+
+    placedMicroTasks.push({
+      ...task,
+      dayIndex: dateToDayIndex.get(targetDate) ?? task.dayIndex,
+      scheduledDate: targetDate,
+      slot: chosenSlot,
+      planMatchReasonAr: matchReason,
+    });
+  };
+
+  const pillarOrder: CadencePillar[] = ['input', 'vocab', 'output'];
+
+  // Pass 1: Round-robin deal [input, vocab, output] across each active day within dailyCap
+  let progressMade = true;
+  while (
+    progressMade &&
+    (queues.input.length > 0 ||
+      queues.vocab.length > 0 ||
+      queues.output.length > 0)
+  ) {
+    progressMade = false;
+    for (const d of effectiveDates) {
+      for (const pillar of pillarOrder) {
+        const q = queues[pillar];
+        if (q.length === 0) continue;
+        const mins = getRemainingTaskMinutes(q[0]);
+        if ((dayUsed.get(d) ?? 0) + mins <= dailyCap) {
+          const next = q.shift()!;
+          placeTaskOnDate(next, pillar, d);
+          progressMade = true;
+        }
+      }
+    }
+  }
+
+  // Pass 2: Place any leftover tasks within maxDayMinutes or least-loaded date preserving cadence
+  const remainingTagged: Array<{ pillar: CadencePillar; task: StudyTask }> = [];
+  while (
+    queues.input.length > 0 ||
+    queues.vocab.length > 0 ||
+    queues.output.length > 0
+  ) {
+    for (const pillar of pillarOrder) {
+      const next = queues[pillar].shift();
+      if (next) remainingTagged.push({ pillar, task: next });
+    }
+  }
+
+  for (const { pillar, task } of remainingTagged) {
+    const mins = getRemainingTaskMinutes(task);
+    let chosenDate = effectiveDates.find(
+      (d) => (dayUsed.get(d) ?? 0) + mins <= maxDayMinutes,
+    );
+    if (!chosenDate) {
+      chosenDate = effectiveDates.reduce((best, d) =>
+        (dayUsed.get(d) ?? 0) < (dayUsed.get(best) ?? 0) ? d : best,
+      );
+    }
+    placeTaskOnDate(task, pillar, chosenDate);
+  }
+
+  const nowIso = new Date().toISOString();
+  const splitCount = Math.max(0, placedMicroTasks.length - rawIncomplete.length);
+  const summaryAr =
+    splitCount > 0
+      ? `تم تقسيم المهام الطويلة إلى جلسات مركّزة قصيرة (<= ٣٠ دقيقة، +${splitCount} جلسة مقسمة) وتوزيعها بتوازن يومي: مدخلات + مفردات + تطبيق هادئ.`
+      : 'تمت إعادة موازنة المهام اليومية إلى جلسات مركّزة قصيرة (<= ٣٠ دقيقة) بتدفق: مدخلات + مفردات + تطبيق هادئ.';
+
+  const logEntry: RescheduleLogEntry = {
+    id: `micro-cadence-${Date.now()}-${state.rescheduleHistory.length + 1}`,
+    timestamp: nowIso,
+    trigger: 'rebalance',
+    summaryAr,
+    detailsAr: [
+      `الحد الأقصى للجلسة الواحدة: ${MICRO_SESSION_CAP_MINUTES} دقيقة`,
+      `عدد المهام الموزعة بتدفق Input + Vocabulary + Gentle Output: ${placedMicroTasks.length}`,
+    ],
+    shiftedTasksCount: placedMicroTasks.length,
+    trimmedTasksCount: 0,
+    compressionMode: false,
+    overCapacityWarning: false,
+  };
+
+  const brainDecision: AiBrainPlanDecision = {
+    reasoningAr: summaryAr,
+    headlineAr: 'تحسين الجدول إلى جلسات مركّزة قصيرة وتدفق يومي متوازن',
+    difficultyAdjustment: 'steady',
+    focusDomainAr: 'Input + Vocabulary + Gentle Output (<=30m)',
+    newAdaptiveTasks: [],
+    highlightTipAr: summaryAr,
+    providerId: 'local',
+    model: 'micro-cadence-v1',
+    usedFallback: true,
+    createdAt: nowIso,
+  };
+
+  let nextState: AppState = {
+    ...state,
+    tasks: sortTasksChronologically([...completedTasks, ...placedMicroTasks]),
+    lastReschedule: logEntry,
+    rescheduleHistory: [logEntry, ...state.rescheduleHistory].slice(0, 25),
+    lastAiBrainDecision: brainDecision,
+    smartPlanNotesAr: [
+      summaryAr,
+      ...(state.smartPlanNotesAr ?? []).filter((n) => n !== summaryAr).slice(0, 3),
+    ],
+    updatedAt: nowIso,
+  };
+
+  nextState = recordSiteActivityEvent(nextState, {
+    kind: 'plan_evolved',
+    titleAr: 'تحسين وتوازن الخطة اليومية (جلسات <= ٣٠ دقيقة)',
+    detailAr: summaryAr,
+    routeTab: 'today',
+  });
+
+  return nextState;
 }

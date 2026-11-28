@@ -5,6 +5,7 @@ import { getSupabaseClient } from '@/lib/supabase';
 import {
   generateSchedule,
   mergeStudyTelemetry,
+  mergeTeacherDirectives,
   normalizeDailyMood,
   normalizeUserSettings,
   sanitizeAdaptivePlanAnalysis,
@@ -15,8 +16,11 @@ import {
   sanitizeLearnerMemoryProfile,
   sanitizeLessonDrafts,
   sanitizeLessonGates,
+  sanitizePlacementDiagnosticResult,
   sanitizeStreakFreezeState,
   sanitizeStudyTelemetry,
+  sanitizeTeacherDirectives,
+  sanitizeTeacherMonitorConfig,
 } from '@/utils/scheduler';
 import type {
   AdaptivePlanAnalysis,
@@ -33,6 +37,8 @@ import type {
   RescheduleLogEntry,
   StreakFreezeState,
   StudyTask,
+  TeacherDirective,
+  TeacherMonitorConfig,
   UserSettings,
   VideoResource,
 } from '@/types/coach';
@@ -409,6 +415,14 @@ export function hydrateCloudState(
     lessonGates: sanitizeLessonGates(raw.lessonGates),
     checkpointProgress: sanitizeCheckpointProgress(raw.checkpointProgress),
     capstoneExams: sanitizeCapstoneExams(raw.capstoneExams),
+    placementResult: sanitizePlacementDiagnosticResult(raw.placementResult),
+    smartPlanNotesAr: Array.isArray(raw.smartPlanNotesAr)
+      ? (raw.smartPlanNotesAr as unknown[]).filter(
+          (x): x is string => typeof x === 'string' && x.trim().length > 0,
+        )
+      : undefined,
+    teacherMonitor: sanitizeTeacherMonitorConfig(raw.teacherMonitor),
+    teacherDirectives: sanitizeTeacherDirectives(raw.teacherDirectives),
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt
@@ -461,6 +475,8 @@ function hasMeaningfulProgress(state: AppState): boolean {
   if (state.lastAdaptiveUpdate) return true;
   if (state.lastAiBrainDecision) return true;
   if ((state.adaptiveNotesAr?.length ?? 0) > 0) return true;
+  if ((state.teacherDirectives?.length ?? 0) > 0) return true;
+  if (state.teacherMonitor?.lastSyncedToTeacherAt) return true;
   if ((state.xpPoints ?? 0) > 0) return true;
   if (
     state.settings.dailyHours !== DEFAULT_USER_SETTINGS.dailyHours ||
@@ -1568,6 +1584,21 @@ export function reconcileStates(
     lessonGates: mergedLessonGates,
     checkpointProgress: mergedCheckpoints,
     capstoneExams: mergedCapstones,
+    placementResult: primary.placementResult ?? secondary.placementResult,
+    smartPlanNotesAr: Array.from(
+      new Set([
+        ...(primary.smartPlanNotesAr ?? []),
+        ...(secondary.smartPlanNotesAr ?? []),
+      ]),
+    ).slice(0, 6),
+    teacherMonitor: mergeTeacherMonitorConfig(
+      primary.teacherMonitor,
+      secondary.teacherMonitor,
+    ),
+    teacherDirectives: mergeTeacherDirectives(
+      primary.teacherDirectives,
+      secondary.teacherDirectives,
+    ),
     updatedAt: new Date(Math.max(localTs, cloudTs, Date.now())).toISOString(),
   };
 
@@ -1591,6 +1622,8 @@ export function reconcileStates(
         JSON.stringify(primary.checkpointProgress ?? {}) ||
       JSON.stringify(mergedState.capstoneExams) !==
         JSON.stringify(primary.capstoneExams ?? {}) ||
+      JSON.stringify(mergedState.teacherDirectives) !==
+        JSON.stringify(primary.teacherDirectives ?? []) ||
       (mergedState.completedLessonIds?.length ?? 0) !==
         (primary.completedLessonIds?.length ?? 0) ||
       (mergedState.masteredVocabIds?.length ?? 0) !==
@@ -1601,4 +1634,699 @@ export function reconcileStates(
       ? 'تمت المزامنة مع أحدث نسخة سحابية مع دمج التقدم المحلي.'
       : 'تم دمج تقدمك المحلي الأحدث مع البيانات السحابية بأمان.',
   };
+}
+
+// ===========================================================================
+// Cross-Device Teacher Supervision Room Sync, PIN Hashing & Portable Snapshots
+// ===========================================================================
+
+export const DEFAULT_TEACHER_PIN = '2026';
+
+const TEACHER_PIN_HASH_DOMAIN = 'hea-teacher-pin-v1:';
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+  0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+  0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+  0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+  0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+  0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256FallbackHex(bytes: Uint8Array): string {
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+  const len = bytes.length;
+  const bitLen = len * 8;
+  const paddedLen = Math.ceil((len + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[len] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  const h = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const w = new Uint32Array(64);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let [a, b, c, d, e, f, g, hVal] = h;
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (hVal + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+
+      hVal = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h[0] = (h[0] + a) >>> 0;
+    h[1] = (h[1] + b) >>> 0;
+    h[2] = (h[2] + c) >>> 0;
+    h[3] = (h[3] + d) >>> 0;
+    h[4] = (h[4] + e) >>> 0;
+    h[5] = (h[5] + f) >>> 0;
+    h[6] = (h[6] + g) >>> 0;
+    h[7] = (h[7] + hVal) >>> 0;
+  }
+
+  return Array.from(h)
+    .map((word) => word.toString(16).padStart(8, '0'))
+    .join('');
+}
+
+function isSha256Hex(value: string): boolean {
+  return /^[a-f0-9]{64}$/i.test(value.trim());
+}
+
+function mergeTeacherMonitorConfig(
+  primary?: TeacherMonitorConfig,
+  secondary?: TeacherMonitorConfig,
+): TeacherMonitorConfig | undefined {
+  const p = sanitizeTeacherMonitorConfig(primary);
+  const s = sanitizeTeacherMonitorConfig(secondary);
+  if (!p && !s) return undefined;
+  if (p && !s) return p;
+  if (!p && s) return s;
+
+  const pSync = Date.parse(p!.lastSyncedToTeacherAt || '') || 0;
+  const sSync = Date.parse(s!.lastSyncedToTeacherAt || '') || 0;
+  const pSeen = Date.parse(p!.lastTeacherSeenAt || '') || 0;
+  const sSeen = Date.parse(s!.lastTeacherSeenAt || '') || 0;
+
+  return {
+    ...p!,
+    teacherNameAr: p!.teacherNameAr ?? s!.teacherNameAr,
+    lastSyncedToTeacherAt:
+      pSync >= sSync ? p!.lastSyncedToTeacherAt : s!.lastSyncedToTeacherAt,
+    lastTeacherSeenAt:
+      pSeen >= sSeen ? p!.lastTeacherSeenAt : s!.lastTeacherSeenAt,
+  };
+}
+
+export interface UpsertTeacherMonitorResult {
+  ok: boolean;
+  roomCode?: string;
+  updatedAt?: string;
+  teacherDirectives?: TeacherDirective[];
+  teacherName?: string;
+  lastTeacherSeenAt?: string;
+  errorAr?: string;
+  code?: string;
+}
+
+export interface FetchTeacherMonitorViewResult {
+  ok: boolean;
+  roomCode?: string;
+  state?: AppState;
+  teacherDirectives?: TeacherDirective[];
+  teacherName?: string;
+  lastTeacherSeenAt?: string;
+  updatedAt?: string;
+  errorAr?: string;
+  code?: string;
+}
+
+export interface SubmitTeacherDirectiveResult {
+  ok: boolean;
+  roomCode?: string;
+  teacherDirectives?: TeacherDirective[];
+  teacherName?: string;
+  lastTeacherSeenAt?: string;
+  updatedAt?: string;
+  errorAr?: string;
+  code?: string;
+}
+
+export interface RotateTeacherPinResult {
+  ok: boolean;
+  roomCode?: string;
+  newPinHash?: string;
+  updatedAt?: string;
+  errorAr?: string;
+  code?: string;
+}
+
+export type DecodeShareableMonitorTokenResult =
+  | { ok: true; state: AppState }
+  | { ok: false; errorAr: string };
+
+/**
+ * Computes a deterministic SHA-256 hex digest of the teacher PIN using Web Crypto
+ * (with an identical pure-JS SHA-256 fallback for insecure HTTP contexts).
+ */
+export async function hashTeacherPin(pin: string): Promise<string> {
+  const normalized = pin.trim();
+  if (!normalized) return '';
+  const bytes = new TextEncoder().encode(`${TEACHER_PIN_HASH_DOMAIN}${normalized}`);
+  try {
+    if (typeof globalThis.crypto?.subtle?.digest === 'function') {
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fall back cleanly to deterministic pure-JS SHA-256
+  }
+  return sha256FallbackHex(bytes);
+}
+
+/**
+ * Generates an easy-to-share uppercase room code (e.g. `HOSSAM-7K9M`).
+ */
+export function generateAcademyRoomCode(): string {
+  let suffix = '';
+  const randomBytes = new Uint8Array(4);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(randomBytes);
+  } else {
+    for (let i = 0; i < 4; i += 1) {
+      randomBytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  for (let i = 0; i < 4; i += 1) {
+    suffix += ROOM_CODE_ALPHABET[randomBytes[i] % ROOM_CODE_ALPHABET.length];
+  }
+  return `HOSSAM-${suffix}`;
+}
+
+export async function ensureDefaultTeacherMonitorConfig(
+  existing?: TeacherMonitorConfig,
+  studentNameAr = 'حسام',
+): Promise<TeacherMonitorConfig> {
+  const cleanRoom = existing?.roomCode?.trim().toUpperCase();
+  const cleanPinHash = existing?.teacherPinHash?.trim();
+  const roomCode = cleanRoom || generateAcademyRoomCode();
+  const teacherPinHash =
+    cleanPinHash || (await hashTeacherPin(DEFAULT_TEACHER_PIN));
+
+  return {
+    roomCode,
+    teacherPinHash,
+    studentNameAr: existing?.studentNameAr?.trim() || studentNameAr.trim() || 'حسام',
+    ...(existing?.teacherNameAr?.trim()
+      ? { teacherNameAr: existing.teacherNameAr.trim() }
+      : {}),
+    cloudShareEnabled:
+      typeof existing?.cloudShareEnabled === 'boolean'
+        ? existing.cloudShareEnabled
+        : true,
+    ...(existing?.lastSyncedToTeacherAt
+      ? { lastSyncedToTeacherAt: existing.lastSyncedToTeacherAt }
+      : {}),
+    ...(existing?.lastTeacherSeenAt
+      ? { lastTeacherSeenAt: existing.lastTeacherSeenAt }
+      : {}),
+  };
+}
+
+async function resolvePinHashInput(pinOrHash: string): Promise<string> {
+  const trimmed = pinOrHash.trim();
+  if (!trimmed) return '';
+  if (isSha256Hex(trimmed)) return trimmed.toLowerCase();
+  return hashTeacherPin(trimmed);
+}
+
+function translateTeacherRpcErrorAr(rawMessage: string, code?: string): string {
+  const upperCode = (code ?? '').toUpperCase();
+  const msg = rawMessage.toLowerCase();
+
+  if (
+    upperCode === '42883' ||
+    upperCode === '42P01' ||
+    upperCode === 'PGRST202' ||
+    msg.includes('could not find the function') ||
+    msg.includes('does not exist') ||
+    msg.includes('schema cache')
+  ) {
+    return 'خدمة غرفة إشراف المعلم غير مفعّلة في قاعدة البيانات بعد. نفّذ ملف supabase/migrations/20261128000002_teacher_monitor_links.sql في Supabase SQL Editor.';
+  }
+  if (upperCode === 'ROOM_NOT_FOUND') {
+    return 'لم يتم العثور على غرفة طالب بهذا الكود. تأكد من كتابة كود الغرفة أو اطلب من الطالب الضغط على مزامنة المعلم أولاً.';
+  }
+  if (upperCode === 'INVALID_PIN') {
+    return 'رمز الدخول (PIN) غير صحيح لهذه الغرفة. تحقق من الرمز وحاول مجدداً.';
+  }
+  if (upperCode === 'INVALID_DIRECTIVE') {
+    return 'بيانات التوجيه غير مكتملة. اكتب ملاحظة واضحة للطالب قبل الإرسال.';
+  }
+  if (upperCode === 'INVALID_PIN_FORMAT') {
+    return 'الرمز السري الجديد قصير جداً أو غير صالح. استخدم ٤ أرقام أو أحرف على الأقل.';
+  }
+  if (upperCode === 'INVALID_INPUT') {
+    return 'تأكد من إدخال كود الغرفة ورمز الدخول بشكل صحيح.';
+  }
+  if (msg.includes('fetch') || msg.includes('network')) {
+    return 'تعذر الاتصال بخادم Supabase. تحقق من الإنترنت وصحة رابط المشروع.';
+  }
+  return `تعذر إتمام عملية بوابة المعلم: ${rawMessage}`;
+}
+
+export async function upsertStudentMonitorSnapshot(
+  roomCode: string,
+  pinHash: string,
+  state: AppState,
+  clientOverride?: SupabaseClient | null,
+): Promise<UpsertTeacherMonitorResult> {
+  const cleanRoom = roomCode.trim().toUpperCase();
+  const cleanPinHash = pinHash.trim();
+  if (!cleanRoom || !cleanPinHash) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      errorAr: 'كود غرفة المعلم أو رمز الحماية مفقود.',
+    };
+  }
+
+  const client =
+    clientOverride !== undefined ? clientOverride : getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorAr: NOT_CONFIGURED_ERROR_AR };
+  }
+
+  const cloudSafeState = sanitizeStateForCloud(state);
+
+  try {
+    const { data, error } = await client.rpc('upsert_student_monitor_snapshot', {
+      p_room_code: cleanRoom,
+      p_teacher_pin_hash: cleanPinHash,
+      p_student_state: cloudSafeState,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        code: error.code,
+        errorAr: translateTeacherRpcErrorAr(error.message, error.code),
+      };
+    }
+
+    const res = isPlainObject(data) ? data : null;
+    if (!res || res.ok !== true) {
+      const errCode = typeof res?.code === 'string' ? res.code : undefined;
+      const errMsg =
+        typeof res?.error === 'string' ? res.error : 'Snapshot sync failed';
+      return {
+        ok: false,
+        code: errCode,
+        errorAr: translateTeacherRpcErrorAr(errMsg, errCode),
+      };
+    }
+
+    return {
+      ok: true,
+      roomCode: typeof res.room_code === 'string' ? res.room_code : cleanRoom,
+      updatedAt:
+        typeof res.updated_at === 'string'
+          ? res.updated_at
+          : new Date().toISOString(),
+      teacherDirectives: sanitizeTeacherDirectives(res.teacher_directives),
+      teacherName:
+        typeof res.teacher_name === 'string' ? res.teacher_name : undefined,
+      lastTeacherSeenAt:
+        typeof res.last_teacher_seen_at === 'string'
+          ? res.last_teacher_seen_at
+          : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorAr: translateTeacherRpcErrorAr(
+        err instanceof Error ? err.message : 'Unknown teacher sync error',
+      ),
+    };
+  }
+}
+
+export async function fetchTeacherMonitorView(
+  roomCode: string,
+  pin: string,
+  clientOverride?: SupabaseClient | null,
+): Promise<FetchTeacherMonitorViewResult> {
+  const cleanRoom = roomCode.trim().toUpperCase();
+  const pinHash = await resolvePinHashInput(pin);
+  if (!cleanRoom || !pinHash) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      errorAr: 'يرجى إدخال كود الغرفة ورمز المعلم (PIN).',
+    };
+  }
+
+  const client =
+    clientOverride !== undefined ? clientOverride : getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorAr: NOT_CONFIGURED_ERROR_AR };
+  }
+
+  try {
+    const { data, error } = await client.rpc('fetch_teacher_monitor_view', {
+      p_room_code: cleanRoom,
+      p_teacher_pin_hash: pinHash,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        code: error.code,
+        errorAr: translateTeacherRpcErrorAr(error.message, error.code),
+      };
+    }
+
+    const res = isPlainObject(data) ? data : null;
+    if (!res || res.ok !== true) {
+      const errCode = typeof res?.code === 'string' ? res.code : undefined;
+      const errMsg =
+        typeof res?.error === 'string' ? res.error : 'Teacher fetch failed';
+      return {
+        ok: false,
+        code: errCode,
+        errorAr: translateTeacherRpcErrorAr(errMsg, errCode),
+      };
+    }
+
+    const updatedAt =
+      typeof res.updated_at === 'string'
+        ? res.updated_at
+        : new Date().toISOString();
+    const hydrated = hydrateCloudState(res.student_state, updatedAt);
+    if (!hydrated) {
+      return {
+        ok: false,
+        errorAr: 'بيانات الطالب المحفوظة في هذه الغرفة غير صالحة أو ناقصة.',
+      };
+    }
+
+    const remoteDirectives = sanitizeTeacherDirectives(res.teacher_directives);
+    const mergedDirectives = mergeTeacherDirectives(
+      remoteDirectives,
+      hydrated.teacherDirectives,
+    );
+    const teacherName =
+      typeof res.teacher_name === 'string' ? res.teacher_name : undefined;
+    const lastTeacherSeenAt =
+      typeof res.last_teacher_seen_at === 'string'
+        ? res.last_teacher_seen_at
+        : undefined;
+
+    const enrichedState: AppState = {
+      ...hydrated,
+      teacherDirectives: mergedDirectives,
+      teacherMonitor: hydrated.teacherMonitor
+        ? {
+            ...hydrated.teacherMonitor,
+            ...(teacherName ? { teacherNameAr: teacherName } : {}),
+            ...(lastTeacherSeenAt ? { lastTeacherSeenAt } : {}),
+          }
+        : {
+            roomCode: cleanRoom,
+            teacherPinHash: pinHash,
+            studentNameAr: hydrated.settings.userName || 'حسام',
+            cloudShareEnabled: true,
+            ...(teacherName ? { teacherNameAr: teacherName } : {}),
+            ...(lastTeacherSeenAt ? { lastTeacherSeenAt } : {}),
+          },
+    };
+
+    return {
+      ok: true,
+      roomCode: typeof res.room_code === 'string' ? res.room_code : cleanRoom,
+      state: enrichedState,
+      teacherDirectives: mergedDirectives,
+      teacherName,
+      lastTeacherSeenAt,
+      updatedAt,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorAr: translateTeacherRpcErrorAr(
+        err instanceof Error ? err.message : 'Unknown teacher view error',
+      ),
+    };
+  }
+}
+
+export async function submitTeacherDirectiveToCloud(
+  roomCode: string,
+  pin: string,
+  teacherName: string,
+  directive: TeacherDirective,
+  clientOverride?: SupabaseClient | null,
+): Promise<SubmitTeacherDirectiveResult> {
+  const cleanRoom = roomCode.trim().toUpperCase();
+  const pinHash = await resolvePinHashInput(pin);
+  if (!cleanRoom || !pinHash) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      errorAr: 'يرجى إدخال كود الغرفة ورمز المعلم لإرسال التوجيه.',
+    };
+  }
+
+  const client =
+    clientOverride !== undefined ? clientOverride : getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorAr: NOT_CONFIGURED_ERROR_AR };
+  }
+
+  const cleanDirective = sanitizeTeacherDirectives([directive])[0];
+  if (!cleanDirective) {
+    return {
+      ok: false,
+      code: 'INVALID_DIRECTIVE',
+      errorAr: 'اكتب نص التوجيه للطالب قبل الإرسال.',
+    };
+  }
+
+  try {
+    const { data, error } = await client.rpc('submit_teacher_directive', {
+      p_room_code: cleanRoom,
+      p_teacher_pin_hash: pinHash,
+      p_teacher_name: teacherName.trim() || cleanDirective.teacherName,
+      p_directive: cleanDirective,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        code: error.code,
+        errorAr: translateTeacherRpcErrorAr(error.message, error.code),
+      };
+    }
+
+    const res = isPlainObject(data) ? data : null;
+    if (!res || res.ok !== true) {
+      const errCode = typeof res?.code === 'string' ? res.code : undefined;
+      const errMsg =
+        typeof res?.error === 'string' ? res.error : 'Submit directive failed';
+      return {
+        ok: false,
+        code: errCode,
+        errorAr: translateTeacherRpcErrorAr(errMsg, errCode),
+      };
+    }
+
+    return {
+      ok: true,
+      roomCode: typeof res.room_code === 'string' ? res.room_code : cleanRoom,
+      teacherDirectives: sanitizeTeacherDirectives(res.teacher_directives),
+      teacherName:
+        typeof res.teacher_name === 'string' ? res.teacher_name : undefined,
+      lastTeacherSeenAt:
+        typeof res.last_teacher_seen_at === 'string'
+          ? res.last_teacher_seen_at
+          : undefined,
+      updatedAt:
+        typeof res.updated_at === 'string'
+          ? res.updated_at
+          : new Date().toISOString(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorAr: translateTeacherRpcErrorAr(
+        err instanceof Error ? err.message : 'Unknown directive error',
+      ),
+    };
+  }
+}
+
+export async function rotateTeacherMonitorPin(
+  roomCode: string,
+  oldPin: string,
+  newPin: string,
+  clientOverride?: SupabaseClient | null,
+): Promise<RotateTeacherPinResult> {
+  const cleanRoom = roomCode.trim().toUpperCase();
+  const cleanNewRaw = newPin.trim();
+  if (!cleanRoom || !oldPin.trim() || cleanNewRaw.length < 4) {
+    return {
+      ok: false,
+      code: 'INVALID_PIN_FORMAT',
+      errorAr: 'يجب أن يتكون رمز المعلم الجديد من ٤ أرقام أو أحرف على الأقل.',
+    };
+  }
+
+  const oldPinHash = await resolvePinHashInput(oldPin);
+  const newPinHash = await resolvePinHashInput(cleanNewRaw);
+
+  const client =
+    clientOverride !== undefined ? clientOverride : getSupabaseClient();
+  if (!client) {
+    return { ok: false, errorAr: NOT_CONFIGURED_ERROR_AR };
+  }
+
+  try {
+    const { data, error } = await client.rpc('rotate_teacher_pin', {
+      p_room_code: cleanRoom,
+      p_old_pin_hash: oldPinHash,
+      p_new_pin_hash: newPinHash,
+    });
+
+    if (error) {
+      return {
+        ok: false,
+        code: error.code,
+        errorAr: translateTeacherRpcErrorAr(error.message, error.code),
+      };
+    }
+
+    const res = isPlainObject(data) ? data : null;
+    if (!res || res.ok !== true) {
+      const errCode = typeof res?.code === 'string' ? res.code : undefined;
+      const errMsg =
+        typeof res?.error === 'string' ? res.error : 'PIN rotation failed';
+      return {
+        ok: false,
+        code: errCode,
+        errorAr: translateTeacherRpcErrorAr(errMsg, errCode),
+      };
+    }
+
+    return {
+      ok: true,
+      roomCode: typeof res.room_code === 'string' ? res.room_code : cleanRoom,
+      newPinHash,
+      updatedAt:
+        typeof res.updated_at === 'string'
+          ? res.updated_at
+          : new Date().toISOString(),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorAr: translateTeacherRpcErrorAr(
+        err instanceof Error ? err.message : 'Unknown PIN rotation error',
+      ),
+    };
+  }
+}
+
+const SHARE_TOKEN_PREFIX = 'HEA1.';
+
+function encodeUtf8Base64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+function decodeUtf8Base64Url(encoded: string): string {
+  const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/**
+ * Encodes a scrubbed `AppState` snapshot (stripped of all `apiKeys` and secrets)
+ * into a portable URL-safe token for instant offline/WhatsApp sharing with a teacher.
+ */
+export function encodeShareableMonitorToken(state: AppState): string {
+  const safeState = sanitizeStateForCloud(state);
+  const json = JSON.stringify({
+    v: 1,
+    t: 'hea-snap',
+    state: safeState,
+  });
+  return `${SHARE_TOKEN_PREFIX}${encodeUtf8Base64Url(json)}`;
+}
+
+/**
+ * Decodes and hydrates a shareable teacher monitor token produced by `encodeShareableMonitorToken`.
+ */
+export function decodeShareableMonitorToken(
+  token: string,
+): DecodeShareableMonitorTokenResult {
+  const trimmed = token.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      errorAr: 'كود المتابعة فارغ. الصق الكود الكامل المرسل من الطالب.',
+    };
+  }
+
+  const payloadPart = trimmed.startsWith(SHARE_TOKEN_PREFIX)
+    ? trimmed.slice(SHARE_TOKEN_PREFIX.length)
+    : trimmed.startsWith('HEA1:')
+      ? trimmed.slice(5)
+      : trimmed;
+
+  try {
+    const json = decodeUtf8Base64Url(payloadPart);
+    const parsed: unknown = JSON.parse(json);
+    const candidate =
+      isPlainObject(parsed) && 'state' in parsed ? parsed.state : parsed;
+    const hydrated = hydrateCloudState(candidate);
+    if (!hydrated) {
+      return {
+        ok: false,
+        errorAr: 'كود المتابعة غير صالح أو ناقص. اطلب من الطالب إعادة نسخ الكود كاملاً.',
+      };
+    }
+    return { ok: true, state: hydrated };
+  } catch {
+    return {
+      ok: false,
+      errorAr: 'تعذر فك كود المتابعة. تأكد من نسخه كاملاً بدون حذف أو إضافة مسافات.',
+    };
+  }
 }

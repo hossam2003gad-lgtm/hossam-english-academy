@@ -316,6 +316,55 @@ describe('appRouter', () => {
       expect(
         getDocumentTitleForRoute({ tab: 'profile', profileSubView: 'settings' }),
       ).toBe('أكاديمية حسام — الإعدادات والحساب السحابي');
+      expect(
+        getDocumentTitleForRoute({
+          tab: 'today',
+          entryRole: 'teacher',
+          teacherRoom: 'HOSSAM-7K',
+        }),
+      ).toBe('أكاديمية حسام — بوابة المعلم المشرف');
+    });
+
+    it('parses, serializes, and round-trips ?role=teacher&room=HOSSAM-7K cleanly while keeping default student routes clean', () => {
+      expect(parseAppRouteFromLocation('/', '?role=teacher&room=HOSSAM-7K')).toEqual({
+        tab: 'today',
+        entryRole: 'teacher',
+        teacherRoom: 'HOSSAM-7K',
+      });
+
+      expect(
+        parseAppRouteFromLocation('/progress', '?role=teacher&room=HOSSAM-7K'),
+      ).toEqual({
+        tab: 'profile',
+        profileSubView: 'achievements',
+        entryRole: 'teacher',
+        teacherRoom: 'HOSSAM-7K',
+      });
+
+      const teacherRoute: AppRouteState = {
+        tab: 'today',
+        entryRole: 'teacher',
+        teacherRoom: 'HOSSAM-7K',
+      };
+      const builtTeacher = buildPathFromAppRoute(
+        teacherRoute,
+        'hossam-english-academy.vercel.app',
+      );
+      expect(builtTeacher).toBe('/?role=teacher&room=HOSSAM-7K');
+      const { pathname, search } = splitPathAndSearch(builtTeacher);
+      expect(
+        parseAppRouteFromLocation(pathname, search, 'hossam-english-academy.vercel.app'),
+      ).toEqual(teacherRoute);
+
+      expect(buildPathFromAppRoute({ tab: 'today' })).toBe('/');
+      expect(buildRouteSignature({ tab: 'today' })).not.toBe(
+        buildRouteSignature(teacherRoute),
+      );
+      expect(
+        buildRouteSignature({ tab: 'today', entryRole: 'teacher', teacherRoom: 'HOSSAM-7K' }),
+      ).not.toBe(
+        buildRouteSignature({ tab: 'today', entryRole: 'teacher', teacherRoom: 'OTHER-9Z' }),
+      );
     });
   });
 });

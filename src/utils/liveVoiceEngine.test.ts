@@ -1,7 +1,13 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoomEvent } from 'livekit-client';
+import { LiveVoiceCallModal } from '@/components/LiveVoiceCallModal';
+import { INTERACTIVE_LESSONS } from '@/data/lessons';
 import { createInitialAppState } from '@/utils/scheduler';
 import {
+  buildLiveVoiceSystemPrompt,
+  collapseRepeatedTranscriptPhrases,
   createLiveVoiceController,
   encodePcm16ToWavBlob,
   evaluateEndOfUtteranceGraceMs,
@@ -9,6 +15,7 @@ import {
   extractIncrementalSpeechTranscript,
   extractSpeakableEnglishFromReply,
   float32ToBase64Pcm16,
+  normalizeBilingualTurnText,
   pcm16Base64ToFloat32,
   shouldAcceptBargeIn,
   splitSentencesForStreaming,
@@ -888,5 +895,569 @@ describe('LiveVoiceEngine: EOU Turn Detector, Barge-In Guard, PCM Codecs & Track
     expect(chatUserMessages[2]).toBe('Typed message instead');
 
     await controller.stop();
+  });
+
+  it('collapses overlapping cumulative prefixes and repeated phrase echoes cleanly', () => {
+    expect(collapseRepeatedTranscriptPhrases('hi how are you hi how are you')).toBe(
+      'hi how are you',
+    );
+    expect(collapseRepeatedTranscriptPhrases('Book Book Book')).toBe('Book');
+    expect(collapseRepeatedTranscriptPhrases('I am fine I am fine today')).toBe(
+      'I am fine today',
+    );
+    // Preserves legitimate natural 2-word expressions
+    expect(collapseRepeatedTranscriptPhrases('bye bye')).toBe('bye bye');
+    expect(collapseRepeatedTranscriptPhrases('I had had enough')).toBe('I had had enough');
+
+    // Prompt scenario: "hi how are you" followed by "hi how are you hi how are you"
+    expect(
+      extractIncrementalSpeechTranscript(
+        [
+          { isFinal: false, 0: { transcript: 'hi how are you' } },
+          { isFinal: true, 0: { transcript: 'hi how are you hi how are you' } },
+        ],
+        0,
+      ),
+    ).toEqual({
+      text: 'hi how are you',
+      resultsLength: 2,
+    });
+
+    // Cumulative prefix expansion replaces prior shorter segment cleanly
+    expect(
+      extractIncrementalSpeechTranscript(
+        [
+          { isFinal: false, 0: { transcript: 'hi how' } },
+          { isFinal: false, 0: { transcript: 'hi how are you' } },
+          { isFinal: true, 0: { transcript: 'hi how are you I am fine' } },
+        ],
+        0,
+      ),
+    ).toEqual({
+      text: 'hi how are you I am fine',
+      resultsLength: 3,
+    });
+
+    // Partial suffix-prefix word overlap across segments collapses cleanly
+    expect(
+      extractIncrementalSpeechTranscript(
+        [
+          { isFinal: true, 0: { transcript: 'I want to practice' } },
+          { isFinal: true, 0: { transcript: 'to practice speaking English' } },
+        ],
+        0,
+      ),
+    ).toEqual({
+      text: 'I want to practice speaking English',
+      resultsLength: 2,
+    });
+  });
+
+  it('strictly separates textEn/textAr without markdown leaks in normalizeBilingualTurnText, Track 0, Track 1, and buildLiveVoiceSystemPrompt', async () => {
+    // Arabic-only replies stay in textAr and never duplicate into LTR textEn
+    expect(normalizeBilingualTurnText('**ممتاز جداً!** واصل التحدث الآن.')).toEqual({
+      textEn: '',
+      textAr: 'ممتاز جداً! واصل التحدث الآن.',
+    });
+
+    // Mixed single-line English + Arabic sentence separates cleanly without duplicating English
+    expect(
+      normalizeBilingualTurnText(
+        '**Hi Hossam!** How are you? مرحباً حسام! كيف حالك اليوم؟',
+      ),
+    ).toEqual({
+      textEn: 'Hi Hossam! How are you?',
+      textAr: 'مرحباً حسام! كيف حالك اليوم؟',
+    });
+
+    // System prompt strictly forbids markdown and emojis
+    const baseState = createInitialAppState();
+    const promptA0 = buildLiveVoiceSystemPrompt({
+      state: baseState,
+      lesson: INTERACTIVE_LESSONS[0],
+    });
+    expect(promptA0).toContain('NEVER use markdown characters');
+    const promptA2 = buildLiveVoiceSystemPrompt({
+      state: {
+        ...baseState,
+        settings: { ...baseState.settings, currentLevel: 'A2-B1' },
+        completedLessonIds: ['l1', 'l2', 'l3', 'l4'],
+      },
+      lesson: INTERACTIVE_LESSONS[6],
+    });
+    expect(promptA2).toContain('NEVER use markdown characters');
+
+    // Track 0 (LiveKit) TranscriptionReceived & DataReceived sanitize markdown + separate BiDi
+    vi.resetModules();
+    const handlers = new Map<string, Array<(...args: unknown[]) => void>>();
+    class MockRoom {
+      localParticipant = {
+        identity: 'learner-hossam',
+        setMicrophoneEnabled: vi.fn().mockResolvedValue(undefined),
+        publishData: vi.fn().mockResolvedValue(undefined),
+      };
+      on(event: string, cb: (...args: unknown[]) => void) {
+        const list = handlers.get(event) ?? [];
+        list.push(cb);
+        handlers.set(event, list);
+        return this;
+      }
+      removeAllListeners() {
+        handlers.clear();
+        return this;
+      }
+      connect = vi.fn().mockResolvedValue(undefined);
+      startAudio = vi.fn().mockResolvedValue(undefined);
+      disconnect = vi.fn().mockResolvedValue(undefined);
+    }
+
+    vi.doMock('livekit-client', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('livekit-client')>();
+      return { ...actual, Room: MockRoom };
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            configured: true,
+            url: 'wss://hossam.livekit.cloud',
+            token: 'eyJhbGciOiJIUzI1NiJ9.mock.sig',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+
+    const { createLiveVoiceController: createFreshController } = await import(
+      '@/utils/liveVoiceEngine'
+    );
+    const partialAi: string[] = [];
+    const lkController = createFreshController({
+      state: createInitialAppState(),
+      onLivePartialAssistantText: (txt) => partialAi.push(txt),
+    });
+    await lkController.start();
+
+    const txHandlers = handlers.get(RoomEvent.TranscriptionReceived) ?? [];
+    txHandlers.forEach((fn) =>
+      fn(
+        [
+          {
+            id: 'seg-md',
+            text: '**Welcome back!** *(أهلاً بعودتك)*',
+            language: 'en',
+            startTime: 0,
+            endTime: 1,
+            final: false,
+            firstReceivedTime: 0,
+            lastReceivedTime: 1,
+          },
+        ],
+        { identity: 'ai-agent-worker' },
+      ),
+    );
+    const dataHandlers = handlers.get(RoomEvent.DataReceived) ?? [];
+    dataHandlers.forEach((fn) =>
+      fn(
+        new TextEncoder().encode(
+          JSON.stringify({
+            type: 'transcript',
+            role: 'assistant',
+            textEn: '**Good job!** *(رائع)*',
+            textAr: '**عمل ممتاز!**',
+            final: true,
+          }),
+        ),
+      ),
+    );
+
+    const lkTurns = lkController.getTranscript();
+    expect(lkTurns[0].textEn).toBe('Welcome back!');
+    expect(lkTurns[0].textAr).toBe('أهلاً بعودتك');
+    expect(lkTurns[1].textEn).toBe('Good job!');
+    expect(lkTurns[1].textAr).toBe('عمل ممتاز!');
+    expect(partialAi[0]).toBe('Welcome back!');
+    await lkController.stop();
+
+    // Track 1 (Gemini Live) outputTranscription strips markdown & separates Arabic guidance
+    vi.resetModules();
+    let liveCallbacks: {
+      onopen?: () => void;
+      onmessage?: (msg: unknown) => void;
+    } = {};
+
+    vi.doMock('@google/genai', () => ({
+      Modality: { AUDIO: 'AUDIO' },
+      GoogleGenAI: class {
+        live = {
+          connect: vi.fn(async (opts: { callbacks: typeof liveCallbacks }) => {
+            liveCallbacks = opts.callbacks;
+            liveCallbacks.onopen?.();
+            return {
+              sendRealtimeInput: vi.fn(),
+              sendClientContent: vi.fn(),
+              close: vi.fn(),
+            };
+          }),
+        };
+      },
+    }));
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/livekit-token')) {
+          return new Response(JSON.stringify({ ok: false, configured: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        if (url.includes('/api/live-token')) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              configured: true,
+              token: 'ephemeral-mock-token',
+              model: 'models/gemini-3.8-live',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    const { createLiveVoiceController: createTrack1Controller } = await import(
+      '@/utils/liveVoiceEngine'
+    );
+    const geminiPartials: string[] = [];
+    const glController = createTrack1Controller({
+      state: createInitialAppState(),
+      onLivePartialAssistantText: (t) => geminiPartials.push(t),
+    });
+    await glController.start();
+    expect(glController.getTrack()).toBe('gemini-live');
+
+    liveCallbacks.onmessage?.({
+      setupComplete: true,
+      serverContent: {
+        outputTranscription: { text: '**Nice work!** ' },
+      },
+    });
+    liveCallbacks.onmessage?.({
+      serverContent: {
+        outputTranscription: { text: 'How are you? *(قل: أنا بخير)*' },
+        turnComplete: true,
+      },
+    });
+
+    const glTurns = glController.getTranscript();
+    expect(glTurns).toHaveLength(1);
+    expect(glTurns[0].textEn).toBe('Nice work! How are you?');
+    expect(glTurns[0].textAr).toBe('قل: أنا بخير');
+    expect(glTurns[0].textEn).not.toContain('**');
+    expect(geminiPartials.every((p) => !p.includes('**'))).toBe(true);
+    await glController.stop();
+  });
+
+  it('enforces 450ms acoustic tail cooldown after TTS stops and cleanly handles Push-to-Talk & mute without resurrecting stale interim text', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+
+    try {
+      type SpeechRecEv = { results: ArrayLike<{ isFinal?: boolean; 0?: { transcript: string } }> };
+      interface MockSpeechRecInstance {
+        lang: string;
+        continuous: boolean;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: SpeechRecEv) => void) | null;
+        onerror: ((ev: { error?: string }) => void) | null;
+        onend: (() => void) | null;
+        start: ReturnType<typeof vi.fn>;
+        stop: ReturnType<typeof vi.fn>;
+        abort: ReturnType<typeof vi.fn>;
+      }
+
+      const recInstances: MockSpeechRecInstance[] = [];
+      class MockSpeechRecognition implements MockSpeechRecInstance {
+        lang = 'en-US';
+        continuous = false;
+        interimResults = false;
+        maxAlternatives = 1;
+        onresult: ((ev: SpeechRecEv) => void) | null = null;
+        onerror: ((ev: { error?: string }) => void) | null = null;
+        onend: (() => void) | null = null;
+        start = vi.fn();
+        stop = vi.fn();
+        abort = vi.fn();
+        constructor() {
+          recInstances.push(this);
+        }
+      }
+
+      interface MockUtterance {
+        text: string;
+        onstart: (() => void) | null;
+        onend: (() => void) | null;
+        onerror: (() => void) | null;
+      }
+      const spokenUtterances: MockUtterance[] = [];
+      class MockSpeechSynthesisUtterance implements MockUtterance {
+        text: string;
+        lang = 'en-US';
+        rate = 1;
+        pitch = 1;
+        voice: unknown = null;
+        onstart: (() => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      }
+
+      const vadPauseSpy = vi.fn().mockResolvedValue(undefined);
+      const vadStartSpy = vi.fn().mockResolvedValue(undefined);
+      let vadCallbacks: {
+        onSpeechEnd?: (audio: Float32Array) => void;
+      } = {};
+
+      vi.doMock('@ricky0123/vad-web', () => ({
+        MicVAD: {
+          new: vi.fn(async (opts: typeof vadCallbacks) => {
+            vadCallbacks = opts;
+            return {
+              start: vadStartSpy,
+              pause: vadPauseSpy,
+              destroy: vi.fn().mockResolvedValue(undefined),
+            };
+          }),
+        },
+      }));
+
+      vi.stubGlobal('SpeechSynthesisUtterance', MockSpeechSynthesisUtterance);
+      vi.stubGlobal('window', {
+        webkitSpeechRecognition: MockSpeechRecognition,
+        speechSynthesis: {
+          getVoices: () => [],
+          cancel: vi.fn(),
+          speak: vi.fn((u: MockUtterance) => {
+            spokenUtterances.push(u);
+          }),
+        },
+      });
+      vi.stubGlobal('navigator', {
+        mediaDevices: {
+          getUserMedia: vi.fn().mockResolvedValue({
+            getTracks: () => [{ stop: vi.fn() }],
+          }),
+        },
+      });
+
+      const chatUserMessages: string[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.includes('/api/livekit-token')) {
+            return new Response(JSON.stringify({ ok: false, configured: false }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          if (url.includes('/api/live-token')) {
+            return new Response(JSON.stringify({ ok: false, configured: false }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          if (url.includes('/api/tts')) {
+            return new Response('unavailable', { status: 404 });
+          }
+          if (url.includes('/api/chat')) {
+            const body = JSON.parse(String(init?.body ?? '{}')) as {
+              messages?: Array<{ role: string; content: string }>;
+            };
+            const lastUser = [...(body.messages ?? [])].reverse().find((m) => m.role === 'user');
+            chatUserMessages.push(lastUser?.content ?? '');
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                reply: '**Well done!** Ready for the next word?\nممتاز يا حسام.',
+                provider: 'groq',
+                model: 'llama-3.3-70b-versatile',
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
+          return new Response('{}', { status: 404 });
+        }),
+      );
+
+      const { createInitialAppState: createFreshState } = await import('@/utils/scheduler');
+      const { createLiveVoiceController: createFreshController } = await import(
+        '@/utils/liveVoiceEngine'
+      );
+
+      const partialUserEvents: string[] = [];
+      const controller = createFreshController({
+        state: createFreshState(),
+        mode: 'daily_chat',
+        onLivePartialUserText: (t) => partialUserEvents.push(t),
+      });
+
+      const drainPendingSpokenSentences = async () => {
+        for (let step = 0; step < 8; step += 1) {
+          let drained = false;
+          while (spokenUtterances.length > 0) {
+            drained = true;
+            spokenUtterances.shift()?.onend?.();
+          }
+          await vi.advanceTimersByTimeAsync(10);
+          if (!drained && spokenUtterances.length === 0) break;
+        }
+      };
+
+      await controller.start();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(spokenUtterances.length).toBeGreaterThanOrEqual(1);
+
+      // Finish all sentences of AI opening greeting -> 450ms acoustic tail cooldown begins
+      await drainPendingSpokenSentences();
+      await vi.advanceTimersByTimeAsync(120);
+
+      // Inside 450ms cooldown: SpeechRecognition must NOT have resumed yet and mic echoes are ignored
+      expect(recInstances).toHaveLength(1);
+      vadCallbacks.onSpeechEnd?.(new Float32Array(4000));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(chatUserMessages).toHaveLength(0);
+
+      // After 450ms cooldown completes -> fresh SpeechRecognition session starts
+      await vi.advanceTimersByTimeAsync(350);
+      expect(recInstances).toHaveLength(2);
+      expect(controller.getPhase()).toBe('listening');
+
+      // Muting during active interim speech detaches SpeechRecognition and suppresses stale resurrection
+      const activeRec = recInstances[1];
+      const staleOnResult = activeRec.onresult;
+      const staleOnEnd = activeRec.onend;
+      staleOnResult?.({
+        results: [{ isFinal: false, 0: { transcript: 'stale half spoken' } }],
+      });
+      expect(partialUserEvents[partialUserEvents.length - 1]).toBe('stale half spoken');
+
+      controller.setMuted(true);
+      expect(activeRec.onresult).toBeNull();
+      expect(activeRec.abort).toHaveBeenCalled();
+      expect(partialUserEvents[partialUserEvents.length - 1]).toBe('');
+      expect(controller.getPhase()).toBe('muted');
+
+      // Attempting to invoke stale captured handlers does not resurrect stale text or spawn new rec
+      staleOnResult?.({
+        results: [{ isFinal: false, 0: { transcript: 'resurrected echo' } }],
+      });
+      staleOnEnd?.();
+      expect(recInstances).toHaveLength(2);
+      expect(partialUserEvents[partialUserEvents.length - 1]).toBe('');
+
+      // Switch to Push-to-Talk mode -> stays muted until pressed
+      controller.setInputMode('push_to_talk');
+      expect(controller.getInputMode()).toBe('push_to_talk');
+      expect(controller.getPhase()).toBe('muted');
+      expect(recInstances).toHaveLength(2);
+
+      // Hold PTT -> starts fresh SpeechRecognition and captures speech
+      controller.setPushToTalkActive(true);
+      expect(controller.isPushToTalkActive()).toBe(true);
+      expect(controller.getPhase()).toBe('listening');
+      expect(recInstances).toHaveLength(3);
+
+      const pttRec = recInstances[2];
+      const stalePttResult = pttRec.onresult;
+      pttRec.onresult?.({
+        results: [{ isFinal: false, 0: { transcript: 'My name is Hossam' } }],
+      });
+
+      // Release PTT -> detaches rec cleanly, clears partial text, sends utterance once
+      controller.setPushToTalkActive(false);
+      expect(controller.isPushToTalkActive()).toBe(false);
+      expect(pttRec.abort).toHaveBeenCalled();
+      expect(pttRec.onresult).toBeNull();
+      expect(partialUserEvents[partialUserEvents.length - 1]).toBe('');
+
+      // Late stale event after PTT release cannot resurrect text
+      stalePttResult?.({
+        results: [{ isFinal: false, 0: { transcript: 'ghost interim text' } }],
+      });
+      expect(partialUserEvents[partialUserEvents.length - 1]).toBe('');
+
+      await vi.advanceTimersByTimeAsync(20);
+      expect(chatUserMessages).toEqual(['My name is Hossam']);
+
+      // Finish AI reply playback + 450ms cooldown -> PTT returns to 'muted' without reopening background mic
+      await drainPendingSpokenSentences();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(controller.getPhase()).toBe('muted');
+      expect(recInstances).toHaveLength(3);
+
+      await controller.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('LiveVoiceCallModal renders level-aware starter chips (A0 vs A2+), Push-to-Talk toggle, and zero colored emojis', () => {
+    const emojiRe =
+      /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D\u20E3]/u;
+
+    const a0State = createInitialAppState();
+    const a0Html = renderToStaticMarkup(
+      createElement(LiveVoiceCallModal, {
+        isOpen: true,
+        state: a0State,
+        lesson: INTERACTIVE_LESSONS[0],
+        inputMode: 'push_to_talk',
+        onClose: vi.fn(),
+      }),
+    );
+
+    expect(a0Html).toContain('Book');
+    expect(a0Html).toContain('Pen');
+    expect(a0Html).toContain('Hello');
+    expect(a0Html).toContain('My name is Hossam');
+    expect(a0Html).not.toContain('In my opinion, daily practice helps a lot.');
+    expect(a0Html).toContain('اضغط للتحدث — أفلت للإرسال');
+    expect(a0Html).toContain('تلقائي (Hands-Free)');
+    expect(a0Html).not.toMatch(emojiRe);
+    expect(a0Html).not.toContain('**');
+
+    const a2State = {
+      ...createInitialAppState(),
+      settings: {
+        ...createInitialAppState().settings,
+        currentLevel: 'A2-B1' as const,
+      },
+      completedLessonIds: ['l1', 'l2', 'l3', 'l4'],
+    };
+    const a2Html = renderToStaticMarkup(
+      createElement(LiveVoiceCallModal, {
+        isOpen: true,
+        state: a2State,
+        lesson: INTERACTIVE_LESSONS[6],
+        inputMode: 'hands_free',
+        onClose: vi.fn(),
+      }),
+    );
+
+    expect(a2Html).toContain('Answer → Add → Ask');
+    expect(a2Html).toContain('In my opinion, daily practice helps a lot.');
+    expect(a2Html).toContain('كتم المايك');
+    expect(a2Html).not.toMatch(emojiRe);
+    expect(a2Html).not.toContain('**');
   });
 });

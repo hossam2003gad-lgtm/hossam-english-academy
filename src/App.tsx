@@ -14,6 +14,7 @@ import type {
   CapstoneExamProgress,
   DailyMood,
   DaySummary,
+  EntryRole,
   EpisodeRange,
   InteractiveLesson,
   LessonDraftProgress,
@@ -25,9 +26,12 @@ import type {
   RescheduleResult,
   StudyActivityBucket,
   StudyTask,
+  TeacherDirective,
+  TeacherMonitorConfig,
   UserSettings,
   VideoResource,
   VideoTimeRange,
+  VoiceSessionMetrics,
 } from '@/types/coach';
 import { CURRICULUM_RESOURCES, PACE_PRESETS } from '@/data/curriculum';
 import {
@@ -43,6 +47,8 @@ import {
 } from '@/data/quizzes';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import {
+  ensureDefaultTeacherMonitorConfig,
+  fetchTeacherMonitorView,
   getCurrentSession,
   linkEmailPasswordToCloudAccount,
   onCloudAuthStateChange,
@@ -53,6 +59,7 @@ import {
   signInWithEmail,
   signOutCloud,
   signUpWithEmail,
+  upsertStudentMonitorSnapshot,
   type CloudAuthResult,
   type CloudSignOutResult,
   type PushCloudStateResult,
@@ -61,8 +68,11 @@ import {
 const CLOUD_OPT_OUT_KEY = 'hossam_english_cloud_opt_out_v1';
 const THEME_STORAGE_KEY = 'hea-theme-v2';
 const LEGACY_THEME_STORAGE_KEY = 'hossam-english-theme';
+const SESSION_ROLE_KEY = 'hea-session-role-v1';
+const REMEMBER_STUDENT_KEY = 'hea-remember-student-v1';
 
 import {
+  acknowledgeTeacherDirective,
   adaptScheduleToProgress,
   addCustomResource,
   addDays,
@@ -70,6 +80,7 @@ import {
   applyAiBrainPlanChanges,
   applyPlanEvolution,
   applyStreakFreezeIfNeeded,
+  applyTeacherDirectiveToState,
   generateWeeklyGrowthReport,
   getCurrentStreakDays,
   getDaySummaries,
@@ -77,6 +88,7 @@ import {
   getLearnerProgressReport,
   getScheduleMetrics,
   markSegmentWatched,
+  rebalancePlanMicroCadence,
   recordActiveStudySeconds,
   recordAiLessonVerification,
   recordCapstoneExamProgress,
@@ -90,6 +102,7 @@ import {
   recordSiteActivityEvent,
   recordTypingResult,
   recordVideoWatchProgress,
+  recordVoiceSessionTelemetry,
   removeCustomResource,
   reorderPlanByLiveProgress,
   rescheduleOnDelay,
@@ -151,6 +164,8 @@ import { AiTutorChat } from '@/components/AiTutorChat';
 import { WorkEnglishHub } from '@/components/WorkEnglishHub';
 import { TypingSpeedLab } from '@/components/TypingSpeedLab';
 import { LiveVoiceCallModal } from '@/components/LiveVoiceCallModal';
+import { EntryRoleGate, type EnterTeacherPayload } from '@/components/EntryRoleGate';
+import { TeacherMonitorPortal } from '@/components/TeacherMonitorPortal';
 import { SpeakingVoiceBar } from '@/components/MotionPrimitives';
 import {
   buildPathFromAppRoute,
@@ -188,6 +203,128 @@ function readInitialAppTheme(): 'light' | 'dark' {
     // Ignore storage errors
   }
   return 'light';
+}
+
+function readRememberStudentFlag(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(REMEMBER_STUDENT_KEY) === '1';
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return false;
+}
+
+function readInitialEntryRole(initialRoute: AppRouteState): EntryRole | null {
+  if (initialRoute.entryRole === 'teacher') {
+    return null;
+  }
+  try {
+    if (typeof window !== 'undefined') {
+      if (window.sessionStorage?.getItem(SESSION_ROLE_KEY) === 'student') {
+        return 'student';
+      }
+      if (window.localStorage?.getItem(REMEMBER_STUDENT_KEY) === '1') {
+        return 'student';
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function buildTeacherSyncSignature(targetState: AppState): string {
+  const watchedEps = Object.values(targetState.watchedEpisodes ?? {}).reduce(
+    (sum, arr) => sum + arr.length,
+    0,
+  );
+  const watchedSegs = Object.values(targetState.watchedSegments ?? {}).reduce(
+    (sum, arr) => sum + arr.length,
+    0,
+  );
+  const completedTasksCount = targetState.tasks.filter(
+    (t) => t.status === 'completed',
+  ).length;
+  const watchLogsSig = Object.entries(
+    targetState.studyTelemetry?.videoWatchLogs ?? {},
+  )
+    .map(([id, log]) => `${id}:${Math.round(log.watchPct)}`)
+    .sort()
+    .join(',');
+  const directivesSig = (targetState.teacherDirectives ?? [])
+    .map((d) => `${d.id}:${d.status}:${d.updatedAt}`)
+    .join(',');
+
+  return [
+    targetState.teacherMonitor?.roomCode ?? '',
+    targetState.teacherMonitor?.teacherPinHash ?? '',
+    targetState.teacherMonitor?.cloudShareEnabled ? '1' : '0',
+    targetState.settings.learningGoal,
+    targetState.settings.currentLevel,
+    targetState.tasks.length,
+    completedTasksCount,
+    (targetState.completedLessonIds ?? []).length,
+    Object.keys(targetState.aiVerifiedLessons ?? {}).length,
+    Object.keys(targetState.quizProgress ?? {}).length,
+    Object.keys(targetState.checkpointProgress ?? {}).length,
+    Object.keys(targetState.capstoneExams ?? {}).length,
+    (targetState.studyTelemetry?.completedChallengeIds ?? []).length,
+    (targetState.studyTelemetry?.completedVideoIds ?? []).length,
+    (targetState.studyTelemetry?.readBookIds ?? []).length,
+    Object.keys(targetState.typingProgress ?? {}).length,
+    Object.keys(targetState.pronunciationScores ?? {}).length,
+    watchedEps,
+    watchedSegs,
+    watchLogsSig,
+    directivesSig,
+    Math.floor((targetState.studyTelemetry?.totalActiveSeconds ?? 0) / 60),
+  ].join('|');
+}
+
+function mergeIncomingRemoteDirectives(
+  prevState: AppState,
+  remoteDirectives: TeacherDirective[],
+): AppState {
+  if (!remoteDirectives || remoteDirectives.length === 0) return prevState;
+  let nextState = prevState;
+  const existingMap = new Map(
+    (nextState.teacherDirectives ?? []).map((d) => [d.id, d]),
+  );
+
+  for (const remote of remoteDirectives) {
+    const local = existingMap.get(remote.id);
+    if (!local) {
+      if (remote.status === 'active') {
+        nextState = applyTeacherDirectiveToState(nextState, remote);
+      } else {
+        nextState = {
+          ...nextState,
+          teacherDirectives: [remote, ...(nextState.teacherDirectives ?? [])].slice(
+            0,
+            25,
+          ),
+        };
+      }
+      existingMap.set(remote.id, remote);
+      continue;
+    }
+
+    const remoteTs = Date.parse(remote.updatedAt || '') || 0;
+    const localTs = Date.parse(local.updatedAt || '') || 0;
+    if (remoteTs > localTs && remote.status !== local.status) {
+      nextState = {
+        ...nextState,
+        teacherDirectives: (nextState.teacherDirectives ?? []).map((d) =>
+          d.id === remote.id ? remote : d,
+        ),
+      };
+      existingMap.set(remote.id, remote);
+    }
+  }
+
+  return nextState;
 }
 
 function resolveFsrsAsOfDate(currentDate?: string): Date {
@@ -264,6 +401,23 @@ export function App() {
   const initialRoute = initialRouteRef.current;
 
   const [state, setState] = useState<AppState>(() => loadAppState());
+  const [entryRole, setEntryRole] = useState<EntryRole | null>(() =>
+    readInitialEntryRole(initialRoute),
+  );
+  const [teacherGateHint, setTeacherGateHint] = useState<{
+    mode: 'choose' | 'teacher';
+    roomCode?: string;
+  } | null>(() =>
+    initialRoute.entryRole === 'teacher'
+      ? { mode: 'teacher', roomCode: initialRoute.teacherRoom }
+      : null,
+  );
+  const [teacherSession, setTeacherSession] = useState<EnterTeacherPayload | null>(
+    null,
+  );
+  const [rememberStudent, setRememberStudent] = useState<boolean>(() =>
+    readRememberStudentFlag(),
+  );
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialAppTheme);
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialRoute.tab);
   const [subViewReturnTab, setSubViewReturnTab] = useState<'today' | 'profile'>(
@@ -352,9 +506,13 @@ export function App() {
 
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
+  const teacherSessionRef = useRef(teacherSession);
+  teacherSessionRef.current = teacherSession;
   const skipNextPushRef = useRef(false);
   const syncedUserIdRef = useRef<string | null>(null);
   const lastFreezeCheckedDateRef = useRef<string | null>(null);
+  const ensuredTeacherMonitorRef = useRef(false);
+  const lastTeacherSyncSigRef = useRef<string>('');
 
   // Router & Browser History API state refs
   const observedLessonStepRef = useRef<LessonStep | undefined>(
@@ -418,6 +576,18 @@ export function App() {
     } else if (isVoiceSubdomain && activeTab === 'today' && !activeLessonModal) {
       route.openVoice = false;
     }
+    if (entryRole === 'teacher') {
+      route.entryRole = 'teacher';
+      const room = teacherSession?.roomCode ?? state.teacherMonitor?.roomCode;
+      if (room) {
+        route.teacherRoom = room;
+      }
+    } else if (entryRole === null && teacherGateHint?.mode === 'teacher') {
+      route.entryRole = 'teacher';
+      if (teacherGateHint.roomCode) {
+        route.teacherRoom = teacherGateHint.roomCode;
+      }
+    }
     return route;
   }, [
     activeTab,
@@ -433,6 +603,10 @@ export function App() {
     activeLessonInitialStep,
     liveVoiceState.isOpen,
     isVoiceSubdomain,
+    entryRole,
+    teacherSession?.roomCode,
+    state.teacherMonitor?.roomCode,
+    teacherGateHint,
   ]);
 
   const applyRouteToAppState = useCallback(
@@ -510,6 +684,16 @@ export function App() {
           setActiveCapstoneId(targetRoute.quizId);
         } else if (targetRoute.quizId) {
           setActiveQuizId(targetRoute.quizId);
+        }
+      }
+
+      if (targetRoute.entryRole === 'teacher') {
+        setTeacherGateHint({
+          mode: 'teacher',
+          roomCode: targetRoute.teacherRoom,
+        });
+        if (!teacherSessionRef.current) {
+          setEntryRole(null);
         }
       }
 
@@ -704,9 +888,10 @@ export function App() {
     });
   }, [state.settings.currentDate]);
 
-  // Auto-launch app onboarding tour once on first visit to Today tab
+  // Auto-launch app onboarding tour once on first visit to Today tab (Student mode only)
   useEffect(() => {
     if (
+      entryRole !== 'student' ||
       activeTab !== 'today' ||
       activeLessonModal ||
       hasSeenGuidedTour('app_onboarding')
@@ -721,11 +906,17 @@ export function App() {
     }, 750);
 
     return () => window.clearTimeout(timerId);
-  }, [activeTab, activeLessonModal]);
+  }, [entryRole, activeTab, activeLessonModal]);
 
   // Automatic real-time study hours & minutes telemetry heartbeat (15s active ticks while visible)
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (
+      entryRole !== 'student' ||
+      typeof window === 'undefined' ||
+      typeof document === 'undefined'
+    ) {
+      return;
+    }
     const bucketForView: StudyActivityBucket = activeLessonModal
       ? 'lessons'
       : activeTab === 'studio'
@@ -748,7 +939,141 @@ export function App() {
     }, 15_000);
 
     return () => window.clearInterval(intervalId);
-  }, [activeTab, activeLessonModal]);
+  }, [entryRole, activeTab, activeLessonModal]);
+
+  // Ensure default Teacher Monitor config (roomCode + SHA-256 PIN hash) exists in state
+  useEffect(() => {
+    if (ensuredTeacherMonitorRef.current) return;
+    if (state.teacherMonitor?.roomCode && state.teacherMonitor?.teacherPinHash) {
+      ensuredTeacherMonitorRef.current = true;
+      return;
+    }
+    ensuredTeacherMonitorRef.current = true;
+    let cancelled = false;
+    void ensureDefaultTeacherMonitorConfig(
+      state.teacherMonitor,
+      state.settings.userName || state.settings.studentName || 'حسام',
+    ).then((cfg) => {
+      if (cancelled) return;
+      setState((prev) => {
+        if (prev.teacherMonitor?.roomCode && prev.teacherMonitor?.teacherPinHash) {
+          return prev;
+        }
+        return {
+          ...prev,
+          teacherMonitor: cfg,
+        };
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [state.teacherMonitor, state.settings.userName, state.settings.studentName]);
+
+  // Listen to Teacher Monitor config/sync events dispatched from SetupModal inside ProfilePage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleTeacherMonitorUpdate = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          teacherMonitor: TeacherMonitorConfig;
+          remoteDirectives?: TeacherDirective[];
+        }>
+      ).detail;
+      if (!detail?.teacherMonitor) return;
+      setState((prev) => {
+        let next: AppState = {
+          ...prev,
+          teacherMonitor: detail.teacherMonitor,
+          updatedAt: new Date().toISOString(),
+        };
+        if (detail.remoteDirectives && detail.remoteDirectives.length > 0) {
+          next = mergeIncomingRemoteDirectives(next, detail.remoteDirectives);
+        }
+        return next;
+      });
+    };
+    window.addEventListener('hea:teacher-monitor-update', handleTeacherMonitorUpdate);
+    return () => {
+      window.removeEventListener('hea:teacher-monitor-update', handleTeacherMonitorUpdate);
+    };
+  }, []);
+
+  const teacherSyncSignature = useMemo(
+    () => buildTeacherSyncSignature(state),
+    [state],
+  );
+
+  // Debounced background sync to Teacher Monitor Room when cloudShareEnabled + Supabase configured
+  useEffect(() => {
+    if (entryRole !== 'student') return;
+    const monitor = state.teacherMonitor;
+    if (
+      !monitor?.cloudShareEnabled ||
+      !monitor.roomCode ||
+      !monitor.teacherPinHash ||
+      !isSupabaseConfigured()
+    ) {
+      return;
+    }
+    if (teacherSyncSignature === lastTeacherSyncSigRef.current) {
+      return;
+    }
+
+    const timerId = window.setTimeout(() => {
+      const snapshotState = latestStateRef.current;
+      const currentMonitor = snapshotState.teacherMonitor;
+      if (
+        !currentMonitor?.cloudShareEnabled ||
+        !currentMonitor.roomCode ||
+        !currentMonitor.teacherPinHash
+      ) {
+        return;
+      }
+      lastTeacherSyncSigRef.current = buildTeacherSyncSignature(snapshotState);
+      void upsertStudentMonitorSnapshot(
+        currentMonitor.roomCode,
+        currentMonitor.teacherPinHash,
+        snapshotState,
+      ).then((res) => {
+        if (!res.ok) return;
+        setState((prev) => {
+          let next = prev;
+          if (res.teacherDirectives && res.teacherDirectives.length > 0) {
+            next = mergeIncomingRemoteDirectives(next, res.teacherDirectives);
+          }
+          const syncedAt = res.updatedAt ?? new Date().toISOString();
+          const nextMonitor: TeacherMonitorConfig | undefined = next.teacherMonitor
+            ? {
+                ...next.teacherMonitor,
+                lastSyncedToTeacherAt: syncedAt,
+                ...(res.teacherName ? { teacherNameAr: res.teacherName } : {}),
+                ...(res.lastTeacherSeenAt
+                  ? { lastTeacherSeenAt: res.lastTeacherSeenAt }
+                  : {}),
+              }
+            : next.teacherMonitor;
+
+          if (
+            next === prev &&
+            prev.teacherMonitor?.lastSyncedToTeacherAt === syncedAt &&
+            prev.teacherMonitor?.teacherNameAr === nextMonitor?.teacherNameAr &&
+            prev.teacherMonitor?.lastTeacherSeenAt === nextMonitor?.lastTeacherSeenAt
+          ) {
+            return prev;
+          }
+          const updatedState: AppState = {
+            ...next,
+            teacherMonitor: nextMonitor,
+          };
+          lastTeacherSyncSigRef.current = buildTeacherSyncSignature(updatedState);
+          return updatedState;
+        });
+      });
+    }, 1800);
+
+    return () => window.clearTimeout(timerId);
+  }, [entryRole, teacherSyncSignature, state.teacherMonitor, cloudConfigVersion]);
 
   const performPullAndReconcile = useCallback(
     async (
@@ -1716,6 +2041,118 @@ export function App() {
     return summaryAr;
   };
 
+  const handleAcknowledgeTeacherDirective = (directiveId: string) => {
+    setState((prev) => acknowledgeTeacherDirective(prev, directiveId, 'acknowledged'));
+  };
+
+  const handleRebalancePlanMicroCadence = (): string => {
+    const next = rebalancePlanMicroCadence(latestStateRef.current);
+    setState(next);
+    setShowRescheduleBanner(true);
+    return (
+      next.lastReschedule?.summaryAr ??
+      'تم تحسين وتوازن خطتك اليومية في جلسات مركّزة قصيرة (<= 30 دقيقة).'
+    );
+  };
+
+  const handleVoiceCallSummaryMetrics = (metrics: VoiceSessionMetrics) => {
+    setState((prev) => recordVoiceSessionTelemetry(prev, metrics));
+  };
+
+  const handleEnterStudent = ({ rememberOnDevice }: { rememberOnDevice: boolean }) => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage?.setItem(SESSION_ROLE_KEY, 'student');
+        if (rememberOnDevice) {
+          window.localStorage?.setItem(REMEMBER_STUDENT_KEY, '1');
+        } else {
+          window.localStorage?.removeItem(REMEMBER_STUDENT_KEY);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setRememberStudent(rememberOnDevice);
+    setTeacherSession(null);
+    setTeacherGateHint(null);
+    setEntryRole('student');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleEnterTeacher = (payload: EnterTeacherPayload) => {
+    setTeacherSession(payload);
+    setTeacherGateHint(null);
+    setEntryRole('teacher');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSwitchRole = () => {
+    dismissActiveGuidedTour();
+    try {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage?.removeItem(SESSION_ROLE_KEY);
+        window.localStorage?.removeItem(REMEMBER_STUDENT_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setRememberStudent(false);
+    setTeacherSession(null);
+    setTeacherGateHint(null);
+    setLiveVoiceState({ isOpen: false });
+    setEntryRole(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSwitchFromTeacherToStudent = () => {
+    dismissActiveGuidedTour();
+    try {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage?.setItem(SESSION_ROLE_KEY, 'student');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setTeacherSession(null);
+    setTeacherGateHint(null);
+    setEntryRole('student');
+    setSubViewReturnTab('today');
+    setActiveTab('today');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleTeacherUpdateStudentState = (nextStudentState: AppState) => {
+    setTeacherSession((prev) =>
+      prev ? { ...prev, studentState: nextStudentState } : prev,
+    );
+    const activeSource = teacherSessionRef.current?.source;
+    if (activeSource === 'local') {
+      setState((prev) => ({
+        ...nextStudentState,
+        settings: {
+          ...nextStudentState.settings,
+          aiTutor: {
+            ...nextStudentState.settings.aiTutor,
+            apiKeys:
+              nextStudentState.settings.aiTutor?.apiKeys &&
+              Object.keys(nextStudentState.settings.aiTutor.apiKeys).length > 0
+                ? nextStudentState.settings.aiTutor.apiKeys
+                : prev.settings.aiTutor?.apiKeys ?? {},
+          },
+        },
+      }));
+    } else if (
+      activeSource === 'cloud' &&
+      teacherSessionRef.current?.roomCode &&
+      teacherSessionRef.current.roomCode === latestStateRef.current.teacherMonitor?.roomCode &&
+      nextStudentState.teacherDirectives
+    ) {
+      setState((prev) =>
+        mergeIncomingRemoteDirectives(prev, nextStudentState.teacherDirectives ?? []),
+      );
+    }
+  };
+
   const handleImportBackup = (jsonText: string): ImportBackupResult => {
     const res = importBackupJson(jsonText);
     if (res.ok) {
@@ -1853,13 +2290,95 @@ export function App() {
   };
 
   const resolvedHeaderTab: 'today' | 'typing' | 'profile' =
-    activeLessonModal
+    activeLessonModal || activeTab === 'today'
       ? 'today'
       : activeTab === 'typing'
         ? 'typing'
         : activeTab === 'profile'
           ? 'profile'
           : subViewReturnTab;
+
+  const activeTeacherDirectivesCount = useMemo(
+    () =>
+      (state.teacherDirectives ?? []).filter((d) => d.status === 'active').length,
+    [state.teacherDirectives],
+  );
+
+  if (entryRole === null || (entryRole === 'teacher' && !teacherSession)) {
+    return (
+      <EntryRoleGate
+        localState={state}
+        initialMode={teacherGateHint?.mode ?? 'choose'}
+        initialRoomCode={teacherGateHint?.roomCode}
+        initialRememberStudent={rememberStudent}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onEnterStudent={handleEnterStudent}
+        onEnterTeacher={handleEnterTeacher}
+      />
+    );
+  }
+
+  if (entryRole === 'teacher' && teacherSession) {
+    return (
+      <TeacherMonitorPortal
+        studentState={teacherSession.studentState}
+        source={teacherSession.source}
+        roomCode={teacherSession.roomCode ?? state.teacherMonitor?.roomCode}
+        teacherPin={teacherSession.teacherPin}
+        teacherName={teacherSession.teacherName}
+        lastSyncedAt={teacherSession.lastSyncedAt}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onUpdateStudentState={handleTeacherUpdateStudentState}
+        onRefreshFromCloud={
+          teacherSession.source === 'cloud' &&
+          (teacherSession.roomCode ?? state.teacherMonitor?.roomCode) &&
+          teacherSession.teacherPin
+            ? async () => {
+                const targetRoom =
+                  teacherSession.roomCode ?? state.teacherMonitor?.roomCode ?? '';
+                const res = await fetchTeacherMonitorView(
+                  targetRoom,
+                  teacherSession.teacherPin,
+                );
+                if (res.ok && res.state) {
+                  const mergedState: AppState = {
+                    ...res.state,
+                    teacherDirectives:
+                      res.teacherDirectives ?? res.state.teacherDirectives,
+                  };
+                  handleTeacherUpdateStudentState(mergedState);
+                  return { ok: true, state: mergedState };
+                }
+                return { ok: false, errorAr: res.errorAr };
+              }
+            : undefined
+        }
+        onSwitchToStudent={handleSwitchFromTeacherToStudent}
+        onSwitchRole={handleSwitchRole}
+        onPinRotated={(newPin, newPinHash) => {
+          setTeacherSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  teacherPin: newPin,
+                  studentState: prev.studentState.teacherMonitor
+                    ? {
+                        ...prev.studentState,
+                        teacherMonitor: {
+                          ...prev.studentState.teacherMonitor,
+                          teacherPinHash: newPinHash,
+                        },
+                      }
+                    : prev.studentState,
+                }
+              : prev,
+          );
+        }}
+      />
+    );
+  }
 
   return (
     <div dir="rtl" className="min-h-dvh flex flex-col bg-canvas text-ink">
@@ -1903,6 +2422,11 @@ export function App() {
             mode: 'daily_chat',
           })
         }
+        activeRole="student"
+        hasTeacherAlert={
+          activeTeacherDirectivesCount > 0 || Boolean(teacherGateHint?.roomCode)
+        }
+        onSwitchRole={handleSwitchRole}
       />
 
       <main
@@ -2049,6 +2573,8 @@ export function App() {
             }}
             onSubmitPlacementAnswers={handleSubmitPlacementAnswers}
             onReorderPlanByProgress={handleReorderPlanByProgress}
+            onAcknowledgeTeacherDirective={handleAcknowledgeTeacherDirective}
+            onRebalancePlanMicroCadence={handleRebalancePlanMicroCadence}
           />
         ) : null}
 
@@ -2398,6 +2924,7 @@ export function App() {
           onAppendChatMessages={handleAppendChatMessages}
           onUpdateAudioSettings={handleUpdateAudioSettings}
           onSocraticComplete={handleLiveVoiceSocraticComplete}
+          onCallSummaryMetrics={handleVoiceCallSummaryMetrics}
           onClose={() => setLiveVoiceState({ isOpen: false })}
         />
       ) : null}

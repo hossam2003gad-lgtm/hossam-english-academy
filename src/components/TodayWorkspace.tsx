@@ -23,6 +23,7 @@ import {
   Play,
   RefreshCw,
   Sparkles,
+  UserCheck,
 } from 'lucide-react';
 import type {
   AdaptivePlanAnalysis,
@@ -40,6 +41,7 @@ import type {
   PlacementDiagnosticResult,
   StreakFreezeState,
   StudyTask,
+  TeacherDirective,
   VideoResource,
 } from '@/types/coach';
 import {
@@ -145,6 +147,8 @@ export interface TodayWorkspaceProps {
     answers: Record<string, number | 'unknown'>,
   ) => PlacementDiagnosticResult;
   onReorderPlanByProgress?: () => string;
+  onAcknowledgeTeacherDirective?: (directiveId: string) => void;
+  onRebalancePlanMicroCadence?: () => string | void;
 }
 
 const CEFR_RANK: Record<CefrLevel, number> = {
@@ -205,6 +209,8 @@ export function TodayWorkspace({
   onOpenInteractiveChallenges,
   onSubmitPlacementAnswers,
   onReorderPlanByProgress,
+  onAcknowledgeTeacherDirective,
+  onRebalancePlanMicroCadence,
 }: TodayWorkspaceProps) {
   const effectiveMemory = learnerMemory ?? state.learnerMemory;
   const userName = effectiveMemory?.learnerName || state.settings.userName || 'حسام';
@@ -229,6 +235,7 @@ export function TodayWorkspace({
   >(null);
   const [starterChallengeIdx, setStarterChallengeIdx] = useState(0);
   const [reorderFeedbackAr, setReorderFeedbackAr] = useState<string | null>(null);
+  const [microCadenceFeedbackAr, setMicroCadenceFeedbackAr] = useState<string | null>(null);
 
   useEffect(() => {
     if (secondaryTab !== 'ai_observer' || hasSeenGuidedTour('ai_observer')) return;
@@ -519,8 +526,122 @@ export function TodayWorkspace({
 
   const topRecurringError = effectiveMemory?.recurringErrors?.[0];
 
+  const activeTeacherDirectives = useMemo<TeacherDirective[]>(() => {
+    const list = (state.teacherDirectives ?? []).filter((d) => d.status === 'active');
+    return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [state.teacherDirectives]);
+
+  const handleTriggerMicroCadence = () => {
+    const res = onRebalancePlanMicroCadence?.();
+    setMicroCadenceFeedbackAr(
+      typeof res === 'string' && res.trim()
+        ? res
+        : 'تم تحسين وتوازن خطتك اليومية في جلسات مركّزة قصيرة (20–30 دقيقة) مع تدفق متوازن.',
+    );
+    playFeedbackTone('success', audio.soundEffects);
+  };
+
+  const handleStartDirectiveTask = (directive: TeacherDirective) => {
+    const targetLesson = directive.priorityLessonId
+      ? getLessonById(directive.priorityLessonId)
+      : undefined;
+    if (targetLesson) {
+      onOpenLessonModal(targetLesson, 1);
+      return;
+    }
+    const targetResource = directive.priorityLessonId
+      ? getResourceById(directive.priorityLessonId, state.customResources)
+      : undefined;
+    if (targetResource && onOpenStudioResource) {
+      onOpenStudioResource(targetResource.id);
+      return;
+    }
+    onOpenLessonModal(activeUnlockedLesson, nextActiveStage.step);
+  };
+
   return (
     <div className="space-y-6">
+      {/* 0. Active Teacher Directives Card */}
+      {activeTeacherDirectives.length > 0 ? (
+        <section
+          aria-label="توجيه وتكليف جديد من معلمك المشرف"
+          className="space-y-3"
+        >
+          {activeTeacherDirectives.map((directive) => {
+            const priorityLesson = directive.priorityLessonId
+              ? getLessonById(directive.priorityLessonId)
+              : undefined;
+            const priorityResource =
+              !priorityLesson && directive.priorityLessonId
+                ? getResourceById(directive.priorityLessonId, state.customResources)
+                : undefined;
+
+            return (
+              <div
+                key={directive.id}
+                className="studio-card p-4 sm:p-5 border-primary-border bg-primary-tint/35 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                      <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>توجيه وتكليف جديد من معلمك المشرف</span>
+                    </span>
+                    <span className="studio-badge bg-surface text-ink border-border-hairline font-bold">
+                      المعلم: {directive.teacherName || 'المعلم المشرف'}
+                    </span>
+                    {priorityLesson ? (
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                        الأولوية: {priorityLesson.titleAr}
+                      </span>
+                    ) : priorityResource ? (
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                        المصدر المقترح: {priorityResource.titleAr}
+                      </span>
+                    ) : null}
+                    {directive.focusSkillAr ? (
+                      <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border">
+                        المهارة: {directive.focusSkillAr}
+                      </span>
+                    ) : null}
+                    {directive.recommendedLevel ? (
+                      <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+                        المستوى: <bdi dir="ltr">{directive.recommendedLevel}</bdi>
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <p className="text-sm sm:text-base font-bold text-ink leading-relaxed">
+                  {directive.messageAr}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleStartDirectiveTask(directive)}
+                    className="studio-btn studio-btn-primary min-h-[42px] py-2 px-4 text-xs sm:text-sm"
+                  >
+                    <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>ابدأ التكليف المقترح الآن</span>
+                  </button>
+                  {onAcknowledgeTeacherDirective ? (
+                    <button
+                      type="button"
+                      onClick={() => onAcknowledgeTeacherDirective(directive.id)}
+                      className="studio-btn min-h-[42px] py-2 px-4 text-xs sm:text-sm bg-surface"
+                    >
+                      <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
+                      <span>تم الاطلاع</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      ) : null}
+
       {/* 1. Calm 1-on-1 Hero Card — Minimal Buttons, Zero Emojis, Clear Next Action */}
       <section
         data-tour="today-hero-card"
@@ -1065,6 +1186,16 @@ export function TodayWorkspace({
                       </span>
                     </button>
                   ) : null}
+                  {onRebalancePlanMicroCadence ? (
+                    <button
+                      type="button"
+                      onClick={handleTriggerMicroCadence}
+                      className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-surface border-primary-border text-primary"
+                    >
+                      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>تحسين وتوازن الخطة اليومية (جلسات مركّزة قصيرة)</span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
@@ -1076,6 +1207,11 @@ export function TodayWorkspace({
               {evolveFeedbackAr ? (
                 <p role="status" className="text-xs font-bold text-success">
                   {evolveFeedbackAr}
+                </p>
+              ) : null}
+              {microCadenceFeedbackAr ? (
+                <p role="status" className="text-xs font-bold text-primary">
+                  {microCadenceFeedbackAr}
                 </p>
               ) : null}
             </section>
@@ -1224,15 +1360,33 @@ export function TodayWorkspace({
                   الإنجاز الكلي في المسار: {metrics.completionPct}% ({metrics.completedTasks} / {metrics.totalTasks})
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onOpenTimeline}
-                className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
-              >
-                <span>عرض الجدول الزمني</span>
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onRebalancePlanMicroCadence ? (
+                  <button
+                    type="button"
+                    onClick={handleTriggerMicroCadence}
+                    className="studio-btn min-h-[40px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint text-primary"
+                  >
+                    <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>تحسين وتوازن الخطة اليومية (جلسات مركّزة قصيرة)</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={onOpenTimeline}
+                  className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+                >
+                  <span>عرض الجدول الزمني</span>
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
+
+            {microCadenceFeedbackAr ? (
+              <p role="status" className="text-xs font-bold text-primary">
+                {microCadenceFeedbackAr}
+              </p>
+            ) : null}
 
             <div className="space-y-2.5">
               {todayTasks.slice(0, 4).map((task) => {

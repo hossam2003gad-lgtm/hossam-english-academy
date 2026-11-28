@@ -1,6 +1,14 @@
 import { jsPDF } from 'jspdf';
 import type { InteractiveWorkbook, SemanticRole } from '@/data/interactiveWorkbooks';
-import type { FsrsCardKind, FsrsCardRecord } from '@/types/coach';
+import { LEARNING_GOAL_METADATA } from '@/data/curriculum';
+import { INTERACTIVE_LESSONS } from '@/data/lessons';
+import type { AppState, FsrsCardKind, FsrsCardRecord } from '@/types/coach';
+import {
+  getCurrentStreakDays,
+  getDueFsrsCards,
+  getLearnerProgressReport,
+  getScheduleMetrics,
+} from '@/utils/scheduler';
 
 export type AnkiExportableCard = Pick<
   FsrsCardRecord,
@@ -629,6 +637,292 @@ export function downloadAnkiCsv(
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Formats a concise, WhatsApp-ready Arabic supervision summary report for the teacher.
+ * Strictly contains zero colored Unicode emojis.
+ */
+export function buildTeacherSummaryTextAr(state: AppState): string {
+  const report = getLearnerProgressReport(state);
+  const metrics = getScheduleMetrics(state);
+  const streakDays = getCurrentStreakDays(state);
+  const studentName = state.settings.userName || 'حسام';
+  const goalLabel =
+    LEARNING_GOAL_METADATA[state.settings.learningGoal]?.labelAr ??
+    state.settings.learningGoal;
+  const activeMinutes = Math.round(
+    (state.studyTelemetry?.totalActiveSeconds ?? 0) / 60,
+  );
+  const watchLogs = Object.values(
+    state.studyTelemetry?.videoWatchLogs ?? {},
+  ).sort((a, b) => b.lastWatchedAt.localeCompare(a.lastWatchedAt));
+  const completedVideosCount = new Set([
+    ...(state.studyTelemetry?.completedVideoIds ?? []),
+    ...watchLogs.filter((l) => l.watchPct >= 80).map((l) => l.resourceId),
+  ]).size;
+  const completedChallenges =
+    state.studyTelemetry?.completedChallengeIds ?? [];
+  const typingEntries = Object.values(state.typingProgress ?? {});
+  const bestWpm = typingEntries.reduce(
+    (max, item) => Math.max(max, item.bestWpm),
+    0,
+  );
+  const dueFsrsCount = getDueFsrsCards(state.fsrsCards ?? []).length;
+  const totalFsrsCount = state.fsrsCards?.length ?? 0;
+  const passedCheckpoints = Object.values(
+    state.checkpointProgress ?? {},
+  ).filter((c) => c.passed).length;
+  const passedCapstones = Object.values(state.capstoneExams ?? {}).filter(
+    (c) => c.passed,
+  ).length;
+  const recurringErrors = [...(state.learnerMemory?.recurringErrors ?? [])]
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 3);
+  const activeDirectives = (state.teacherDirectives ?? []).slice(0, 3);
+  const recentEvents = (state.studyTelemetry?.recentEvents ?? []).slice(0, 5);
+
+  const lines: string[] = [
+    `تقرير متابعة المعلم — أكاديمية حسام لتعلم الإنجليزية`,
+    `الطالب: ${studentName} | المستوى الفعلي: ${report.currentCefrLabelAr} | حزمة الخطة: ${state.settings.currentLevel}`,
+    `المسار: ${goalLabel} | تاريخ التقرير: ${state.settings.currentDate}`,
+  ];
+
+  if (state.teacherMonitor?.roomCode) {
+    lines.push(`كود غرفة المتابعة: ${state.teacherMonitor.roomCode}`);
+  }
+
+  lines.push(
+    '',
+    `[ملخص الإنجاز]`,
+    `- الدروس المتقنة: ${report.completedStepsCount}/${report.totalStepsCount} (نسبة النجاح: ${report.overallSuccessRatePct}%)`,
+    `- مهام الجدول المنجزة: ${metrics.completedTasks}/${metrics.totalTasks} (${metrics.completionPct}%)`,
+    `- ساعات/دقائق التعلم الفعلية: ${activeMinutes} دقيقة | سلسلة الالتزام: ${streakDays} يوم | النقاط: ${metrics.xpPoints} XP`,
+    '',
+    `[الفيديوهات والاختبارات والمهارات]`,
+    `- الفيديوهات المكتملة (>=80%): ${completedVideosCount} | سجل المشاهدة النشط: ${watchLogs.length} فيديو`,
+    `- الاختبارات: ${metrics.completedQuizzesCount}/${metrics.totalQuizzesCount} (المتوسط: ${report.averageQuizScorePct}%)`,
+    `- نقاط التفتيش المنجزة: ${passedCheckpoints} | امتحانات المستوى (Capstone): ${passedCapstones}`,
+    `- التحديات اليومية: ${completedChallenges.length} | متوسط النطق: ${report.averagePronunciationScorePct}% | أفضل سرعة كيبورد: ${bestWpm} WPM`,
+    `- بطاقات FSRS المحفوظة: ${totalFsrsCount} (${dueFsrsCount} مستحقة للمراجعة)`,
+  );
+
+  if (watchLogs.length > 0) {
+    lines.push('', `[أحدث الفيديوهات المشاهَدة]`);
+    for (const log of watchLogs.slice(0, 4)) {
+      const mins = Math.max(1, Math.round(log.watchedSeconds / 60));
+      lines.push(
+        `- ${log.titleAr}: ${log.watchPct}% (${mins} د | سرعة ${log.playbackRate ?? 1}x)`,
+      );
+    }
+  }
+
+  if (recurringErrors.length > 0) {
+    lines.push('', `[أبرز الأخطاء المتكررة للمعالجة]`);
+    for (const err of recurringErrors) {
+      lines.push(
+        `- ${err.tag} (${err.count}x): الصواب "${err.correctionEn || err.exampleEn}"`,
+      );
+    }
+  }
+
+  if (activeDirectives.length > 0) {
+    lines.push('', `[أحدث توجيهات المعلم]`);
+    for (const dir of activeDirectives) {
+      const statusLabel =
+        dir.status === 'completed'
+          ? 'مكتمل'
+          : dir.status === 'acknowledged'
+            ? 'تم الاطلاع'
+            : 'نشط';
+      lines.push(`- [${statusLabel}] ${dir.teacherName}: ${dir.messageAr}`);
+    }
+  }
+
+  if (recentEvents.length > 0) {
+    lines.push('', `[آخر الأنشطة المسجلة]`);
+    for (const ev of recentEvents) {
+      lines.push(
+        `- ${ev.titleAr}${ev.detailAr ? ` (${ev.detailAr})` : ''}`,
+      );
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Generates a print-ready Teacher Supervision Progress PDF Blob (`%PDF-`).
+ * Strictly zero colored Unicode emojis; embeds crisp RTL Arabic summary card in browsers
+ * alongside clean ASCII English analytics tables compatible with jsPDF Helvetica.
+ */
+export function generateTeacherProgressPdfBlob(state: AppState): Blob {
+  const writer = new WorkbookPdfWriter();
+  const report = getLearnerProgressReport(state);
+  const metrics = getScheduleMetrics(state);
+  const streakDays = getCurrentStreakDays(state);
+  const activeMinutes = Math.round(
+    (state.studyTelemetry?.totalActiveSeconds ?? 0) / 60,
+  );
+  const watchLogs = Object.values(
+    state.studyTelemetry?.videoWatchLogs ?? {},
+  ).sort((a, b) => b.lastWatchedAt.localeCompare(a.lastWatchedAt));
+  const postVideoChecks = Object.values(
+    state.studyTelemetry?.postVideoChecks ?? {},
+  );
+  const quizEntries = Object.values(state.quizProgress ?? {});
+  const typingEntries = Object.values(state.typingProgress ?? {});
+  const bestWpm = typingEntries.reduce(
+    (max, item) => Math.max(max, item.bestWpm),
+    0,
+  );
+  const dueFsrsCount = getDueFsrsCards(state.fsrsCards ?? []).length;
+  const totalFsrsCount = state.fsrsCards?.length ?? 0;
+
+  const studentLabelAscii =
+    sanitizePdfAsciiText(state.settings.userName || 'Hossam') || 'Hossam';
+  const roomAscii = state.teacherMonitor?.roomCode || 'LOCAL-MODE';
+
+  writer.addCustomTitleHeader(
+    'Teacher Supervision Progress Report - Hossam English Academy',
+    `Student: ${studentLabelAscii} | Room: ${roomAscii} | Track: ${state.settings.currentLevel} | Date: ${state.settings.currentDate}`,
+  );
+
+  writer.addArabicCanvasCard([
+    `تقرير إشراف المعلم — الطالب: ${state.settings.userName || 'حسام'} (${roomAscii})`,
+    `المستوى: ${report.currentCefrLabelAr} · الدروس المتقنة: ${report.completedStepsCount}/${report.totalStepsCount} · الدقائق الفعلية: ${activeMinutes} د`,
+    `متوسط الاختبارات: ${report.averageQuizScorePct}% · متوسط النطق: ${report.averagePronunciationScorePct}% · السلسلة: ${streakDays} يوم`,
+  ]);
+
+  // 1. Overview & Placement
+  writer.addSectionHeading('1. Learner Overview, Placement & Study Telemetry');
+  writer.addParagraph(
+    `Active CEFR: ${report.currentCefrLevel} | Plan Band: ${state.settings.currentLevel} | Goal: ${state.settings.learningGoal} | Daily Target: ${state.settings.dailyHours}h`,
+    { boldPrefix: 'Profile:' },
+  );
+  if (state.placementResult) {
+    writer.addParagraph(
+      `Detected CEFR: ${state.placementResult.detectedCefr} (${state.placementResult.detectedBand}) | Starting Lesson: #${state.placementResult.startingLessonOrder} | Score: ${state.placementResult.correctCount}/${state.placementResult.totalQuestions}`,
+      { boldPrefix: 'Placement Test:' },
+    );
+  }
+  writer.addParagraph(
+    `Steps Completed: ${report.completedStepsCount}/${report.totalStepsCount} (${report.overallSuccessRatePct}%) | Schedule Tasks: ${metrics.completedTasks}/${metrics.totalTasks} (${metrics.completionPct}%) | Active Study Time: ${activeMinutes} min | Streak: ${streakDays} days | XP: ${metrics.xpPoints}`,
+    { boldPrefix: 'KPIs:' },
+  );
+
+  // 2. Lessons & Gates Breakdown
+  writer.addSectionHeading('2. Core 12-Lesson Progression & Stage Gates');
+  for (const lesson of INTERACTIVE_LESSONS) {
+    const isDone = (state.completedLessonIds ?? []).includes(lesson.id);
+    const aiVer = state.aiVerifiedLessons?.[lesson.id];
+    const gate = state.lessonGates?.[lesson.id];
+    const statusText = isDone ? 'DONE' : gate ? 'IN-PROGRESS' : 'LOCKED/PENDING';
+    const aiPct = aiVer ? `AI ${aiVer.scorePct}%` : 'AI -';
+    const quizPct = gate?.quizScorePct ? `Quiz ${gate.quizScorePct}%` : 'Quiz -';
+    const vidPct = gate ? `Vid ${gate.videoWatchedPct}%` : 'Vid 0%';
+    writer.addParagraph(
+      `Step ${lesson.orderIndex} [${lesson.cefrLevel}] ${lesson.titleEn}: ${statusText} | ${vidPct} | ${aiPct} | ${quizPct}`,
+      { indent: 4, fontSize: 8.8 },
+    );
+  }
+
+  // 3. Video Watch Logs & Comprehension
+  writer.addSectionHeading('3. Video Watch Logs & Post-Video Checks');
+  if (watchLogs.length === 0) {
+    writer.addParagraph('No recorded video watch sessions yet.');
+  } else {
+    for (const log of watchLogs.slice(0, 12)) {
+      const mins = Math.max(1, Math.round(log.watchedSeconds / 60));
+      const vidTitle =
+        sanitizePdfAsciiText(log.titleAr) || log.resourceId;
+      writer.addParagraph(
+        `${vidTitle} (${log.resourceId}): ${log.watchPct}% watched | ${mins} min | speed ${log.playbackRate ?? 1}x`,
+        { indent: 4, fontSize: 8.8 },
+      );
+    }
+  }
+  if (postVideoChecks.length > 0) {
+    writer.addParagraph(
+      postVideoChecks
+        .slice(0, 8)
+        .map((c) => `${c.resourceId}: ${c.scorePct}% (${c.passed ? 'PASS' : 'RETRY'})`)
+        .join(' | '),
+      { boldPrefix: 'Post-Video Checks:', fontSize: 8.8 },
+    );
+  }
+
+  // 4. Quizzes, Speaking, Typing & FSRS
+  writer.addSectionHeading('4. Quizzes, Speaking, Typing & FSRS Memory');
+  writer.addParagraph(
+    `Quizzes Passed: ${metrics.completedQuizzesCount}/${metrics.totalQuizzesCount} (Avg ${report.averageQuizScorePct}%) | Avg AI Verification: ${report.averageAiVerificationScorePct}% | Avg Pronunciation: ${report.averagePronunciationScorePct}%`,
+    { boldPrefix: 'Assessments:' },
+  );
+  writer.addParagraph(
+    `Challenges Completed: ${(state.studyTelemetry?.completedChallengeIds ?? []).length} | Typing Best WPM: ${bestWpm} | FSRS Cards: ${totalFsrsCount} total (${dueFsrsCount} due)`,
+    { boldPrefix: 'Practice & Memory:' },
+  );
+  if (quizEntries.length > 0) {
+    writer.addParagraph(
+      quizEntries
+        .slice(0, 8)
+        .map((q) => `${q.quizId}: ${q.bestScorePct}% (${q.attemptsCount}x)`)
+        .join(' | '),
+      { boldPrefix: 'Quiz Scores:', fontSize: 8.6 },
+    );
+  }
+  const recurringErrors = state.learnerMemory?.recurringErrors ?? [];
+  if (recurringErrors.length > 0) {
+    for (const err of recurringErrors.slice(0, 5)) {
+      writer.addParagraph(
+        `${err.tag} (${err.count}x) -> Correct: "${err.correctionEn || err.exampleEn}"`,
+        { boldPrefix: 'Recurring Error:', indent: 6, fontSize: 8.6 },
+      );
+    }
+  }
+
+  // 5. Directives & Activity Timeline
+  writer.addSectionHeading('5. Teacher Directives & Recent Activity Feed');
+  const directives = state.teacherDirectives ?? [];
+  if (directives.length === 0) {
+    writer.addParagraph('No teacher directives recorded yet.');
+  } else {
+    for (const dir of directives.slice(0, 8)) {
+      const msgAscii =
+        sanitizePdfAsciiText(dir.messageAr) || 'Arabic directive note';
+      writer.addParagraph(
+        `[${dir.status.toUpperCase()}] Lesson: ${dir.priorityLessonId ?? 'general'} | Level: ${dir.recommendedLevel ?? '-'} | ${msgAscii} (${dir.createdAt.slice(0, 10)})`,
+        { indent: 4, fontSize: 8.8 },
+      );
+    }
+  }
+  const recentEvents = state.studyTelemetry?.recentEvents ?? [];
+  for (const ev of recentEvents.slice(0, 8)) {
+    const label = sanitizePdfAsciiText(ev.titleAr) || ev.kind;
+    writer.addParagraph(
+      `[${ev.kind}] ${label} (${ev.timestamp.slice(0, 16)})`,
+      { indent: 4, fontSize: 8.5 },
+    );
+  }
+
+  const arrayBuffer = writer.doc.output('arraybuffer');
+  return new Blob([arrayBuffer], { type: 'application/pdf' });
+}
+
+/**
+ * Browser helper that triggers downloading the Teacher Supervision Progress PDF report.
+ */
+export function downloadTeacherProgressPdf(state: AppState): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return;
+  const blob = generateTeacherProgressPdfBlob(state);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'hossam-teacher-progress-report.pdf';
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);

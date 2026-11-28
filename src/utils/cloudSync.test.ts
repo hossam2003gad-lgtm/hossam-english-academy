@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -10,25 +11,39 @@ import {
 } from '@/lib/supabase';
 import {
   CLOUD_STATES_TABLE,
+  DEFAULT_TEACHER_PIN,
+  decodeShareableMonitorToken,
+  encodeShareableMonitorToken,
+  ensureDefaultTeacherMonitorConfig,
+  fetchTeacherMonitorView,
+  generateAcademyRoomCode,
   getCurrentSession,
+  hashTeacherPin,
   hydrateCloudState,
   onCloudAuthStateChange,
   pullCloudState,
   pushCloudState,
   reconcileStates,
   redactSecretsInText,
+  rotateTeacherMonitorPin,
   sanitizeStateForCloud,
   signInWithEmail,
   signOutCloud,
   signUpWithEmail,
+  submitTeacherDirectiveToCloud,
+  upsertStudentMonitorSnapshot,
 } from '@/utils/cloudSync';
 import {
+  acknowledgeTeacherDirective,
+  applyTeacherDirectiveToState,
   createFsrsCardRecord,
   createInitialAppState,
+  createTeacherDirective,
   markSegmentWatched,
   recordCapstoneExamProgress,
   recordCheckpointProgress,
   recordQuizResult,
+  recordVideoWatchProgress,
   setDailyMood,
   toggleEpisodeWatched,
   toggleTaskStatus,
@@ -516,5 +531,240 @@ describe('reconcileStates smart merge', () => {
     expect(reconciled.state.lessonGates?.['lesson-1-alphabet-greetings']?.workbookStudied).toBe(true);
     expect(reconciled.state.checkpointProgress?.['checkpoint-1']?.bestScorePct).toBe(88);
     expect(reconciled.state.capstoneExams?.['capstone-a0']?.bestScorePct).toBe(84);
+  });
+});
+
+describe('Cross-Device Teacher Supervision Sync, PIN Hashing & Portable Tokens', () => {
+  it('computes identical SHA-256 PIN hashes across WebCrypto and pure-JS fallback and generates valid room codes', async () => {
+    expect(DEFAULT_TEACHER_PIN).toBe('2026');
+    const expectedDigest = createHash('sha256')
+      .update('hea-teacher-pin-v1:2026')
+      .digest('hex');
+
+    const webCryptoHash = await hashTeacherPin(' 2026 ');
+    expect(webCryptoHash).toBe(expectedDigest);
+    expect(webCryptoHash).toMatch(/^[a-f0-9]{64}$/);
+
+    // Verify pure-JS SHA-256 fallback produces exact NIST-matching digest when subtle is absent
+    const originalCrypto = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto) });
+    try {
+      const fallbackHash = await hashTeacherPin('2026');
+      expect(fallbackHash).toBe(expectedDigest);
+    } finally {
+      vi.stubGlobal('crypto', originalCrypto);
+    }
+
+    const code1 = generateAcademyRoomCode();
+    const code2 = generateAcademyRoomCode();
+    expect(code1).toMatch(/^HOSSAM-[A-Z2-9]{4}$/);
+    expect(code2).toMatch(/^HOSSAM-[A-Z2-9]{4}$/);
+
+    const defaultCfg = await ensureDefaultTeacherMonitorConfig(undefined, 'حسام');
+    expect(defaultCfg.roomCode).toMatch(/^HOSSAM-[A-Z2-9]{4}$/);
+    expect(defaultCfg.teacherPinHash).toBe(expectedDigest);
+    expect(defaultCfg.studentNameAr).toBe('حسام');
+    expect(defaultCfg.cloudShareEnabled).toBe(true);
+  });
+
+  it('handles unconfigured Supabase and mocked RPC teacher room sync, directives, and PIN rotation', async () => {
+    let state = createInitialAppState({ userName: 'حسام' });
+    state = {
+      ...state,
+      settings: {
+        ...state.settings,
+        aiTutor: {
+          ...state.settings.aiTutor,
+          apiKeys: { groq: 'gsk_super_secret_999' },
+        },
+      },
+      aiChatHistory: [
+        {
+          id: 'm1',
+          role: 'user',
+          content: 'Bearer leak_secret_token_abc',
+          createdAt: '2026-11-28T10:00:00Z',
+        },
+      ],
+    };
+    const cfg = await ensureDefaultTeacherMonitorConfig(undefined, 'حسام');
+    state = { ...state, teacherMonitor: cfg };
+
+    expect((await upsertStudentMonitorSnapshot(cfg.roomCode, cfg.teacherPinHash, state, null)).errorAr).toContain('Supabase');
+    expect((await fetchTeacherMonitorView(cfg.roomCode, '2026', null)).errorAr).toContain('Supabase');
+    const directive = createTeacherDirective({
+      teacherName: 'أستاذ عمر',
+      messageAr: 'ركّز على الدرس الأول ومقاطع الاستماع القصيرة.',
+      priorityLessonId: 'lesson-1-alphabet-greetings',
+      focusSkillAr: 'الصوتيات والحروف',
+    });
+    expect((await submitTeacherDirectiveToCloud(cfg.roomCode, '2026', 'أستاذ عمر', directive, null)).errorAr).toContain('Supabase');
+    expect((await rotateTeacherMonitorPin(cfg.roomCode, '2026', '4567', null)).errorAr).toContain('Supabase');
+
+    const rpcMock = vi.fn(async (fnName: string, params: Record<string, unknown>) => {
+      if (fnName === 'upsert_student_monitor_snapshot') {
+        const serialized = JSON.stringify(params.p_student_state);
+        expect(serialized).not.toContain('gsk_super_secret');
+        expect(serialized).not.toContain('leak_secret_token');
+        return {
+          data: {
+            ok: true,
+            room_code: cfg.roomCode,
+            teacher_directives: [directive],
+            teacher_name: 'أستاذ عمر',
+            updated_at: '2026-11-28T12:00:00Z',
+          },
+          error: null,
+        };
+      }
+      if (fnName === 'fetch_teacher_monitor_view') {
+        if (params.p_teacher_pin_hash !== cfg.teacherPinHash) {
+          return { data: { ok: false, code: 'INVALID_PIN', error: 'Invalid' }, error: null };
+        }
+        return {
+          data: {
+            ok: true,
+            room_code: cfg.roomCode,
+            student_state: sanitizeStateForCloud(state),
+            teacher_directives: [directive],
+            teacher_name: 'أستاذ عمر',
+            last_teacher_seen_at: '2026-11-28T12:05:00Z',
+            updated_at: '2026-11-28T12:00:00Z',
+          },
+          error: null,
+        };
+      }
+      if (fnName === 'submit_teacher_directive') {
+        return {
+          data: {
+            ok: true,
+            room_code: cfg.roomCode,
+            teacher_directives: [params.p_directive],
+            teacher_name: params.p_teacher_name,
+            last_teacher_seen_at: '2026-11-28T12:10:00Z',
+            updated_at: '2026-11-28T12:10:00Z',
+          },
+          error: null,
+        };
+      }
+      if (fnName === 'rotate_teacher_pin') {
+        return {
+          data: { ok: true, room_code: cfg.roomCode, updated_at: '2026-11-28T12:15:00Z' },
+          error: null,
+        };
+      }
+      return {
+        data: null,
+        error: { message: 'could not find the function', code: '42883' },
+      };
+    });
+
+    const mockClient = { rpc: rpcMock } as unknown as SupabaseClient;
+
+    const upRes = await upsertStudentMonitorSnapshot(cfg.roomCode, cfg.teacherPinHash, state, mockClient);
+    expect(upRes.ok).toBe(true);
+    expect(upRes.teacherDirectives).toHaveLength(1);
+
+    const badPinRes = await fetchTeacherMonitorView(cfg.roomCode, '9999', mockClient);
+    expect(badPinRes.ok).toBe(false);
+    expect(badPinRes.code).toBe('INVALID_PIN');
+    expect(badPinRes.errorAr).toContain('PIN');
+
+    const goodView = await fetchTeacherMonitorView(cfg.roomCode, '2026', mockClient);
+    expect(goodView.ok).toBe(true);
+    expect(goodView.state?.settings.userName).toBe('حسام');
+    expect(goodView.state?.teacherDirectives?.[0].id).toBe(directive.id);
+    expect(goodView.teacherName).toBe('أستاذ عمر');
+
+    const submitRes = await submitTeacherDirectiveToCloud(
+      cfg.roomCode,
+      '2026',
+      'أستاذ عمر',
+      directive,
+      mockClient,
+    );
+    expect(submitRes.ok).toBe(true);
+    expect(submitRes.teacherDirectives).toHaveLength(1);
+
+    const shortPinRes = await rotateTeacherMonitorPin(cfg.roomCode, '2026', '12', mockClient);
+    expect(shortPinRes.ok).toBe(false);
+
+    const rotatedRes = await rotateTeacherMonitorPin(cfg.roomCode, '2026', '4848', mockClient);
+    expect(rotatedRes.ok).toBe(true);
+    expect(rotatedRes.newPinHash).toBe(await hashTeacherPin('4848'));
+  });
+
+  it('encodes & decodes UTF-8 shareable monitor tokens safely without secrets and reconciles directives cleanly', async () => {
+    let state = createInitialAppState({ userName: 'حسام' });
+    state = recordVideoWatchProgress(state, {
+      resourceId: 'res-zamerican-letters',
+      titleAr: 'تأسيس الحروف العربية والإنجليزية',
+      lastPositionSec: 300,
+      durationSec: 600,
+      deltaWatchedSeconds: 300,
+    });
+    const cfg = await ensureDefaultTeacherMonitorConfig(
+      {
+        roomCode: 'HOSSAM-7K9M',
+        teacherPinHash: await hashTeacherPin('2026'),
+        studentNameAr: 'حسام',
+        cloudShareEnabled: true,
+      },
+      'حسام',
+    );
+    const dir = createTeacherDirective({
+      id: 'dir-sync-1',
+      teacherName: 'المعلم المشرف',
+      messageAr: 'استمر في التركيز على نطق الحروف المتحركة.',
+      priorityLessonId: 'lesson-1-alphabet-greetings',
+    });
+    state = applyTeacherDirectiveToState({ ...state, teacherMonitor: cfg }, dir);
+    state = {
+      ...state,
+      settings: {
+        ...state.settings,
+        aiTutor: {
+          ...state.settings.aiTutor,
+          apiKeys: { gemini: 'AIzaSecretTokenShouldNeverEncode' },
+        },
+      },
+    };
+
+    const token = encodeShareableMonitorToken(state);
+    expect(token.startsWith('HEA1.')).toBe(true);
+    expect(token).not.toContain('AIzaSecretTokenShouldNeverEncode');
+
+    const decoded = decodeShareableMonitorToken(token);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.state.settings.userName).toBe('حسام');
+      expect(decoded.state.settings.aiTutor.apiKeys).toEqual({});
+      expect(decoded.state.teacherMonitor?.roomCode).toBe('HOSSAM-7K9M');
+      expect(decoded.state.teacherDirectives?.[0].id).toBe('dir-sync-1');
+      expect(decoded.state.studyTelemetry?.videoWatchLogs?.['res-zamerican-letters']?.watchPct).toBe(50);
+    }
+
+    expect(decodeShareableMonitorToken('').ok).toBe(false);
+    expect(decodeShareableMonitorToken('HEA1.!!!bad_base64').ok).toBe(false);
+
+    // Reconcile merges student acknowledgement with remote directive cleanly
+    const ackedLocal = acknowledgeTeacherDirective(state, 'dir-sync-1', 'acknowledged');
+    const dir2 = createTeacherDirective({
+      id: 'dir-sync-2',
+      teacherName: 'المعلم المشرف',
+      messageAr: 'أضف ١٠ دقائق مراجعة FSRS اليوم.',
+    });
+    const remoteWithNewDir = {
+      ...state,
+      teacherDirectives: [dir2, dir],
+      updatedAt: '2026-11-28T19:00:00Z',
+    };
+    const reconciled = reconcileStates(ackedLocal, remoteWithNewDir, remoteWithNewDir.updatedAt);
+    expect(reconciled.state.teacherDirectives?.map((d) => d.id)).toEqual(
+      expect.arrayContaining(['dir-sync-1', 'dir-sync-2']),
+    );
+    expect(
+      reconciled.state.teacherDirectives?.find((d) => d.id === 'dir-sync-1')?.status,
+    ).toBe('acknowledged');
   });
 });

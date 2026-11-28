@@ -34,6 +34,8 @@ import {
 
 export type LiveVoiceTrack = 'livekit-webrtc' | 'gemini-live' | 'hybrid-vad';
 
+export type LiveInputMode = 'hands_free' | 'push_to_talk';
+
 export type LiveVoicePhase =
   | 'idle'
   | 'connecting'
@@ -63,6 +65,7 @@ export interface LiveVoiceCallConfig {
   dailyMood?: DailyMood;
   fsrsDueWords?: string[];
   useLocalKokoro?: boolean;
+  inputMode?: LiveInputMode;
   roleplayScenarioTitleEn?: string;
   livekit?: {
     url?: string;
@@ -86,6 +89,10 @@ export interface LiveVoiceSessionController {
   stop: () => Promise<LiveTranscriptTurn[]>;
   toggleMute: () => boolean;
   setMuted: (muted: boolean) => void;
+  setInputMode: (mode: LiveInputMode) => void;
+  getInputMode: () => LiveInputMode;
+  setPushToTalkActive: (active: boolean) => void;
+  isPushToTalkActive: () => boolean;
   interruptPlayback: () => void;
   sendTextTurn: (text: string) => Promise<void>;
   getTranscript: () => LiveTranscriptTurn[];
@@ -326,10 +333,93 @@ export interface SpeechRecognitionResultSlice {
   resultsLength: number;
 }
 
+function normalizeSpeechToken(token: string): string {
+  return token
+    .toLowerCase()
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+}
+
+function normalizeSpeechWords(text: string): string[] {
+  return text
+    .trim()
+    .split(/\s+/)
+    .map(normalizeSpeechToken)
+    .filter(Boolean);
+}
+
+function wordArraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Collapses consecutive repeated multi-word phrases or 3+ identical single-word
+ * ASR echoes (e.g. "hi how are you hi how are you" -> "hi how are you") while
+ * preserving natural short expressions such as "bye bye" or "had had".
+ */
+export function collapseRepeatedTranscriptPhrases(text: string): string {
+  const collapsedSpaces = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!collapsedSpaces) return '';
+  const tokens = collapsedSpaces.split(' ');
+  if (tokens.length < 2) return collapsedSpaces;
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const normTokens = tokens.map(normalizeSpeechToken);
+
+    const maxLen = Math.floor(tokens.length / 2);
+    for (let len = maxLen; len >= 2 && !changed; len -= 1) {
+      for (let i = 0; i <= tokens.length - len * 2; i += 1) {
+        let matches = true;
+        for (let k = 0; k < len; k += 1) {
+          const a = normTokens[i + k];
+          const b = normTokens[i + len + k];
+          if (!a || !b || a !== b) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) {
+          const firstEnd = tokens[i + len - 1] ?? '';
+          const secondEnd = tokens[i + len * 2 - 1] ?? '';
+          if (!/[.!?؟]$/.test(firstEnd) && /[.!?؟]$/.test(secondEnd)) {
+            tokens[i + len - 1] = `${firstEnd.replace(/[,،;:\-]+$/, '')}${secondEnd.slice(-1)}`;
+          }
+          tokens.splice(i + len, len);
+          changed = true;
+          break;
+        }
+      }
+    }
+
+    if (!changed) {
+      for (let i = 0; i <= tokens.length - 3; i += 1) {
+        const a = normTokens[i];
+        if (!a) continue;
+        if (a === normTokens[i + 1] && a === normTokens[i + 2]) {
+          let runEnd = i + 3;
+          while (runEnd < tokens.length && normTokens[runEnd] === a) {
+            runEnd += 1;
+          }
+          tokens.splice(i + 1, runEnd - (i + 1));
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  return tokens.join(' ').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Extracts ONLY newly spoken segments at or after `cursorIndex` from a continuous
- * SpeechRecognitionResultList so finalized prior-turn sentences never re-accumulate
- * into subsequent voice turns.
+ * SpeechRecognitionResultList, collapsing overlapping cumulative prefixes and
+ * repeated phrase echoes so prior turns or echoes never accumulate.
  */
 export function extractIncrementalSpeechTranscript(
   results: ArrayLike<{ isFinal?: boolean; 0?: { transcript?: string } }> | undefined,
@@ -340,17 +430,94 @@ export function extractIncrementalSpeechTranscript(
   }
   const safeCursor = Math.max(0, Math.min(cursorIndex, results.length));
   const chunks: string[] = [];
+  let lastChunkIsFinal = false;
 
   for (let i = safeCursor; i < results.length; i += 1) {
-    const seg = results[i]?.[0]?.transcript?.trim() ?? '';
+    const rawSeg = results[i]?.[0]?.transcript?.trim() ?? '';
+    const seg = collapseRepeatedTranscriptPhrases(rawSeg);
     if (!seg) continue;
+
+    const segWords = normalizeSpeechWords(seg);
+    const isFinal = Boolean(results[i]?.isFinal);
+
+    if (chunks.length === 0) {
+      chunks.push(seg);
+      lastChunkIsFinal = isFinal;
+      continue;
+    }
+
+    const joined = chunks.join(' ');
+    const joinedWords = normalizeSpeechWords(joined);
     const prev = chunks[chunks.length - 1];
-    if (prev && prev.toLowerCase() === seg.toLowerCase()) continue;
+    const prevWords = normalizeSpeechWords(prev);
+
+    // 1. Skip if seg is an exact repeat of prev or trailing echo of joined text
+    if (
+      segWords.length > 0 &&
+      joinedWords.length >= segWords.length &&
+      (segWords.length >= 2 || prevWords.length === 1 || !lastChunkIsFinal) &&
+      wordArraysEqual(joinedWords.slice(-segWords.length), segWords)
+    ) {
+      lastChunkIsFinal = lastChunkIsFinal || isFinal;
+      continue;
+    }
+
+    // 2. Replace entire buffer if browser emitted a cumulative prefix expansion
+    if (
+      joinedWords.length > 0 &&
+      segWords.length >= joinedWords.length &&
+      wordArraysEqual(segWords.slice(0, joinedWords.length), joinedWords)
+    ) {
+      chunks.splice(0, chunks.length, seg);
+      lastChunkIsFinal = isFinal;
+      continue;
+    }
+
+    // 3. Replace previous segment if seg expands previous segment cumulatively
+    if (
+      prevWords.length > 0 &&
+      segWords.length >= prevWords.length &&
+      wordArraysEqual(segWords.slice(0, prevWords.length), prevWords)
+    ) {
+      chunks[chunks.length - 1] = seg;
+      lastChunkIsFinal = isFinal;
+      continue;
+    }
+
+    // 4. Trim suffix-prefix word overlap (k >= 2 words, or k === 1 for interim revision)
+    let overlapWords = 0;
+    const maxOverlap = Math.min(joinedWords.length, segWords.length);
+    const minOverlap = !lastChunkIsFinal && segWords.length >= 2 ? 1 : 2;
+    for (let k = maxOverlap; k >= minOverlap; k -= 1) {
+      if (wordArraysEqual(joinedWords.slice(-k), segWords.slice(0, k))) {
+        overlapWords = k;
+        break;
+      }
+    }
+    if (overlapWords > 0) {
+      const segTokens = seg.split(/\s+/);
+      let consumedWords = 0;
+      let tokenIdx = 0;
+      while (tokenIdx < segTokens.length && consumedWords < overlapWords) {
+        if (normalizeSpeechToken(segTokens[tokenIdx])) {
+          consumedWords += 1;
+        }
+        tokenIdx += 1;
+      }
+      const remainder = segTokens.slice(tokenIdx).join(' ').trim();
+      if (remainder) {
+        chunks.push(remainder);
+        lastChunkIsFinal = isFinal;
+      }
+      continue;
+    }
+
     chunks.push(seg);
+    lastChunkIsFinal = isFinal;
   }
 
   return {
-    text: chunks.join(' ').replace(/\s+/g, ' ').trim(),
+    text: collapseRepeatedTranscriptPhrases(chunks.join(' ').replace(/\s+/g, ' ').trim()),
     resultsLength: results.length,
   };
 }
@@ -358,7 +525,7 @@ export function extractIncrementalSpeechTranscript(
 /** Extracts clean spoken English lines from a bilingual tutor reply. */
 export function extractSpeakableEnglishFromReply(reply: string): string {
   const withoutArabicParens = reply
-    .replace(/\*?\([^()]*[\u0600-\u06FF][^()]*\)\*?/g, ' ')
+    .replace(/\*{0,2}\([^()]*[\u0600-\u06FF][^()]*\)\*{0,2}/g, ' ')
     .trim();
 
   const lines = withoutArabicParens
@@ -390,17 +557,26 @@ export function extractSpeakableEnglishFromReply(reply: string): string {
     return stripEmojisSafely(
       englishLines
         .join(' ')
-        .replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g, ' '),
+        .replace(
+          /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF][\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\s!?.،؛:\-—]*/g,
+          ' ',
+        ),
     )
+      .replace(/[\s\-—:·]+$/g, '')
       .replace(/\s+/g, ' ')
       .trim();
   }
 
   const strippedArabic = stripMarkdownFormatting(
     withoutArabicParens
-      .replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]+/g, ' ')
+      .replace(
+        /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF][\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\s!?.،؛:\-—]*/g,
+        ' ',
+      )
       .replace(/[«»[\]{}]/g, ' '),
-  );
+  )
+    .replace(/^[\s\-—:·]+|[\s\-—:·]+$/g, '')
+    .trim();
 
   return /[A-Za-z]{2,}/.test(strippedArabic) ? strippedArabic : '';
 }
@@ -425,12 +601,19 @@ export function extractArabicSupportLine(reply: string): string | undefined {
     const isEnglishLineWithInlineArabic =
       inlineArabicMatches.length > 0 && outsideLatinCount >= 4 && outsideArabicCount < 2;
 
-    const latinCount = (cleanLine.match(/[A-Za-z]/g) ?? []).length;
-    if (!isEnglishLineWithInlineArabic && arabicCount >= latinCount * 0.45) {
-      if (!hints.includes(cleanLine)) {
-        hints.push(cleanLine);
+    if (!isEnglishLineWithInlineArabic) {
+      const strippedLeadingEnglish = cleanLine
+        .replace(/^(?:[A-Za-z0-9\s,'"’\-:;()]+[?!.]\s+)+(?=[\u0600-\u06FF])/, '')
+        .trim();
+      const targetLine = strippedLeadingEnglish || cleanLine;
+      const targetArabicCount = (targetLine.match(/[\u0600-\u06FF]/g) ?? []).length;
+      const targetLatinCount = (targetLine.match(/[A-Za-z]/g) ?? []).length;
+      if (targetArabicCount >= targetLatinCount * 0.45) {
+        if (!hints.includes(targetLine)) {
+          hints.push(targetLine);
+        }
+        continue;
       }
-      continue;
     }
 
     // Extract inline Arabic parenthetical coaching hints such as *(جاوب: I'm good, thank you.)*
@@ -446,6 +629,40 @@ export function extractArabicSupportLine(reply: string): string | undefined {
   const cleaned = stripEmojisSafely(hints.join(' · '));
   const truncated = Array.from(cleaned).slice(0, 260).join('').trim();
   return truncated || undefined;
+}
+
+/**
+ * Normalizes any bilingual assistant or user turn so raw markdown (*, **, _, #)
+ * and emojis never appear and English spoken text (`textEn`) stays strictly separated
+ * from RTL Arabic guidance (`textAr`).
+ */
+export function normalizeBilingualTurnText(
+  rawText: string,
+  explicitAr?: string,
+): { textEn: string; textAr?: string } {
+  const cleanRaw = redactClientSecrets(rawText ?? '');
+  const extractedEn = stripMarkdownFormatting(extractSpeakableEnglishFromReply(cleanRaw));
+  const extractedAr = extractArabicSupportLine(cleanRaw);
+  const cleanExplicitAr = explicitAr
+    ? stripMarkdownFormatting(redactClientSecrets(explicitAr))
+    : undefined;
+  const textAr =
+    (cleanExplicitAr || (extractedAr ? stripMarkdownFormatting(extractedAr) : '')) || undefined;
+
+  if (extractedEn) {
+    return { textEn: extractedEn, textAr };
+  }
+  if (textAr) {
+    return { textEn: '', textAr };
+  }
+
+  const fallback = stripMarkdownFormatting(cleanRaw);
+  const hasArabic = /[\u0600-\u06FF]/.test(fallback);
+  const hasLatin = /[A-Za-z]/.test(fallback);
+  if (hasArabic && !hasLatin) {
+    return { textEn: '', textAr: fallback || undefined };
+  }
+  return { textEn: fallback, textAr };
 }
 
 // ---------------------------------------------------------------------------
@@ -703,7 +920,7 @@ function createAudioContextSafe(sampleRate?: number): AudioContext | null {
   }
 }
 
-function buildLiveVoiceSystemPrompt(config: LiveVoiceCallConfig): string {
+export function buildLiveVoiceSystemPrompt(config: LiveVoiceCallConfig): string {
   const mode = config.mode ?? 'daily_chat';
   const foundationalZero = isFoundationalZeroBeginner(
     config.state,
@@ -727,6 +944,7 @@ function buildLiveVoiceSystemPrompt(config: LiveVoiceCallConfig): string {
         '- Greet Hossam gently in Arabic first, then pronounce ONLY 1-2 English letter sounds or single starter words (e.g. "A, E, I, O, U", "Book", "Pen", "Name", "Hello") slowly.',
         '- Ask him ONLY to listen and echo 1-2 single words or sounds after you.',
         '- STRICTLY FORBID open-ended English conversation questions or full multi-word sentences on Lesson 1 / A0 zero foundation.',
+        '- STRICT SPOKEN FORMAT: NEVER use markdown characters (*, **, _, __, `, #), bullet lists, or emojis in any reply. Keep spoken English plain text on its own line, and place any short Arabic coaching line on a separate line without wrapping it in asterisks.',
         config.lesson
           ? `Active A0 Lesson Focus: "${config.lesson.titleEn}" — Starter words: "${config.lesson.correctFormEn}".`
           : '',
@@ -736,6 +954,7 @@ function buildLiveVoiceSystemPrompt(config: LiveVoiceCallConfig): string {
         '- Respond in natural spoken English (1–3 concise, clear sentences) ideal for real-time audio dialogue.',
         '- Practice Answer -> Add -> Ask rhythm: answer Hossam warmly, add one helpful detail or gentle recast if needed, and ask one inviting follow-up question.',
         '- Include at most 1 short Arabic coaching hint line only when helpful for clarity or encouragement.',
+        '- STRICT SPOKEN FORMAT: NEVER use markdown characters (*, **, _, __, `, #), bullet lists, or emojis in any reply. Keep spoken English pure plain text without inline Arabic words, and put any optional short Arabic hint on its own separate line without asterisks.',
         config.lesson
           ? `Active Lesson Focus: "${config.lesson.titleEn}" — Pattern: "${config.lesson.correctFormEn}".`
           : '',
@@ -747,12 +966,31 @@ function buildLiveVoiceSystemPrompt(config: LiveVoiceCallConfig): string {
   return `${base}\n${extraLines.join('\n')}`;
 }
 
+function mergeStreamingTranscriptSegment(prevRaw: string, nextChunk: string): string {
+  const prev = (prevRaw ?? '').trim();
+  const next = (nextChunk ?? '').replace(/\r?\n/g, ' ').trim();
+  if (!next) return prev;
+  if (!prev) return next;
+  if (next.toLowerCase().startsWith(prev.toLowerCase())) {
+    return next;
+  }
+  if (prev.toLowerCase().endsWith(next.toLowerCase())) {
+    return prev;
+  }
+  const needsSpace = !/[\s(\["'“]$/.test(prev) && !/^[.,!?;:'’)\]\s]/.test(next);
+  return collapseRepeatedTranscriptPhrases(
+    needsSpace ? `${prev} ${next}` : `${prev}${next}`,
+  );
+}
+
 export function createLiveVoiceController(
   config: LiveVoiceCallConfig,
 ): LiveVoiceSessionController {
   let phase: LiveVoicePhase = 'idle';
   let activeTrack: LiveVoiceTrack = 'hybrid-vad';
-  let isMuted = false;
+  let inputMode: LiveInputMode = config.inputMode ?? 'hands_free';
+  let pushToTalkActive = false;
+  let isMuted = inputMode === 'push_to_talk';
   let stopped = false;
 
   const transcript: LiveTranscriptTurn[] = [];
@@ -765,6 +1003,8 @@ export function createLiveVoiceController(
   let playbackGeneration = 0;
   let ttsAbortControllers = new Set<AbortController>();
   let isAiAudioPlaying = false;
+  let ttsEndedCooldownUntilMs = 0;
+  let speechRecCooldownTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Track 0 (LiveKit WebRTC) resources
   let livekitRoom: Room | null = null;
@@ -778,6 +1018,8 @@ export function createLiveVoiceController(
   let geminiSourceNode: MediaStreamAudioSourceNode | null = null;
   let activeStreamingUserTurnId: string | null = null;
   let activeStreamingAiTurnId: string | null = null;
+  const geminiRawUserTextByTurnId = new Map<string, string>();
+  const geminiRawAiTextByTurnId = new Map<string, string>();
 
   // Track 2 (Hybrid VAD + STT + Brain + Streaming TTS) resources
   let micVadInstance: { start: () => Promise<void>; pause: () => Promise<void>; destroy: () => Promise<void> } | null = null;
@@ -800,6 +1042,7 @@ export function createLiveVoiceController(
     abort?: () => void;
   } | null = null;
   let speechRecTranscriptBuffer = '';
+  let pttCarryOverTranscript = '';
   let speechRecResultCursor = 0;
   let speechRecLastResultCount = 0;
   let speechRecEpoch = 0;
@@ -818,6 +1061,13 @@ export function createLiveVoiceController(
     if (pendingEouTimer !== null) {
       clearTimeout(pendingEouTimer);
       pendingEouTimer = null;
+    }
+  };
+
+  const clearSpeechRecCooldownTimer = () => {
+    if (speechRecCooldownTimer !== null) {
+      clearTimeout(speechRecCooldownTimer);
+      speechRecCooldownTimer = null;
     }
   };
 
@@ -846,7 +1096,13 @@ export function createLiveVoiceController(
    * SpeechRecognition cleanly when active so Chrome drops all previous turns.
    */
   const consumeBufferedSpeechTranscript = (): string => {
-    const captured = speechRecTranscriptBuffer.trim();
+    const combined = [pttCarryOverTranscript, speechRecTranscriptBuffer]
+      .filter(Boolean)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const captured = collapseRepeatedTranscriptPhrases(combined);
+    pttCarryOverTranscript = '';
     speechRecTranscriptBuffer = '';
     speechRecResultCursor = speechRecLastResultCount;
     config.onLivePartialUserText?.('');
@@ -875,9 +1131,11 @@ export function createLiveVoiceController(
 
   /** Stops SpeechRecognition during AI TTS playback so tutor audio never echoes into Turn N+1. */
   const pauseSpeechRecognitionForAiOutput = () => {
+    clearSpeechRecCooldownTimer();
     speechRecPausedForAi = true;
     clearPendingEouTimer();
     pendingBufferedAudio = [];
+    pttCarryOverTranscript = '';
     speechRecTranscriptBuffer = '';
     speechRecResultCursor = speechRecLastResultCount;
     config.onLivePartialUserText?.('');
@@ -887,11 +1145,18 @@ export function createLiveVoiceController(
   /** Starts a fresh SpeechRecognition session with zeroed cursor once AI playback ends or is interrupted. */
   const resumeFreshSpeechRecognitionAfterPlayback = () => {
     speechRecPausedForAi = false;
+    pttCarryOverTranscript = '';
     speechRecTranscriptBuffer = '';
     speechRecResultCursor = 0;
     speechRecLastResultCount = 0;
     config.onLivePartialUserText?.('');
-    if (!stopped && !isMuted && activeTrack === 'hybrid-vad') {
+    if (
+      !stopped &&
+      !isMuted &&
+      activeTrack === 'hybrid-vad' &&
+      (inputMode === 'hands_free' || pushToTalkActive) &&
+      Date.now() >= ttsEndedCooldownUntilMs
+    ) {
       startBrowserSpeechRecognitionImpl?.();
     }
   };
@@ -931,6 +1196,7 @@ export function createLiveVoiceController(
   const interruptPlayback = () => {
     const wasPlaying = isAiAudioPlaying || activeAudioNodes.size > 0;
     const wasPausedForAi = speechRecPausedForAi;
+    clearSpeechRecCooldownTimer();
     playbackGeneration += 1;
     nextPlayTime = 0;
     isAiAudioPlaying = false;
@@ -985,10 +1251,17 @@ export function createLiveVoiceController(
     if (wasPlaying) {
       config.onBargeIn?.();
     }
-    if (!stopped && !isMuted && phase === 'speaking') {
+    if (stopped) return;
+    if (inputMode === 'push_to_talk' && !pushToTalkActive) {
+      isMuted = true;
+      setPhase('muted');
+      return;
+    }
+    if (!isMuted && phase === 'speaking') {
       setPhase('listening');
     }
-    if (!stopped && activeTrack === 'hybrid-vad' && (wasPlaying || wasPausedForAi)) {
+    if (activeTrack === 'hybrid-vad' && (wasPlaying || wasPausedForAi)) {
+      ttsEndedCooldownUntilMs = 0;
       resumeFreshSpeechRecognitionAfterPlayback();
     }
   };
@@ -1019,6 +1292,7 @@ export function createLiveVoiceController(
       activeAudioNodes.delete(source);
       if (activeAudioNodes.size === 0) {
         isAiAudioPlaying = false;
+        ttsEndedCooldownUntilMs = Date.now() + 450;
         if (!stopped && phase === 'speaking') {
           setPhase(isMuted ? 'muted' : 'listening');
         }
@@ -1123,17 +1397,22 @@ export function createLiveVoiceController(
   const speakSentencesStreaming = async (replyText: string) => {
     const speakable = extractSpeakableEnglishFromReply(replyText);
     if (!speakable || stopped) {
-      if (!stopped) setPhase(isMuted ? 'muted' : 'listening');
+      if (!stopped) {
+        setPhase(isMuted || (inputMode === 'push_to_talk' && !pushToTalkActive) ? 'muted' : 'listening');
+      }
       return;
     }
 
     const sentences = splitSentencesForStreaming(speakable);
     if (sentences.length === 0) {
-      if (!stopped) setPhase(isMuted ? 'muted' : 'listening');
+      if (!stopped) {
+        setPhase(isMuted || (inputMode === 'push_to_talk' && !pushToTalkActive) ? 'muted' : 'listening');
+      }
       return;
     }
 
     const myGen = playbackGeneration;
+    let didStartPlayback = true;
     isAiAudioPlaying = true;
     setPhase('speaking');
     if (activeTrack === 'hybrid-vad') {
@@ -1142,7 +1421,10 @@ export function createLiveVoiceController(
 
     try {
       const kokoroPipeline = config.useLocalKokoro ? await loadKokoroAtRuntime() : null;
-      if (stopped || myGen !== playbackGeneration) return;
+      if (stopped || myGen !== playbackGeneration) {
+        didStartPlayback = false;
+        return;
+      }
 
       // Prefetch sentence 0 immediately
       let nextBufferPromise: Promise<ArrayBuffer | null> | null = !kokoroPipeline
@@ -1242,9 +1524,30 @@ export function createLiveVoiceController(
     } finally {
       isAiAudioPlaying = false;
       if (!stopped && myGen === playbackGeneration) {
-        setPhase(isMuted ? 'muted' : 'listening');
-        if (activeTrack === 'hybrid-vad') {
-          resumeFreshSpeechRecognitionAfterPlayback();
+        if (didStartPlayback) {
+          ttsEndedCooldownUntilMs = Date.now() + 450;
+          clearSpeechRecCooldownTimer();
+          speechRecCooldownTimer = setTimeout(() => {
+            speechRecCooldownTimer = null;
+            if (stopped || myGen !== playbackGeneration) return;
+            if (inputMode === 'push_to_talk' && !pushToTalkActive) {
+              isMuted = true;
+              setPhase('muted');
+              return;
+            }
+            setPhase(isMuted ? 'muted' : 'listening');
+            if (activeTrack === 'hybrid-vad') {
+              resumeFreshSpeechRecognitionAfterPlayback();
+            }
+          }, 450);
+        } else if (inputMode === 'push_to_talk' && !pushToTalkActive) {
+          isMuted = true;
+          setPhase('muted');
+        } else {
+          setPhase(isMuted ? 'muted' : 'listening');
+          if (activeTrack === 'hybrid-vad') {
+            resumeFreshSpeechRecognitionAfterPlayback();
+          }
         }
       }
     }
@@ -1256,9 +1559,10 @@ export function createLiveVoiceController(
     source: 'voice' | 'text' = 'voice',
   ) => {
     if (stopped) return;
-    if (source === 'voice' && processingTurn) return;
+    if (source === 'voice' && (processingTurn || Date.now() < ttsEndedCooldownUntilMs)) return;
 
     speechRecTranscriptBuffer = '';
+    pttCarryOverTranscript = '';
     config.onLivePartialUserText?.('');
 
     const myTurnEpoch = ++turnEpoch;
@@ -1277,9 +1581,15 @@ export function createLiveVoiceController(
 
       if (stopped || myTurnEpoch !== turnEpoch) return;
 
-      finalText = stripMarkdownFormatting(finalText);
+      finalText = collapseRepeatedTranscriptPhrases(stripMarkdownFormatting(finalText));
       if (!finalText) {
-        if (!stopped && !isAiAudioPlaying) setPhase(isMuted ? 'muted' : 'listening');
+        if (!stopped && !isAiAudioPlaying) {
+          setPhase(
+            isMuted || (inputMode === 'push_to_talk' && !pushToTalkActive)
+              ? 'muted'
+              : 'listening',
+          );
+        }
         return;
       }
 
@@ -1292,7 +1602,11 @@ export function createLiveVoiceController(
         now - lastVoiceUtteranceAtMs < 1800
       ) {
         if (!stopped && !isAiAudioPlaying) {
-          setPhase(isMuted ? 'muted' : 'listening');
+          setPhase(
+            isMuted || (inputMode === 'push_to_talk' && !pushToTalkActive)
+              ? 'muted'
+              : 'listening',
+          );
         }
         return;
       }
@@ -1342,16 +1656,13 @@ export function createLiveVoiceController(
       chatHistory.push(result.assistantMessage);
 
       const cleanReply = redactClientSecrets(result.reply);
-      const extractedEn = extractSpeakableEnglishFromReply(cleanReply);
-      const textEn = stripMarkdownFormatting(extractedEn || cleanReply);
-      const rawTextAr = extractArabicSupportLine(cleanReply);
-      const textAr = rawTextAr ? stripMarkdownFormatting(rawTextAr) : undefined;
+      const { textEn, textAr } = normalizeBilingualTurnText(cleanReply);
 
       upsertTurn({
         id: result.assistantMessage.id,
         role: 'assistant',
         textEn,
-        textAr: textAr || undefined,
+        textAr,
         timestamp: result.assistantMessage.createdAt,
         providerLabel:
           result.providerId === 'local'
@@ -1364,7 +1675,11 @@ export function createLiveVoiceController(
       await speakSentencesStreaming(cleanReply);
     } catch {
       if (!stopped && myTurnEpoch === turnEpoch && !isAiAudioPlaying) {
-        setPhase(isMuted ? 'muted' : 'listening');
+        setPhase(
+          isMuted || (inputMode === 'push_to_talk' && !pushToTalkActive)
+            ? 'muted'
+            : 'listening',
+        );
       }
     } finally {
       if (!handedOffToSpeech && myTurnEpoch === turnEpoch) {
@@ -1378,6 +1693,8 @@ export function createLiveVoiceController(
   // -------------------------------------------------------------------------
 
   const disposeTrack1 = () => {
+    geminiRawUserTextByTurnId.clear();
+    geminiRawAiTextByTurnId.clear();
     try {
       geminiProcessor?.disconnect();
     } catch {
@@ -1454,9 +1771,12 @@ export function createLiveVoiceController(
 
             const interimInput = sc.interimInputTranscription?.text;
             if (interimInput) {
-              config.onLivePartialUserText?.(interimInput);
+              const cleanInterim = collapseRepeatedTranscriptPhrases(
+                stripMarkdownFormatting(interimInput),
+              );
+              config.onLivePartialUserText?.(cleanInterim);
               config.onHesitationChange?.(
-                detectLearnerHesitation(interimInput, config.dailyMood),
+                detectLearnerHesitation(cleanInterim, config.dailyMood),
               );
             }
 
@@ -1464,8 +1784,12 @@ export function createLiveVoiceController(
             if (inputTx) {
               const turnId = activeStreamingUserTurnId ?? `gl-user-${Date.now()}`;
               activeStreamingUserTurnId = turnId;
-              const existing = transcript.find((t) => t.id === turnId);
-              const mergedText = existing ? `${existing.textEn} ${inputTx}`.trim() : inputTx.trim();
+              const prevRaw = geminiRawUserTextByTurnId.get(turnId) ?? '';
+              const mergedRaw = mergeStreamingTranscriptSegment(prevRaw, inputTx);
+              geminiRawUserTextByTurnId.set(turnId, mergedRaw);
+              const mergedText = collapseRepeatedTranscriptPhrases(
+                stripMarkdownFormatting(mergedRaw),
+              );
               config.onLivePartialUserText?.(mergedText);
               config.onHesitationChange?.(
                 detectLearnerHesitation(mergedText, config.dailyMood),
@@ -1479,6 +1803,7 @@ export function createLiveVoiceController(
               });
               if (sc.inputTranscription?.finished) {
                 activeStreamingUserTurnId = null;
+                geminiRawUserTextByTurnId.delete(turnId);
                 config.onLivePartialUserText?.('');
               }
             }
@@ -1487,13 +1812,16 @@ export function createLiveVoiceController(
             if (outputTx) {
               const turnId = activeStreamingAiTurnId ?? `gl-ai-${Date.now()}`;
               activeStreamingAiTurnId = turnId;
-              const existing = transcript.find((t) => t.id === turnId);
-              const nextText = existing ? `${existing.textEn} ${outputTx}`.trim() : outputTx.trim();
-              config.onLivePartialAssistantText?.(nextText);
+              const prevRaw = geminiRawAiTextByTurnId.get(turnId) ?? '';
+              const mergedRaw = mergeStreamingTranscriptSegment(prevRaw, outputTx);
+              geminiRawAiTextByTurnId.set(turnId, mergedRaw);
+              const { textEn, textAr } = normalizeBilingualTurnText(mergedRaw);
+              config.onLivePartialAssistantText?.(textEn || textAr || '');
               upsertTurn({
                 id: turnId,
                 role: 'assistant',
-                textEn: nextText,
+                textEn,
+                textAr,
                 timestamp: new Date().toISOString(),
                 providerLabel: 'Gemini 3.8 Live',
                 isStreaming: !sc.turnComplete,
@@ -1509,12 +1837,16 @@ export function createLiveVoiceController(
               if (part.text && !outputTx) {
                 const turnId = activeStreamingAiTurnId ?? `gl-ai-${Date.now()}`;
                 activeStreamingAiTurnId = turnId;
-                const existing = transcript.find((t) => t.id === turnId);
-                const nextText = existing ? `${existing.textEn} ${part.text}`.trim() : part.text.trim();
+                const prevRaw = geminiRawAiTextByTurnId.get(turnId) ?? '';
+                const mergedRaw = mergeStreamingTranscriptSegment(prevRaw, part.text);
+                geminiRawAiTextByTurnId.set(turnId, mergedRaw);
+                const { textEn, textAr } = normalizeBilingualTurnText(mergedRaw);
+                config.onLivePartialAssistantText?.(textEn || textAr || '');
                 upsertTurn({
                   id: turnId,
                   role: 'assistant',
-                  textEn: nextText,
+                  textEn,
+                  textAr,
                   timestamp: new Date().toISOString(),
                   providerLabel: 'Gemini 3.8 Live',
                   isStreaming: !sc.turnComplete,
@@ -1529,12 +1861,17 @@ export function createLiveVoiceController(
                   transcript[idx] = { ...transcript[idx], isStreaming: false };
                   emitTranscript();
                 }
+                geminiRawAiTextByTurnId.delete(activeStreamingAiTurnId);
                 activeStreamingAiTurnId = null;
               }
               activeStreamingUserTurnId = null;
               config.onLivePartialAssistantText?.('');
               if (!isAiAudioPlaying && !stopped) {
-                setPhase(isMuted ? 'muted' : 'listening');
+                setPhase(
+                  isMuted || (inputMode === 'push_to_talk' && !pushToTalkActive)
+                    ? 'muted'
+                    : 'listening',
+                );
               }
             }
           },
@@ -1656,6 +1993,13 @@ export function createLiveVoiceController(
 
   const flushTrack2BufferedUtterance = () => {
     clearPendingEouTimer();
+    if (Date.now() < ttsEndedCooldownUntilMs) {
+      pendingBufferedAudio = [];
+      pttCarryOverTranscript = '';
+      speechRecTranscriptBuffer = '';
+      config.onLivePartialUserText?.('');
+      return;
+    }
     const captured = consumeBufferedSpeechTranscript();
     const mergedAudio = concatFloat32Chunks(pendingBufferedAudio);
     pendingBufferedAudio = [];
@@ -1665,8 +2009,10 @@ export function createLiveVoiceController(
   };
 
   const disposeTrack2 = async () => {
+    clearSpeechRecCooldownTimer();
     clearPendingEouTimer();
     pendingBufferedAudio = [];
+    pttCarryOverTranscript = '';
     speechRecTranscriptBuffer = '';
     speechRecResultCursor = 0;
     speechRecLastResultCount = 0;
@@ -1699,7 +2045,16 @@ export function createLiveVoiceController(
 
   const startBrowserSpeechRecognitionCompanion = () => {
     const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor || stopped || isMuted || speechRecPausedForAi || activeTrack !== 'hybrid-vad') {
+    if (
+      !Ctor ||
+      stopped ||
+      isMuted ||
+      speechRecPausedForAi ||
+      isAiAudioPlaying ||
+      activeTrack !== 'hybrid-vad' ||
+      Date.now() < ttsEndedCooldownUntilMs ||
+      (inputMode === 'push_to_talk' && !pushToTalkActive)
+    ) {
       return;
     }
     detachAndStopSpeechRec();
@@ -1720,7 +2075,8 @@ export function createLiveVoiceController(
           isMuted ||
           speechRecPausedForAi ||
           isAiAudioPlaying ||
-          myEpoch !== speechRecEpoch
+          myEpoch !== speechRecEpoch ||
+          Date.now() < ttsEndedCooldownUntilMs
         ) {
           return;
         }
@@ -1730,11 +2086,21 @@ export function createLiveVoiceController(
         );
         speechRecLastResultCount = resultsLength;
         if (combined) {
-          speechRecTranscriptBuffer = combined;
-          config.onLivePartialUserText?.(combined);
-          const eouGrace = evaluateEndOfUtteranceGraceMs(combined);
+          const cleanCombined = collapseRepeatedTranscriptPhrases(
+            stripMarkdownFormatting(combined),
+          );
+          if (!cleanCombined) return;
+          const displayText =
+            inputMode === 'push_to_talk' && pushToTalkActive && pttCarryOverTranscript
+              ? collapseRepeatedTranscriptPhrases(
+                  `${pttCarryOverTranscript} ${cleanCombined}`.trim(),
+                )
+              : cleanCombined;
+          speechRecTranscriptBuffer = cleanCombined;
+          config.onLivePartialUserText?.(displayText);
+          const eouGrace = evaluateEndOfUtteranceGraceMs(displayText);
           config.onHesitationChange?.(
-            eouGrace > 0 || detectLearnerHesitation(combined, config.dailyMood),
+            eouGrace > 0 || detectLearnerHesitation(displayText, config.dailyMood),
           );
         }
       };
@@ -1752,12 +2118,29 @@ export function createLiveVoiceController(
           speechRec = null;
         }
         if (
+          inputMode === 'push_to_talk' &&
+          pushToTalkActive &&
+          !stopped &&
+          !isMuted &&
+          speechRecTranscriptBuffer.trim()
+        ) {
+          pttCarryOverTranscript = collapseRepeatedTranscriptPhrases(
+            [pttCarryOverTranscript, speechRecTranscriptBuffer]
+              .filter(Boolean)
+              .join(' ')
+              .trim(),
+          );
+          speechRecTranscriptBuffer = '';
+        }
+        if (
           !stopped &&
           !isMuted &&
           !speechRecPausedForAi &&
           !isAiAudioPlaying &&
           !speechRecBlockedByPermission &&
-          activeTrack === 'hybrid-vad'
+          activeTrack === 'hybrid-vad' &&
+          Date.now() >= ttsEndedCooldownUntilMs &&
+          (inputMode === 'hands_free' || pushToTalkActive)
         ) {
           startBrowserSpeechRecognitionCompanion();
         }
@@ -1779,7 +2162,7 @@ export function createLiveVoiceController(
       config.onNotice?.(
         'المايكروفون غير متاح في بيئة المتصفح الحالية — يمكنك كتابة جملتك بالأسفل وسيرد المعلم صوتياً فوراً.',
       );
-      setPhase('listening');
+      setPhase(isMuted ? 'muted' : 'listening');
       return;
     }
 
@@ -1797,7 +2180,7 @@ export function createLiveVoiceController(
       rmsStream = stream;
       const ctx = createAudioContextSafe();
       if (!ctx) {
-        setPhase('listening');
+        setPhase(isMuted ? 'muted' : 'listening');
         return;
       }
       rmsCtx = ctx;
@@ -1813,6 +2196,15 @@ export function createLiveVoiceController(
 
       rmsTimer = setInterval(() => {
         if (stopped || isMuted) {
+          speakingNow = false;
+          rmsSpeechStartMs = 0;
+          config.onMicLevel?.(0);
+          return;
+        }
+        const now = Date.now();
+        if (now < ttsEndedCooldownUntilMs) {
+          speakingNow = false;
+          rmsSpeechStartMs = 0;
           config.onMicLevel?.(0);
           return;
         }
@@ -1825,7 +2217,6 @@ export function createLiveVoiceController(
         const rmsPct = Math.min(100, Math.round(Math.sqrt(sumSq / buffer.length) * 380));
         config.onMicLevel?.(rmsPct);
 
-        const now = Date.now();
         if (rmsPct >= 14) {
           lastSpeechMs = now;
           if (!speakingNow) {
@@ -1842,6 +2233,9 @@ export function createLiveVoiceController(
           if (isAiAudioPlaying || speechRecPausedForAi) {
             speakingNow = false;
             rmsSpeechStartMs = 0;
+            return;
+          }
+          if (inputMode === 'push_to_talk' && pushToTalkActive) {
             return;
           }
           const graceMs = evaluateEndOfUtteranceGraceMs(speechRecTranscriptBuffer);
@@ -1900,11 +2294,15 @@ export function createLiveVoiceController(
             }),
           onFrameProcessed: (probs) => {
             if (stopped || isMuted) return;
+            const now = Date.now();
+            if (now < ttsEndedCooldownUntilMs) {
+              speechActivityStartMs = 0;
+              return;
+            }
             const speechProb = probs?.isSpeech ?? 0;
             const level = Math.min(100, Math.round(speechProb * 95));
             config.onMicLevel?.(level);
 
-            const now = Date.now();
             if (speechProb >= 0.6) {
               if (speechActivityStartMs === 0) {
                 speechActivityStartMs = now;
@@ -1920,7 +2318,7 @@ export function createLiveVoiceController(
             }
           },
           onSpeechStart: () => {
-            if (stopped || isMuted) return;
+            if (stopped || isMuted || Date.now() < ttsEndedCooldownUntilMs) return;
             clearPendingEouTimer();
             if (
               isAiAudioPlaying &&
@@ -1933,8 +2331,19 @@ export function createLiveVoiceController(
             }
           },
           onSpeechEnd: (audio) => {
-            if (stopped || isMuted || isAiAudioPlaying || speechRecPausedForAi) return;
+            if (
+              stopped ||
+              isMuted ||
+              isAiAudioPlaying ||
+              speechRecPausedForAi ||
+              Date.now() < ttsEndedCooldownUntilMs
+            ) {
+              return;
+            }
             pendingBufferedAudio.push(audio);
+            if (inputMode === 'push_to_talk' && pushToTalkActive) {
+              return;
+            }
             const captured = speechRecTranscriptBuffer.trim();
             const graceMs = evaluateEndOfUtteranceGraceMs(captured);
             config.onHesitationChange?.(
@@ -1958,7 +2367,9 @@ export function createLiveVoiceController(
           return;
         }
         micVadInstance = vad;
-        await vad.start();
+        if (!isMuted) {
+          await vad.start();
+        }
         vadStarted = true;
       } catch {
         vadStarted = false;
@@ -1980,15 +2391,17 @@ export function createLiveVoiceController(
         : config.lesson
           ? `Hi Hossam! I am ready for our live voice practice on ${config.lesson.titleEn}. Go ahead and say one sentence when you are ready!`
           : 'Hi Hossam! I am listening. How is your English practice going today?';
+      const greetingAr = foundationalZero
+        ? 'مرحباً حسام! نبدأ بهدوء تام بأصوات الحروف والكلمات المفردة: B مثل Book (كتاب)، و P مثل Pen (قلم). اسمع وكرّر كلمة واحدة فقط: Book أو Hello — بدون أسئلة محادثة.'
+        : config.lesson
+          ? `مرحباً حسام! أنا أستمع لك الآن — جرّب نطق جملة بسيطة عن درس "${config.lesson.titleAr}".`
+          : 'مرحباً حسام! أنا أستمع لك الآن — تكلّم بحرية وسأرد عليك فوراً.';
+      const normalizedGreeting = normalizeBilingualTurnText(greetingEn, greetingAr);
       const greetingTurn: LiveTranscriptTurn = {
         id: nextTurnId('lv-greet'),
         role: 'assistant',
-        textEn: stripMarkdownFormatting(greetingEn),
-        textAr: foundationalZero
-          ? 'مرحباً حسام! نبدأ بهدوء تام بأصوات الحروف والكلمات المفردة: B مثل Book (كتاب)، و P مثل Pen (قلم). اسمع وكرّر كلمة واحدة فقط: Book أو Hello — بدون أسئلة محادثة.'
-          : config.lesson
-            ? `مرحباً حسام! أنا أستمع لك الآن — جرّب نطق جملة بسيطة عن درس "${config.lesson.titleAr}".`
-            : 'مرحباً حسام! أنا أستمع لك الآن — تكلّم بحرية وسأرد عليك فوراً.',
+        textEn: normalizedGreeting.textEn,
+        textAr: normalizedGreeting.textAr,
         timestamp: new Date().toISOString(),
         providerLabel: 'Live Voice Coach',
       };
@@ -2108,22 +2521,35 @@ export function createLiveVoiceController(
             const segText = seg.text?.trim();
             if (!segText) continue;
             const turnId = `lk-${isLocal ? 'user' : 'ai'}-${seg.id}`;
-            upsertTurn({
-              id: turnId,
-              role: isLocal ? 'user' : 'assistant',
-              textEn: segText,
-              timestamp: new Date().toISOString(),
-              providerLabel: isLocal ? undefined : 'LiveKit WebRTC',
-              isStreaming: !seg.final,
-            });
             if (isLocal) {
-              config.onLivePartialUserText?.(seg.final ? '' : segText);
-              const eouGrace = evaluateEndOfUtteranceGraceMs(segText);
+              const cleanUser = collapseRepeatedTranscriptPhrases(
+                stripMarkdownFormatting(segText),
+              );
+              if (!cleanUser) continue;
+              upsertTurn({
+                id: turnId,
+                role: 'user',
+                textEn: cleanUser,
+                timestamp: new Date().toISOString(),
+                isStreaming: !seg.final,
+              });
+              config.onLivePartialUserText?.(seg.final ? '' : cleanUser);
+              const eouGrace = evaluateEndOfUtteranceGraceMs(cleanUser);
               config.onHesitationChange?.(
-                eouGrace > 0 || detectLearnerHesitation(segText, config.dailyMood),
+                eouGrace > 0 || detectLearnerHesitation(cleanUser, config.dailyMood),
               );
             } else {
-              config.onLivePartialAssistantText?.(seg.final ? '' : segText);
+              const { textEn, textAr } = normalizeBilingualTurnText(segText);
+              upsertTurn({
+                id: turnId,
+                role: 'assistant',
+                textEn,
+                textAr,
+                timestamp: new Date().toISOString(),
+                providerLabel: 'LiveKit WebRTC',
+                isStreaming: !seg.final,
+              });
+              config.onLivePartialAssistantText?.(seg.final ? '' : textEn || textAr || '');
             }
           }
         },
@@ -2164,19 +2590,41 @@ export function createLiveVoiceController(
             }
             if (
               (parsed.type === 'transcript' || topic === 'lk.chat') &&
-              parsed.textEn?.trim()
+              (parsed.textEn?.trim() || parsed.textAr?.trim())
             ) {
               const role = parsed.role === 'user' ? 'user' : 'assistant';
-              upsertTurn({
-                id: parsed.id || `lk-data-${role}-${Date.now()}`,
-                role,
-                textEn: parsed.textEn.trim(),
-                textAr: parsed.textAr?.trim() || undefined,
-                timestamp: new Date().toISOString(),
-                providerLabel: role === 'assistant' ? 'LiveKit WebRTC' : undefined,
-                isStreaming: parsed.final === false,
-                interrupted: parsed.interrupted,
-              });
+              if (role === 'assistant') {
+                const { textEn, textAr } = normalizeBilingualTurnText(
+                  parsed.textEn ?? '',
+                  parsed.textAr,
+                );
+                upsertTurn({
+                  id: parsed.id || `lk-data-assistant-${Date.now()}`,
+                  role: 'assistant',
+                  textEn,
+                  textAr,
+                  timestamp: new Date().toISOString(),
+                  providerLabel: 'LiveKit WebRTC',
+                  isStreaming: parsed.final === false,
+                  interrupted: parsed.interrupted,
+                });
+              } else {
+                const cleanUserEn = collapseRepeatedTranscriptPhrases(
+                  stripMarkdownFormatting(parsed.textEn ?? ''),
+                );
+                const cleanUserAr = parsed.textAr
+                  ? stripMarkdownFormatting(parsed.textAr)
+                  : undefined;
+                upsertTurn({
+                  id: parsed.id || `lk-data-user-${Date.now()}`,
+                  role: 'user',
+                  textEn: cleanUserEn,
+                  textAr: cleanUserAr || undefined,
+                  timestamp: new Date().toISOString(),
+                  isStreaming: parsed.final === false,
+                  interrupted: parsed.interrupted,
+                });
+              }
             }
           } catch {
             // Ignore non-JSON data payloads
@@ -2208,7 +2656,7 @@ export function createLiveVoiceController(
       await room.startAudio().catch(() => {});
 
       try {
-        await room.localParticipant.setMicrophoneEnabled(true, {
+        await room.localParticipant.setMicrophoneEnabled(!isMuted, {
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
@@ -2247,6 +2695,8 @@ export function createLiveVoiceController(
     async stop() {
       if (stopped) return [...transcript];
       stopped = true;
+      pushToTalkActive = false;
+      clearSpeechRecCooldownTimer();
       interruptPlayback();
       await disposeTrack0();
       disposeTrack1();
@@ -2266,6 +2716,7 @@ export function createLiveVoiceController(
     },
 
     setMuted(muted: boolean) {
+      clearSpeechRecCooldownTimer();
       isMuted = muted;
       if (activeTrack === 'livekit-webrtc' && livekitRoom) {
         void livekitRoom.localParticipant
@@ -2281,7 +2732,10 @@ export function createLiveVoiceController(
         config.onMicLevel?.(0);
         clearPendingEouTimer();
         pendingBufferedAudio = [];
+        pttCarryOverTranscript = '';
         speechRecTranscriptBuffer = '';
+        speechRecResultCursor = 0;
+        speechRecLastResultCount = 0;
         config.onLivePartialUserText?.('');
         if (micVadInstance) {
           void micVadInstance.pause().catch(() => {});
@@ -2290,26 +2744,104 @@ export function createLiveVoiceController(
         if (!isAiAudioPlaying) setPhase('muted');
       } else {
         speechRecBlockedByPermission = false;
+        pttCarryOverTranscript = '';
+        speechRecTranscriptBuffer = '';
+        pendingBufferedAudio = [];
+        speechRecResultCursor = 0;
+        speechRecLastResultCount = 0;
+        config.onLivePartialUserText?.('');
         if (micVadInstance) {
           void micVadInstance.start().catch(() => {});
         }
+        const remainingCooldownMs = ttsEndedCooldownUntilMs - Date.now();
         if (
           activeTrack === 'hybrid-vad' &&
           !speechRec &&
           !speechRecPausedForAi &&
           !isAiAudioPlaying
         ) {
-          startBrowserSpeechRecognitionCompanion();
+          if (remainingCooldownMs > 0 && !pushToTalkActive) {
+            speechRecCooldownTimer = setTimeout(() => {
+              speechRecCooldownTimer = null;
+              if (!stopped && !isMuted && !speechRecPausedForAi && !isAiAudioPlaying) {
+                startBrowserSpeechRecognitionCompanion();
+              }
+            }, remainingCooldownMs);
+          } else {
+            startBrowserSpeechRecognitionCompanion();
+          }
         }
         if (!isAiAudioPlaying) setPhase('listening');
       }
     },
 
+    setInputMode(nextMode: LiveInputMode) {
+      if (stopped || inputMode === nextMode) return;
+      inputMode = nextMode;
+      pushToTalkActive = false;
+      pttCarryOverTranscript = '';
+      if (nextMode === 'push_to_talk') {
+        this.setMuted(true);
+      } else {
+        this.setMuted(false);
+      }
+    },
+
+    getInputMode() {
+      return inputMode;
+    },
+
+    setPushToTalkActive(active: boolean) {
+      if (stopped) return;
+      if (active) {
+        if (inputMode !== 'push_to_talk') {
+          inputMode = 'push_to_talk';
+        }
+        if (pushToTalkActive) return;
+        pushToTalkActive = true;
+        ttsEndedCooldownUntilMs = 0;
+        clearSpeechRecCooldownTimer();
+        if (isAiAudioPlaying || phase === 'speaking') {
+          interruptPlayback();
+        }
+        this.setMuted(false);
+      } else {
+        if (!pushToTalkActive) return;
+        pushToTalkActive = false;
+        const capturedText = collapseRepeatedTranscriptPhrases(
+          [pttCarryOverTranscript, speechRecTranscriptBuffer]
+            .filter(Boolean)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim(),
+        );
+        const capturedAudio = concatFloat32Chunks(pendingBufferedAudio);
+        this.setMuted(true);
+        if (activeTrack === 'gemini-live' && geminiSession) {
+          try {
+            geminiSession.sendRealtimeInput({ audioStreamEnd: true });
+          } catch {
+            // Ignore transient socket end error
+          }
+        } else if (
+          activeTrack === 'hybrid-vad' &&
+          (capturedText || (capturedAudio && capturedAudio.length >= 3200))
+        ) {
+          void handleTrack2UserUtterance(capturedText, capturedAudio, 'voice');
+        }
+      }
+    },
+
+    isPushToTalkActive() {
+      return pushToTalkActive;
+    },
+
     interruptPlayback,
 
     async sendTextTurn(text: string) {
-      const trimmed = text.trim();
+      const trimmed = stripMarkdownFormatting(text);
       if (!trimmed || stopped) return;
+      clearSpeechRecCooldownTimer();
       clearPendingEouTimer();
       pendingBufferedAudio = [];
       consumeBufferedSpeechTranscript();

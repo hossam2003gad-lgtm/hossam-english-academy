@@ -12,7 +12,8 @@ export type GuidedTourScope =
   | 'work_english'
   | 'setup_placement'
   | 'ai_observer'
-  | 'profile_hub';
+  | 'profile_hub'
+  | 'teacher_portal';
 
 export const GUIDED_TOUR_STORAGE_KEY = 'english-interview-coach:guided-tours:v2';
 
@@ -678,6 +679,51 @@ function getProfileHubSteps(): DriveStep[] {
   ];
 }
 
+function getTeacherPortalSteps(): DriveStep[] {
+  return [
+    {
+      element: '[data-tour="teacher-portal-overview"]',
+      popover: {
+        title: 'لوحة متابعة المعلم المشرف',
+        description:
+          'تعرض نسبة الإنجاز الحقيقية، المستوى المحدّد للطالب حسام، دقائق المذاكرة الفعلية، والفيديوهات والاختبارات المنجزة.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="teacher-portal-inspector"]',
+      popover: {
+        title: 'تدقيق الفيديوهات والاختبارات والنشاط',
+        description:
+          'افحص نسبة مشاهدة كل فيديو وسرعة التشغيل، ودرجات الاختبارات والنطق والكيبورد، والجدول الزمني المباشر للنشاط.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="teacher-portal-directive"]',
+      popover: {
+        title: 'إرسال توجيه وتعديل خطة حسام',
+        description:
+          'اكتب ملاحظتك واختر الدرس ذو الأولوية والمهارة المستهدفة لتحديث خطة حسام وإظهار التكليف مباشرة في صفحته الرئيسية.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="teacher-portal-reports"]',
+      popover: {
+        title: 'تحديث البيانات ونسخ التقارير',
+        description:
+          'حدّث سجل الطالب فوراً، وانسخ ملخص واتساب الجاهز، أو حمّل تقرير PDF للمعلم بضغطة واحدة.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+  ];
+}
+
 export function getGuidedTourSteps(
   scope: GuidedTourScope,
   lessonStep?: 1 | 2 | 3 | 4,
@@ -706,6 +752,8 @@ export function getGuidedTourSteps(
       return getAiObserverSteps();
     case 'profile_hub':
       return getProfileHubSteps();
+    case 'teacher_portal':
+      return getTeacherPortalSteps();
   }
 }
 
@@ -895,4 +943,8 @@ export function startAiObserverGuidedTour(options?: { onComplete?: () => void })
 
 export function startProfileGuidedTour(options?: { onComplete?: () => void }): void {
   launchScopedTour('profile_hub', getGuidedTourSteps('profile_hub'), options);
+}
+
+export function startTeacherPortalGuidedTour(options?: { onComplete?: () => void }): void {
+  launchScopedTour('teacher_portal', getGuidedTourSteps('teacher_portal'), options);
 }

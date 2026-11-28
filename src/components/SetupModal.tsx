@@ -33,6 +33,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
   Volume2,
   Wifi,
@@ -52,6 +53,8 @@ import type {
   ResourceCategory,
   RescheduleResult,
   TaskPriority,
+  TeacherDirective,
+  TeacherMonitorConfig,
   UserSettings,
   VideoResource,
   VideoTimeRange,
@@ -75,6 +78,7 @@ import { CURATED_EXTERNAL_CHANNELS } from '@/data/learningLibrary';
 import {
   clearCustomSupabaseConfig,
   getSupabaseConfig,
+  isSupabaseConfigured,
   saveCustomSupabaseConfig,
 } from '@/lib/supabase';
 import {
@@ -85,10 +89,17 @@ import {
   type VoicePreference,
 } from '@/utils/audio';
 import { buildLocalAiSourceAndLessonRecommendation } from '@/utils/aiTutor';
-import type {
-  CloudAuthResult,
-  CloudSignOutResult,
-  PushCloudStateResult,
+import {
+  DEFAULT_TEACHER_PIN,
+  encodeShareableMonitorToken,
+  ensureDefaultTeacherMonitorConfig,
+  generateAcademyRoomCode,
+  hashTeacherPin,
+  rotateTeacherMonitorPin,
+  upsertStudentMonitorSnapshot,
+  type CloudAuthResult,
+  type CloudSignOutResult,
+  type PushCloudStateResult,
 } from '@/utils/cloudSync';
 import {
   SMART_PLACEMENT_QUESTIONS,
@@ -161,6 +172,11 @@ export interface SetupModalProps {
     answers: Record<string, number | 'unknown'>,
   ) => PlacementDiagnosticResult;
   onReorderPlanByProgress?: () => string;
+  onUpdateTeacherMonitor?: (config: TeacherMonitorConfig) => void;
+  onSyncTeacherMonitorResult?: (payload: {
+    teacherMonitor: TeacherMonitorConfig;
+    remoteDirectives?: TeacherDirective[];
+  }) => void;
 }
 
 export interface SmartPlacementWizardProps {
@@ -552,6 +568,8 @@ export function SetupModal({
   onToggleMoaLite,
   onSubmitPlacementAnswers,
   onReorderPlanByProgress,
+  onUpdateTeacherMonitor,
+  onSyncTeacherMonitorResult,
 }: SetupModalProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [section, setSection] = useState<SetupSection>(initialSection);
@@ -694,6 +712,45 @@ export function SetupModal({
   const [manualSupabaseUrl, setManualSupabaseUrl] = useState('');
   const [manualSupabaseKey, setManualSupabaseKey] = useState('');
 
+  // Teacher Supervision Portal Config State
+  const [teacherRoomCode, setTeacherRoomCode] = useState<string>(
+    state.teacherMonitor?.roomCode ?? '',
+  );
+  const [teacherCloudShareEnabled, setTeacherCloudShareEnabled] = useState<boolean>(
+    state.teacherMonitor?.cloudShareEnabled ?? true,
+  );
+  const [teacherCurrentPinInput, setTeacherCurrentPinInput] = useState('');
+  const [teacherNewPinInput, setTeacherNewPinInput] = useState('');
+  const [teacherPinBusy, setTeacherPinBusy] = useState(false);
+  const [teacherSyncBusy, setTeacherSyncBusy] = useState(false);
+  const [copiedTeacherInvite, setCopiedTeacherInvite] = useState(false);
+  const [copiedTeacherSnapshot, setCopiedTeacherSnapshot] = useState(false);
+  const initializedTeacherRef = useRef(false);
+
+  const commitTeacherMonitor = (
+    nextMonitor: TeacherMonitorConfig,
+    remoteDirectives?: TeacherDirective[],
+  ) => {
+    if (remoteDirectives && onSyncTeacherMonitorResult) {
+      onSyncTeacherMonitorResult({ teacherMonitor: nextMonitor, remoteDirectives });
+      return;
+    }
+    if (onUpdateTeacherMonitor) {
+      onUpdateTeacherMonitor(nextMonitor);
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent<{
+          teacherMonitor: TeacherMonitorConfig;
+          remoteDirectives?: TeacherDirective[];
+        }>('hea:teacher-monitor-update', {
+          detail: { teacherMonitor: nextMonitor, remoteDirectives },
+        }),
+      );
+    }
+  };
+
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -805,6 +862,33 @@ export function SetupModal({
       setAhmadEndMin(Math.ceil(ay.endSec / 60));
     }
   }, [isOpen, state.settings, state.moaLiteEnabled]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const existing = state.teacherMonitor;
+    if (existing?.roomCode && existing?.teacherPinHash) {
+      initializedTeacherRef.current = true;
+      setTeacherRoomCode(existing.roomCode);
+      setTeacherCloudShareEnabled(existing.cloudShareEnabled);
+      return;
+    }
+    if (initializedTeacherRef.current) return;
+    initializedTeacherRef.current = true;
+    void ensureDefaultTeacherMonitorConfig(
+      existing,
+      state.settings.userName || state.settings.studentName || 'حسام',
+    ).then((cfg) => {
+      if (cancelled) return;
+      setTeacherRoomCode(cfg.roomCode);
+      setTeacherCloudShareEnabled(cfg.cloudShareEnabled);
+      commitTeacherMonitor(cfg);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, state.teacherMonitor?.roomCode, state.teacherMonitor?.teacherPinHash]);
 
   // Focus close button on initial modal open only
   useEffect(() => {
@@ -1608,6 +1692,406 @@ export function SetupModal({
     </div>
   );
 
+  const ensureCurrentMonitorConfig = async (): Promise<TeacherMonitorConfig> => {
+    const base = await ensureDefaultTeacherMonitorConfig(
+      state.teacherMonitor,
+      studentName.trim() || state.settings.userName || 'حسام',
+    );
+    const resolved: TeacherMonitorConfig = {
+      ...base,
+      roomCode: teacherRoomCode.trim() || base.roomCode,
+      cloudShareEnabled: teacherCloudShareEnabled,
+    };
+    return resolved;
+  };
+
+  const handleToggleTeacherCloudShare = async () => {
+    const nextShare = !teacherCloudShareEnabled;
+    setTeacherCloudShareEnabled(nextShare);
+    const cfg = await ensureCurrentMonitorConfig();
+    const updated: TeacherMonitorConfig = {
+      ...cfg,
+      cloudShareEnabled: nextShare,
+    };
+    setTeacherRoomCode(updated.roomCode);
+    commitTeacherMonitor(updated);
+    setFeedbackBanner({
+      type: 'success',
+      textAr: nextShare
+        ? `تم تفعيل المراقبة السحابية لغرفة المعلم (${updated.roomCode}).`
+        : 'تم إيقاف المزامنة السحابية التلقائية لغرفة المعلم (يبقى الرمز المحلي متاحاً).',
+    });
+  };
+
+  const handleRegenerateTeacherRoom = async () => {
+    const cfg = await ensureCurrentMonitorConfig();
+    const nextRoom = generateAcademyRoomCode();
+    const updated: TeacherMonitorConfig = {
+      ...cfg,
+      roomCode: nextRoom,
+    };
+    setTeacherRoomCode(nextRoom);
+    commitTeacherMonitor(updated);
+    setFeedbackBanner({
+      type: 'success',
+      textAr: `تم إنشاء رمز غرفة معلم جديد: ${nextRoom}. انسخ رابط الدعوة الجديد لإرساله لمعلمك.`,
+    });
+  };
+
+  const handleSaveTeacherPin = async () => {
+    if (teacherPinBusy) return;
+    const cleanNew = teacherNewPinInput.trim();
+    if (!/^\d{4,6}$/.test(cleanNew)) {
+      setFeedbackBanner({
+        type: 'error',
+        textAr: 'يرجى إدخال رمز سري للمعلم من 4 إلى 6 أرقام فقط (مثل 4829).',
+      });
+      return;
+    }
+
+    setTeacherPinBusy(true);
+    try {
+      const cfg = await ensureCurrentMonitorConfig();
+      const defaultHash = await hashTeacherPin(DEFAULT_TEACHER_PIN);
+      const isStillDefault = !cfg.teacherPinHash || cfg.teacherPinHash === defaultHash;
+      const oldPin = teacherCurrentPinInput.trim() || (isStillDefault ? DEFAULT_TEACHER_PIN : '');
+      if (!oldPin) {
+        setFeedbackBanner({
+          type: 'error',
+          textAr: 'أدخل الرمز السري الحالي للمعلم أولاً قبل تعيين رمز جديد.',
+        });
+        return;
+      }
+
+      const oldPinHash = await hashTeacherPin(oldPin);
+      if (oldPinHash !== cfg.teacherPinHash) {
+        setFeedbackBanner({
+          type: 'error',
+          textAr: 'الرمز السري الحالي غير مطابق للمحفوظ محلياً.',
+        });
+        return;
+      }
+
+      const newHash = await hashTeacherPin(cleanNew);
+      if (teacherCloudShareEnabled && isSupabaseConfigured()) {
+        const rotateRes = await rotateTeacherMonitorPin(cfg.roomCode, oldPin, cleanNew);
+        if (!rotateRes.ok && rotateRes.code !== 'room_not_found') {
+          setFeedbackBanner({
+            type: 'error',
+            textAr: rotateRes.errorAr ?? 'تعذر تحديث الرمز السري على السحابة.',
+          });
+          return;
+        }
+        if (rotateRes.code === 'room_not_found') {
+          await upsertStudentMonitorSnapshot(cfg.roomCode, newHash, {
+            ...state,
+            teacherMonitor: { ...cfg, teacherPinHash: newHash },
+          });
+        }
+      }
+
+      const updated: TeacherMonitorConfig = {
+        ...cfg,
+        teacherPinHash: newHash,
+      };
+      commitTeacherMonitor(updated);
+      setTeacherCurrentPinInput('');
+      setTeacherNewPinInput('');
+      setFeedbackBanner({
+        type: 'success',
+        textAr: 'تم تحديث الرمز السري للمعلم بنجاح وحفظه مشفّراً.',
+      });
+    } finally {
+      setTeacherPinBusy(false);
+    }
+  };
+
+  const handleSyncTeacherSnapshotNow = async () => {
+    if (teacherSyncBusy) return;
+    setTeacherSyncBusy(true);
+    try {
+      const cfg = await ensureCurrentMonitorConfig();
+      const updatedCfg: TeacherMonitorConfig = {
+        ...cfg,
+        cloudShareEnabled: true,
+      };
+      setTeacherCloudShareEnabled(true);
+      setTeacherRoomCode(updatedCfg.roomCode);
+
+      if (!isSupabaseConfigured()) {
+        commitTeacherMonitor(updatedCfg);
+        setFeedbackBanner({
+          type: 'error',
+          textAr:
+            'مشروع Supabase غير مربوط حالياً — يمكنك استخدام زر "نسخ كود المتابعة للواتساب" لإرسال تقريرك الفوري بدون إنترنت.',
+        });
+        return;
+      }
+
+      const payloadState: AppState = {
+        ...state,
+        teacherMonitor: updatedCfg,
+      };
+      const res = await upsertStudentMonitorSnapshot(
+        updatedCfg.roomCode,
+        updatedCfg.teacherPinHash,
+        payloadState,
+      );
+      if (!res.ok) {
+        commitTeacherMonitor(updatedCfg);
+        setFeedbackBanner({
+          type: 'error',
+          textAr: res.errorAr ?? 'تعذرت المزامنة إلى غرفة المعلم الآن.',
+        });
+        return;
+      }
+
+      const syncedAt = res.updatedAt ?? new Date().toISOString();
+      const finalCfg: TeacherMonitorConfig = {
+        ...updatedCfg,
+        lastSyncedToTeacherAt: syncedAt,
+        teacherNameAr: res.teacherName ?? updatedCfg.teacherNameAr,
+        lastTeacherSeenAt: res.lastTeacherSeenAt ?? updatedCfg.lastTeacherSeenAt,
+      };
+      commitTeacherMonitor(finalCfg, res.teacherDirectives);
+      setFeedbackBanner({
+        type: 'success',
+        textAr: `تمت مزامنة أحدث تقدمك لغرفة المعلم (${finalCfg.roomCode}) بنجاح!`,
+      });
+    } finally {
+      setTeacherSyncBusy(false);
+    }
+  };
+
+  const handleCopyTeacherInviteLink = async () => {
+    const cfg = await ensureCurrentMonitorConfig();
+    commitTeacherMonitor(cfg);
+    setTeacherRoomCode(cfg.roomCode);
+    const origin =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : 'https://hossam-english-academy.vercel.app';
+    const inviteUrl = `${origin}/?role=teacher&room=${encodeURIComponent(cfg.roomCode)}`;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedTeacherInvite(true);
+      window.setTimeout(() => setCopiedTeacherInvite(false), 2400);
+      setFeedbackBanner({
+        type: 'success',
+        textAr: `تم نسخ رابط دعوة المعلم (${cfg.roomCode}) بنجاح — أرسله لمعلمك لمتابعتك عن بُعد.`,
+      });
+    } catch {
+      setFeedbackBanner({
+        type: 'error',
+        textAr: `تعذر النسخ التلقائي — الرابط هو: ${inviteUrl}`,
+      });
+    }
+  };
+
+  const handleCopyShareableSnapshotToken = async () => {
+    const cfg = await ensureCurrentMonitorConfig();
+    const token = encodeShareableMonitorToken({
+      ...state,
+      teacherMonitor: cfg,
+    });
+    try {
+      await navigator.clipboard.writeText(token);
+      setCopiedTeacherSnapshot(true);
+      window.setTimeout(() => setCopiedTeacherSnapshot(false), 2400);
+      setFeedbackBanner({
+        type: 'success',
+        textAr:
+          'تم نسخ كود اللقطة الفورية (WhatsApp Token) بنجاح! يستطيع معلمك لصقه في بوابة الدخول لفتح تقدمك حتى بدون سحابة.',
+      });
+    } catch {
+      setFeedbackBanner({
+        type: 'error',
+        textAr: 'تعذر النسخ التلقائي — تأكد من صلاحيات الحافظة في المتصفح.',
+      });
+    }
+  };
+
+  const renderTeacherSupervisionCard = () => {
+    const effectiveRoom = teacherRoomCode || state.teacherMonitor?.roomCode || 'جاري الإنشاء...';
+    const inviteLinkPreview =
+      typeof window !== 'undefined' && window.location.origin
+        ? `${window.location.origin}/?role=teacher&room=${encodeURIComponent(effectiveRoom)}`
+        : `/?role=teacher&room=${encodeURIComponent(effectiveRoom)}`;
+
+    return (
+      <section
+        aria-label="إشراف المعلم ورابط المراقبة عن بُعد"
+        className="studio-card p-4 sm:p-5 space-y-4 border-primary-border bg-primary-tint/20"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
+                <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>إشراف المعلم ورابط المراقبة عن بُعد (Real Teacher Portal)</span>
+              </span>
+              <span className="studio-badge bg-surface text-ink border-border-strong text-xs tabular-nums">
+                غرفة الطالب: <bdi dir="ltr" className="font-mono font-extrabold text-primary">{effectiveRoom}</bdi>
+              </span>
+            </div>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              شارك رابط الغرفة أو كود اللقطة الفورية مع معلمك ليراجع الفيديوهات والاختبارات ويرسل لك توجيهات ومهام مخصصة مباشرة.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            aria-pressed={teacherCloudShareEnabled}
+            onClick={() => void handleToggleTeacherCloudShare()}
+            className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0 ${
+              teacherCloudShareEnabled ? 'is-selected' : ''
+            }`}
+          >
+            <Cloud className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+            <span>
+              المراقبة السحابية: <strong>{teacherCloudShareEnabled ? 'مفعّلة' : 'متوقفة'}</strong>
+            </span>
+          </button>
+        </div>
+
+        <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-ink">رابط دعوة المعلم المباشر:</span>
+            {state.teacherMonitor?.lastSyncedToTeacherAt ? (
+              <span className="text-ink-muted tabular-nums">
+                آخر مزامنة لغرفة المعلم:{' '}
+                <bdi dir="ltr">
+                  {new Date(state.teacherMonitor.lastSyncedToTeacherAt).toLocaleString('en-GB', {
+                    hour12: false,
+                  })}
+                </bdi>
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              readOnly
+              dir="ltr"
+              aria-label="رابط دعوة المعلم"
+              value={inviteLinkPreview}
+              className="studio-input text-xs font-mono bg-surface-muted flex-1 min-w-[14rem]"
+            />
+            <button
+              type="button"
+              onClick={() => void handleRegenerateTeacherRoom()}
+              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+              <span>تغيير الرمز</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={teacherSyncBusy}
+              onClick={() => void handleSyncTeacherSnapshotNow()}
+              className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3.5 text-xs"
+            >
+              <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {teacherSyncBusy ? 'جاري المزامنة...' : 'مزامنة بياناتي لغرفة المعلم الآن'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyTeacherInviteLink()}
+              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs bg-surface border-primary-border text-primary"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{copiedTeacherInvite ? 'تم نسخ رابط المعلم!' : 'نسخ رابط دعوة المعلم'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyShareableSnapshotToken()}
+              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+            >
+              <Copy className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+              <span>
+                {copiedTeacherSnapshot
+                  ? 'تم نسخ كود الواتساب!'
+                  : 'نسخ كود متابعة للواتساب (بدون سحابة)'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-extrabold text-ink">
+              <KeyRound className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+              <span>تخصيص الرمز السري للمعلم (Teacher PIN)</span>
+            </span>
+            <span className="text-[11px] text-ink-muted">
+              الرمز الافتراضي الأولي: <bdi dir="ltr" className="font-mono font-bold">2026</bdi>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+            <div>
+              <label
+                htmlFor="teacher-current-pin"
+                className="block text-[11px] font-bold text-ink-muted mb-1"
+              >
+                الرمز الحالي (اتركه فارغاً إن كان 2026)
+              </label>
+              <input
+                id="teacher-current-pin"
+                type="password"
+                dir="ltr"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="2026"
+                value={teacherCurrentPinInput}
+                onChange={(e) => setTeacherCurrentPinInput(e.target.value)}
+                className="studio-input text-xs font-mono"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="teacher-new-pin"
+                className="block text-[11px] font-bold text-ink-muted mb-1"
+              >
+                الرمز الجديد للمعلم (4 إلى 6 أرقام)
+              </label>
+              <input
+                id="teacher-new-pin"
+                type="password"
+                dir="ltr"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="مثال: 4829"
+                value={teacherNewPinInput}
+                onChange={(e) => setTeacherNewPinInput(e.target.value)}
+                className="studio-input text-xs font-mono"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={teacherPinBusy}
+              onClick={() => void handleSaveTeacherPin()}
+              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint text-primary"
+            >
+              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{teacherPinBusy ? 'جاري التحديث...' : 'حفظ الرمز السري للمعلم'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  };
+
   return (
     <div
       className={
@@ -1721,8 +2205,9 @@ export function SetupModal({
             </div>
           ) : null}
 
-          {/* SECTION 1: General Settings + Unified AI Overview + Offline PWA */}
+          {/* SECTION 1: General Settings + Unified AI Overview + Offline PWA + Teacher Portal */}
           {section === 'general' ? (
+            <div className="space-y-5">
             <form onSubmit={handleSaveGeneral} className="space-y-5">
               {renderUnifiedAiOverviewCard(true)}
 
@@ -2280,6 +2765,8 @@ export function SetupModal({
 
               {renderOfflinePwaCard()}
             </form>
+            {renderTeacherSupervisionCard()}
+            </div>
           ) : null}
 
           {/* SECTION 2: Unified AI Coach (Role Router + MoA Lite + 12 Providers) */}
@@ -3118,10 +3605,11 @@ export function SetupModal({
             </div>
           ) : null}
 
-          {/* SECTION 6: Cloud Sync (Supabase) + Offline PWA */}
+          {/* SECTION 6: Cloud Sync (Supabase) + Offline PWA + Teacher Portal */}
           {section === 'cloud' ? (
             <div className="space-y-5">
               {renderOfflinePwaCard()}
+              {renderTeacherSupervisionCard()}
 
               <div className="studio-card p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">

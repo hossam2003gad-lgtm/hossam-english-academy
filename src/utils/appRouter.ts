@@ -47,6 +47,8 @@ export interface AppRouteState {
   studioResourceId?: string;
   quizMode?: QuizRouteMode;
   quizId?: string;
+  entryRole?: 'student' | 'teacher';
+  teacherRoom?: string;
 }
 
 /**
@@ -211,6 +213,19 @@ function parseVoiceFlag(params: URLSearchParams): boolean | undefined {
   return undefined;
 }
 
+function parseEntryRoleFlag(params: URLSearchParams): 'student' | 'teacher' | undefined {
+  const raw = params.get('role')?.trim().toLowerCase();
+  if (raw === 'teacher' || raw === 'student') {
+    return raw;
+  }
+  return undefined;
+}
+
+function parseTeacherRoomParam(params: URLSearchParams): string | undefined {
+  const raw = params.get('room')?.trim();
+  return raw ? raw : undefined;
+}
+
 /**
  * Resolves the initial application view from a hostname or sibling alias.
  *
@@ -261,6 +276,8 @@ export function parseAppRouteFromLocation(
   const cleanSearch = (search ?? '').startsWith('?') ? search.slice(1) : (search ?? '');
   const params = new URLSearchParams(cleanSearch);
   const explicitVoice = parseVoiceFlag(params);
+  const entryRole = parseEntryRoleFlag(params);
+  const teacherRoom = parseTeacherRoomParam(params);
   const normalizedPath = normalizePathname(pathname);
   const segments = normalizedPath === '/' ? [] : normalizedPath.slice(1).split('/');
   const primary = (segments[0] ?? '').toLowerCase();
@@ -272,6 +289,12 @@ export function parseAppRouteFromLocation(
     return base;
   };
 
+  const withRoleMeta = (base: AppRouteState): AppRouteState => ({
+    ...base,
+    ...(entryRole ? { entryRole } : {}),
+    ...(teacherRoom ? { teacherRoom } : {}),
+  });
+
   if (normalizedPath === '/') {
     const result: AppRouteState = {
       tab: sub.tab,
@@ -282,66 +305,78 @@ export function parseAppRouteFromLocation(
     } else if (sub.openVoice) {
       result.openVoice = true;
     }
-    return result;
+    return withRoleMeta(result);
   }
 
   if (primary === 'today') {
-    return withOptionalVoice({ tab: 'today' });
+    return withRoleMeta(withOptionalVoice({ tab: 'today' }));
   }
 
   if (primary === 'typing') {
     const typingLessonId = resolveCanonicalTypingLessonId(segments[1]);
-    return withOptionalVoice({
-      tab: 'typing',
-      ...(typingLessonId ? { typingLessonId } : {}),
-    });
+    return withRoleMeta(
+      withOptionalVoice({
+        tab: 'typing',
+        ...(typingLessonId ? { typingLessonId } : {}),
+      }),
+    );
   }
 
   if (primary === 'progress' || primary === 'profile' || primary === 'exams') {
-    return withOptionalVoice({
-      tab: 'profile',
-      profileSubView: 'achievements',
-    });
+    return withRoleMeta(
+      withOptionalVoice({
+        tab: 'profile',
+        profileSubView: 'achievements',
+      }),
+    );
   }
 
   if (primary === 'settings') {
     const rawSection = params.get('section')?.trim().toLowerCase() as SetupSection | undefined;
     const setupSection =
       rawSection && VALID_SETUP_SECTIONS.has(rawSection) ? rawSection : undefined;
-    return withOptionalVoice({
-      tab: 'profile',
-      profileSubView: 'settings',
-      ...(setupSection && setupSection !== 'general' ? { setupSection } : {}),
-    });
+    return withRoleMeta(
+      withOptionalVoice({
+        tab: 'profile',
+        profileSubView: 'settings',
+        ...(setupSection && setupSection !== 'general' ? { setupSection } : {}),
+      }),
+    );
   }
 
   if (primary === 'lesson') {
     const lessonId = resolveCanonicalLessonId(segments[1]);
     if (lessonId) {
       const lessonStep = parseLessonStep(params.get('step'));
-      return withOptionalVoice({
-        tab: 'today',
-        lessonId,
-        ...(lessonStep ? { lessonStep } : {}),
-      });
+      return withRoleMeta(
+        withOptionalVoice({
+          tab: 'today',
+          lessonId,
+          ...(lessonStep ? { lessonStep } : {}),
+        }),
+      );
     }
     // Invalid or missing lesson ID falls back cleanly without opening a broken modal
-    return withOptionalVoice({
-      tab: sub.tab,
-      ...(sub.profileSubView ? { profileSubView: sub.profileSubView } : {}),
-    });
+    return withRoleMeta(
+      withOptionalVoice({
+        tab: sub.tab,
+        ...(sub.profileSubView ? { profileSubView: sub.profileSubView } : {}),
+      }),
+    );
   }
 
   if (primary === 'lessons') {
-    return withOptionalVoice({ tab: 'lessons' });
+    return withRoleMeta(withOptionalVoice({ tab: 'lessons' }));
   }
 
   if (primary === 'studio') {
     const studioResourceId = params.get('resource')?.trim() || undefined;
-    return withOptionalVoice({
-      tab: 'studio',
-      ...(studioResourceId ? { studioResourceId } : {}),
-    });
+    return withRoleMeta(
+      withOptionalVoice({
+        tab: 'studio',
+        ...(studioResourceId ? { studioResourceId } : {}),
+      }),
+    );
   }
 
   if (primary === 'quiz') {
@@ -355,27 +390,29 @@ export function parseAppRouteFromLocation(
       ''
     ).trim();
     const quizId = rawQuizId || undefined;
-    return withOptionalVoice({
-      tab: 'quiz',
-      ...(quizMode && quizMode !== 'units' ? { quizMode } : {}),
-      ...(quizId ? { quizId } : {}),
-    });
+    return withRoleMeta(
+      withOptionalVoice({
+        tab: 'quiz',
+        ...(quizMode && quizMode !== 'units' ? { quizMode } : {}),
+        ...(quizId ? { quizId } : {}),
+      }),
+    );
   }
 
   if (primary === 'phonetics') {
-    return withOptionalVoice({ tab: 'phonetics' });
+    return withRoleMeta(withOptionalVoice({ tab: 'phonetics' }));
   }
 
   if (primary === 'work') {
-    return withOptionalVoice({ tab: 'work' });
+    return withRoleMeta(withOptionalVoice({ tab: 'work' }));
   }
 
   if (primary === 'ai' || primary === 'coach') {
-    return withOptionalVoice({ tab: 'ai' });
+    return withRoleMeta(withOptionalVoice({ tab: 'ai' }));
   }
 
   if (primary === 'timeline') {
-    return withOptionalVoice({ tab: 'timeline' });
+    return withRoleMeta(withOptionalVoice({ tab: 'timeline' }));
   }
 
   // Unrecognized path fallback
@@ -388,7 +425,7 @@ export function parseAppRouteFromLocation(
   } else if (explicitVoice === undefined && sub.openVoice) {
     fallback.openVoice = true;
   }
-  return fallback;
+  return withRoleMeta(fallback);
 }
 
 /**
@@ -468,6 +505,14 @@ export function buildPathFromAppRoute(route: AppRouteState, hostname = ''): stri
     params.set('voice', '0');
   }
 
+  if (route.entryRole === 'teacher' || route.entryRole === 'student') {
+    params.set('role', route.entryRole);
+  }
+  const cleanRoom = route.teacherRoom?.trim();
+  if (cleanRoom) {
+    params.set('room', cleanRoom);
+  }
+
   const query = params.toString();
   return query ? `${pathname}?${query}` : pathname;
 }
@@ -490,6 +535,8 @@ export function buildRouteSignature(route: AppRouteState, hostname = ''): string
     studioResourceId: route.studioResourceId ?? null,
     quizMode: route.quizMode ?? null,
     quizId: route.quizId ?? null,
+    entryRole: route.entryRole ?? null,
+    teacherRoom: route.teacherRoom?.trim() || null,
   });
 }
 
@@ -559,6 +606,9 @@ export function getDocumentTitleForRoute(
   route: AppRouteState,
   options?: { lessonTitleAr?: string; typingLessonTitleAr?: string },
 ): string {
+  if (route.entryRole === 'teacher') {
+    return 'أكاديمية حسام — بوابة المعلم المشرف';
+  }
   if (route.openVoice) {
     return 'أكاديمية حسام — المكالمة الصوتية الحية';
   }
