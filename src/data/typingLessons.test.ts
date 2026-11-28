@@ -44,6 +44,7 @@ import {
   buildRoleWelcomeSummaryAr,
   buildUnifiedTutorSystemPrompt,
   generateLocalCoachReply,
+  parseNahoolSiteCommand,
 } from '@/utils/aiTutor';
 import {
   buildPersonalTeacherDailyPlan,
@@ -576,10 +577,11 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
 });
 
 describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Video Bridge & Changelog', () => {
-  it('verifies SITE_VERSION 2.7.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
+  it('verifies SITE_VERSION 2.8.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
     const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
-    expect(SITE_VERSION).toBe('2.7.0');
-    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(6);
+    expect(SITE_VERSION).toBe('2.8.0');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('2.8.0');
+    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(7);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'major')).toBe(true);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'minor')).toBe(true);
     for (const entry of CHANGELOG_ENTRIES) {
@@ -733,5 +735,32 @@ describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Vi
     const timedEmbed = buildYouTubeEmbedAtTimeUrl('77IK9T45kiU', 110);
     expect(timedEmbed).toContain('enablejsapi=1');
     expect(timedEmbed).toContain('start=110');
+
+    // v2.8.0 Nahool autonomous site & video command parser
+    const cmdChallenges = parseNahoolSiteCommand('افتح التحديات', a0State, 'student');
+    expect(cmdChallenges?.command.action).toBe('open_studio_tab');
+    expect(cmdChallenges?.command.studioTab).toBe('challenges');
+
+    const cmdTyping = parseNahoolSiteCommand('افتح الكيبورد', a0State, 'student');
+    expect(cmdTyping?.command.action).toBe('navigate_tab');
+    expect(cmdTyping?.command.tab).toBe('typing');
+
+    const cmdDark = parseNahoolSiteCommand('الوضع الداكن', a0State, 'student');
+    expect(cmdDark?.command.action).toBe('toggle_theme');
+    expect(cmdDark?.command.theme).toBe('dark');
+
+    const cmdPause = parseNahoolSiteCommand('أوقف الفيديو', a0State, 'student');
+    expect(cmdPause?.command.action).toBe('video_control');
+    expect(cmdPause?.command.videoControl?.action).toBe('pause');
+
+    const cmdRewind = parseNahoolSiteCommand('أعد 10 ثوان في الفيديو', a0State, 'student');
+    expect(cmdRewind?.command.action).toBe('video_control');
+    expect(cmdRewind?.command.videoControl?.action).toBe('seek_delta');
+    expect(cmdRewind?.command.videoControl?.seconds).toBe(-10);
+
+    const resNav = await askBeeAssistant(a0State, 'student', 'افتح الفيديوهات');
+    expect(resNav.siteCommand?.action).toBe('open_studio_tab');
+    expect(resNav.siteCommand?.studioTab).toBe('videos');
+    expect(coloredEmojiRe.test(resNav.replyAr)).toBe(false);
   });
 });

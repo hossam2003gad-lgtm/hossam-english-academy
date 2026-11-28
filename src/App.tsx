@@ -33,7 +33,11 @@ import type {
   VideoTimeRange,
   VoiceSessionMetrics,
 } from '@/types/coach';
-import { CURRICULUM_RESOURCES, PACE_PRESETS } from '@/data/curriculum';
+import {
+  CURRICULUM_RESOURCES,
+  PACE_PRESETS,
+  type HeaSiteCommandPayload,
+} from '@/data/curriculum';
 import {
   INTERACTIVE_LESSONS,
   getLessonById,
@@ -2399,6 +2403,92 @@ export function App() {
     }));
   };
 
+  const handleExecuteNahoolSiteCommand = (cmd: HeaSiteCommandPayload) => {
+    dismissActiveGuidedTour();
+    switch (cmd.action) {
+      case 'navigate_tab':
+        if (cmd.tab) {
+          handleChangeTab(cmd.tab);
+        }
+        break;
+      case 'open_studio_tab':
+        clearActiveLessonState();
+        setStudioInitialTab(cmd.studioTab ?? 'challenges');
+        setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
+        setActiveTab('studio');
+        logTabActivity('studio');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      case 'open_today_lesson':
+        handleOpenLessonPage(currentUnlockedLesson, 1);
+        break;
+      case 'open_live_voice':
+        handleOpenLiveVoiceCall({
+          lesson: activeLessonModal ?? currentUnlockedLesson,
+          mode: 'daily_chat',
+        });
+        break;
+      case 'open_fsrs_review':
+        clearActiveLessonState();
+        setProfileSubView('achievements');
+        setSubViewReturnTab('profile');
+        setActiveTab('profile');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        break;
+      case 'toggle_theme':
+        handleToggleTheme(cmd.theme);
+        break;
+      case 'start_tour':
+        startAppOnboardingTour();
+        break;
+      case 'switch_role':
+        handleSwitchRole();
+        break;
+      case 'navigate_teacher_tab':
+        handleBeeNavigateTeacherTab(cmd.teacherTab ?? 'chat_reports');
+        break;
+      case 'video_control':
+        if (cmd.videoControl && typeof window !== 'undefined') {
+          if (activeTab !== 'studio' && !activeLessonModal) {
+            clearActiveLessonState();
+            setStudioInitialTab('videos');
+            setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
+            setActiveTab('studio');
+            logTabActivity('studio');
+            window.setTimeout(() => {
+              window.dispatchEvent(
+                new CustomEvent('hea:video-control', {
+                  detail: cmd.videoControl,
+                }),
+              );
+            }, 350);
+          } else {
+            window.dispatchEvent(
+              new CustomEvent('hea:video-control', {
+                detail: cmd.videoControl,
+              }),
+            );
+          }
+        }
+        break;
+    }
+  };
+
+  const nahoolSiteCommandHandlerRef = useRef(handleExecuteNahoolSiteCommand);
+  nahoolSiteCommandHandlerRef.current = handleExecuteNahoolSiteCommand;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSiteCommand = (event: Event) => {
+      const detail = (event as CustomEvent<HeaSiteCommandPayload>).detail;
+      if (detail?.action) {
+        nahoolSiteCommandHandlerRef.current(detail);
+      }
+    };
+    window.addEventListener('hea:site-command', onSiteCommand);
+    return () => window.removeEventListener('hea:site-command', onSiteCommand);
+  }, []);
+
   const handleImportBackup = (jsonText: string): ImportBackupResult => {
     const res = importBackupJson(jsonText);
     if (res.ok) {
@@ -2652,6 +2742,7 @@ export function App() {
           role="teacher"
           onUpdateState={handleTeacherUpdateStudentState}
           onNavigateTeacherTab={handleBeeNavigateTeacherTab}
+          onExecuteSiteCommand={handleExecuteNahoolSiteCommand}
         />
       </>
     );
@@ -3220,6 +3311,7 @@ export function App() {
         role="student"
         onUpdateState={handleBeeUpdateState}
         onOpenTodayLesson={handleBeeOpenTodayLesson}
+        onExecuteSiteCommand={handleExecuteNahoolSiteCommand}
         onSaveFsrsCard={(cardInput) =>
           handleAddFsrsCard({
             id: `fsrs-nahool-${cardInput.lessonId}-${

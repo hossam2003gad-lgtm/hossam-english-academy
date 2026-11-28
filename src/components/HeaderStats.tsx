@@ -404,6 +404,21 @@ export function HeaderStats({
             </div>
 
             {/* Teacher Chat & Resources Indicator Pill */}
+            <button
+              type="button"
+              data-testid="header-nahool-summon-btn"
+              onClick={() => {
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('hea:summon-nahool'));
+                }
+              }}
+              title="استدعاء نحول للمحادثة الصوتية والتحكم الذكي بالموقع"
+              className="studio-btn min-h-[38px] py-1 px-2.5 rounded-full text-xs font-extrabold border-warning-border bg-warning-tint text-warning-hover hover:bg-warning/20 whitespace-nowrap"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>نحول · صوت وتحكم</span>
+            </button>
+
             {teacherUpdatesCount > 0 ? (
               <button
                 type="button"

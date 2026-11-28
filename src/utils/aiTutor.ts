@@ -15,6 +15,7 @@ import {
   ENGLISH_LEVEL_METADATA,
   LEARNING_GOAL_METADATA,
   getSelectedEpisodes,
+  type HeaSiteCommandPayload,
 } from '@/data/curriculum';
 import { CURATED_EXTERNAL_CHANNELS } from '@/data/learningLibrary';
 import { INTERACTIVE_LESSONS, getLessonById, getLessonCheckpoints } from '@/data/lessons';
@@ -4853,6 +4854,250 @@ function buildLocalBeeAssistantReply(
   };
 }
 
+export interface NahoolCommandMatch {
+  command: HeaSiteCommandPayload;
+  replyAr: string;
+  speakEn: string;
+  actionTakenAr: string;
+}
+
+export function parseNahoolSiteCommand(
+  message: string,
+  state: AppState,
+  role: 'student' | 'teacher',
+): NahoolCommandMatch | null {
+  const trimmed = message.trim();
+  if (!trimmed) return null;
+  const todayLesson = resolveActiveTodayLessonForBee(state);
+  const userName = state.settings.userName || 'حسام';
+
+  // Teacher role commands
+  if (role === 'teacher') {
+    if (/(?:افتح|اعرض|انتقل|go\s+to)\s*(?:بوابة\s*)?(?:الفيديو|فيديوهات|المشاهدة)/i.test(trimmed)) {
+      return {
+        command: { action: 'navigate_teacher_tab', teacherTab: 'videos', focusTargetSelector: '[data-testid="teacher-tab-videos"]' },
+        replyAr: 'حاضر! فتحت لك تبويب مراقبة مشاهدات الفيديو والالتزام للطالب الآن.',
+        speakEn: 'Opening the student video watch report right now.',
+        actionTakenAr: 'الانتقال إلى مراقبة الفيديو بالمعلم',
+      };
+    }
+    if (/(?:افتح|اعرض|انتقل|go\s+to)\s*(?:التقارير|الشات|المصادر|chat|reports)/i.test(trimmed)) {
+      return {
+        command: { action: 'navigate_teacher_tab', teacherTab: 'chat_reports' },
+        replyAr: 'حاضر! فتحت لك غرفة الشات المباشر والتقارير وإضافة المصادر.',
+        speakEn: 'Opening the teacher chat and live reports section.',
+        actionTakenAr: 'الانتقال إلى الشات والتقارير',
+      };
+    }
+    if (/(?:ارجع|تحول|بدل|ادخل)\s*(?:للطالب|حسام|student|بوابة\s*الدخول)/i.test(trimmed)) {
+      return {
+        command: { action: 'switch_role' },
+        replyAr: 'حاضر! سأفتح شاشة اختيار الدور للتبديل بين المعلم والطالب.',
+        speakEn: 'Opening the role selector so you can switch roles.',
+        actionTakenAr: 'فتح شاشة تبديل الدور',
+      };
+    }
+  }
+
+  // Video transport & positioning commands (student mode)
+  if (
+    /(?:أوقف|اوقف|وقف|إيقاف|ايقاف|pause)\s*(?:ال)?(?:فيديو|مقطع|مشغل|عرض|video)/i.test(trimmed) ||
+    /^(?:وقف|pause)$/i.test(trimmed)
+  ) {
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: { action: 'pause', reasonAr: 'توقيف الفيديو بأمر صوتي مع نحول للتركيز' },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: `أوقفت لك الفيديو فوراً يا ${userName} وتحركت بجانبه لأشرح لك هذه اللقطة ونتحقق منها معاً.`,
+      speakEn: 'I paused the video right here so we can focus together.',
+      actionTakenAr: 'إيقاف الفيديو والانتقال بجانبه',
+    };
+  }
+
+  if (
+    /(?:كمل|أكمل|اكمل|شغل|شغّل|استئنف|resume|play)\s*(?:ال)?(?:فيديو|مقطع|تشغيل|video)/i.test(trimmed)
+  ) {
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: { action: 'play', reasonAr: 'استئناف تشغيل الفيديو بأمر نحول' },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: `شغّلت لك الفيديو من جديد يا ${userName}، وأنا مستمر في المتابعة بجانبك.`,
+      speakEn: 'Resuming the video now. Keep listening carefully!',
+      actionTakenAr: 'تشغيل واستئناف الفيديو',
+    };
+  }
+
+  if (
+    /(?:أعد|اعد|رجع|ارجع|rewind)\s*(?:10|١٠)?\s*(?:ثوان|ثواني|ثانية|فيديو)?/i.test(trimmed) &&
+    /(?:فيديو|ثان|ثوان|لقطة|rewind|back)/i.test(trimmed)
+  ) {
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: { action: 'seek_delta', seconds: -10, reasonAr: 'إعادة ١٠ ثوانٍ مع نحول' },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: 'أعدت الفيديو ١٠ ثوانٍ للخلف وشغّلته لتركز في النطق بوضوح.',
+      speakEn: 'Rewinding ten seconds back so you can catch that phrase again.',
+      actionTakenAr: 'إرجاع الفيديو ١٠ ثوانٍ',
+    };
+  }
+
+  if (/(?:قدم|قدّم|تقدم|forward)\s*(?:15|10|20|30|١٥|٣٠)?\s*(?:ثان|ثوان|فيديو)?/i.test(trimmed)) {
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: { action: 'seek_delta', seconds: 15, reasonAr: 'تقديم ١٥ ثانية بأمر نحول' },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: 'قدّمت لك الفيديو ١٥ ثانية للأمام.',
+      speakEn: 'Skipping fifteen seconds forward.',
+      actionTakenAr: 'تقديم الفيديو ١٥ ثانية',
+    };
+  }
+
+  if (/(?:بطئ|بطّئ|سرعة\s*أبطأ|slow\s*down|0\.75)/i.test(trimmed)) {
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: { action: 'rate', rate: 0.75, reasonAr: 'تبطيء سرعة الفيديو إلى 0.75x' },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: 'ضبطت لك سرعة الفيديو على 0.75x ليسهل سماع كل مقطع وترديده بهدوء.',
+      speakEn: 'I slowed the video speed to 0.75x for clearer shadowing.',
+      actionTakenAr: 'ضبط سرعة الفيديو إلى 0.75x',
+    };
+  }
+
+  if (/(?:سرعة\s*عادية|سرع|السرعة\s*الطبيعية|normal\s*speed|1x)/i.test(trimmed)) {
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: { action: 'rate', rate: 1, reasonAr: 'إرجاع السرعة الطبيعية 1x' },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: 'أرجعت سرعة الفيديو إلى السرعة الطبيعية 1x.',
+      speakEn: 'Video speed is back to normal at 1x.',
+      actionTakenAr: 'ضبط سرعة الفيديو إلى 1x',
+    };
+  }
+
+  // Site-wide navigation & UI controls (student mode)
+  if (/(?:افتح|اذهب|انتقل|وديني|خذني|هات|اعرض|اريد|بدي|open|show|go\s+to)\s*(?:تبويب|قسم|صفحة|شاشة)?\s*(?:ال)?(?:تحديات|تمارين|العاب|ألعاب|challenges?)/i.test(trimmed)) {
+    return {
+      command: { action: 'open_studio_tab', tab: 'studio', studioTab: 'challenges', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: `حاضر يا ${userName}! انتقلت بك مباشرة إلى التحديات التفاعلية المدمجة (الكتابة والنطق والدمج العربي-الإنجليزي).`,
+      speakEn: 'Opening the built-in interactive challenges for you now!',
+      actionTakenAr: 'فتح التحديات التفاعلية داخل الموقع',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|وديني|خذني|اعرض|بدي|open|show|go\s+to)\s*(?:تبويب|قسم|صفحة)?\s*(?:ال)?(?:فيديو|فيديوهات|استوديو|youtube|videos?|studio)/i.test(trimmed)) {
+    return {
+      command: { action: 'open_studio_tab', tab: 'studio', studioTab: 'videos', focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="header-nav-tabs"]' },
+      replyAr: `تم يا ${userName}! فتحت لك استوديو الفيديو التفاعلي، وسأطير بجانب المشغل لأتابع معك وأوقف عند اللقطات المهمة.`,
+      speakEn: 'Opening the video studio now. Press play and I will guide you alongside the video!',
+      actionTakenAr: 'فتح استوديو الفيديو التفاعلي',
+    };
+  }
+
+  if (/(?:افتح|اعرض|اذهب|انتقل|بدي|open|show)\s*(?:تبويب|قسم)?\s*(?:ال)?(?:كتب|ملفات|مكتبة|pdf|books?)/i.test(trimmed)) {
+    return {
+      command: { action: 'open_studio_tab', tab: 'studio', studioTab: 'books' },
+      replyAr: 'فتحت لك مكتبة الكتب والملفات المجانية المرتبة حسب مستواك داخل الأكاديمية.',
+      speakEn: 'Here is your academy book library sorted for your level.',
+      actionTakenAr: 'فتح مكتبة الكتب والملفات',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|شغل|بدي|open|start)\s*(?:تبويب|قسم|مدرب)?\s*(?:ال)?(?:كيبورد|طباعة|الكتابة\s*السريعة|أصابع|typing)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'typing', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: 'حاضر! انتقلت بك إلى مختبر الكيبورد السريع والكتابة بالإنجليزية بالعشرة أصابع.',
+      speakEn: 'Opening the interactive English typing lab now!',
+      actionTakenAr: 'فتح مختبر الكيبورد السريع',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|اعرض|بدي|open)\s*(?:قسم|صفحة|ملف)?\s*(?:تقدمي|الامتحانات|التقييم|الشامل|إحصائيات|analytics|profile|quiz)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'profile', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: 'حاضر! فتحت لك صفحة تقدمك وإنجازاتك والامتحانات الشاملة ومراجعة الكلمات.',
+      speakEn: 'Showing your full progress, assessments, and mastery stats now.',
+      actionTakenAr: 'فتح صفحة التقدم والامتحانات',
+    };
+  }
+
+  if (/(?:مراجعة|كلمات\s*نحول|بطاقات|fsrs|review\s*cards)/i.test(trimmed)) {
+    return {
+      command: { action: 'open_fsrs_review' },
+      replyAr: 'فتحت لك بطاقات المراجعة الذكية المتباعدة FSRS لتثبيت كلماتك وعباراتك.',
+      speakEn: 'Opening your spaced repetition review cards right now!',
+      actionTakenAr: 'فتح مراجعة البطاقات FSRS',
+    };
+  }
+
+  if (/(?:مكالمة|اتصال|تحدث\s*صوتيا|محادثة\s*صوتية|live\s*voice|voice\s*call)/i.test(trimmed) && /(?:افتح|شغل|ابدأ|بدي|اريد|start|open)/i.test(trimmed)) {
+    return {
+      command: { action: 'open_live_voice' },
+      replyAr: 'شغّلت لك المكالمة الصوتية الحية مع المعلم الآن للتدرب على التحدث وجهاً لوجه.',
+      speakEn: 'Starting your live voice coaching session right now!',
+      actionTakenAr: 'تشغيل المكالمة الصوتية الحية',
+    };
+  }
+
+  if (/(?:ارجع|العودة|افتح|انتقل)\s*(?:إلى|الى|ل)?\s*(?:ال)?(?:رئيسية|حصتي|لوحة\s*اليوم|home|today)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'today', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: `رجعت بك إلى صفحتك الرئيسية «حصتي الآن» مع خطة درس اليوم: «${todayLesson.titleAr}».`,
+      speakEn: `Back to your home dashboard and today's lesson: ${todayLesson.titleEn}.`,
+      actionTakenAr: 'الانتقال إلى لوحة حصتي الآن',
+    };
+  }
+
+  if (/(?:(?:ال)?وضع\s*(?:ال)?(?:داكن|ليلي|مظلم)|ليلي|مظلم|داكن|dark\s*mode)/i.test(trimmed)) {
+    return {
+      command: { action: 'toggle_theme', theme: 'dark' },
+      replyAr: 'حوّلت مظهر الموقع إلى الوضع الداكن المريح للعين.',
+      speakEn: 'Switched the site theme to dark focus mode.',
+      actionTakenAr: 'تفعيل الوضع الداكن',
+    };
+  }
+
+  if (/(?:(?:ال)?وضع\s*(?:ال)?(?:نهاري|فاتح|مضيء)|نهاري|فاتح|light\s*mode)/i.test(trimmed)) {
+    return {
+      command: { action: 'toggle_theme', theme: 'light' },
+      replyAr: 'حوّلت مظهر الموقع إلى الوضع النهاري الصافي.',
+      speakEn: 'Switched the site theme to light mode.',
+      actionTakenAr: 'تفعيل الوضع النهاري',
+    };
+  }
+
+  if (/(?:جولة|اشرح\s*لي\s*الموقع|تعريف\s*بالموقع|start\s*tour|guided\s*tour)/i.test(trimmed)) {
+    return {
+      command: { action: 'start_tour' },
+      replyAr: 'شغّلت لك الجولة التفاعلية لشرح عناصر الشاشة خطوة بخطوة.',
+      speakEn: 'Starting the interactive guided tour for this screen.',
+      actionTakenAr: 'تشغيل الجولة الإرشادية',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|بدي)\s*(?:بوابة\s*)?(?:ال)?(?:معلم|المعلم|تبديل\s*الدور|role)/i.test(trimmed)) {
+    return {
+      command: { action: 'switch_role' },
+      replyAr: 'فتحت لك بوابة اختيار الدور للتبديل بين حسابك وبوابة المعلم المشرف.',
+      speakEn: 'Opening the role gate so you can enter the teacher monitor portal.',
+      actionTakenAr: 'فتح بوابة المعلم وتبديل الدور',
+    };
+  }
+
+  return null;
+}
+
 export async function askBeeAssistant(
   state: AppState,
   role: 'student' | 'teacher',
@@ -4863,6 +5108,7 @@ export async function askBeeAssistant(
   speakEn?: string;
   actionTakenAr?: string;
   updatedState?: AppState;
+  siteCommand?: HeaSiteCommandPayload;
 }> {
   const trimmed = userMessage.trim();
   if (!trimmed) {
@@ -4880,6 +5126,16 @@ export async function askBeeAssistant(
         guard.errorAr ?? 'عذراً، هذا الطلب خارج نطاق تعلم الإنجليزية.',
       ),
       speakEn: 'Let us stay focused on English learning together.',
+    };
+  }
+
+  const directSiteCommand = parseNahoolSiteCommand(trimmed, state, role);
+  if (directSiteCommand) {
+    return {
+      replyAr: cleanCoachOutputText(directSiteCommand.replyAr),
+      speakEn: directSiteCommand.speakEn,
+      actionTakenAr: cleanCoachOutputText(directSiteCommand.actionTakenAr),
+      siteCommand: directSiteCommand.command,
     };
   }
 
@@ -4918,10 +5174,10 @@ export async function askBeeAssistant(
       role: 'system',
       content: [
         role === 'teacher'
-          ? 'You are Nahool (نحول), the 3D Bee Teacher AI Assistant helping the supervising Teacher monitor Hossam. Answer warmly in concise Arabic with zero Unicode emojis, plus a short optional English spoken summary (speakEn).'
-          : 'You are Nahool (نحول), the 3D Bee Teacher AI Assistant helping Hossam learn English (A0->B1). Apply adaptive bilingual code-switching (~70% Arabic + starter English words at A0, ~50/50 at A1, fading to 100% English at A2/B1+). Answer warmly in concise Arabic with zero Unicode emojis, plus a short optional natural English phrase (speakEn) for voice playback.',
+          ? 'You are Nahool (نحول), the 3D humanized Bee Teacher AI Assistant helping the supervising Teacher monitor Hossam. Speak warmly as a real teacher in concise Arabic with zero Unicode emojis, plus a short English spoken summary (speakEn using "Hossam" not Arabic).'
+          : 'You are Nahool (نحول), the 3D humanized Bee Teacher AI Assistant and live site controller helping Hossam learn English (A0->B1). Apply adaptive bilingual code-switching (~70% Arabic + starter English words at A0, ~50/50 at A1, fading to 100% English at A2/B1+). Speak naturally like an encouraging human private teacher with zero Unicode emojis, plus a short spoken English phrase (speakEn using "Hossam" not Arabic). Optionally set siteCommand to navigate or control the app.',
         `Telemetry: Level=${progress.currentCefrLevel}, Lessons=${progress.completedStepsCount}/12, PlanCompletion=${metrics.completionPct}%, AvgQuiz=${progress.averageQuizScorePct}%, TodayLesson=${todayLesson.titleAr}, Presence=${presenceInfo.statusLabelAr}, WeakAreas=${weak.weakAreasAr.slice(0, 3).join(' | ') || 'None'}, TeacherResources=${(state.teacherResources ?? []).length}, TeacherChatMsgs=${(state.teacherChatMessages ?? []).length}`,
-        'Respond ONLY with valid JSON: {"replyAr": string, "speakEn": string}',
+        'Respond ONLY with valid JSON: {"replyAr": string, "speakEn": string, "siteCommand"?: {"action": "navigate_tab"|"open_studio_tab"|"open_today_lesson"|"open_live_voice"|"open_fsrs_review"|"toggle_theme"|"start_tour"|"switch_role"|"video_control", "tab"?: "today"|"studio"|"typing"|"profile", "studioTab"?: "videos"|"challenges"|"books", "theme"?: "light"|"dark"}}',
       ].join('\n'),
     },
     {
@@ -4945,9 +5201,14 @@ export async function askBeeAssistant(
         typeof parsed.speakEn === 'string' && parsed.speakEn.trim()
           ? cleanCoachOutputText(parsed.speakEn)
           : localFallback.speakEn;
+      const aiSiteCommand =
+        parsed.siteCommand && typeof parsed.siteCommand === 'object'
+          ? (parsed.siteCommand as HeaSiteCommandPayload)
+          : undefined;
       return {
         replyAr: cleanReply,
         ...(cleanSpeak ? { speakEn: cleanSpeak } : {}),
+        ...(aiSiteCommand?.action ? { siteCommand: aiSiteCommand } : {}),
       };
     }
   }

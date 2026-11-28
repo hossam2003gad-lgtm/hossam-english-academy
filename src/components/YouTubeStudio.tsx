@@ -33,7 +33,6 @@ import type {
   AppState,
   CefrLevel,
   ChallengeResponseType,
-  CuratedExternalChannel,
   DailyMicroChallenge,
   EpisodeRange,
   InteractiveLesson,
@@ -326,19 +325,6 @@ function formatSecondsHMS(totalSec: number): string {
 }
 
 type TrackFilter = 'my_plan' | 'all' | 'recommended' | 'optional' | 'custom';
-type ExternalChannelKindFilter =
-  | 'all'
-  | 'youtube'
-  | 'platform'
-  | 'podcast'
-  | 'challenge';
-
-const EXTERNAL_KIND_LABELS: Record<Exclude<ExternalChannelKindFilter, 'all'>, string> = {
-  youtube: 'قناة يوتيوب',
-  platform: 'منصة تفاعلية',
-  podcast: 'بودكاست',
-  challenge: 'تحدي تفاعلي',
-};
 
 const CHALLENGE_TYPE_BADGES: Record<
   ChallengeResponseType,
@@ -445,7 +431,7 @@ export function YouTubeStudio({
   onStartLiveVoiceForVideo,
   onSaveVideoMomentToFsrs,
   onCompleteChallenge,
-  onVisitExternalPlatform,
+  onVisitExternalPlatform: _onVisitExternalPlatform,
 }: YouTubeStudioProps) {
   const catalog = useMemo(() => {
     const base = resources && resources.length > 0 ? resources : CURRICULUM_RESOURCES;
@@ -562,10 +548,6 @@ export function YouTubeStudio({
     () => new Map(effectiveAiRec.rankedVideoSources.map((v) => [v.resourceId, v])),
     [effectiveAiRec.rankedVideoSources],
   );
-  const aiRankedChannelById = useMemo(
-    () => new Map(effectiveAiRec.rankedExternalChannels.map((c) => [c.channelId, c])),
-    [effectiveAiRec.rankedExternalChannels],
-  );
 
   const resolvedResourceId =
     activeResourceId ??
@@ -579,9 +561,6 @@ export function YouTubeStudio({
   const [previewResource, setPreviewResource] = useState<VideoResource | null>(null);
   const [trackFilter, setTrackFilter] = useState<TrackFilter>('my_plan');
   const [sortByPlan, setSortByPlan] = useState<boolean>(true);
-  const [externalChannelsMode, setExternalChannelsMode] = useState<'my_plan' | 'all'>('my_plan');
-  const [externalKindFilter, setExternalKindFilter] =
-    useState<ExternalChannelKindFilter>('all');
   const [cefrVideoFilter, setCefrVideoFilter] = useState<'all' | CefrLevel>('all');
   const [nativeConversationOnly, setNativeConversationOnly] = useState(false);
   const [libraryTab, setLibraryTab] = useState<'videos' | 'books' | 'challenges'>(
@@ -1097,6 +1076,18 @@ export function YouTubeStudio({
         sendYouTubeCommand('seekTo', [targetSec, true]);
         setLiveTimeSec(targetSec);
       } else if (
+        detail.action === 'seek_delta' &&
+        typeof detail.seconds === 'number' &&
+        Number.isFinite(detail.seconds)
+      ) {
+        const baseSec = Math.max(0, liveTimeSec || 0);
+        const targetSec = Math.max(0, Math.floor(baseSec + detail.seconds));
+        sendYouTubeCommand('seekTo', [targetSec, true]);
+        sendYouTubeCommand('playVideo');
+        setLiveTimeSec(targetSec);
+        setLivePlayerState(1);
+        if (detail.reasonAr) setActionBannerAr(detail.reasonAr);
+      } else if (
         detail.action === 'rate' &&
         typeof detail.rate === 'number' &&
         Number.isFinite(detail.rate)
@@ -1438,54 +1429,6 @@ export function YouTubeStudio({
     sortByPlan,
     aiRankedVideoById,
     planFitById,
-  ]);
-
-  const externalChannelsView = useMemo(() => {
-    const channelMetaById = new Map<string, CuratedExternalChannel>(
-      CURATED_EXTERNAL_CHANNELS.map((c) => [c.id, c]),
-    );
-    const goal = settings.learningGoal;
-    const rankedList = effectiveAiRec.rankedExternalChannels
-      .map((ranked) => {
-        const meta = channelMetaById.get(ranked.channelId);
-        return meta ? { ranked, meta } : null;
-      })
-      .filter(
-        (
-          entry,
-        ): entry is {
-          ranked: AiSourceAndLessonRecommendation['rankedExternalChannels'][number];
-          meta: CuratedExternalChannel;
-        } => Boolean(entry),
-      );
-
-    const byKind =
-      externalKindFilter === 'all'
-        ? rankedList
-        : rankedList.filter((item) => item.ranked.kind === externalKindFilter);
-
-    const planMatchedOnly = byKind.filter(
-      ({ ranked, meta }, idx) =>
-        meta.bestForPlans?.includes(goal) ||
-        meta.learningGoals?.includes(goal) ||
-        (meta.planPriorityByGoal?.[goal] ?? 0) >= 82 ||
-        ranked.score >= 78 ||
-        idx < 8,
-    );
-
-    return {
-      totalCount: byKind.length,
-      planMatchedCount: planMatchedOnly.length,
-      visible:
-        externalChannelsMode === 'my_plan'
-          ? planMatchedOnly.slice(0, 10)
-          : byKind,
-    };
-  }, [
-    effectiveAiRec.rankedExternalChannels,
-    settings.learningGoal,
-    externalKindFilter,
-    externalChannelsMode,
   ]);
 
   const linkedQuiz = useMemo(() => {
@@ -1914,10 +1857,6 @@ export function YouTubeStudio({
   const aiPickedLessonObj = getLessonById(effectiveAiRec.nextLesson.lessonId);
   const aiTopVideoObj = catalog.find((r) => r.id === effectiveAiRec.topVideoResourceId);
   const aiTopVideoRank = aiRankedVideoById.get(effectiveAiRec.topVideoResourceId);
-  const aiTopChannelObj = CURATED_EXTERNAL_CHANNELS.find(
-    (c) => c.id === effectiveAiRec.topExternalChannelId,
-  );
-  const aiTopChannelRank = aiRankedChannelById.get(effectiveAiRec.topExternalChannelId);
   const myPlanCatalogCount = catalog.filter((r) => myPlanResourceSet.has(r.id)).length;
 
   return (
@@ -2825,131 +2764,31 @@ export function YouTubeStudio({
                   </button>
                 </div>
 
-                {/* 3. Best External Platform */}
+                {/* 3. Built-in Interactive Challenges */}
                 <div className="rounded-xl border border-border-hairline bg-surface p-3.5 flex flex-col justify-between gap-2.5">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-1.5 text-[11px]">
-                      <span className="font-extrabold text-primary">٣. أفضل منصة مجانية الآن</span>
-                      {aiTopChannelRank ? (
-                        <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
-                          {aiTopChannelRank.score}%
-                        </span>
-                      ) : null}
+                      <span className="font-extrabold text-primary">٣. تحديات تفاعلية مدمجة هنا</span>
+                      <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+                        {DAILY_MICRO_CHALLENGES.length} تحدياً
+                      </span>
                     </div>
                     <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
-                      <bdi dir="ltr">{aiTopChannelObj?.name ?? effectiveAiRec.topExternalChannelId}</bdi>
+                      كتابة · نطق شفوي · دمج عربي-إنجليزي ({levelMeta.labelAr})
                     </p>
                     <p className="text-[11px] text-ink-muted leading-relaxed">
-                      {effectiveAiRec.topExternalChannelReasonAr}
+                      كل التمارين والتحديات مدمجة 100% داخل الأكاديمية بدون خروج لأي موقع خارجي.
                     </p>
                   </div>
-                  {aiTopChannelObj ? (
-                    <a
-                      href={aiTopChannelObj.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                      <span>فتح المنصة الخارجية الآن</span>
-                    </a>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-
-            {/* Dynamic Plan-Filtered Curated Diverse External Channels & Platforms Strip */}
-            <div
-              aria-label="منصات وقنوات عالمية مفلترة حسب خطتك"
-              className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3.5 space-y-2.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="space-y-0.5">
-                  <p className="text-xs sm:text-sm font-extrabold text-ink">
-                    منصات وقنوات عالمية مرتبة لخطتك ({goalMeta.shortAr} · {levelMeta.labelAr})
-                  </p>
-                  <p className="text-[11px] text-ink-muted">
-                    تتغير المنصات المبرزة تلقائياً عند تغيير خطتك أو إعادة الترتيب بالـ AI.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    aria-pressed={externalChannelsMode === 'my_plan'}
-                    onClick={() => setExternalChannelsMode('my_plan')}
-                    className={`studio-btn min-h-[34px] py-1 px-2.5 text-[11px] ${
-                      externalChannelsMode === 'my_plan' ? 'is-selected' : 'bg-surface'
-                    }`}
+                    onClick={() => setLibraryTab('challenges')}
+                    className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full"
                   >
-                    الأنسب لخطتي الآن ({externalChannelsView.planMatchedCount})
+                    <Award className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                    <span>افتح التحديات المدمجة الآن</span>
                   </button>
-                  <button
-                    type="button"
-                    aria-pressed={externalChannelsMode === 'all'}
-                    onClick={() => setExternalChannelsMode('all')}
-                    className={`studio-btn min-h-[34px] py-1 px-2.5 text-[11px] ${
-                      externalChannelsMode === 'all' ? 'is-selected' : 'bg-surface'
-                    }`}
-                  >
-                    كل المنصات ({externalChannelsView.totalCount})
-                  </button>
-                  {(
-                    [
-                      { id: 'all', label: 'الكل' },
-                      { id: 'youtube', label: 'يوتيوب' },
-                      { id: 'platform', label: 'منصات' },
-                      { id: 'podcast', label: 'بودكاست' },
-                      { id: 'challenge', label: 'تحديات تفاعلية' },
-                    ] as const
-                  ).map((k) => (
-                    <button
-                      key={k.id}
-                      type="button"
-                      aria-pressed={externalKindFilter === k.id}
-                      onClick={() => setExternalKindFilter(k.id)}
-                      className={`studio-btn min-h-[34px] py-1 px-2.5 text-[11px] ${
-                        externalKindFilter === k.id ? 'is-selected' : 'bg-surface'
-                      }`}
-                    >
-                      {k.label}
-                    </button>
-                  ))}
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-                {externalChannelsView.visible.map(({ ranked, meta }, idx) => (
-                  <a
-                    key={meta.id}
-                    href={meta.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => onVisitExternalPlatform?.(meta.id, meta.name)}
-                    title={`${meta.accentLabelAr} — ${meta.focusAr}`}
-                    className={`studio-card studio-card-interactive p-2.5 text-start flex flex-col justify-between gap-1.5 bg-surface ${
-                      idx === 0 ? 'border-primary ring-1 ring-primary/25' : ''
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 text-[10px]">
-                      <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
-                        #{ranked.rank} · {ranked.score}%
-                      </span>
-                      <span className="text-ink-muted font-bold">
-                        {EXTERNAL_KIND_LABELS[ranked.kind]}
-                      </span>
-                    </div>
-                    <div className="space-y-0.5 min-w-0">
-                      <p className="text-xs font-extrabold text-ink truncate flex items-center justify-between gap-1">
-                        <bdi dir="ltr" className="truncate">{meta.name}</bdi>
-                        <ExternalLink className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
-                      </p>
-                      <p className="text-[11px] text-ink-muted truncate">
-                        <bdi dir="ltr">{meta.levelRangeAr}</bdi> · {meta.accentLabelAr}
-                      </p>
-                    </div>
-                  </a>
-                ))}
               </div>
             </div>
 

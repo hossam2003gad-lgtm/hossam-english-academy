@@ -4912,10 +4912,42 @@ export interface HeaVideoTelemetryPayload {
 }
 
 export interface HeaVideoControlPayload {
-  action: 'pause' | 'play' | 'seek' | 'rate';
+  action: 'pause' | 'play' | 'seek' | 'rate' | 'seek_delta';
   seconds?: number;
   rate?: number;
   reasonAr?: string;
+}
+
+export type HeaSiteActionType =
+  | 'navigate_tab'
+  | 'open_studio_tab'
+  | 'open_today_lesson'
+  | 'open_live_voice'
+  | 'open_fsrs_review'
+  | 'toggle_theme'
+  | 'start_tour'
+  | 'switch_role'
+  | 'navigate_teacher_tab'
+  | 'video_control';
+
+export interface HeaSiteCommandPayload {
+  action: HeaSiteActionType;
+  tab?:
+    | 'today'
+    | 'studio'
+    | 'typing'
+    | 'profile'
+    | 'quiz'
+    | 'phonetics'
+    | 'work'
+    | 'ai'
+    | 'lessons'
+    | 'timeline';
+  studioTab?: 'videos' | 'challenges' | 'books';
+  theme?: 'light' | 'dark';
+  teacherTab?: 'videos' | 'assessments' | 'timeline' | 'directive' | 'chat_reports';
+  videoControl?: HeaVideoControlPayload;
+  focusTargetSelector?: string;
 }
 
 export function buildYouTubeEmbedAtTimeUrl(

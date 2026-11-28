@@ -36,6 +36,7 @@ import type {
   InteractiveLesson,
 } from '@/types/coach';
 import type {
+  HeaSiteCommandPayload,
   HeaVideoControlPayload,
   HeaVideoTelemetryPayload,
   VideoCheckpointItem,
@@ -81,6 +82,7 @@ export interface BeeTeacher3DAvatarProps {
   onUpdateState: (next: AppState) => void;
   onOpenTodayLesson?: (lesson: InteractiveLesson) => void;
   onNavigateTeacherTab?: (tab: BeeTeacherTabTarget) => void;
+  onExecuteSiteCommand?: (cmd: HeaSiteCommandPayload) => void;
   onSaveFsrsCard?: (input: {
     frontEn: string;
     backAr: string;
@@ -118,10 +120,13 @@ interface ActiveSpeechRecognitionHandle {
   stop: () => void;
 }
 
-const BEE_SIZE = 92;
+const BEE_SIZE = 108;
+const BEE_HEIGHT = 126;
 const VIEWPORT_PAD = 14;
 const HEADER_SAFE_TOP = 76;
-const BOTTOM_SAFE_GAP = 108;
+const BOTTOM_SAFE_GAP = 142;
+
+type NahoolPose = 'idle' | 'flying' | 'speaking' | 'teaching_video' | 'pointing';
 
 function clamp(value: number, min: number, max: number): number {
   if (max < min) return min;
@@ -171,15 +176,36 @@ function buildRoamWaypoints(vw: number, vh: number): Array<{ x: number; y: numbe
   const minX = VIEWPORT_PAD;
   const maxX = Math.max(minX, vw - BEE_SIZE - VIEWPORT_PAD);
   const minY = HEADER_SAFE_TOP + 12;
-  const maxY = Math.max(minY, vh - BOTTOM_SAFE_GAP - 26);
+  const maxY = Math.max(minY, vh - BOTTOM_SAFE_GAP - 22);
 
   return [
-    { x: minX + 8, y: maxY - 24 },
-    { x: minX + 12, y: clamp(vh * 0.42, minY, maxY) },
-    { x: maxX - 10, y: clamp(vh * 0.52, minY, maxY) },
-    { x: maxX - 8, y: maxY - 24 },
-    { x: clamp(vw * 0.14, minX, maxX), y: maxY - 12 },
+    { x: minX + 8, y: maxY - 26 },
+    { x: minX + 12, y: clamp(vh * 0.4, minY, maxY) },
+    { x: maxX - 10, y: clamp(vh * 0.48, minY, maxY) },
+    { x: maxX - 8, y: maxY - 26 },
+    { x: clamp(vw * 0.14, minX, maxX), y: maxY - 16 },
   ];
+}
+
+function findDomAnchorPos(
+  selector: string,
+  bounds: { minX: number; maxX: number; minY: number; maxY: number },
+  preferTopEdge = true,
+): { x: number; y: number } | null {
+  if (typeof document === 'undefined') return null;
+  const el = document.querySelector<HTMLElement>(selector);
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 40 || rect.height < 40) return null;
+  if (rect.bottom < HEADER_SAFE_TOP || rect.top > window.innerHeight - 40) {
+    return null;
+  }
+  const targetX = clamp(rect.right - BEE_SIZE - 14, bounds.minX, bounds.maxX);
+  const rawY = preferTopEdge
+    ? rect.top + 14
+    : rect.bottom - BEE_HEIGHT - 12;
+  const targetY = clamp(rawY, bounds.minY, bounds.maxY);
+  return { x: targetX, y: targetY };
 }
 
 function resolveCurrentTodayLesson(state: AppState): InteractiveLessonV2 {
@@ -415,6 +441,7 @@ export function BeeTeacher3DAvatar({
   onUpdateState,
   onOpenTodayLesson,
   onNavigateTeacherTab,
+  onExecuteSiteCommand,
   onSaveFsrsCard,
 }: BeeTeacher3DAvatarProps) {
   const initialBounds = getSafeViewportBounds();
@@ -428,8 +455,11 @@ export function BeeTeacher3DAvatar({
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [greetingDismissed, setGreetingDismissed] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [continuousVoiceMode, setContinuousVoiceMode] = useState(false);
   const [micLang, setMicLang] = useState<'ar-SA' | 'en-US'>('ar-SA');
   const [isListening, setIsListening] = useState(false);
+  const [nahoolPose, setNahoolPose] = useState<NahoolPose>('idle');
+  const [targetDockPos, setTargetDockPos] = useState<{ x: number; y: number } | null>(null);
   const [inputText, setInputText] = useState('');
   const [isThinking, setIsThinking] = useState(false);
   const [voiceNoticeAr, setVoiceNoticeAr] = useState<string | null>(null);
@@ -480,6 +510,13 @@ export function BeeTeacher3DAvatar({
   const lastWelcomedRoleRef = useRef<EntryRole | null>(null);
   const autoTriggeredCheckpointIdsRef = useRef<Set<string>>(new Set());
   const isDispatchingVideoControlRef = useRef(false);
+  const poseTimeoutRef = useRef<number | null>(null);
+  const continuousMicTimerRef = useRef<number | null>(null);
+  const isChatOpenRef = useRef(isChatOpen);
+  isChatOpenRef.current = isChatOpen;
+  const continuousVoiceModeRef = useRef(continuousVoiceMode);
+  continuousVoiceModeRef.current = continuousVoiceMode;
+  const startMicSessionRef = useRef<() => void>(() => {});
 
   const welcomeSummary = useMemo(
     () => buildRoleWelcomeSummaryAr(state, role),
@@ -510,19 +547,51 @@ export function BeeTeacher3DAvatar({
     });
   }, []);
 
+  const scheduleAutoResumeMicIfContinuous = useCallback(() => {
+    if (
+      typeof window === 'undefined' ||
+      !continuousVoiceModeRef.current ||
+      !isChatOpenRef.current
+    ) {
+      return;
+    }
+    if (continuousMicTimerRef.current !== null) {
+      window.clearTimeout(continuousMicTimerRef.current);
+    }
+    continuousMicTimerRef.current = window.setTimeout(() => {
+      continuousMicTimerRef.current = null;
+      if (continuousVoiceModeRef.current && isChatOpenRef.current) {
+        startMicSessionRef.current();
+      }
+    }, 450);
+  }, []);
+
   const speakBeeText = useCallback(
     (
       englishHint?: string,
-      arabicFallback?: string,
-      options?: { useNeuralTts?: boolean; rateOverride?: number },
+      arabicText?: string,
+      options?: {
+        useNeuralTts?: boolean;
+        rateOverride?: number;
+        speakArabicFirst?: boolean;
+      },
     ) => {
       const englishCandidate =
         (englishHint && englishHint.trim()) ||
-        (arabicFallback ? extractEnglishForSpeech(arabicFallback) : '');
+        (arabicText ? extractEnglishForSpeech(arabicText) : '');
 
       stopSpeaking();
+      if (continuousMicTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(continuousMicTimerRef.current);
+        continuousMicTimerRef.current = null;
+      }
 
-      if (englishCandidate) {
+      const startEnglishSegment = () => {
+        if (!englishCandidate) {
+          setLocalSpeaking(false);
+          scheduleAutoResumeMicIfContinuous();
+          return;
+        }
         const started = speakEnglish(englishCandidate, {
           accent: audioPrefs?.accent ?? 'en-US',
           rate: options?.rateOverride ?? audioPrefs?.rate ?? 0.95,
@@ -531,28 +600,84 @@ export function BeeTeacher3DAvatar({
           preferredNeuralVoiceId: audioPrefs?.preferredNeuralVoiceId,
           useNeuralTts: options?.useNeuralTts ?? true,
           onStart: () => setLocalSpeaking(true),
-          onEnd: () => setLocalSpeaking(false),
+          onEnd: () => {
+            setLocalSpeaking(false);
+            scheduleAutoResumeMicIfContinuous();
+          },
           onError: () => setLocalSpeaking(false),
         });
         if (!started) {
           setLocalSpeaking(false);
+          scheduleAutoResumeMicIfContinuous();
         }
-        return;
-      }
+      };
+
+      const cleanArabicLine = arabicText?.replace(/\s+/g, ' ').trim();
+      const hasArabicVoice =
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window &&
+        typeof window.speechSynthesis?.getVoices === 'function' &&
+        window.speechSynthesis
+          .getVoices()
+          .some((v) => v.lang?.toLowerCase().startsWith('ar'));
 
       if (
-        arabicFallback &&
+        options?.speakArabicFirst &&
+        cleanArabicLine &&
+        hasArabicVoice &&
         typeof window !== 'undefined' &&
         'speechSynthesis' in window &&
         typeof SpeechSynthesisUtterance !== 'undefined'
       ) {
         try {
-          const utterance = new SpeechSynthesisUtterance(arabicFallback);
+          const shortAr = cleanArabicLine.slice(0, 175);
+          const utterance = new SpeechSynthesisUtterance(shortAr);
           utterance.lang = 'ar-SA';
-          utterance.rate = 1.0;
-          utterance.pitch = 1.06;
+          utterance.rate = 1.03;
+          utterance.pitch = 1.05;
+          let chained = false;
+          const finishArabic = () => {
+            if (chained) return;
+            chained = true;
+            if (englishCandidate) {
+              startEnglishSegment();
+            } else {
+              setLocalSpeaking(false);
+              scheduleAutoResumeMicIfContinuous();
+            }
+          };
           utterance.onstart = () => setLocalSpeaking(true);
-          utterance.onend = () => setLocalSpeaking(false);
+          utterance.onend = finishArabic;
+          utterance.onerror = finishArabic;
+          setLocalSpeaking(true);
+          window.speechSynthesis.speak(utterance);
+          return;
+        } catch {
+          // Fall through seamlessly to English voice
+        }
+      }
+
+      if (englishCandidate) {
+        startEnglishSegment();
+        return;
+      }
+
+      if (
+        cleanArabicLine &&
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window &&
+        typeof SpeechSynthesisUtterance !== 'undefined'
+      ) {
+        try {
+          const utterance = new SpeechSynthesisUtterance(cleanArabicLine.slice(0, 180));
+          utterance.lang = 'ar-SA';
+          utterance.rate = 1.02;
+          utterance.pitch = 1.05;
+          utterance.onstart = () => setLocalSpeaking(true);
+          utterance.onend = () => {
+            setLocalSpeaking(false);
+            scheduleAutoResumeMicIfContinuous();
+          };
           utterance.onerror = () => setLocalSpeaking(false);
           window.speechSynthesis.speak(utterance);
         } catch {
@@ -560,7 +685,88 @@ export function BeeTeacher3DAvatar({
         }
       }
     },
-    [audioPrefs],
+    [audioPrefs, scheduleAutoResumeMicIfContinuous],
+  );
+
+  const flyAndPoseToward = useCallback(
+    (pose: NahoolPose, selector?: string, durationMs = 2200) => {
+      setNahoolPose(pose);
+      if (selector) {
+        const bounds = getSafeViewportBounds();
+        const anchor = findDomAnchorPos(selector, bounds, true);
+        if (anchor) {
+          setTargetDockPos(anchor);
+        }
+      }
+      if (typeof window !== 'undefined') {
+        if (poseTimeoutRef.current !== null) {
+          window.clearTimeout(poseTimeoutRef.current);
+        }
+        poseTimeoutRef.current = window.setTimeout(() => {
+          poseTimeoutRef.current = null;
+          setNahoolPose((curr) => (curr === 'pointing' ? 'idle' : curr));
+          setTargetDockPos(null);
+        }, durationMs);
+      }
+    },
+    [],
+  );
+
+  const executeSiteCommand = useCallback(
+    (cmd: HeaSiteCommandPayload) => {
+      if (cmd.action === 'video_control' && cmd.videoControl) {
+        flyAndPoseToward(
+          'teaching_video',
+          cmd.focusTargetSelector ??
+            '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+          2800,
+        );
+      } else {
+        flyAndPoseToward(
+          'pointing',
+          cmd.focusTargetSelector ?? '[data-tour="header-nav-tabs"]',
+          1700,
+        );
+      }
+
+      if (onExecuteSiteCommand) {
+        onExecuteSiteCommand(cmd);
+      } else if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent<HeaSiteCommandPayload>('hea:site-command', {
+            detail: cmd,
+          }),
+        );
+      }
+
+      if (
+        typeof window !== 'undefined' &&
+        ((cmd.action === 'open_studio_tab' && cmd.studioTab === 'videos') ||
+          cmd.action === 'video_control')
+      ) {
+        window.setTimeout(() => {
+          const videoEl = document.querySelector<HTMLElement>(
+            '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+          );
+          if (videoEl) {
+            videoEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            window.setTimeout(() => {
+              const bounds = getSafeViewportBounds();
+              const anchor = findDomAnchorPos(
+                '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+                bounds,
+                true,
+              );
+              if (anchor) {
+                setTargetDockPos(anchor);
+                setNahoolPose('teaching_video');
+              }
+            }, 350);
+          }
+        }, 280);
+      }
+    },
+    [flyAndPoseToward, onExecuteSiteCommand],
   );
 
   const dispatchVideoControl = useCallback((detail: HeaVideoControlPayload) => {
@@ -620,7 +826,23 @@ export function BeeTeacher3DAvatar({
         action: 'pause',
         reasonAr: 'توقيف ذكي من نحول للتركيز وطرح سؤال',
       });
+      flyAndPoseToward(
+        'teaching_video',
+        '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+        3600,
+      );
       playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
+
+      if (voiceEnabled) {
+        const noteTextAr =
+          checkpoint.focusNoteAr || checkpoint.explanationAr || targetLesson.goalAr;
+        const promptEn =
+          checkpoint.keyPhraseEn || checkpoint.promptEn || targetLesson.correctFormEn;
+        speakBeeText(promptEn, noteTextAr, {
+          useNeuralTts: false,
+          speakArabicFirst: true,
+        });
+      }
 
       setFocusQuestionMode(initialMode);
       setFocusSelectedOptionIdx(null);
@@ -637,7 +859,15 @@ export function BeeTeacher3DAvatar({
         source,
       });
     },
-    [activeTodayLesson, activeVideo, audioPrefs?.soundEffects, dispatchVideoControl],
+    [
+      activeTodayLesson,
+      activeVideo,
+      audioPrefs?.soundEffects,
+      dispatchVideoControl,
+      flyAndPoseToward,
+      speakBeeText,
+      voiceEnabled,
+    ],
   );
 
   const handleTriggerManualFocus = useCallback(
@@ -824,6 +1054,50 @@ export function BeeTeacher3DAvatar({
     openFocusForCheckpoint,
   ]);
 
+  // Summon Nahool from header CTA & auto-collapse untouched greeting bubble cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onSummon = () => {
+      setGreetingDismissed(true);
+      setIsChatOpen(true);
+      playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
+      if (voiceEnabled && welcomeSummary.speakTextEn) {
+        speakBeeText(welcomeSummary.speakTextEn, welcomeSummary.greetingAr, {
+          speakArabicFirst: true,
+        });
+      }
+    };
+    window.addEventListener('hea:summon-nahool', onSummon);
+    return () => window.removeEventListener('hea:summon-nahool', onSummon);
+  }, [audioPrefs?.soundEffects, speakBeeText, voiceEnabled, welcomeSummary]);
+
+  useEffect(() => {
+    if (greetingDismissed || isHovered || isChatOpen || focusSession) return;
+    const timer = window.setTimeout(() => {
+      setGreetingDismissed(true);
+    }, 11500);
+    return () => window.clearTimeout(timer);
+  }, [greetingDismissed, isHovered, isChatOpen, focusSession]);
+
+  // Dock Nahool directly onto active video player while playing or focused
+  useEffect(() => {
+    if (role !== 'student') return;
+    if (activeVideo?.payload.isPlaying || focusSession) {
+      const bounds = getSafeViewportBounds();
+      const videoAnchor = findDomAnchorPos(
+        '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+        bounds,
+        true,
+      );
+      if (videoAnchor) {
+        setTargetDockPos(videoAnchor);
+      }
+      setNahoolPose('teaching_video');
+    } else if (!focusSession) {
+      setTargetDockPos(null);
+      setNahoolPose((curr) => (curr === 'teaching_video' ? 'idle' : curr));
+    }
+  }, [role, activeVideo?.payload.isPlaying, activeVideo?.payload.resourceId, focusSession]);
   // Keep chat scrolled to newest turn
   useEffect(() => {
     if (!isChatOpen || !chatScrollRef.current) return;
@@ -860,11 +1134,11 @@ export function BeeTeacher3DAvatar({
     return () => window.removeEventListener('pointermove', handlePointerMove);
   }, []);
 
-  // Smooth free-roam flight loop along safe viewport edges
+  // Smooth free-roam flight loop + responsive docking toward video or site controls
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced || isPinned || isHovered || isDragging || isChatOpen || focusSession) {
+    if (reduced || isPinned || isHovered || isDragging || (isChatOpen && !targetDockPos)) {
       setBankTilt({ yaw: 0, pitch: 0 });
       return;
     }
@@ -879,23 +1153,25 @@ export function BeeTeacher3DAvatar({
 
       const bounds = getSafeViewportBounds();
       const waypoints = buildRoamWaypoints(bounds.vw, bounds.vh);
-      const target = waypoints[waypointIndexRef.current % waypoints.length];
+      const target = targetDockPos ?? waypoints[waypointIndexRef.current % waypoints.length];
       const current = posRef.current;
 
       const dx = target.x - current.x;
       const dy = target.y - current.y;
       const dist = Math.hypot(dx, dy);
 
-      if (dist < 14) {
-        dwellMs += dt * 1000;
-        if (dwellMs >= 2600) {
-          dwellMs = 0;
-          waypointIndexRef.current =
-            (waypointIndexRef.current + 1) % waypoints.length;
+      if (dist < (targetDockPos ? 6 : 14)) {
+        if (!targetDockPos) {
+          dwellMs += dt * 1000;
+          if (dwellMs >= 2600) {
+            dwellMs = 0;
+            waypointIndexRef.current =
+              (waypointIndexRef.current + 1) % waypoints.length;
+          }
         }
         setBankTilt({ yaw: 0, pitch: 0 });
       } else {
-        const speed = 34;
+        const speed = targetDockPos ? 260 : 38;
         const step = Math.min(dist, speed * dt);
         const vx = (dx / dist) * step;
         const vy = (dy / dist) * step;
@@ -906,8 +1182,8 @@ export function BeeTeacher3DAvatar({
           y: clamp(current.y + vy + bobY, bounds.minY, bounds.maxY),
         });
         setBankTilt({
-          yaw: clamp((dx / Math.max(80, dist)) * 14, -14, 14),
-          pitch: clamp((dy / Math.max(80, dist)) * -8, -8, 8),
+          yaw: clamp((dx / Math.max(60, dist)) * 16, -16, 16),
+          pitch: clamp((dy / Math.max(60, dist)) * -9, -9, 9),
         });
       }
 
@@ -916,7 +1192,7 @@ export function BeeTeacher3DAvatar({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPinned, isHovered, isDragging, isChatOpen, focusSession]);
+  }, [isPinned, isHovered, isDragging, isChatOpen, targetDockPos]);
 
   // Pointer drag & drop handlers
   useEffect(() => {
@@ -1011,7 +1287,11 @@ export function BeeTeacher3DAvatar({
     });
   };
 
-  const handleToggleMic = () => {
+  const handleSendPromptRef = useRef<(overrideText?: string) => Promise<void>>(
+    async () => {},
+  );
+
+  const handleToggleMic = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setVoiceNoticeAr(
@@ -1024,6 +1304,10 @@ export function BeeTeacher3DAvatar({
       setIsListening(false);
       return;
     }
+    if (isSpeaking) {
+      stopSpeaking();
+      setLocalSpeaking(false);
+    }
     try {
       const rec = new Ctor();
       rec.lang = micLang;
@@ -1033,7 +1317,7 @@ export function BeeTeacher3DAvatar({
         const transcript = event.results?.[0]?.[0]?.transcript?.trim();
         if (transcript) {
           setInputText('');
-          void handleSendPrompt(transcript);
+          void handleSendPromptRef.current(transcript);
         }
       };
       rec.onerror = () => {
@@ -1049,7 +1333,9 @@ export function BeeTeacher3DAvatar({
       setIsListening(false);
       setVoiceNoticeAr('تعذر تشغيل المايكروفون.');
     }
-  };
+  }, [isListening, isSpeaking, micLang]);
+
+  startMicSessionRef.current = handleToggleMic;
 
   const handleLessonSelectChange = (lessonId: string) => {
     if (!lessonId) return;
@@ -1173,6 +1459,9 @@ export function BeeTeacher3DAvatar({
       if (res.updatedState) {
         onUpdateState(res.updatedState);
         playFeedbackTone('success', audioPrefs?.soundEffects ?? true);
+      } else if (res.siteCommand) {
+        executeSiteCommand(res.siteCommand);
+        playFeedbackTone('success', audioPrefs?.soundEffects ?? true);
       } else {
         playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
       }
@@ -1188,12 +1477,24 @@ export function BeeTeacher3DAvatar({
       setMessages((prev) => [...prev.slice(-18), beeBubble]);
 
       if (voiceEnabled) {
-        speakBeeText(res.speakEn, res.replyAr);
+        speakBeeText(res.speakEn, res.replyAr, {
+          speakArabicFirst: true,
+        });
+      }
+
+      if (
+        res.siteCommand?.action === 'video_control' &&
+        res.siteCommand.videoControl?.action === 'pause' &&
+        role === 'student'
+      ) {
+        handleTriggerManualFocus('manual');
       }
     } finally {
       setIsThinking(false);
     }
   };
+
+  handleSendPromptRef.current = handleSendPrompt;
 
   const handleSubmitForm = (e: FormEvent) => {
     e.preventDefault();
@@ -1411,15 +1712,15 @@ export function BeeTeacher3DAvatar({
             ? {
                 bottom: clamp(
                   bounds.vh - (pos.y + BEE_WIDGET_HEIGHT),
-                  16,
-                  Math.max(16, bounds.vh - 200),
+                  86,
+                  Math.max(86, bounds.vh - 210),
                 ),
               }
             : {
                 top: clamp(
                   pos.y - 8,
                   HEADER_SAFE_TOP,
-                  Math.max(HEADER_SAFE_TOP, bounds.vh - 190),
+                  Math.max(HEADER_SAFE_TOP, bounds.vh - 200),
                 ),
               }),
         }
@@ -1433,7 +1734,7 @@ export function BeeTeacher3DAvatar({
               12,
               Math.max(12, bounds.vw - bubbleWidth - 12),
             ),
-            bottom: clamp(bounds.vh - pos.y + 8, 16, Math.max(16, bounds.vh - 200)),
+            bottom: clamp(bounds.vh - pos.y + 8, 86, Math.max(86, bounds.vh - 210)),
           }
         : {
             position: 'fixed',
@@ -1447,7 +1748,7 @@ export function BeeTeacher3DAvatar({
             top: clamp(
               pos.y + BEE_WIDGET_HEIGHT + 8,
               HEADER_SAFE_TOP,
-              Math.max(HEADER_SAFE_TOP, bounds.vh - 180),
+              Math.max(HEADER_SAFE_TOP, bounds.vh - 190),
             ),
           };
 
@@ -1549,6 +1850,7 @@ export function BeeTeacher3DAvatar({
           <div className="bee-3d-stage" style={eyeStyle}>
             <div
               className="bee-3d-rig"
+              data-pose={focusSession || activeVideo?.payload.isPlaying ? 'teaching_video' : isSpeaking ? 'speaking' : nahoolPose}
               data-speaking={isSpeaking ? 'true' : 'false'}
               data-dragging={isDragging ? 'true' : 'false'}
               data-hovered={isHovered ? 'true' : 'false'}
@@ -1577,16 +1879,62 @@ export function BeeTeacher3DAvatar({
                   <span className="bee-3d-wing bee-3d-wing-right" />
                 </div>
 
-                {/* Volumetric Tail & Striped Golden-Amber Abdomen */}
+                {/* Volumetric Honey-Bee Tail Behind Humanoid Teacher Torso */}
                 <span className="bee-3d-stinger" aria-hidden="true" />
                 <div className="bee-3d-abdomen" aria-hidden="true">
                   <span className="bee-3d-stripe bee-3d-stripe-1" />
                   <span className="bee-3d-stripe bee-3d-stripe-2" />
                 </div>
 
-                {/* Plush Thorax + Teacher Collar */}
-                <div className="bee-3d-thorax" aria-hidden="true">
-                  <span className="bee-3d-collar" />
+                {/* Articulated Legs & Tiny Teacher Shoes */}
+                <div className="bee-3d-legs" aria-hidden="true">
+                  <span className="bee-3d-leg">
+                    <span className="bee-3d-shoe" />
+                  </span>
+                  <span className="bee-3d-leg bee-3d-leg-right">
+                    <span className="bee-3d-shoe" />
+                  </span>
+                </div>
+
+                {/* Anthropomorphic Teacher Body Torso + Vest & Golden Tie */}
+                <div className="bee-3d-torso" aria-hidden="true">
+                  <span className="bee-3d-vest" />
+                  <span className="bee-3d-shirt-v" />
+                  <span className="bee-3d-tie" />
+                  <span className="bee-3d-torso-stripe" />
+                </div>
+
+                {/* Left Articulated Arm & Hand Holding Open Book */}
+                <div className="bee-3d-arm bee-3d-arm-left" aria-hidden="true">
+                  <span className="bee-3d-hand">
+                    <span className="bee-3d-prop">
+                      <span className="bee-3d-book" />
+                    </span>
+                  </span>
+                </div>
+
+                {/* Right Articulated Arm & Hand Holding Golden Teacher Pointer Baton */}
+                <div className="bee-3d-arm bee-3d-arm-right" aria-hidden="true">
+                  <span className="bee-3d-hand">
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="bee-3d-pointer drop-shadow-sm"
+                      fill="none"
+                    >
+                      <path
+                        d="M4 20L16 8"
+                        stroke="#92400e"
+                        strokeWidth="2.3"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M17.5 2.5L18.8 5.7L22 6.1L19.6 8.3L20.3 11.5L17.5 9.8L14.7 11.5L15.4 8.3L13 6.1L16.2 5.7L17.5 2.5Z"
+                        fill="#fbbf24"
+                        stroke="#b45309"
+                        strokeWidth="1"
+                      />
+                    </svg>
+                  </span>
                 </div>
 
                 {/* Expressive 3D Head, Bobbing Antennae, Glasses & Cursor Pupils */}
@@ -1616,29 +1964,6 @@ export function BeeTeacher3DAvatar({
                     className="bee-3d-mouth"
                     data-speaking={isSpeaking ? 'true' : 'false'}
                   />
-                </div>
-
-                {/* Teacher Book + Pointer Wand SVG Prop */}
-                <div className="bee-3d-prop" aria-hidden="true">
-                  <div className="bee-3d-book" />
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="w-4 h-4 -mt-6 -ms-2.5 drop-shadow-sm"
-                    fill="none"
-                  >
-                    <path
-                      d="M4 20L15 9"
-                      stroke="#92400e"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="M17 3L18.4 6.2L21.8 6.6L19.2 8.9L19.9 12.2L17 10.4L14.1 12.2L14.8 8.9L12.2 6.6L15.6 6.2L17 3Z"
-                      fill="#fbbf24"
-                      stroke="#b45309"
-                      strokeWidth="1"
-                    />
-                  </svg>
                 </div>
               </div>
             </div>
@@ -2110,6 +2435,48 @@ export function BeeTeacher3DAvatar({
           ) : null}
 
           {/* Voice + Text Input Footer */}
+          <div className="px-3 py-1.5 border-t border-border-hairline bg-surface-muted/45 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+            <button
+              type="button"
+              aria-pressed={continuousVoiceMode}
+              onClick={() => setContinuousVoiceMode((prev) => !prev)}
+              data-testid="nahool-continuous-voice-toggle"
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold transition-colors ${
+                continuousVoiceMode
+                  ? 'border-success-border bg-success-tint text-success'
+                  : 'border-border-strong bg-surface text-ink-muted hover:text-ink'
+              }`}
+            >
+              <Mic className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>
+                {continuousVoiceMode ? 'حوار مستمر: مفعّل' : 'حوار مستمر'}
+              </span>
+            </button>
+            {role === 'student' ? (
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { label: 'فيديو', cmd: { action: 'open_studio_tab', tab: 'studio', studioTab: 'videos' } as const },
+                    { label: 'تحديات', cmd: { action: 'open_studio_tab', tab: 'studio', studioTab: 'challenges' } as const },
+                    { label: 'كيبورد', cmd: { action: 'navigate_tab', tab: 'typing' } as const },
+                    { label: 'مكالمة', cmd: { action: 'open_live_voice' } as const },
+                    { label: 'مظهر', cmd: { action: 'toggle_theme' } as const },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    data-testid={`nahool-nav-${item.label}`}
+                    onClick={() => executeSiteCommand(item.cmd)}
+                    className="rounded-lg border border-border-strong bg-surface px-2 py-0.5 text-[10px] font-bold text-ink hover:border-primary-border hover:bg-primary-tint hover:text-primary shrink-0 transition-colors"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
           <form
             onSubmit={handleSubmitForm}
             className="p-2.5 border-t border-border-hairline bg-surface flex items-center gap-1.5"

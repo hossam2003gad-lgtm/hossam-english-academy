@@ -1010,7 +1010,7 @@ export function PronunciationLab({
                     }}
                     className="studio-btn py-1 px-2 text-[11px]"
                   >
-                    مثال: P ↔ B
+                    مثال: P vs B
                   </button>
                   <button
                     type="button"
@@ -1023,7 +1023,7 @@ export function PronunciationLab({
                     }}
                     className="studio-btn py-1 px-2 text-[11px]"
                   >
-                    مثال: V ↔ F
+                    مثال: V vs F
                   </button>
                   <button
                     type="button"

@@ -975,6 +975,18 @@ export function LessonPlayerModal({
         sendStage1YouTubeCommand('seekTo', [targetSec, true]);
         setModalVideoTimeSec(targetSec);
       } else if (
+        detail.action === 'seek_delta' &&
+        typeof detail.seconds === 'number' &&
+        Number.isFinite(detail.seconds)
+      ) {
+        setModalVideoTimeSec((prev) => {
+          const targetSec = Math.max(0, Math.floor(prev + (detail.seconds ?? 0)));
+          sendStage1YouTubeCommand('seekTo', [targetSec, true]);
+          sendStage1YouTubeCommand('playVideo');
+          return targetSec;
+        });
+        setModalVideoPlaying(true);
+      } else if (
         detail.action === 'rate' &&
         typeof detail.rate === 'number' &&
         Number.isFinite(detail.rate)
