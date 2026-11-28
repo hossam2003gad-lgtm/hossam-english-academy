@@ -828,7 +828,9 @@ describe('Cross-Device Teacher Supervision Sync, PIN Hashing & Portable Tokens',
           senderRole: 'teacher' as const,
           senderName: 'أستاذ كريم',
           text: 'ممتاز يا حسام، واصل!',
-          createdAt: '2026-11-28T16:00:00Z',
+          createdAt: new Date(
+            Math.max(Date.now() + 60_000, Date.UTC(2026, 10, 28, 16, 0, 0)),
+          ).toISOString(),
         },
       ],
       teacherResources: [

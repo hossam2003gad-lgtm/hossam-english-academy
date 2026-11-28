@@ -393,6 +393,19 @@ function resolveOralTargetSpeech(ch: DailyMicroChallenge): string {
   return extractEnglishForSpeech(ch.promptEn) || ch.promptEn;
 }
 
+function findLinkedLessonForResource(resource: VideoResource | undefined) {
+  if (!resource) return undefined;
+  return INTERACTIVE_LESSONS.find(
+    (l) =>
+      l.linkedResourceId === resource.id ||
+      getLessonVideoBundle(l.id).some(
+        (vb) =>
+          vb.linkedResourceId === resource.id ||
+          (Boolean(resource.videoId) && vb.videoId === resource.videoId),
+      ),
+  );
+}
+
 export function YouTubeStudio({
   resources,
   activeResourceId,
@@ -580,6 +593,9 @@ export function YouTubeStudio({
   const [fsrsMeaningAr, setFsrsMeaningAr] = useState('');
   const lastWatchFlushRef = useRef<number>(0);
   const lastSampleSecRef = useRef<number>(0);
+  const playerScrollRafRef = useRef<number | null>(null);
+  const playerScrollTimerRef = useRef<number | null>(null);
+  const selectedPlayResourceRef = useRef<{ id: string; at: number } | null>(null);
 
   // In-app Interactive Challenges state (one-challenge-at-a-time stepper)
   const [challengeModeFilter, setChallengeModeFilter] = useState<'all' | ChallengeResponseType>('all');
@@ -677,18 +693,10 @@ export function YouTubeStudio({
     );
   }, [previewResource, activeResourceId, internalResourceId, catalog]);
 
-  const linkedLessonForVideo = useMemo(() => {
-    if (!activeResource) return undefined;
-    return INTERACTIVE_LESSONS.find(
-      (l) =>
-        l.linkedResourceId === activeResource.id ||
-        getLessonVideoBundle(l.id).some(
-          (vb) =>
-            vb.linkedResourceId === activeResource.id ||
-            (Boolean(activeResource.videoId) && vb.videoId === activeResource.videoId),
-        ),
-    );
-  }, [activeResource]);
+  const linkedLessonForVideo = useMemo(
+    () => findLinkedLessonForResource(activeResource),
+    [activeResource],
+  );
 
   const lessonVideoBundle = useMemo(
     () => (linkedLessonForVideo ? getLessonVideoBundle(linkedLessonForVideo.id) : []),
@@ -723,6 +731,12 @@ export function YouTubeStudio({
       if (studioCheckpointAdvanceTimerRef.current !== null) {
         window.clearTimeout(studioCheckpointAdvanceTimerRef.current);
       }
+      if (playerScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(playerScrollRafRef.current);
+      }
+      if (playerScrollTimerRef.current !== null) {
+        window.clearTimeout(playerScrollTimerRef.current);
+      }
     };
   }, []);
 
@@ -734,9 +748,15 @@ export function YouTubeStudio({
         : libraryTab === 'books'
           ? 'books_tab'
           : 'media_studio';
-    if (hasSeenGuidedTour(scope)) return;
+    const isMediaTourSuppressed = () =>
+      scope === 'media_studio' &&
+      typeof window !== 'undefined' &&
+      Date.now() <
+        ((window as unknown as { __heaSuppressMediaTourUntil?: number })
+          .__heaSuppressMediaTourUntil ?? 0);
+    if (hasSeenGuidedTour(scope) || isMediaTourSuppressed()) return;
     const timer = window.setTimeout(() => {
-      if (hasSeenGuidedTour(scope) || isGuidedTourActive()) return;
+      if (hasSeenGuidedTour(scope) || isGuidedTourActive() || isMediaTourSuppressed()) return;
       if (scope === 'challenges_tab') {
         startChallengesGuidedTour();
       } else if (scope === 'books_tab') {
@@ -889,9 +909,16 @@ export function YouTubeStudio({
   };
 
   useEffect(() => {
+    const sel = selectedPlayResourceRef.current;
+    const keepPlaying = Boolean(
+      sel && sel.id === activeResource?.id && Date.now() - sel.at < 500,
+    );
+    if (keepPlaying) {
+      selectedPlayResourceRef.current = null;
+    }
     setLiveTimeSec(0);
     setLiveDurationSec(0);
-    setLivePlayerState(-1);
+    setLivePlayerState(keepPlaying ? 1 : -1);
     lastSampleSecRef.current = 0;
   }, [activeResource?.id, currentEpisode?.index, activeBundleVideo?.item.id]);
 
@@ -1000,23 +1027,58 @@ export function YouTubeStudio({
     activeBundleVideo?.item.titleEn ?? currentEpisode?.title ?? activeResource?.titleEn;
 
   const buildStudioTelemetryPayload = (overrides?: {
+    resource?: VideoResource;
+    episode?: PlaylistEpisode;
     isPlaying?: boolean;
     currentTimeSec?: number;
   }): HeaVideoTelemetryPayload | null => {
-    if (!activeResource) return null;
+    const targetRes = overrides?.resource ?? activeResource;
+    if (!targetRes) return null;
+    const isCurrentActive = targetRes.id === activeResource?.id;
+    const targetLesson = isCurrentActive
+      ? linkedLessonForVideo
+      : findLinkedLessonForResource(targetRes);
+    const targetCheckpoints = isCurrentActive
+      ? lessonCheckpoints
+      : targetLesson
+        ? getLessonCheckpoints(targetLesson.id)
+        : [];
+    const targetPassed = isCurrentActive
+      ? passedStudioCheckpoints
+      : targetLesson
+        ? (lessonGates ?? state?.lessonGates)?.[targetLesson.id]?.videoCheckpointsPassed ?? []
+        : [];
+    const targetVideoId = overrides?.episode
+      ? overrides.episode.videoId
+      : isCurrentActive
+        ? resolvedTelemetryVideoId
+        : targetRes.videoId;
+    const targetTitleAr = overrides?.episode
+      ? overrides.episode.titleAr ?? targetRes.titleAr
+      : isCurrentActive
+        ? resolvedTelemetryTitleAr
+        : targetRes.titleAr;
+    const targetTitleEn = overrides?.episode
+      ? overrides.episode.title
+      : isCurrentActive
+        ? resolvedTelemetryTitleEn
+        : targetRes.titleEn;
+
     return {
       source: 'youtube_studio',
-      resourceId: activeResource.id,
-      lessonId: linkedLessonForVideo?.id,
-      videoId: resolvedTelemetryVideoId,
-      titleAr: resolvedTelemetryTitleAr,
-      titleEn: resolvedTelemetryTitleEn,
-      currentTimeSec: overrides?.currentTimeSec ?? liveTimeSec,
-      durationSec: liveDurationSec || (activeResource.estMinutes || 10) * 60,
+      resourceId: targetRes.id,
+      lessonId: targetLesson?.id,
+      videoId: targetVideoId,
+      titleAr: targetTitleAr,
+      titleEn: targetTitleEn,
+      currentTimeSec:
+        overrides?.currentTimeSec ?? (isCurrentActive ? liveTimeSec : 0),
+      durationSec:
+        (isCurrentActive ? liveDurationSec : 0) || (targetRes.estMinutes || 10) * 60,
       isPlaying: overrides?.isPlaying ?? livePlayerState === 1,
       playbackRate,
-      checkpoints: lessonCheckpoints,
-      passedCheckpointIds: passedStudioCheckpoints,
+      checkpoints: targetCheckpoints,
+      passedCheckpointIds: targetPassed,
     };
   };
 
@@ -1548,7 +1610,7 @@ export function YouTubeStudio({
 
   const handleSelectResource = (
     id: string,
-    opts?: { episodeIndex?: number; segmentId?: string },
+    opts?: { episodeIndex?: number; segmentId?: string; skipScroll?: boolean },
   ) => {
     userPickedResourceRef.current = true;
     setPreviewResource(null);
@@ -1562,6 +1624,70 @@ export function YouTubeStudio({
       });
     }
     onSelectResource?.(id);
+
+    if (opts?.skipScroll || typeof window === 'undefined') {
+      return;
+    }
+
+    (
+      window as unknown as { __heaSuppressMediaTourUntil?: number }
+    ).__heaSuppressMediaTourUntil = Date.now() + 2500;
+
+    if (libraryTab !== 'videos') {
+      setLibraryTab('videos');
+    }
+    selectedPlayResourceRef.current = { id, at: Date.now() };
+    setLivePlayerState(1);
+
+    const targetRes = catalog.find((r) => r.id === id) ?? getResourceById(id, catalog);
+    const targetEp =
+      targetRes?.kind === 'playlist'
+        ? targetRes.episodes?.find((ep) => ep.index === opts?.episodeIndex) ??
+          getSelectedEpisodes(
+            targetRes,
+            settings.playlistLimits[targetRes.id] ?? targetRes.defaultRange,
+          )[0] ??
+          targetRes.episodes?.[0]
+        : undefined;
+
+    if (playerScrollRafRef.current !== null) {
+      window.cancelAnimationFrame(playerScrollRafRef.current);
+      playerScrollRafRef.current = null;
+    }
+    if (playerScrollTimerRef.current !== null) {
+      window.clearTimeout(playerScrollTimerRef.current);
+      playerScrollTimerRef.current = null;
+    }
+
+    // Smoothly scroll player into center view and emit telemetry so Nahool flies straight to it
+    playerScrollRafRef.current = window.requestAnimationFrame(() => {
+      playerScrollRafRef.current = null;
+      playerScrollTimerRef.current = window.setTimeout(() => {
+        playerScrollTimerRef.current = null;
+        const playerEl = document.querySelector<HTMLElement>(
+          '[data-tour="studio-video-player"]',
+        );
+        if (playerEl) {
+          playerEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        if (targetRes) {
+          const detail = buildStudioTelemetryPayload({
+            resource: targetRes,
+            episode: targetEp,
+            isPlaying: true,
+            currentTimeSec: targetRes.id === activeResource?.id ? liveTimeSec : 0,
+          });
+          if (detail) {
+            window.dispatchEvent(
+              new CustomEvent<HeaVideoTelemetryPayload>('hea:video-telemetry', {
+                detail,
+              }),
+            );
+          }
+        }
+        sendYouTubeCommand('playVideo');
+      }, 80);
+    });
   };
 
   const handleRunAiSourceRanking = async (customNoteOverride?: string) => {
@@ -1591,6 +1717,7 @@ export function YouTubeStudio({
       handleSelectResource(nextRec.topVideoResourceId, {
         episodeIndex: nextRec.topVideoEpisodeIndex,
         segmentId: nextRec.topVideoSegmentId,
+        skipScroll: true,
       });
       const topVid = catalog.find((r) => r.id === nextRec.topVideoResourceId);
       setActionBannerAr(
@@ -2751,6 +2878,7 @@ export function YouTubeStudio({
                   </div>
                   <button
                     type="button"
+                    data-testid="studio-ai-play-recommended-video-btn"
                     onClick={() =>
                       handleSelectResource(effectiveAiRec.topVideoResourceId, {
                         episodeIndex: effectiveAiRec.topVideoEpisodeIndex,

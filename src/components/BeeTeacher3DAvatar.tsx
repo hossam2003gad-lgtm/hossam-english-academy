@@ -125,6 +125,8 @@ const BEE_HEIGHT = 126;
 const VIEWPORT_PAD = 14;
 const HEADER_SAFE_TOP = 76;
 const BOTTOM_SAFE_GAP = 142;
+const VIDEO_PLAYER_SELECTOR =
+  '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]';
 
 type NahoolPose = 'idle' | 'flying' | 'speaking' | 'teaching_video' | 'pointing';
 
@@ -511,7 +513,15 @@ export function BeeTeacher3DAvatar({
   const autoTriggeredCheckpointIdsRef = useRef<Set<string>>(new Set());
   const isDispatchingVideoControlRef = useRef(false);
   const poseTimeoutRef = useRef<number | null>(null);
+  const videoScrollTimerRef = useRef<number | null>(null);
+  const videoAnchorTimerRef = useRef<number | null>(null);
   const continuousMicTimerRef = useRef<number | null>(null);
+  const nahoolPoseRef = useRef<NahoolPose>(nahoolPose);
+  nahoolPoseRef.current = nahoolPose;
+  const isVideoEngagedRef = useRef(false);
+  isVideoEngagedRef.current = Boolean(
+    (role === 'student' && activeVideo?.payload.isPlaying) || focusSession,
+  );
   const isChatOpenRef = useRef(isChatOpen);
   isChatOpenRef.current = isChatOpen;
   const continuousVoiceModeRef = useRef(continuousVoiceMode);
@@ -688,6 +698,18 @@ export function BeeTeacher3DAvatar({
     [audioPrefs, scheduleAutoResumeMicIfContinuous],
   );
 
+  const clearVideoDockTimers = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (videoScrollTimerRef.current !== null) {
+      window.clearTimeout(videoScrollTimerRef.current);
+      videoScrollTimerRef.current = null;
+    }
+    if (videoAnchorTimerRef.current !== null) {
+      window.clearTimeout(videoAnchorTimerRef.current);
+      videoAnchorTimerRef.current = null;
+    }
+  }, []);
+
   const flyAndPoseToward = useCallback(
     (pose: NahoolPose, selector?: string, durationMs = 2200) => {
       setNahoolPose(pose);
@@ -696,6 +718,8 @@ export function BeeTeacher3DAvatar({
         const anchor = findDomAnchorPos(selector, bounds, true);
         if (anchor) {
           setTargetDockPos(anchor);
+        } else if (!isVideoEngagedRef.current) {
+          setTargetDockPos(null);
         }
       }
       if (typeof window !== 'undefined') {
@@ -705,7 +729,9 @@ export function BeeTeacher3DAvatar({
         poseTimeoutRef.current = window.setTimeout(() => {
           poseTimeoutRef.current = null;
           setNahoolPose((curr) => (curr === 'pointing' ? 'idle' : curr));
-          setTargetDockPos(null);
+          if (!isVideoEngagedRef.current) {
+            setTargetDockPos(null);
+          }
         }, durationMs);
       }
     },
@@ -714,13 +740,32 @@ export function BeeTeacher3DAvatar({
 
   const executeSiteCommand = useCallback(
     (cmd: HeaSiteCommandPayload) => {
-      if (cmd.action === 'video_control' && cmd.videoControl) {
-        flyAndPoseToward(
-          'teaching_video',
-          cmd.focusTargetSelector ??
-            '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
-          2800,
+      clearVideoDockTimers();
+
+      const isVideoDockCmd =
+        (cmd.action === 'open_studio_tab' && cmd.studioTab === 'videos') ||
+        cmd.action === 'video_control';
+
+      if (isVideoDockCmd) {
+        if (typeof window !== 'undefined') {
+          if (poseTimeoutRef.current !== null) {
+            window.clearTimeout(poseTimeoutRef.current);
+            poseTimeoutRef.current = null;
+          }
+          // Suppress first-visit media_studio auto-tour so Step 1 doesn't scroll back to top
+          (
+            window as unknown as { __heaSuppressMediaTourUntil?: number }
+          ).__heaSuppressMediaTourUntil = Date.now() + 2500;
+        }
+        setNahoolPose('teaching_video');
+        const immediateAnchor = findDomAnchorPos(
+          cmd.focusTargetSelector ?? VIDEO_PLAYER_SELECTOR,
+          getSafeViewportBounds(),
+          true,
         );
+        if (immediateAnchor) {
+          setTargetDockPos(immediateAnchor);
+        }
       } else {
         flyAndPoseToward(
           'pointing',
@@ -739,34 +784,27 @@ export function BeeTeacher3DAvatar({
         );
       }
 
-      if (
-        typeof window !== 'undefined' &&
-        ((cmd.action === 'open_studio_tab' && cmd.studioTab === 'videos') ||
-          cmd.action === 'video_control')
-      ) {
-        window.setTimeout(() => {
-          const videoEl = document.querySelector<HTMLElement>(
-            '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
-          );
+      if (typeof window !== 'undefined' && isVideoDockCmd) {
+        // Wait for App.tsx scrollTo to finish, then center the video player and dock onto its top-right edge
+        videoScrollTimerRef.current = window.setTimeout(() => {
+          videoScrollTimerRef.current = null;
+          const videoEl = document.querySelector<HTMLElement>(VIDEO_PLAYER_SELECTOR);
           if (videoEl) {
-            videoEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            window.setTimeout(() => {
+            videoEl.scrollIntoView({ behavior: 'auto', block: 'center' });
+            videoAnchorTimerRef.current = window.setTimeout(() => {
+              videoAnchorTimerRef.current = null;
               const bounds = getSafeViewportBounds();
-              const anchor = findDomAnchorPos(
-                '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
-                bounds,
-                true,
-              );
+              const anchor = findDomAnchorPos(VIDEO_PLAYER_SELECTOR, bounds, true);
               if (anchor) {
                 setTargetDockPos(anchor);
                 setNahoolPose('teaching_video');
               }
-            }, 350);
+            }, 60);
           }
-        }, 280);
+        }, 420);
       }
     },
-    [flyAndPoseToward, onExecuteSiteCommand],
+    [clearVideoDockTimers, flyAndPoseToward, onExecuteSiteCommand],
   );
 
   const dispatchVideoControl = useCallback((detail: HeaVideoControlPayload) => {
@@ -828,7 +866,7 @@ export function BeeTeacher3DAvatar({
       });
       flyAndPoseToward(
         'teaching_video',
-        '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+        VIDEO_PLAYER_SELECTOR,
         3600,
       );
       playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
@@ -1083,21 +1121,59 @@ export function BeeTeacher3DAvatar({
   useEffect(() => {
     if (role !== 'student') return;
     if (activeVideo?.payload.isPlaying || focusSession) {
-      const bounds = getSafeViewportBounds();
-      const videoAnchor = findDomAnchorPos(
-        '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
-        bounds,
-        true,
-      );
-      if (videoAnchor) {
-        setTargetDockPos(videoAnchor);
-      }
-      setNahoolPose('teaching_video');
+      let rafId = 0;
+      const syncAnchor = () => {
+        const bounds = getSafeViewportBounds();
+        const videoAnchor = findDomAnchorPos(VIDEO_PLAYER_SELECTOR, bounds, true);
+        if (videoAnchor) {
+          if (poseTimeoutRef.current !== null) {
+            window.clearTimeout(poseTimeoutRef.current);
+            poseTimeoutRef.current = null;
+          }
+          setTargetDockPos((prev) =>
+            prev &&
+            Math.abs(prev.x - videoAnchor.x) < 2 &&
+            Math.abs(prev.y - videoAnchor.y) < 2
+              ? prev
+              : videoAnchor,
+          );
+        } else {
+          setTargetDockPos(null);
+        }
+        setNahoolPose('teaching_video');
+      };
+
+      const scheduleSync = () => {
+        if (rafId) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          syncAnchor();
+        });
+      };
+
+      syncAnchor();
+      const settleTimer1 = window.setTimeout(syncAnchor, 140);
+      const settleTimer2 = window.setTimeout(syncAnchor, 420);
+      window.addEventListener('scroll', scheduleSync, { passive: true, capture: true });
+      window.addEventListener('resize', scheduleSync, { passive: true });
+      return () => {
+        if (rafId) window.cancelAnimationFrame(rafId);
+        window.clearTimeout(settleTimer1);
+        window.clearTimeout(settleTimer2);
+        window.removeEventListener('scroll', scheduleSync, { capture: true });
+        window.removeEventListener('resize', scheduleSync);
+      };
     } else if (!focusSession) {
       setTargetDockPos(null);
       setNahoolPose((curr) => (curr === 'teaching_video' ? 'idle' : curr));
     }
-  }, [role, activeVideo?.payload.isPlaying, activeVideo?.payload.resourceId, focusSession]);
+  }, [
+    role,
+    activeVideo?.payload.isPlaying,
+    activeVideo?.payload.resourceId,
+    activeVideo?.payload.videoId,
+    focusSession,
+  ]);
   // Keep chat scrolled to newest turn
   useEffect(() => {
     if (!isChatOpen || !chatScrollRef.current) return;
@@ -1138,7 +1214,16 @@ export function BeeTeacher3DAvatar({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (reduced || isPinned || isHovered || isDragging || (isChatOpen && !targetDockPos)) {
+    if (
+      reduced ||
+      isPinned ||
+      (isHovered && !targetDockPos) ||
+      isDragging ||
+      (isChatOpen && !targetDockPos)
+    ) {
+      if (reduced && targetDockPos && !isPinned && !isDragging) {
+        setPos(targetDockPos);
+      }
       setBankTilt({ yaw: 0, pitch: 0 });
       return;
     }
@@ -1146,10 +1231,25 @@ export function BeeTeacher3DAvatar({
     let rafId = 0;
     let lastTime = performance.now();
     let dwellMs = 0;
+    let lastDomVerifyMs = 0;
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
+
+      if (
+        targetDockPos &&
+        !isVideoEngagedRef.current &&
+        nahoolPoseRef.current === 'teaching_video' &&
+        now - lastDomVerifyMs >= 300
+      ) {
+        lastDomVerifyMs = now;
+        if (!document.querySelector<HTMLElement>(VIDEO_PLAYER_SELECTOR)) {
+          setTargetDockPos(null);
+          setNahoolPose('idle');
+          return;
+        }
+      }
 
       const bounds = getSafeViewportBounds();
       const waypoints = buildRoamWaypoints(bounds.vw, bounds.vh);
@@ -1171,7 +1271,7 @@ export function BeeTeacher3DAvatar({
         }
         setBankTilt({ yaw: 0, pitch: 0 });
       } else {
-        const speed = targetDockPos ? 260 : 38;
+        const speed = targetDockPos ? clamp(dist * 4.2, 480, 1800) : 38;
         const step = Math.min(dist, speed * dt);
         const vx = (dx / dist) * step;
         const vy = (dy / dist) * step;
@@ -1219,7 +1319,12 @@ export function BeeTeacher3DAvatar({
       const moved = didDragRef.current;
       dragSessionRef.current = null;
       setIsDragging(false);
-      if (!moved) {
+      if (moved) {
+        if (!isVideoEngagedRef.current) {
+          setTargetDockPos(null);
+          setNahoolPose((curr) => (curr === 'teaching_video' ? 'idle' : curr));
+        }
+      } else {
         setIsChatOpen((prev) => {
           const next = !prev;
           if (next) setGreetingDismissed(true);
@@ -1260,8 +1365,19 @@ export function BeeTeacher3DAvatar({
     return () => {
       recognitionRef.current?.stop();
       focusRecognitionRef.current?.stop();
+      clearVideoDockTimers();
+      if (typeof window !== 'undefined') {
+        if (poseTimeoutRef.current !== null) {
+          window.clearTimeout(poseTimeoutRef.current);
+          poseTimeoutRef.current = null;
+        }
+        if (continuousMicTimerRef.current !== null) {
+          window.clearTimeout(continuousMicTimerRef.current);
+          continuousMicTimerRef.current = null;
+        }
+      }
     };
-  }, []);
+  }, [clearVideoDockTimers]);
 
   const handleBeePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -1850,7 +1966,15 @@ export function BeeTeacher3DAvatar({
           <div className="bee-3d-stage" style={eyeStyle}>
             <div
               className="bee-3d-rig"
-              data-pose={focusSession || activeVideo?.payload.isPlaying ? 'teaching_video' : isSpeaking ? 'speaking' : nahoolPose}
+              data-pose={
+                focusSession ||
+                activeVideo?.payload.isPlaying ||
+                nahoolPose === 'teaching_video'
+                  ? 'teaching_video'
+                  : isSpeaking
+                    ? 'speaking'
+                    : nahoolPose
+              }
               data-speaking={isSpeaking ? 'true' : 'false'}
               data-dragging={isDragging ? 'true' : 'false'}
               data-hovered={isHovered ? 'true' : 'false'}
