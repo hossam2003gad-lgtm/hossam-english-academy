@@ -3450,106 +3450,129 @@ export function YouTubeStudio({
             }
           >
             {/* Header Info */}
-            <div className="p-4 sm:p-5 border-b border-border-hairline space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`studio-badge ${
-                      isRecommended
-                        ? 'bg-primary-tint text-primary border-primary-border'
-                        : 'bg-warning-tint text-warning border-warning-border'
-                    }`}
+            <div className={isVideoTheaterOpen ? 'px-4 py-2.5 border-b border-border-hairline flex items-center justify-between gap-2 bg-surface' : 'p-4 sm:p-5 border-b border-border-hairline space-y-2'}>
+              {isVideoTheaterOpen ? (
+                <>
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border shrink-0">
+                      وضع السينما مع نحول
+                    </span>
+                    <h3 className="text-sm sm:text-base font-bold text-ink truncate">
+                      {activeResource.titleAr}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsVideoTheaterOpen(false)}
+                    className="studio-btn py-1 px-2.5 text-xs border-warning-border bg-warning-tint text-warning-hover font-extrabold shrink-0"
                   >
-                    {previewResource
-                      ? 'معاينة رابط مباشر'
-                      : isRecommended
-                        ? 'المسار الذهبي الموصى به'
-                        : activeResource.isCustom
-                          ? 'مورد مضاف'
-                          : 'مسار اختياري قابل للتخصيص'}
-                  </span>
-                  <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline">
-                    {activeResource.channel}
-                  </span>
-                  {matchedTask ? (
-                    <span className="studio-badge bg-slate-tint text-slate-accent border-border-strong tabular-nums">
-                      جلسة مجدولة · {matchedTask.scheduledDate}
-                    </span>
-                  ) : null}
-                </div>
-                <span className="text-xs font-bold text-ink-subtle tabular-nums flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{activeResource.estMinutes} دقيقة تقريباً</span>
-                </span>
-              </div>
-
-              <h3 className="text-lg sm:text-xl font-bold text-ink leading-snug">
-                {activeResource.titleAr}
-              </h3>
-              {activeResource.titleEn ? (
-                <p className="text-xs sm:text-sm text-ink-subtle">
-                  <bdi dir="ltr">{activeResource.titleEn}</bdi>
-                </p>
-              ) : null}
-              <p className="text-sm text-ink-muted">{activeResource.descriptionAr}</p>
-              {activeResource.whyRecommendedAr ? (
-                <div className="rounded-lg bg-surface-muted/80 border border-border-hairline px-3 py-2 text-xs sm:text-sm text-ink">
-                  <span className="font-bold text-primary">لماذا هذا الاختيار؟ </span>
-                  {activeResource.whyRecommendedAr}
-                </div>
-              ) : null}
-
-              {/* Linked Lesson Multi-Video Bundle Switcher (Arabic Foundation + Foreign Teacher) */}
-              {lessonVideoBundle.length > 0 && linkedLessonForVideo ? (
-                <div className="pt-2 space-y-2 border-t border-border-hairline">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-extrabold text-ink">
-                       حزمة الدرس <bdi dir="ltr">{linkedLessonForVideo.orderIndex}</bdi> (عربي تأسيسي + معلم أجنبي):
-                    </span>
-                    {activeBundleVideo ? (
-                      <button
-                        type="button"
-                        onClick={() => setActiveBundleVideo(null)}
-                        className="text-xs font-bold text-primary underline hover:no-underline"
+                    <Minimize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>تصغير العرض</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`studio-badge ${
+                          isRecommended
+                            ? 'bg-primary-tint text-primary border-primary-border'
+                            : 'bg-warning-tint text-warning border-warning-border'
+                        }`}
                       >
-                        العودة لقائمة المورد الكاملة
-                      </button>
-                    ) : null}
+                        {previewResource
+                          ? 'معاينة رابط مباشر'
+                          : isRecommended
+                            ? 'المسار الذهبي الموصى به'
+                            : activeResource.isCustom
+                              ? 'مورد مضاف'
+                              : 'مسار اختياري قابل للتخصيص'}
+                      </span>
+                      <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline">
+                        {activeResource.channel}
+                      </span>
+                      {matchedTask ? (
+                        <span className="studio-badge bg-slate-tint text-slate-accent border-border-strong tabular-nums">
+                          جلسة مجدولة · {matchedTask.scheduledDate}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="text-xs font-bold text-ink-subtle tabular-nums flex items-center gap-1">
+                      <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{activeResource.estMinutes} دقيقة تقريباً</span>
+                    </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {lessonVideoBundle.map((item) => {
-                      const active = activeBundleVideo?.item.id === item.id;
-                      const roleTag =
-                        item.role === 'foundation_ar'
-                          ? 'شرح عربي'
-                          : item.role === 'dialogue_immersion'
-                            ? 'حوار أجنبي'
-                            : 'نطق أصلي';
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => setActiveBundleVideo({ item })}
-                          aria-pressed={active}
-                          className={`studio-card-interactive p-2.5 text-start space-y-1 ${
-                            active ? 'is-selected bg-primary-tint/30' : 'bg-surface'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1 text-[10px]">
-                            <span className="studio-badge bg-primary-tint text-primary border-primary-border">
-                              {roleTag}
-                            </span>
-                            <span className="font-bold text-ink-muted tabular-nums">
-                              ~{item.estMinutes} د
-                            </span>
-                          </div>
-                          <p className="text-xs font-bold text-ink line-clamp-2">{item.titleAr}</p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
+
+                  <h3 className="text-lg sm:text-xl font-bold text-ink leading-snug">
+                    {activeResource.titleAr}
+                  </h3>
+                  {activeResource.titleEn ? (
+                    <p className="text-xs sm:text-sm text-ink-subtle">
+                      <bdi dir="ltr">{activeResource.titleEn}</bdi>
+                    </p>
+                  ) : null}
+                  <p className="text-sm text-ink-muted">{activeResource.descriptionAr}</p>
+                  {activeResource.whyRecommendedAr ? (
+                    <div className="rounded-lg bg-surface-muted/80 border border-border-hairline px-3 py-2 text-xs sm:text-sm text-ink">
+                      <span className="font-bold text-primary">لماذا هذا الاختيار؟ </span>
+                      {activeResource.whyRecommendedAr}
+                    </div>
+                  ) : null}
+
+                  {/* Linked Lesson Multi-Video Bundle Switcher (Arabic Foundation + Foreign Teacher) */}
+                  {lessonVideoBundle.length > 0 && linkedLessonForVideo ? (
+                    <div className="pt-2 space-y-2 border-t border-border-hairline">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-extrabold text-ink">
+                           حزمة الدرس <bdi dir="ltr">{linkedLessonForVideo.orderIndex}</bdi> (عربي تأسيسي + معلم أجنبي):
+                        </span>
+                        {activeBundleVideo ? (
+                          <button
+                            type="button"
+                            onClick={() => setActiveBundleVideo(null)}
+                            className="text-xs font-bold text-primary underline hover:no-underline"
+                          >
+                            العودة لقائمة المورد الكاملة
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {lessonVideoBundle.map((item) => {
+                          const active = activeBundleVideo?.item.id === item.id;
+                          const roleTag =
+                            item.role === 'foundation_ar'
+                              ? 'شرح عربي'
+                              : item.role === 'dialogue_immersion'
+                                ? 'حوار أجنبي'
+                                : 'نطق أصلي';
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setActiveBundleVideo({ item })}
+                              aria-pressed={active}
+                              className={`studio-card-interactive p-2.5 text-start space-y-1 ${
+                                active ? 'is-selected bg-primary-tint/30' : 'bg-surface'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1 text-[10px]">
+                                <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                                  {roleTag}
+                                </span>
+                                <span className="font-bold text-ink-muted tabular-nums">
+                                  ~{item.estMinutes} د
+                                </span>
+                              </div>
+                              <p className="text-xs font-bold text-ink line-clamp-2">{item.titleAr}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              )}
             </div>
 
             {/* Embedded YouTube Player */}
@@ -3828,7 +3851,8 @@ export function YouTubeStudio({
               );
             })()}
 
-            {/* Player Footer Controls: Watch status, Delay, Quiz, Open in YouTube */}
+            {/* Player Footer Controls: Watch status, Delay, Quiz, Open in YouTube (hidden while Cinema Theater is active) */}
+            {!isVideoTheaterOpen ? (
             <div className="p-4 bg-surface-muted/40 border-t border-border-hairline space-y-3.5">
               {/* Active Segment / Episode summary bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
@@ -4284,6 +4308,7 @@ export function YouTubeStudio({
                 ملاحظة: إذا منع صاحب الفيديو التشغيل المضمّن داخل الصفحة، اضغط على «فتح في يوتيوب» لمشاهدته في تبويب جديد ثم عد لتسجيل التقدم وحل الاختبار.
               </p>
             </div>
+            ) : null}
           </div>
         </div>
 
