@@ -4922,6 +4922,35 @@ export interface HeaVideoControlPayload {
   seconds?: number;
   rate?: number;
   reasonAr?: string;
+  allowIntroSkip?: boolean;
+}
+
+export interface HeaVideoGuardAlertPayload {
+  kind: 'skip_blocked' | 'speed_blocked' | 'intro_skipped';
+  safeTimeSec?: number;
+  introBoundarySec?: number;
+  blockedRate?: number;
+  messageAr: string;
+  speakEn: string;
+}
+
+export interface HeaStudentActionPayload {
+  type:
+    | 'quiz_passed'
+    | 'quiz_retry'
+    | 'challenge_completed'
+    | 'typing_completed'
+    | 'pronunciation_checked'
+    | 'lesson_completed'
+    | 'workbook_drilled'
+    | 'video_watched'
+    | 'general';
+  labelAr: string;
+  detailAr: string;
+  scorePct?: number;
+  passed?: boolean;
+  phraseEn?: string;
+  coachingTipAr?: string;
 }
 
 export type HeaSiteActionType =
@@ -4930,6 +4959,7 @@ export type HeaSiteActionType =
   | 'open_today_lesson'
   | 'open_lesson'
   | 'play_video'
+  | 'video_theater'
   | 'lesson_stage'
   | 'browser_action'
   | 'open_live_voice'
@@ -4961,9 +4991,99 @@ export interface HeaSiteCommandPayload {
   videoQuery?: string;
   resourceId?: string;
   autoplay?: boolean;
+  theaterOpen?: boolean;
   browserOp?: 'back' | 'forward' | 'scroll_down' | 'scroll_up';
   videoControl?: HeaVideoControlPayload;
   focusTargetSelector?: string;
+}
+
+export function resolveVideoIntroBoundarySec(
+  durationSec: number,
+  checkpoints?: Array<{ timeSec: number }>,
+  startSec = 0,
+): number {
+  const safeStart = Math.max(0, Math.floor(startSec));
+  const estDuration = durationSec > 0 ? durationSec : 600;
+  let introLen = Math.min(45, Math.max(25, Math.floor(estDuration * 0.08)));
+
+  if (checkpoints && checkpoints.length > 0) {
+    const firstRelevant = [...checkpoints]
+      .map((c) => c.timeSec)
+      .filter((t) => Number.isFinite(t) && t > safeStart + 10)
+      .sort((a, b) => a - b)[0];
+    if (typeof firstRelevant === 'number' && firstRelevant - safeStart <= 60) {
+      introLen = Math.max(20, Math.min(introLen, Math.floor(firstRelevant - safeStart - 4)));
+    }
+  }
+  return safeStart + introLen;
+}
+
+export function evaluateVideoPlaybackGuard(input: {
+  currentTimeSec: number;
+  maxWatchedSec: number;
+  playbackRate: number;
+  introBoundarySec: number;
+  toleranceSec?: number;
+}): {
+  skipBlocked: boolean;
+  safeSeekSec: number;
+  speedBlocked: boolean;
+  correctedRate: number;
+  inIntro: boolean;
+  messageAr?: string;
+} {
+  const tolerance = input.toleranceSec ?? 12;
+  const currentSec = Math.max(0, input.currentTimeSec);
+  const maxWatched = Math.max(0, input.maxWatchedSec);
+  const introEnd = Math.max(0, input.introBoundarySec);
+  const inIntro = currentSec <= introEnd;
+
+  const speedBlocked =
+    Number.isFinite(input.playbackRate) && input.playbackRate > 1.02;
+  const allowedFrontier = Math.max(introEnd, maxWatched) + tolerance;
+  const skipBlocked = currentSec > allowedFrontier;
+  const safeSeekSec = Math.max(0, Math.floor(maxWatched));
+
+  let messageAr: string | undefined;
+  if (speedBlocked) {
+    messageAr =
+      'ممنوع تسريع الفيديو فوق 1x حتى لا تفوتك أي معلومة أو مخارج الحروف — أرجعت السرعة إلى 1x.';
+  } else if (skipBlocked) {
+    const safeMin = String(Math.floor(safeSeekSec / 60)).padStart(2, '0');
+    const safeSec = String(safeSeekSec % 60).padStart(2, '0');
+    messageAr = `ممنوع تقديم الشرح الأساسي حتى تستوعب كل فكرة! مسموح تخطي المقدمة فقط (أول ${introEnd} ثانية) — أرجعتك إلى ${safeMin}:${safeSec}.`;
+  }
+
+  return {
+    skipBlocked,
+    safeSeekSec,
+    speedBlocked,
+    correctedRate: 1,
+    inIntro,
+    messageAr,
+  };
+}
+
+export function emitNahoolVideoGuardAlert(
+  detail: HeaVideoGuardAlertPayload,
+): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<HeaVideoGuardAlertPayload>('hea:video-guard-alert', {
+      detail,
+    }),
+  );
+}
+
+export function emitNahoolStudentAction(
+  detail: HeaStudentActionPayload,
+): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<HeaStudentActionPayload>('hea:student-action', {
+      detail,
+    }),
+  );
 }
 
 export function buildYouTubeEmbedAtTimeUrl(

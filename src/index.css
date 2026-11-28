@@ -1900,6 +1900,14 @@
   box-shadow: var(--shadow-card-hover);
 }
 
+[data-nahool-tour-active="true"] {
+  outline: 3px solid #f59e0b !important;
+  outline-offset: 4px;
+  border-radius: 14px;
+  box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.22) !important;
+  transition: outline-color 0.2s ease, box-shadow 0.2s ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bee-3d-rig,
   .bee-3d-shadow,

@@ -15,6 +15,7 @@ import {
   ENGLISH_LEVEL_METADATA,
   LEARNING_GOAL_METADATA,
   getSelectedEpisodes,
+  resolveVideoIntroBoundarySec,
   type HeaSiteCommandPayload,
 } from '@/data/curriculum';
 import { CURATED_EXTERNAL_CHANNELS } from '@/data/learningLibrary';
@@ -5024,7 +5025,29 @@ export function parseNahoolSiteCommand(
     };
   }
 
-  if (/(?:سرعة\s*عادية|سرع|السرعة\s*الطبيعية|normal\s*speed|1x)/i.test(trimmed)) {
+  // Strictly block speeding up educational video past 1x so content & pronunciation stay clear
+  if (
+    /(?:سر[ّ]?ع|تسريع|أسرع|اسرع|speed\s*up|faster|1\.25|1\.5|2x|1\.15)/i.test(
+      trimmed,
+    )
+  ) {
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: {
+          action: 'rate',
+          rate: 1,
+          reasonAr: 'حماية نحول: ممنوع تسريع الفيديو فوق 1x',
+        },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: `ممنوع تسريع الفيديو فوق 1x يا ${userName}! تسريع الشرح يضيّع التفاصيل ومخارج الحروف. يمكنك الإبطاء إلى 0.75x أو البقاء على 1x فقط.`,
+      speakEn: 'Speeding up past 1x is blocked so you never miss explanations or pronunciation.',
+      actionTakenAr: 'منع تسريع الفيديو — الحد الأقصى 1x',
+    };
+  }
+
+  if (/(?:سرعة\s*عادية|السرعة\s*الطبيعية|normal\s*speed|1x)/i.test(trimmed)) {
     return {
       command: {
         action: 'video_control',
@@ -5034,6 +5057,56 @@ export function parseNahoolSiteCommand(
       replyAr: 'أرجعت سرعة الفيديو إلى السرعة الطبيعية 1x.',
       speakEn: 'Video speed is back to normal at 1x.',
       actionTakenAr: 'ضبط سرعة الفيديو إلى 1x',
+    };
+  }
+
+  // Skip intro ONLY when student explicitly asks to skip video intro
+  if (/(?:تخطي|عدي|عدّي|تجاوز|skip)\s*(?:ال)?(?:مقدمة|انترو|بداية\s*الفيديو|intro)/i.test(trimmed)) {
+    const introSec = resolveVideoIntroBoundarySec(
+      600,
+      getLessonCheckpoints(todayLesson.id),
+      0,
+    );
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: {
+          action: 'seek',
+          seconds: introSec,
+          allowIntroSkip: true,
+          reasonAr: `تخطي مقدمة الفيديو فقط (إلى الثانية ${introSec})`,
+        },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: `مسموح! بما أنك في المقدمة، قدّمت لك الفيديو ${introSec} ثانية لنبدأ من لب الشرح مباشرة بدون فوات أي معلومة.`,
+      speakEn: 'Intro skipped safely! Let us focus right from the main lesson explanation.',
+      actionTakenAr: 'تخطي مقدمة الفيديو فقط',
+    };
+  }
+
+  // Larger in-page theater mode so Nahool stays visible alongside enlarged video
+  if (/(?:كبر|كبّر|تكبير|وسع|وسّع|وضع\s*السينما|شاشة\s*كبيرة|theater|maximize)/i.test(trimmed)) {
+    return {
+      command: {
+        action: 'video_theater',
+        theaterOpen: true,
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: `كبّرت لك مساحة الفيديو لتشاهد بوضوح كامل مع بقائي فوق الفيديو أراقبك وأشرح لك (بدل ملء شاشة يوتيوب التي تخفيني).`,
+      speakEn: 'Video enlarged inside theater mode while I stay right here with you!',
+      actionTakenAr: 'تكبير مسرح الفيديو مع بقاء نحول ظاهراً',
+    };
+  }
+
+  if (/(?:صغر|صغّر|تصغير|الغاء\s*التكبير|إلغاء\s*التكبير|minimize|exit\s*theater)/i.test(trimmed)) {
+    return {
+      command: {
+        action: 'video_theater',
+        theaterOpen: false,
+      },
+      replyAr: 'أعدت عرض الفيديو للحجم العادي داخل الصفحة.',
+      speakEn: 'Returned the video player to normal page size.',
+      actionTakenAr: 'إعادة حجم الفيديو العادي',
     };
   }
 
@@ -5400,17 +5473,193 @@ export function parseNahoolSiteCommand(
   return null;
 }
 
+export interface NahoolCoachTurnEvaluation {
+  replyAr: string;
+  speakEn: string;
+  correctedEn?: string;
+  accuracyPct?: number;
+  tipAr?: string;
+  actionTakenAr?: string;
+}
+
+const ARABIC_L1_PHONETIC_RULES: Array<{
+  pattern: RegExp;
+  labelAr: string;
+  tipAr: string;
+}> = [
+  {
+    pattern: /\b[a-z]*p[a-z]*\b/i,
+    labelAr: 'مخرج حرف P',
+    tipAr: 'حرف P يخرج بنفخة هواء خفيفة من الشفتين (لا تجعله B). جرّب وضع ورقة أمام فمك لتتحرك بالهواء!',
+  },
+  {
+    pattern: /\b[a-z]*v[a-z]*\b/i,
+    labelAr: 'مخرج حرف V',
+    tipAr: 'حرف V يخرج بلمس الأسنان العليا للشفة السفلى مع اهتزاز خفيف (وليس مثل F).',
+  },
+  {
+    pattern: /\b(?:the|this|that|there|they|think|thank|three|with)\b/i,
+    labelAr: 'صوت th',
+    tipAr: 'في th أخرج طرف اللسان قليلاً بين الأسنان بنعومة بدل نطقها Z أو T أو S.',
+  },
+  {
+    pattern: /\b(?:name|hello|work|good|morning|nice|meet)\b/i,
+    labelAr: 'النبرة ووضوح النهايات',
+    tipAr: 'أعطِ نهاية الكلمة حقها الواضح (مثل t في meet و d في good) ولا تسرع بين الكلمات.',
+  },
+];
+
+export function evaluateNahoolConversationalCoachTurn(input: {
+  state: AppState;
+  userMessage: string;
+  targetPhraseEn?: string;
+  peakMicPct?: number;
+  fromVoiceMic?: boolean;
+}): NahoolCoachTurnEvaluation {
+  const userName = input.state.settings.userName || 'حسام';
+  const progress = getLearnerProgressReport(input.state);
+  const todayLesson = resolveActiveTodayLessonForBee(input.state);
+  const trimmed = input.userMessage.trim();
+  const isStarter =
+    todayLesson.cefrLevel === 'A0' || todayLesson.cefrLevel === 'A1';
+  const targetEn =
+    input.targetPhraseEn?.trim() ||
+    todayLesson.speakingPhrases[0]?.en ||
+    todayLesson.correctFormEn;
+
+  // Check if user is asking generally how to improve their English / pronunciation
+  if (
+    /(?:نصيحة|نصايح|كيف\s*(?:أ|ا)حسن|طور\s*لغتي|تحسين\s*(?:ال)?(?:لغة|لغتي|لفظي|نطقي)|قيم\s*نطقي|تقييم\s*النطق|افحص\s*نطقي)/i.test(
+      trimmed,
+    )
+  ) {
+    const tip = todayLesson.pronunciationSecretAr ||
+      'ركز على تقليد المتحدث بصوت مسموع ٣ مرات ببطء ثم بالسرعة العادية، وراقب الحروف التي تخرج بالهواء مثل P و V و TH.';
+    const sample = targetEn;
+    return {
+      replyAr: cleanCoachOutputText(
+        `يا ${userName}، لتحسين لغتك ولفظك في مستواك (${progress.currentCefrLevel}) ركز اليوم على ٣ خطوات عملية:\n١) شغّل «فحص نطقي الآن» بالأعلى وانطق العبارة المستهدفة الآن: "${sample}" وسأفحص كل كلمة أنطقها.\n٢) القاعدة السرّية للدرس: ${tip}\n٣) لا تحفظ كلمات مفردة وحدها — استخدمها في جملة قصيرة بصوتك يومياً وأنا أصححها لك مباشرة.`,
+      ),
+      speakEn: `Let us practice your pronunciation together! Try repeating after me: ${sample}`,
+      tipAr: tip,
+      actionTakenAr: 'تقديم خطة ونصائح نحول لتحسين اللغة والنطق',
+    };
+  }
+
+  // Extract English portion spoken or typed by the learner
+  const hasArabicText = /[\u0600-\u06FF]/.test(trimmed);
+  const englishMatch = trimmed.match(/[A-Za-z][A-Za-z0-9\s,'".!?-]*/g);
+  const englishSpoken = englishMatch ? englishMatch.join(' ').trim() : trimmed;
+  const diagnosis = diagnosePronunciationIssues(
+    targetEn,
+    englishSpoken,
+    input.peakMicPct,
+  );
+
+  // Detect common Arabic-learner grammar slips in free English sentences
+  let correctedEn: string | undefined;
+  let grammarAdviceAr: string | undefined;
+  if (/^\s*my\s+name\s+(?!is\b)[a-z]+/i.test(englishSpoken)) {
+    correctedEn = englishSpoken.replace(/my\s+name\s+/i, 'My name is ');
+    grammarAdviceAr = 'لا تنسَ فعل الكينونة (is) بعد (My name) — الصحيح: My name is...';
+  } else if (/\bi\s+am\s+work/i.test(englishSpoken)) {
+    correctedEn = englishSpoken.replace(/\bi\s+am\s+work\b/gi, 'I work');
+    grammarAdviceAr = 'مع الأفعال في الحاضر العام لا نضع am قبل الفعل — نقول: I work وليس I am work.';
+  } else if (/\bhe\s+go\b|\bshe\s+go\b|\bhe\s+like\b|\bshe\s+like\b/i.test(englishSpoken)) {
+    correctedEn = englishSpoken
+      .replace(/\bhe\s+go\b/gi, 'he goes')
+      .replace(/\bshe\s+go\b/gi, 'she goes')
+      .replace(/\bhe\s+like\b/gi, 'he likes')
+      .replace(/\bshe\s+like\b/gi, 'she likes');
+    grammarAdviceAr = 'مع الضمائر المفردة (he / she / it) نضيف حرف s للفعل في المضارع البسيط.';
+  } else if (/\ba\s+(?:apple|egg|orange|engineer|umbrella|hour|artist)\b/i.test(englishSpoken)) {
+    correctedEn = englishSpoken.replace(
+      /\ba\s+(apple|egg|orange|engineer|umbrella|hour|artist)\b/gi,
+      'an $1',
+    );
+    grammarAdviceAr = 'الكلمات التي تبدأ بصوت متحرك نضع قبلها (an) وليس (a).';
+  }
+
+  const matchedPhoneticRules = ARABIC_L1_PHONETIC_RULES.filter((r) =>
+    r.pattern.test(englishSpoken || targetEn),
+  );
+  const phoneticTip =
+    matchedPhoneticRules[0]?.tipAr ??
+    todayLesson.pronunciationSecretAr ??
+    'تحدّث ببطء نسبي وافصل بين الكلمات بوضوح مع نطق نهاية كل كلمة.';
+
+  // Build diagnostic evaluation vs target phrase when student matched >= 40% OR was explicitly testing pronunciation
+  const matchesTargetContext =
+    diagnosis.accuracyPct >= 35 ||
+    (!hasArabicText && input.fromVoiceMic && normalizeSpeechWords(targetEn).length <= 8);
+
+  if (matchesTargetContext && !correctedEn) {
+    const pct = diagnosis.accuracyPct;
+    const missedText =
+      diagnosis.missedWords.length > 0
+        ? ` كلمات تحتاج إعادة: ${diagnosis.missedWords.join(' ، ')}.`
+        : '';
+    const replyText =
+      pct >= 80
+        ? `لفظ ممتاز جداً يا ${userName}! نسبة وضوحك ومطابقتك في "${englishSpoken}" هي ${pct}% — نطقك متماسك ومسموع بوضوح. نصيحة نحول للخطوة التالية: ${phoneticTip} الآن جرّب تكرار هذه العبارة مرتين دون النظر للشاشة أو قل جملة من عندك لأفحصها!`
+        : `محاولة رائعة يا ${userName}! التقطتُ منك: "${englishSpoken}" بنسبة تطابق ${pct}% مقارنة بعبارة الدرس "${targetEn}".${missedText} نصيحة تحسين النطق: ${phoneticTip} استمع مني للجملة الآن ثم أعد نطقها بالمايكروفون بهدوء.`;
+
+    return {
+      replyAr: cleanCoachOutputText(replyText),
+      speakEn: pct >= 80 ? `Well done Hossam! Your pronunciation scored ${pct} percent. Let us try the next phrase: ${targetEn}` : `Good try! Repeat cleanly after me: ${targetEn}`,
+      accuracyPct: pct,
+      tipAr: phoneticTip,
+      actionTakenAr: `تقييم نطق صوتي (${pct}%) مع نصيحة نحول`,
+    };
+  }
+
+  // Conversational free-English turn + grammar & fluency improvement
+  const followUpEn = isStarter
+    ? todayLesson.speakingPhrases[1]?.en || 'How are you today?'
+    : 'Tell me more! What do you study or work on every day?';
+  const followUpAr = isStarter
+    ? todayLesson.speakingPhrases[1]?.ar || 'كيف حالك اليوم؟'
+    : 'أخبرني المزيد بالإنجليزية: ماذا تدرس أو تعمل كل يوم؟';
+
+  const parts: string[] = [];
+  if (grammarAdviceAr && correctedEn) {
+    parts.push(`سمعتك تقول: "${englishSpoken}" — محاولة ممتازة للشجاعة والتحدث!`);
+    parts.push(`تصحيح نحول للقواعد: "${correctedEn}" (${grammarAdviceAr}).`);
+  } else {
+    parts.push(
+      `ممتاز يا ${userName}! جملتك "${englishSpoken}" مفهومة وجميلة (${input.fromVoiceMic ? 'تم التقاط صوتك بنجاح' : 'ممتاز بالتواصل'}).`,
+    );
+  }
+  parts.push(`نصيحة لتحسين لفظك ولغتك: ${phoneticTip}`);
+  parts.push(`لنكمل الحوار الآن — حاول الرد بالصوت أو الكتابة على: "${followUpEn}" (${followUpAr}).`);
+
+  return {
+    replyAr: cleanCoachOutputText(parts.join('\n')),
+    speakEn: `${correctedEn ? `Good effort! Try saying: ${correctedEn}. ` : 'Nice job! '}${followUpEn}`,
+    ...(correctedEn ? { correctedEn } : {}),
+    ...(grammarAdviceAr ? { tipAr: grammarAdviceAr } : { tipAr: phoneticTip }),
+    actionTakenAr: 'حوار وتقييم لغوي + نصيحة تحسين اللفظ',
+  };
+}
+
 export async function askBeeAssistant(
   state: AppState,
   role: 'student' | 'teacher',
   userMessage: string,
-  options?: { fetchFn?: typeof fetch },
+  options?: {
+    fetchFn?: typeof fetch;
+    fromVoiceMic?: boolean;
+    voiceCoachMode?: boolean;
+    targetPhraseEn?: string;
+    peakMicPct?: number;
+  },
 ): Promise<{
   replyAr: string;
   speakEn?: string;
   actionTakenAr?: string;
   updatedState?: AppState;
   siteCommand?: HeaSiteCommandPayload;
+  accuracyPct?: number;
 }> {
   const trimmed = userMessage.trim();
   if (!trimmed) {
@@ -5465,7 +5714,31 @@ export async function askBeeAssistant(
     };
   }
 
-  const localFallback = buildLocalBeeAssistantReply(state, role, trimmed);
+  // Dedicated voice pronunciation evaluation & English fluency coaching for student turns
+  const hasEnglishUtterance = /[A-Za-z]{2,}/.test(trimmed);
+  const asksForCoaching =
+    /(?:نصيحة|نصايح|كيف\s*(?:أ|ا)حسن|تحسين\s*(?:ال)?(?:لغة|لغتي|لفظي|نطقي)|قيم\s*نطقي|فحص\s*النطق|افحص\s*نطقي)/i.test(
+      trimmed,
+    );
+  const voiceCoachEvaluation =
+    role === 'student' && (options?.voiceCoachMode || asksForCoaching || hasEnglishUtterance)
+      ? evaluateNahoolConversationalCoachTurn({
+          state,
+          userMessage: trimmed,
+          targetPhraseEn: options?.targetPhraseEn,
+          peakMicPct: options?.peakMicPct,
+          fromVoiceMic: options?.fromVoiceMic,
+        })
+      : null;
+
+  if (
+    voiceCoachEvaluation &&
+    (asksForCoaching || options?.voiceCoachMode || options?.fromVoiceMic)
+  ) {
+    return voiceCoachEvaluation;
+  }
+
+  const localFallback = voiceCoachEvaluation ?? buildLocalBeeAssistantReply(state, role, trimmed);
   const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
   const configuredProviderId = aiSettings.providerId ?? 'auto';
   const fetchImpl = options?.fetchFn ?? globalThis.fetch;

@@ -9,21 +9,27 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  Award,
   BarChart3,
   BookMarked,
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Lightbulb,
   Loader2,
   MessageSquare,
   Mic,
   MicOff,
   Move,
   PauseCircle,
+  PhoneCall,
   Pin,
   Play,
   RotateCcw,
   Send,
+  ShieldAlert,
   Sparkles,
   Video,
   Volume2,
@@ -37,7 +43,9 @@ import type {
 } from '@/types/coach';
 import type {
   HeaSiteCommandPayload,
+  HeaStudentActionPayload,
   HeaVideoControlPayload,
+  HeaVideoGuardAlertPayload,
   HeaVideoTelemetryPayload,
   VideoCheckpointItem,
 } from '@/data/curriculum';
@@ -426,12 +434,48 @@ function isWrittenCheckpointAnswerValid(
 
 const STUDENT_QUICK_CHIPS = [
   'شو درس اليوم؟',
+  'نصائح لتحسين لغتي ولفظي',
   'أريد قواعد الآن',
   'شغل الفيديو',
+  'كبر الفيديو مع نحول',
   'افتح صفحة الدروس',
-  'ركّز معي بالفيديو',
-  'ابدأ الدرس الآن',
 ] as const;
+
+const NAHOOL_LIVING_TOUR_STEPS: Array<{
+  titleAr: string;
+  bodyAr: string;
+  speakEn: string;
+  selectors: string[];
+}> = [
+  {
+    titleAr: '١. معلمك الحي ودرس اليوم المسموح',
+    bodyAr:
+      'أهلاً بك يا بطل! أنا نحول — معلمك الحي 3D. من هنا تتابع درس اليوم، ولا أسمح بالقفز لمستوى أعلى حتى تتقن مستواك، لكن يمكنك التبديل بين مواضيع نفس المستوى (حروف، أرقام، قواعد).',
+    speakEn: 'Welcome! I am Nahool your living 3D teacher. Let us master each level step by step!',
+    selectors: ['[data-tour="daily-hero-card"]', '[data-tour="lesson-step1-video"]', '[data-testid="bee-teacher-avatar-trigger"]'],
+  },
+  {
+    titleAr: '٢. شريط التنقل والأدوات الكاملة',
+    bodyAr:
+      'من الشريط العلوي تتنقل بين حصتي الآن، مختبر الكيبورد السريع، وتقدمك — ويمكنك أن تطلب مني فتح أي صفحة أو فيديو مباشرة بالشات أو الصوت!',
+    speakEn: 'You can ask me anytime to open any page, lesson, or video hands-free!',
+    selectors: ['[data-tour="header-nav-tabs"]', '[data-tour="header-status-pills"]'],
+  },
+  {
+    titleAr: '٣. تحاور معي بالصوت وافحص نطقك',
+    bodyAr:
+      'اضغط زر «اسمعني وتفاعل» الأخضر واختر وضع «فحص نطقي الآن» لتتكلم بالإنجليزية فأقيّم مخارج حروفك (مثل P و V و TH) وأعطيك نصائح عملية لتحسين لغتك.',
+    speakEn: 'Click listen to me and switch to pronunciation check so I can hear your English and coach you!',
+    selectors: ['[data-testid="nahool-listen-to-me-pill"]', '[data-testid="bee-teacher-avatar-trigger"]'],
+  },
+  {
+    titleAr: '٤. حماية الفيديو والتكبير بدون اختفاء نحول',
+    bodyAr:
+      'أثناء مشاهدة الفيديو أمنع تخطي الشرح (المقدمة فقط مسموحة) وأمنع التسريع فوق 1x، كما يمكنك الضغط على «تكبير مع نحول» لتكبر الفيديو دون أن أختفي!',
+    speakEn: 'Use enlarge with Nahool so I stay right above your video guarding your learning!',
+    selectors: ['[data-tour="studio-video-player"]', '[data-tour="lesson-step1-video"]', '[data-tour="header-teacher-portal"]'],
+  },
+];
 
 const TEACHER_QUICK_CHIPS = [
   'هل حسام نشط الآن؟',
@@ -462,6 +506,15 @@ export function BeeTeacher3DAvatar({
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [continuousVoiceMode, setContinuousVoiceMode] = useState(false);
   const [micLang, setMicLang] = useState<'ar-SA' | 'en-US'>('ar-SA');
+  const [voiceCoachMode, setVoiceCoachMode] = useState<'dialogue' | 'pronunciation_check'>('dialogue');
+  const [interimSpeechText, setInterimSpeechText] = useState('');
+  const [nahoolTourStep, setNahoolTourStep] = useState<number | null>(null);
+  const [liveReactionToast, setLiveReactionToast] = useState<{
+    kind: 'guard' | 'action';
+    titleAr: string;
+    detailAr: string;
+    tipAr?: string;
+  } | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [nahoolPose, setNahoolPose] = useState<NahoolPose>('idle');
   const [targetDockPos, setTargetDockPos] = useState<{ x: number; y: number } | null>(null);
@@ -530,6 +583,9 @@ export function BeeTeacher3DAvatar({
   isChatOpenRef.current = isChatOpen;
   const continuousVoiceModeRef = useRef(continuousVoiceMode);
   continuousVoiceModeRef.current = continuousVoiceMode;
+  const voiceCoachModeRef = useRef(voiceCoachMode);
+  voiceCoachModeRef.current = voiceCoachMode;
+  const reactionToastTimerRef = useRef<number | null>(null);
   const startMicSessionRef = useRef<() => void>(() => {});
 
   const lessonAccessEntries = useMemo(() => {
@@ -1373,6 +1429,153 @@ export function BeeTeacher3DAvatar({
     };
   }, []);
 
+  // Subscribe to Nahool Living Guided Tour, Video Guard Alerts, and All Student Site Actions
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleStartLivingTour = () => {
+      dismissActiveGuidedTour();
+      setGreetingDismissed(true);
+      setLiveReactionToast(null);
+      setNahoolTourStep(0);
+    };
+
+    const handleVideoGuardAlert = (event: Event) => {
+      const detail = (event as CustomEvent<HeaVideoGuardAlertPayload>).detail;
+      if (!detail?.messageAr || role !== 'student') return;
+      if (reactionToastTimerRef.current !== null) {
+        window.clearTimeout(reactionToastTimerRef.current);
+      }
+      setGreetingDismissed(true);
+      setLiveReactionToast({
+        kind: 'guard',
+        titleAr:
+          detail.kind === 'speed_blocked'
+            ? 'حماية السرعة من نحول (حد أقصى 1x)'
+            : detail.kind === 'intro_skipped'
+              ? 'تخطي المقدمة فقط'
+              : 'حماية الشرح من نحول',
+        detailAr: detail.messageAr,
+        tipAr: 'شاهد الشرح بالترتيب وسيفتح معك التقييم بسهولة.',
+      });
+      flyAndPoseToward('teaching_video', VIDEO_PLAYER_SELECTOR, 4200);
+      playFeedbackTone(detail.kind === 'intro_skipped' ? 'step' : 'error', audioPrefs?.soundEffects ?? true);
+      setMessages((prev) => [
+        ...prev.slice(-18),
+        {
+          id: `nahool-guard-${Date.now()}`,
+          sender: 'bee',
+          textAr: detail.messageAr,
+          speakEn: detail.speakEn,
+          actionTakenAr:
+            detail.kind === 'speed_blocked'
+              ? 'إرجاع السرعة إلى 1x'
+              : detail.kind === 'intro_skipped'
+                ? 'تخطي المقدمة فقط'
+                : 'منع تخطي الشرح الأساسي',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      if (voiceEnabled) {
+        speakBeeText(detail.speakEn, detail.messageAr, { speakArabicFirst: true });
+      }
+      reactionToastTimerRef.current = window.setTimeout(() => {
+        setLiveReactionToast(null);
+      }, 6500);
+    };
+
+    const handleStudentActionReaction = (event: Event) => {
+      const detail = (event as CustomEvent<HeaStudentActionPayload>).detail;
+      if (!detail?.labelAr || role !== 'student') return;
+      if (reactionToastTimerRef.current !== null) {
+        window.clearTimeout(reactionToastTimerRef.current);
+      }
+      setGreetingDismissed(true);
+      setLiveReactionToast({
+        kind: 'action',
+        titleAr: `نحول يتابعك: ${detail.labelAr}`,
+        detailAr: detail.detailAr,
+        tipAr: detail.coachingTipAr,
+      });
+      flyAndPoseToward(
+        detail.passed === false ? 'pointing' : 'speaking',
+        '[data-tour="daily-hero-card"], [data-tour="studio-video-player"], [data-tour="header-status-pills"]',
+        3200,
+      );
+      setMessages((prev) => [
+        ...prev.slice(-18),
+        {
+          id: `nahool-react-${Date.now()}`,
+          sender: 'bee',
+          textAr: `${detail.labelAr} — ${detail.detailAr}${detail.coachingTipAr ? `\nنصيحة نحول: ${detail.coachingTipAr}` : ''}`,
+          actionTakenAr: detail.passed === false ? 'توجيه وتشجيع نحول' : 'تشجيع نحول الحي',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      reactionToastTimerRef.current = window.setTimeout(() => {
+        setLiveReactionToast(null);
+      }, 5500);
+    };
+
+    window.addEventListener('hea:start-nahool-tour', handleStartLivingTour);
+    window.addEventListener('hea:video-guard-alert', handleVideoGuardAlert);
+    window.addEventListener('hea:student-action', handleStudentActionReaction);
+    return () => {
+      window.removeEventListener('hea:start-nahool-tour', handleStartLivingTour);
+      window.removeEventListener('hea:video-guard-alert', handleVideoGuardAlert);
+      window.removeEventListener('hea:student-action', handleStudentActionReaction);
+      if (reactionToastTimerRef.current !== null) {
+        window.clearTimeout(reactionToastTimerRef.current);
+      }
+    };
+  }, [audioPrefs?.soundEffects, flyAndPoseToward, role, speakBeeText, voiceEnabled]);
+
+  // Synchronize DOM spotlight & Nahool flight during Nahool Living Guided Tour
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const clearHighlights = () => {
+      document
+        .querySelectorAll('[data-nahool-tour-active="true"]')
+        .forEach((el) => el.removeAttribute('data-nahool-tour-active'));
+    };
+
+    if (nahoolTourStep === null) {
+      clearHighlights();
+      return;
+    }
+
+    const stepDef = NAHOOL_LIVING_TOUR_STEPS[nahoolTourStep];
+    if (!stepDef) {
+      clearHighlights();
+      setNahoolTourStep(null);
+      return;
+    }
+
+    clearHighlights();
+    let matchedSelector: string | undefined;
+    for (const sel of stepDef.selectors) {
+      const targetEl = document.querySelector<HTMLElement>(sel);
+      if (targetEl) {
+        const rect = targetEl.getBoundingClientRect();
+        if (rect.width > 10 && rect.height > 10) {
+          targetEl.setAttribute('data-nahool-tour-active', 'true');
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          matchedSelector = sel;
+          break;
+        }
+      }
+    }
+
+    flyAndPoseToward('pointing', matchedSelector, 5500);
+    if (voiceEnabled) {
+      speakBeeText(stepDef.speakEn, stepDef.bodyAr, { speakArabicFirst: true });
+    }
+
+    return () => {
+      clearHighlights();
+    };
+  }, [nahoolTourStep, flyAndPoseToward, speakBeeText, voiceEnabled]);
+
   // Close focus card or drawer on Escape & cleanup speech recognition on unmount
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -1433,16 +1636,16 @@ export function BeeTeacher3DAvatar({
     });
   };
 
-  const handleSendPromptRef = useRef<(overrideText?: string) => Promise<void>>(
-    async () => {},
-  );
+  const handleSendPromptRef = useRef<
+    (overrideText?: string, opts?: { fromVoiceMic?: boolean }) => Promise<void>
+  >(async () => {});
 
   const handleToggleMic = useCallback(() => {
     setVoiceEnabled(true);
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setVoiceNoticeAr(
-        'المايكروفون الصوتي المباشر غير متاح في هذا المتصفح — صوت نحول مفعّل ويمكنك الكتابة هنا وسيرد عليك بصوته فوراً.',
+        'متصفحك لا يدعم التعرف التلقائي عبر Web Speech — استخدم زر «مكالمة صوتية كاملة» بالأعلى أو اكتب أي جملة إنجليزية وسيفحصها نحول ويرد عليك بصوته فوراً.',
       );
       window.setTimeout(() => chatInputRef.current?.focus(), 60);
       return;
@@ -1450,37 +1653,87 @@ export function BeeTeacher3DAvatar({
     if (isListening) {
       recognitionRef.current?.stop();
       setIsListening(false);
+      setInterimSpeechText('');
       return;
     }
     if (isSpeaking) {
       stopSpeaking();
       setLocalSpeaking(false);
     }
-    try {
-      const rec = new Ctor();
-      rec.lang = micLang;
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onresult = (event) => {
-        const transcript = event.results?.[0]?.[0]?.transcript?.trim();
-        if (transcript) {
-          setInputText('');
-          void handleSendPromptRef.current(transcript);
-        }
-      };
-      rec.onerror = () => {
+
+    const activeLang =
+      voiceCoachModeRef.current === 'pronunciation_check' ? 'en-US' : micLang;
+    const startRec = () => {
+      try {
+        const rec = new Ctor();
+        rec.lang = activeLang;
+        rec.interimResults = true;
+        rec.maxAlternatives = 2;
+        rec.onresult = (event) => {
+          const resultsArr = event.results;
+          if (!resultsArr || resultsArr.length === 0) return;
+          let interimBuf = '';
+          let finalBuf = '';
+          for (let i = 0; i < resultsArr.length; i += 1) {
+            const item = resultsArr[i] as {
+              isFinal?: boolean;
+              [idx: number]: { transcript?: string } | undefined;
+            };
+            const piece = item?.[0]?.transcript?.trim() ?? '';
+            if (!piece) continue;
+            if (item.isFinal) {
+              finalBuf = finalBuf ? `${finalBuf} ${piece}` : piece;
+            } else {
+              interimBuf = interimBuf ? `${interimBuf} ${piece}` : piece;
+            }
+          }
+          if (interimBuf) {
+            setInterimSpeechText(interimBuf);
+          }
+          if (finalBuf) {
+            setInterimSpeechText('');
+            setInputText('');
+            void handleSendPromptRef.current(finalBuf, { fromVoiceMic: true });
+          }
+        };
+        rec.onerror = (errEvent: unknown) => {
+          setIsListening(false);
+          setInterimSpeechText('');
+          const errCode = (errEvent as { error?: string })?.error;
+          if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+            setVoiceNoticeAr(
+              'إذن المايكروفون محظور في المتصفح — اضغط أيقونة القفل بجانب رابط الموقع واسمح بالمايكروفون ثم أعد المحاولة.',
+            );
+          } else if (errCode === 'no-speech') {
+            setVoiceNoticeAr(
+              'لم يلتقط المايكروفون كلاماً — اقترب وتحدث بصوت واضح أو جرّب «فحص نطقي الآن» للإنجليزية.',
+            );
+          } else if (errCode === 'audio-capture') {
+            setVoiceNoticeAr(
+              'لا يوجد مايكروفون متصل أو هناك تطبيق آخر يستخدمه حالياً.',
+            );
+          } else {
+            setVoiceNoticeAr(
+              'تعذر التعرف السحابي بالمتصفح — يمكنك فتح «مكالمة صوتية كاملة» أو كتابة عبارتك هنا.',
+            );
+          }
+        };
+        rec.onend = () => {
+          setIsListening(false);
+        };
+        recognitionRef.current = rec;
+        setVoiceNoticeAr(null);
+        setInterimSpeechText('');
+        setIsListening(true);
+        rec.start();
+      } catch {
         setIsListening(false);
-        setVoiceNoticeAr('تعذر التقاط الصوت من المايكروفون — تأكد من سماح المتصفح بالمايكروفون أو اكتب سؤالك هنا.');
-      };
-      rec.onend = () => setIsListening(false);
-      recognitionRef.current = rec;
-      setVoiceNoticeAr(null);
-      setIsListening(true);
-      rec.start();
-    } catch {
-      setIsListening(false);
-      setVoiceNoticeAr('تعذر تشغيل المايكروفون.');
-    }
+        setVoiceNoticeAr('تعذر تشغيل المايكروفون.');
+      }
+    };
+
+    // Short delay so TTS speaker stops completely before mic opens
+    window.setTimeout(startRec, isSpeaking ? 160 : 20);
   }, [isListening, isSpeaking, micLang]);
 
   startMicSessionRef.current = handleToggleMic;
@@ -1539,10 +1792,14 @@ export function BeeTeacher3DAvatar({
     }
   };
 
-  const handleSendPrompt = async (overrideText?: string) => {
+  const handleSendPrompt = async (
+    overrideText?: string,
+    opts?: { fromVoiceMic?: boolean },
+  ) => {
     const text = (overrideText ?? inputText).trim();
     if (!text || isThinking) return;
     dismissActiveGuidedTour();
+    setInterimSpeechText('');
 
     if (!overrideText) {
       setInputText('');
@@ -1633,8 +1890,15 @@ export function BeeTeacher3DAvatar({
     setMessages((prev) => [...prev.slice(-18), userBubble]);
     setIsThinking(true);
 
+    const activeTargetEn =
+      activeTodayLesson.speakingPhrases[0]?.en || activeTodayLesson.correctFormEn;
+
     try {
-      const res = await askBeeAssistant(state, role, text);
+      const res = await askBeeAssistant(state, role, text, {
+        fromVoiceMic: opts?.fromVoiceMic,
+        voiceCoachMode: voiceCoachModeRef.current === 'pronunciation_check',
+        targetPhraseEn: activeTargetEn,
+      });
       if (res.updatedState) {
         onUpdateState(res.updatedState);
         playFeedbackTone('success', audioPrefs?.soundEffects ?? true);
@@ -1994,7 +2258,7 @@ export function BeeTeacher3DAvatar({
     <div
       dir="ltr"
       data-testid="bee-teacher-3d-root"
-      className="fixed inset-0 pointer-events-none z-40 overflow-hidden"
+      className="fixed inset-0 pointer-events-none z-[45] overflow-hidden"
     >
       {/* Floating Animated 3D Nahool Character */}
       <div
@@ -2501,9 +2765,9 @@ export function BeeTeacher3DAvatar({
                       type="button"
                       onClick={() => void handleSendPrompt(chip)}
                       className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                        chip === 'ابدأ الدرس الآن'
+                        chip === 'نصائح لتحسين لغتي ولفظي'
                           ? 'border-primary bg-primary text-primary-foreground hover:bg-primary-hover'
-                          : chip === 'ركّز معي بالفيديو'
+                          : chip === 'كبر الفيديو مع نحول'
                             ? 'border-warning-border bg-warning-tint text-warning-hover hover:bg-warning/20'
                             : 'border-border-strong bg-surface-muted text-ink hover:border-primary-border hover:bg-primary-tint hover:text-primary'
                       }`}
@@ -2511,6 +2775,93 @@ export function BeeTeacher3DAvatar({
                       {chip}
                     </button>
                   ))}
+                </div>
+
+                {/* Voice Conversation & Real Pronunciation Check Strip */}
+                <div
+                  data-testid="nahool-voice-coach-strip"
+                  className="rounded-xl border border-success-border/60 bg-success-tint/35 p-2 space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid="nahool-mode-dialogue"
+                        aria-pressed={voiceCoachMode === 'dialogue'}
+                        onClick={() => {
+                          setVoiceCoachMode('dialogue');
+                          setMicLang('ar-SA');
+                        }}
+                        className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
+                          voiceCoachMode === 'dialogue'
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border-strong bg-surface text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        حوار صوتي (AR/EN)
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="nahool-mode-pronunciation"
+                        aria-pressed={voiceCoachMode === 'pronunciation_check'}
+                        onClick={() => {
+                          setVoiceCoachMode('pronunciation_check');
+                          setMicLang('en-US');
+                          setVoiceEnabled(true);
+                        }}
+                        className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
+                          voiceCoachMode === 'pronunciation_check'
+                            ? 'border-success bg-success text-white'
+                            : 'border-border-strong bg-surface text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        فحص نطقي الآن (EN)
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="nahool-open-live-call-btn"
+                      onClick={() => executeSiteCommand({ action: 'open_live_voice' })}
+                      className="inline-flex items-center gap-1 rounded-lg border border-primary-border bg-surface px-2 py-0.5 text-[10px] font-extrabold text-primary hover:bg-primary-tint"
+                    >
+                      <PhoneCall className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>مكالمة حية</span>
+                    </button>
+                  </div>
+
+                  {voiceCoachMode === 'pronunciation_check' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] bg-surface/90 rounded-lg px-2 py-1 border border-border-hairline">
+                      <div className="min-w-0">
+                        <span className="text-ink-muted font-bold">انطق بالإنجليزية لأفحصك: </span>
+                        <bdi dir="ltr" className="font-latin font-extrabold text-ink">
+                          {activeTodayLesson.speakingPhrases[0]?.en || activeTodayLesson.correctFormEn}
+                        </bdi>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetEn =
+                            activeTodayLesson.speakingPhrases[0]?.en ||
+                            activeTodayLesson.correctFormEn;
+                          setVoiceEnabled(true);
+                          speakBeeText(targetEn);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-primary-border bg-primary-tint px-1.5 py-0.5 text-[10px] font-bold text-primary shrink-0"
+                      >
+                        <Volume2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>اسمع النطق أولاً</span>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {interimSpeechText ? (
+                    <p
+                      data-testid="nahool-live-interim"
+                      className="text-[11px] font-bold text-primary bg-surface px-2 py-1 rounded-lg border border-primary-border truncate"
+                    >
+                      نحول يسمعك الآن: <bdi dir="auto">{interimSpeechText}</bdi>
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -2768,6 +3119,137 @@ export function BeeTeacher3DAvatar({
             </button>
           </form>
         </section>
+      ) : null}
+
+      {/* Non-Blocking Live Reaction & Video Guard Alert Toast */}
+      {!isChatOpen && liveReactionToast && !focusSession && nahoolTourStep === null ? (
+        <aside
+          dir="rtl"
+          style={bubblePositionStyle}
+          data-testid="nahool-live-reaction-toast"
+          role="status"
+          aria-live="assertive"
+          className={`pointer-events-auto bee-greeting-bubble rounded-2xl p-3 animate-modal-pop border-2 ${
+            liveReactionToast.kind === 'guard'
+              ? 'border-warning bg-surface'
+              : 'border-success bg-surface'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div
+              className={`flex items-center gap-1.5 text-xs font-extrabold ${
+                liveReactionToast.kind === 'guard' ? 'text-warning-hover' : 'text-success'
+              }`}
+            >
+              {liveReactionToast.kind === 'guard' ? (
+                <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <Award className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{liveReactionToast.titleAr}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLiveReactionToast(null)}
+              aria-label="إغلاق تنبيه نحول"
+              className="rounded-md p-0.5 text-ink-subtle hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs font-bold text-ink leading-relaxed">
+            {liveReactionToast.detailAr}
+          </p>
+          {liveReactionToast.tipAr ? (
+            <p className="mt-1 text-[11px] text-primary font-semibold flex items-start gap-1">
+              <Lightbulb className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{liveReactionToast.tipAr}</span>
+            </p>
+          ) : null}
+          <div className="mt-2 flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setLiveReactionToast(null);
+                setIsChatOpen(true);
+              }}
+              className="studio-btn studio-btn-primary py-1 px-2.5 text-[11px] font-bold rounded-xl"
+            >
+              <span>ناقش مع نحول</span>
+            </button>
+          </div>
+        </aside>
+      ) : null}
+
+      {/* Nahool Living Non-Blocking Guided Tour Card */}
+      {nahoolTourStep !== null && NAHOOL_LIVING_TOUR_STEPS[nahoolTourStep] ? (
+        <aside
+          dir="rtl"
+          role="dialog"
+          aria-label="جولة نحول الإرشادية الحية"
+          data-testid="nahool-living-tour-card"
+          style={bubblePositionStyle}
+          className="pointer-events-auto bee-glass-drawer rounded-2xl p-3.5 border-2 border-warning shadow-2xl animate-modal-pop"
+        >
+          {(() => {
+            const currentTour = NAHOOL_LIVING_TOUR_STEPS[nahoolTourStep];
+            const isLast = nahoolTourStep >= NAHOOL_LIVING_TOUR_STEPS.length - 1;
+            return (
+              <div className="space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-warning-hover">
+                    <Sparkles className="h-4 w-4 text-warning shrink-0" aria-hidden="true" />
+                    <span>{currentTour.titleAr}</span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="nahool-tour-close-btn"
+                    onClick={() => setNahoolTourStep(null)}
+                    aria-label="إنهاء جولة نحول"
+                    className="rounded-md p-0.5 text-ink-subtle hover:text-ink"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                <p className="text-xs text-ink leading-relaxed font-medium">
+                  {currentTour.bodyAr}
+                </p>
+                <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-border-hairline">
+                  <span className="text-[10px] font-extrabold text-ink-muted tabular-nums">
+                    جولة نحول الحية · {nahoolTourStep + 1} / {NAHOOL_LIVING_TOUR_STEPS.length}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {nahoolTourStep > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setNahoolTourStep((prev) => (prev ? prev - 1 : 0))}
+                        className="studio-btn py-1 px-2 text-[11px] font-bold rounded-lg"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>السابق</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      data-testid="nahool-tour-next-btn"
+                      onClick={() => {
+                        if (isLast) {
+                          setNahoolTourStep(null);
+                        } else {
+                          setNahoolTourStep((prev) => (prev !== null ? prev + 1 : null));
+                        }
+                      }}
+                      className="studio-btn studio-btn-primary py-1 px-2.5 text-[11px] font-extrabold rounded-lg"
+                    >
+                      <span>{isLast ? 'فهمت · لنبدأ!' : 'التالي'}</span>
+                      {!isLast ? <ChevronLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </aside>
       ) : null}
 
       {/* Nahool Smart Video Focus Overlay / Panel */}

@@ -10,6 +10,7 @@ import {
   Clock,
   Compass,
   ExternalLink,
+  FastForward,
   Film,
   Flame,
   GraduationCap,
@@ -17,12 +18,15 @@ import {
   Link2,
   ListVideo,
   Loader2,
+  Maximize2,
   Mic,
+  Minimize2,
   Pause,
   Play,
   PlusCircle,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Timer,
@@ -55,9 +59,12 @@ import {
   buildYouTubeEmbedAtTimeUrl,
   buildYouTubeEmbedUrl,
   buildYouTubeWatchUrl,
+  emitNahoolVideoGuardAlert,
+  evaluateVideoPlaybackGuard,
   getResourceById,
   getSelectedEpisodes,
   resolveVideoCefrLevel,
+  resolveVideoIntroBoundarySec,
   type HeaVideoControlPayload,
   type HeaVideoTelemetryPayload,
 } from '@/data/curriculum';
@@ -587,6 +594,8 @@ export function YouTubeStudio({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [studioAutoplayActive, setStudioAutoplayActive] = useState<boolean>(false);
+  const [isVideoTheaterOpen, setIsVideoTheaterOpen] = useState<boolean>(false);
+  const [guardBannerAr, setGuardBannerAr] = useState<string | null>(null);
   const [liveTimeSec, setLiveTimeSec] = useState<number>(0);
   const [liveDurationSec, setLiveDurationSec] = useState<number>(0);
   const [livePlayerState, setLivePlayerState] = useState<number>(-1);
@@ -594,6 +603,8 @@ export function YouTubeStudio({
   const [fsrsMeaningAr, setFsrsMeaningAr] = useState('');
   const lastWatchFlushRef = useRef<number>(0);
   const lastSampleSecRef = useRef<number>(0);
+  const maxLegitWatchedSecRef = useRef<number>(0);
+  const lastGuardAlertAtRef = useRef<number>(0);
   const playerScrollRafRef = useRef<number | null>(null);
   const playerScrollTimerRef = useRef<number | null>(null);
   const selectedPlayResourceRef = useRef<{ id: string; at: number } | null>(null);
@@ -923,6 +934,26 @@ export function YouTubeStudio({
     lastSampleSecRef.current = 0;
   }, [activeResource?.id, currentEpisode?.index, activeBundleVideo?.item.id]);
 
+  const studioDurationEstimateSec =
+    liveDurationSec ||
+    activeResource?.durationSec ||
+    (activeResource?.estMinutes || 10) * 60;
+  const studioStartBaseSec = effectiveTimeRange?.startSec ?? 0;
+  const studioIntroBoundarySec = resolveVideoIntroBoundarySec(
+    studioDurationEstimateSec,
+    lessonCheckpoints,
+    studioStartBaseSec,
+  );
+
+  useEffect(() => {
+    const savedSec =
+      activeResource?.id
+        ? state?.studyTelemetry?.videoWatchLogs?.[activeResource.id]?.lastPositionSec ?? 0
+        : 0;
+    maxLegitWatchedSecRef.current = Math.max(studioStartBaseSec, savedSec);
+    setGuardBannerAr(null);
+  }, [activeResource?.id, activeBundleVideo?.item.videoId, studioStartBaseSec]);
+
   useEffect(() => {
     if (typeof window === 'undefined' || !activeResource) return;
 
@@ -962,10 +993,73 @@ export function YouTubeStudio({
           : undefined;
 
       if (rawDur !== undefined) setLiveDurationSec(rawDur);
-      if (rawRate !== undefined) setPlaybackRate(rawRate);
       if (rawPlayerState !== undefined) setLivePlayerState(rawPlayerState);
 
+      if (rawRate !== undefined) {
+        if (rawRate > 1.02) {
+          sendYouTubeCommand('setPlaybackRate', [1]);
+          setPlaybackRate(1);
+          const speedMsg =
+            'ممنوع تسريع الفيديو فوق 1x يا حسام حتى تستوعب كل معلومة ونطق — أرجعت السرعة إلى 1x.';
+          setGuardBannerAr(speedMsg);
+          if (Date.now() - lastGuardAlertAtRef.current > 2200) {
+            lastGuardAlertAtRef.current = Date.now();
+            playFeedbackTone('error', settings.audio?.soundEffects);
+            emitNahoolVideoGuardAlert({
+              kind: 'speed_blocked',
+              blockedRate: rawRate,
+              messageAr: speedMsg,
+              speakEn:
+                'Do not speed up the lesson past 1x so you catch every explanation clearly.',
+            });
+          }
+        } else {
+          setPlaybackRate(rawRate);
+        }
+      }
+
       if (rawTime !== undefined) {
+        const currentIntroEnd = resolveVideoIntroBoundarySec(
+          rawDur ?? liveDurationSec ?? (activeResource.estMinutes || 10) * 60,
+          lessonCheckpoints,
+          effectiveTimeRange?.startSec ?? 0,
+        );
+        const guardCheck = evaluateVideoPlaybackGuard({
+          currentTimeSec: rawTime,
+          maxWatchedSec: maxLegitWatchedSecRef.current,
+          playbackRate: rawRate ?? playbackRate,
+          introBoundarySec: currentIntroEnd,
+          toleranceSec: 12,
+        });
+
+        if (guardCheck.skipBlocked) {
+          sendYouTubeCommand('seekTo', [guardCheck.safeSeekSec, true]);
+          sendYouTubeCommand('pauseVideo');
+          setLivePlayerState(2);
+          setLiveTimeSec(guardCheck.safeSeekSec);
+          if (guardCheck.messageAr) {
+            setGuardBannerAr(guardCheck.messageAr);
+          }
+          if (Date.now() - lastGuardAlertAtRef.current > 2400) {
+            lastGuardAlertAtRef.current = Date.now();
+            playFeedbackTone('error', settings.audio?.soundEffects);
+            emitNahoolVideoGuardAlert({
+              kind: 'skip_blocked',
+              safeTimeSec: guardCheck.safeSeekSec,
+              introBoundarySec: currentIntroEnd,
+              messageAr:
+                guardCheck.messageAr ??
+                'ممنوع تقديم الشرح الأساسي — مسموح فقط تخطي المقدمة.',
+              speakEn:
+                'Hold on! Let us watch the explanation step by step without skipping ahead.',
+            });
+          }
+          return;
+        }
+
+        if (rawTime > maxLegitWatchedSecRef.current) {
+          maxLegitWatchedSecRef.current = rawTime;
+        }
         setLiveTimeSec(rawTime);
         const now = Date.now();
         const isPausedOrEnded = rawPlayerState === 2 || rawPlayerState === 0;
@@ -1118,6 +1212,13 @@ export function YouTubeStudio({
     onUpdateLessonGate,
   };
 
+  const studioGuardBridgeRef = useRef({
+    introBoundarySec: studioIntroBoundarySec,
+  });
+  studioGuardBridgeRef.current = {
+    introBoundarySec: studioIntroBoundarySec,
+  };
+
   const studioPlayBridgeRef = useRef({
     catalog,
     activeResource,
@@ -1151,6 +1252,33 @@ export function YouTubeStudio({
         Number.isFinite(detail.seconds)
       ) {
         const targetSec = Math.max(0, Math.floor(detail.seconds));
+        const guardCheck = evaluateVideoPlaybackGuard({
+          currentTimeSec: targetSec,
+          maxWatchedSec: maxLegitWatchedSecRef.current,
+          playbackRate: 1,
+          introBoundarySec: studioGuardBridgeRef.current.introBoundarySec,
+          toleranceSec: 2,
+        });
+        if (
+          guardCheck.skipBlocked &&
+          !(detail.allowIntroSkip && guardCheck.inIntro)
+        ) {
+          const msg =
+            guardCheck.messageAr ??
+            'ممنوع تقديم الشرح الأساسي — مسموح فقط تخطي مقدمة الفيديو.';
+          setGuardBannerAr(msg);
+          emitNahoolVideoGuardAlert({
+            kind: 'skip_blocked',
+            safeTimeSec: guardCheck.safeSeekSec,
+            introBoundarySec: studioGuardBridgeRef.current.introBoundarySec,
+            messageAr: msg,
+            speakEn: 'Skipping the lesson explanation is locked. Let us watch it together!',
+          });
+          return;
+        }
+        if (detail.allowIntroSkip || targetSec > maxLegitWatchedSecRef.current) {
+          maxLegitWatchedSecRef.current = Math.max(maxLegitWatchedSecRef.current, targetSec);
+        }
         sendYouTubeCommand('seekTo', [targetSec, true]);
         setLiveTimeSec(targetSec);
       } else if (
@@ -1160,6 +1288,22 @@ export function YouTubeStudio({
       ) {
         const baseSec = Math.max(0, liveTimeSec || 0);
         const targetSec = Math.max(0, Math.floor(baseSec + detail.seconds));
+        if (detail.seconds > 0) {
+          const introEnd = studioGuardBridgeRef.current.introBoundarySec;
+          if (baseSec > introEnd || targetSec > Math.max(introEnd, maxLegitWatchedSecRef.current)) {
+            const msg = `تخطي المقدمة فقط مسموح (أول ${introEnd} ثانية) — لا يمكن تقديم الشرح المتقدم قبل مشاهدته.`;
+            setGuardBannerAr(msg);
+            emitNahoolVideoGuardAlert({
+              kind: 'skip_blocked',
+              safeTimeSec: Math.floor(maxLegitWatchedSecRef.current),
+              introBoundarySec: introEnd,
+              messageAr: msg,
+              speakEn: 'Only the intro can be skipped so you never lose main lesson points!',
+            });
+            return;
+          }
+          maxLegitWatchedSecRef.current = Math.max(maxLegitWatchedSecRef.current, targetSec);
+        }
         sendYouTubeCommand('seekTo', [targetSec, true]);
         sendYouTubeCommand('playVideo');
         setLiveTimeSec(targetSec);
@@ -1170,8 +1314,20 @@ export function YouTubeStudio({
         typeof detail.rate === 'number' &&
         Number.isFinite(detail.rate)
       ) {
-        setPlaybackRate(detail.rate);
-        sendYouTubeCommand('setPlaybackRate', [detail.rate]);
+        const clampedRate = detail.rate > 1 ? 1 : detail.rate;
+        setPlaybackRate(clampedRate);
+        sendYouTubeCommand('setPlaybackRate', [clampedRate]);
+        if (detail.rate > 1.02) {
+          const msg =
+            'حماية الاستيعاب مفعلة: الحد الأقصى للسرعة هو 1x حتى لا تضيع المعلومات ومخارج الحروف.';
+          setGuardBannerAr(msg);
+          emitNahoolVideoGuardAlert({
+            kind: 'speed_blocked',
+            blockedRate: detail.rate,
+            messageAr: msg,
+            speakEn: 'Speed above 1x is blocked so every word stays clear!',
+          });
+        }
       }
     };
 
@@ -1261,7 +1417,13 @@ export function YouTubeStudio({
       }, 280);
     };
 
+    const handleTheaterToggleEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+      setIsVideoTheaterOpen(Boolean(detail?.open ?? true));
+    };
+
     window.addEventListener('hea:studio-play-video', handleStudioPlayVideo);
+    window.addEventListener('hea:video-theater', handleTheaterToggleEvent);
     return () => {
       window.removeEventListener('hea:video-control', handleVideoControl);
       window.removeEventListener(
@@ -1269,6 +1431,7 @@ export function YouTubeStudio({
         handleCheckpointPassedFromNahool,
       );
       window.removeEventListener('hea:studio-play-video', handleStudioPlayVideo);
+      window.removeEventListener('hea:video-theater', handleTheaterToggleEvent);
     };
   }, []);
 
@@ -3269,11 +3432,23 @@ export function YouTubeStudio({
         </div>
       ) : null}
 
-      {/* Main Split Grid: Player Column + Controls / Playlist / Segments Column */}
+      {/* Main Split Grid: Enlarged Player Column + Compact Controls / Playlist Column */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Video Player & Action Bar (7 cols on large) */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="studio-card overflow-hidden">
+        {/* Video Player & Action Bar (8 cols on large, or Theater Enlarged keeping Nahool visible) */}
+        <div className="lg:col-span-8 space-y-4">
+          {isVideoTheaterOpen ? (
+            <div
+              aria-hidden="true"
+              className="fixed inset-0 z-[40] bg-slate-950/82 backdrop-blur-xs"
+            />
+          ) : null}
+          <div
+            className={
+              isVideoTheaterOpen
+                ? 'fixed inset-2 sm:inset-5 z-[41] flex flex-col justify-between bg-surface rounded-2xl border-2 border-warning-border shadow-2xl overflow-hidden'
+                : 'studio-card overflow-hidden'
+            }
+          >
             {/* Header Info */}
             <div className="p-4 sm:p-5 border-b border-border-hairline space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3380,7 +3555,11 @@ export function YouTubeStudio({
             {/* Embedded YouTube Player */}
             <div
               data-tour="studio-video-player"
-              className="relative aspect-video w-full bg-slate-950"
+              className={
+                isVideoTheaterOpen
+                  ? 'relative flex-1 min-h-0 w-full bg-slate-950'
+                  : 'relative aspect-video w-full bg-slate-950'
+              }
             >
               <iframe
                 ref={iframeRef}
@@ -3435,8 +3614,8 @@ export function YouTubeStudio({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-ink-muted">السرعة:</span>
-                      {[0.75, 0.9, 1, 1.15].map((rate) => (
+                      <span className="text-[11px] font-bold text-ink-muted">السرعة (حد أقصى 1x):</span>
+                      {[0.75, 0.9, 1].map((rate) => (
                         <button
                           key={rate}
                           type="button"
@@ -3451,6 +3630,64 @@ export function YouTubeStudio({
                           <bdi dir="ltr">{rate}x</bdi>
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        data-testid="studio-skip-intro-btn"
+                        disabled={displayPos >= studioIntroBoundarySec}
+                        onClick={() => {
+                          if (displayPos >= studioIntroBoundarySec) return;
+                          maxLegitWatchedSecRef.current = Math.max(
+                            maxLegitWatchedSecRef.current,
+                            studioIntroBoundarySec,
+                          );
+                          sendYouTubeCommand('seekTo', [studioIntroBoundarySec, true]);
+                          sendYouTubeCommand('playVideo');
+                          setLiveTimeSec(studioIntroBoundarySec);
+                          setLivePlayerState(1);
+                          setGuardBannerAr(
+                            `تم تخطي المقدمة فقط (إلى ${formatSecondsHMS(studioIntroBoundarySec)}) لنبدأ لب الدرس.`,
+                          );
+                          emitNahoolVideoGuardAlert({
+                            kind: 'intro_skipped',
+                            introBoundarySec: studioIntroBoundarySec,
+                            messageAr: `تخطّيت المقدمة وبدأت الشرح الأساسي من الدقيقة ${formatSecondsHMS(studioIntroBoundarySec)} — سأركز معك الآن.`,
+                            speakEn: 'Intro skipped! Let us pay close attention to the lesson now.',
+                          });
+                        }}
+                        title={
+                          displayPos < studioIntroBoundarySec
+                            ? `مسموح تخطي المقدمة فقط حتى ${formatSecondsHMS(studioIntroBoundarySec)}`
+                            : 'تجاوزت المقدمة — تقديم الشرح الأساسي محظور لضمان الفهم'
+                        }
+                        className="studio-btn min-h-[30px] py-0.5 px-2 text-[11px] bg-surface disabled:opacity-45"
+                      >
+                        <FastForward className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+                        <span>تخطي المقدمة فقط</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="studio-theater-toggle"
+                        aria-pressed={isVideoTheaterOpen}
+                        onClick={() => setIsVideoTheaterOpen((prev) => !prev)}
+                        title="تكبير مساحة الفيديو مع بقاء نحول ظاهراً فوق المشغل"
+                        className={`studio-btn min-h-[30px] py-0.5 px-2.5 text-[11px] font-extrabold ${
+                          isVideoTheaterOpen
+                            ? 'border-warning-border bg-warning-tint text-warning-hover'
+                            : 'border-primary-border bg-primary-tint text-primary'
+                        }`}
+                      >
+                        {isVideoTheaterOpen ? (
+                          <>
+                            <Minimize2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>تصغير العرض</span>
+                          </>
+                        ) : (
+                          <>
+                            <Maximize2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>تكبير مع نحول</span>
+                          </>
+                        )}
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -3468,6 +3705,26 @@ export function YouTubeStudio({
                       </button>
                     </div>
                   </div>
+
+                  {guardBannerAr ? (
+                    <div
+                      role="status"
+                      data-testid="studio-video-guard-banner"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-tint/70 px-3 py-1.5 text-[11px] font-bold text-warning-hover"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{guardBannerAr}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setGuardBannerAr(null)}
+                        className="underline text-[10px]"
+                      >
+                        إغلاق
+                      </button>
+                    </div>
+                  ) : null}
 
                   <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
                     <div
@@ -4031,7 +4288,7 @@ export function YouTubeStudio({
         </div>
 
         {/* Right/End Side Panel: Playlist Range & Checklist OR Single Video Timestamp / Segment Controls */}
-        <div className="lg:col-span-5 space-y-4">
+        <div className="lg:col-span-4 space-y-4">
           {activeResource.kind === 'playlist' &&
           activeResource.episodes &&
           activeResource.episodes.length > 0 ? (

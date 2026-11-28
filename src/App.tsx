@@ -36,6 +36,7 @@ import type {
 import {
   CURRICULUM_RESOURCES,
   PACE_PRESETS,
+  emitNahoolStudentAction,
   type HeaSiteCommandPayload,
 } from '@/data/curriculum';
 import {
@@ -146,7 +147,7 @@ import {
   dismissActiveGuidedTour,
   hasSeenGuidedTour,
   isGuidedTourActive,
-  startAppOnboardingTour,
+  markGuidedTourSeen,
 } from '@/utils/guidedTour';
 import {
   importBackupJson,
@@ -969,7 +970,19 @@ export function App() {
     });
   }, [state.settings.currentDate]);
 
-  // Auto-launch app onboarding tour once on first visit to Today tab (Student mode only)
+  const triggerNahoolLivingTour = (reason: 'auto' | 'manual' = 'manual') => {
+    dismissActiveGuidedTour();
+    markGuidedTourSeen('app_onboarding');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('hea:start-nahool-tour', {
+          detail: { scope: 'app_onboarding', reason },
+        }),
+      );
+    }
+  };
+
+  // Auto-launch Nahool's non-blocking living tour once on first visit to Today tab (Student mode only)
   useEffect(() => {
     if (
       entryRole !== 'student' ||
@@ -982,9 +995,9 @@ export function App() {
 
     const timerId = window.setTimeout(() => {
       if (!hasSeenGuidedTour('app_onboarding') && !isGuidedTourActive()) {
-        startAppOnboardingTour();
+        triggerNahoolLivingTour('auto');
       }
-    }, 750);
+    }, 950);
 
     return () => window.clearTimeout(timerId);
   }, [entryRole, activeTab, activeLessonModal]);
@@ -1983,6 +1996,17 @@ export function App() {
       });
       return next;
     });
+    emitNahoolStudentAction({
+      type: 'typing_completed',
+      labelAr: `أنهيت تدريب الكتابة (${wpm} WPM)`,
+      detailAr: `دقة ${accuracyPct}% في درس ${lessonId}.`,
+      scorePct: accuracyPct,
+      passed: accuracyPct >= 80,
+      coachingTipAr:
+        accuracyPct >= 85
+          ? 'سرعة ودقة ممتازة بالأصابع! ركّز الآن على نطق الكلمات التي كتبتها بصوتك.'
+          : 'ركز على الدقة قبل السرعة ولا تنظر إلى لوحة المفاتيح.',
+    });
   };
 
   const handleUpdateAudioSettings = (patch: Partial<AudioSettings>) => {
@@ -2115,6 +2139,17 @@ export function App() {
     titleAr: string,
   ) => {
     setState((prev) => recordChallengeCompletion(prev, challengeId, scorePct, xpReward, titleAr));
+    emitNahoolStudentAction({
+      type: 'challenge_completed',
+      labelAr: titleAr,
+      detailAr: `حصلت على ${scorePct}% و+${xpReward} نقطة XP في التحدي.`,
+      scorePct,
+      passed: scorePct >= 70,
+      coachingTipAr:
+        scorePct >= 80
+          ? 'أداء ممتاز! جرّب نطق الإجابة بالمايكروفون مع نحول لتثبيت مخارج الحروف.'
+          : 'محاولة جيدة! راجع التصحيح ثم كرّر الجملة بصوتك.',
+    });
   };
 
   const handleVisitExternalPlatform = (channelId: string, name: string) => {
@@ -2158,6 +2193,17 @@ export function App() {
         });
       }
       return next;
+    });
+    emitNahoolStudentAction({
+      type: progress.bestScorePct >= 70 ? 'quiz_passed' : 'quiz_retry',
+      labelAr: progress.bestScorePct >= 70 ? 'اجتياز اختبار التقييم' : 'نتيجة اختبار تحتاج تعزيز',
+      detailAr: `نتيجتك ${progress.bestScorePct}% في الاختبار.`,
+      scorePct: progress.bestScorePct,
+      passed: progress.bestScorePct >= 70,
+      coachingTipAr:
+        progress.bestScorePct >= 70
+          ? 'أحسنت يا بطل! مستواك يتقدم بثبات نحو الخطوة التالية.'
+          : 'لا بأس أبداً — افتح نحول واسأله عن النقاط التي أخطأت فيها وسيشرحها لك ببساطة.',
     });
   };
 
@@ -2556,11 +2602,20 @@ export function App() {
         setActiveTab('profile');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         break;
+      case 'video_theater':
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('hea:video-theater', {
+              detail: { open: cmd.theaterOpen ?? true },
+            }),
+          );
+        }
+        break;
       case 'toggle_theme':
         handleToggleTheme(cmd.theme);
         break;
       case 'start_tour':
-        startAppOnboardingTour();
+        triggerNahoolLivingTour('manual');
         break;
       case 'switch_role':
         handleSwitchRole();
@@ -2883,7 +2938,7 @@ export function App() {
         }}
         onOpenSetup={() => handleOpenSetup('general')}
         onOpenCloudSetup={() => handleOpenSetup('cloud')}
-        onStartGuidedTour={() => startAppOnboardingTour()}
+        onStartGuidedTour={() => triggerNahoolLivingTour('manual')}
         cloudConnected={Boolean(cloudUser)}
         cloudIsAnonymous={Boolean(cloudUser?.is_anonymous)}
         cloudUserEmail={cloudUser?.email ?? null}

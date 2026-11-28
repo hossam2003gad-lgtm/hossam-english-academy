@@ -25,18 +25,22 @@ import {
   Compass,
   Download,
   ExternalLink,
+  FastForward,
   Film,
   GraduationCap,
   GripVertical,
   Headphones,
   Lock,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   Pause,
   PhoneCall,
   Plus,
   RotateCcw,
+  ShieldAlert,
   Sparkles,
   Unlock,
   Volume2,
@@ -61,7 +65,11 @@ import { DEFAULT_AI_TUTOR_SETTINGS } from '@/data/aiProviders';
 import {
   buildYouTubeEmbedAtTimeUrl,
   buildYouTubeEmbedUrl,
+  emitNahoolStudentAction,
+  emitNahoolVideoGuardAlert,
+  evaluateVideoPlaybackGuard,
   getResourceById,
+  resolveVideoIntroBoundarySec,
   type HeaVideoControlPayload,
   type HeaVideoTelemetryPayload,
 } from '@/data/curriculum';
@@ -380,6 +388,10 @@ export function LessonPlayerModal({
 
   const stage1IframeRef = useRef<HTMLIFrameElement | null>(null);
   const [stage1Autoplay, setStage1Autoplay] = useState(false);
+  const [isStage1TheaterOpen, setIsStage1TheaterOpen] = useState(false);
+  const [stage1GuardBannerAr, setStage1GuardBannerAr] = useState<string | null>(null);
+  const stage1MaxLegitSecRef = useRef<number>(0);
+  const stage1LastGuardAlertAtRef = useRef<number>(0);
   const checkpointSpeechRecRef = useRef<{ stop: () => void } | null>(null);
   const passedCheckpointIdsRef = useRef<string[]>([]);
   const checkpointPassedHandlerRef = useRef<(checkpointId: string, lessonId?: string) => void>(
@@ -925,11 +937,32 @@ export function LessonPlayerModal({
     setModalVideoTimeSec(videoSeekSec ?? activeBundleItem?.startSec ?? 0);
   }, [activeBundleIdx, videoSeekSec, activeBundleItem?.startSec]);
 
+  const stage1DurationEstimateSec =
+    modalVideoDurationSec || (activeBundleItem?.estMinutes || 8) * 60;
+  const stage1StartBaseSec = activeBundleItem?.startSec ?? 0;
+  const stage1IntroBoundarySec = resolveVideoIntroBoundarySec(
+    stage1DurationEstimateSec,
+    videoCheckpoints,
+    stage1StartBaseSec,
+  );
+  const stage1GuardBridgeRef = useRef({
+    introBoundarySec: stage1IntroBoundarySec,
+    startSec: stage1StartBaseSec,
+    modalVideoTimeSec,
+  });
+  stage1GuardBridgeRef.current = {
+    introBoundarySec: stage1IntroBoundarySec,
+    startSec: stage1StartBaseSec,
+    modalVideoTimeSec,
+  };
+
   useEffect(() => {
     setModalVideoDurationSec(0);
     setModalVideoPlaybackRate(1);
     setStage1Autoplay(false);
-  }, [currentLessonId, activeBundleIdx]);
+    setStage1GuardBannerAr(null);
+    stage1MaxLegitSecRef.current = Math.max(0, stage1StartBaseSec);
+  }, [currentLessonId, activeBundleIdx, stage1StartBaseSec]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !isOpen || !currentLessonId || step !== 1) {
@@ -958,9 +991,6 @@ export function LessonPlayerModal({
         return;
       }
       const info = parsed.info as Record<string, unknown>;
-      if (typeof info.currentTime === 'number' && Number.isFinite(info.currentTime)) {
-        setModalVideoTimeSec(info.currentTime);
-      }
       if (
         typeof info.duration === 'number' &&
         Number.isFinite(info.duration) &&
@@ -972,7 +1002,62 @@ export function LessonPlayerModal({
         setModalVideoPlaying(info.playerState === 1);
       }
       if (typeof info.playbackRate === 'number' && Number.isFinite(info.playbackRate)) {
-        setModalVideoPlaybackRate(info.playbackRate);
+        if (info.playbackRate > 1.02) {
+          sendStage1YouTubeCommand('setPlaybackRate', [1]);
+          setModalVideoPlaybackRate(1);
+          const msg =
+            'حماية نحول: ممنوع تسريع فيديو الدرس فوق 1x حتى لا تضيع المعلومات ومخارج الحروف.';
+          setStage1GuardBannerAr(msg);
+          if (Date.now() - stage1LastGuardAlertAtRef.current > 2200) {
+            stage1LastGuardAlertAtRef.current = Date.now();
+            playFeedbackTone('error', audio.soundEffects);
+            emitNahoolVideoGuardAlert({
+              kind: 'speed_blocked',
+              blockedRate: info.playbackRate,
+              messageAr: msg,
+              speakEn: 'Speed above 1x is locked so you never miss explanations.',
+            });
+          }
+        } else {
+          setModalVideoPlaybackRate(info.playbackRate);
+        }
+      }
+      if (typeof info.currentTime === 'number' && Number.isFinite(info.currentTime)) {
+        const guardCheck = evaluateVideoPlaybackGuard({
+          currentTimeSec: info.currentTime,
+          maxWatchedSec: stage1MaxLegitSecRef.current,
+          playbackRate:
+            typeof info.playbackRate === 'number' ? info.playbackRate : 1,
+          introBoundarySec: stage1GuardBridgeRef.current.introBoundarySec,
+          toleranceSec: 12,
+        });
+        if (guardCheck.skipBlocked) {
+          sendStage1YouTubeCommand('seekTo', [guardCheck.safeSeekSec, true]);
+          sendStage1YouTubeCommand('pauseVideo');
+          setModalVideoPlaying(false);
+          setModalVideoTimeSec(guardCheck.safeSeekSec);
+          if (guardCheck.messageAr) {
+            setStage1GuardBannerAr(guardCheck.messageAr);
+          }
+          if (Date.now() - stage1LastGuardAlertAtRef.current > 2400) {
+            stage1LastGuardAlertAtRef.current = Date.now();
+            playFeedbackTone('error', audio.soundEffects);
+            emitNahoolVideoGuardAlert({
+              kind: 'skip_blocked',
+              safeTimeSec: guardCheck.safeSeekSec,
+              introBoundarySec: stage1GuardBridgeRef.current.introBoundarySec,
+              messageAr:
+                guardCheck.messageAr ??
+                'ممنوع تقديم الشرح الأساسي — مسموح فقط تخطي المقدمة.',
+              speakEn: 'Skipping core explanation is blocked. Let us watch step by step!',
+            });
+          }
+          return;
+        }
+        if (info.currentTime > stage1MaxLegitSecRef.current) {
+          stage1MaxLegitSecRef.current = info.currentTime;
+        }
+        setModalVideoTimeSec(info.currentTime);
       }
     };
 
@@ -991,6 +1076,30 @@ export function LessonPlayerModal({
         Number.isFinite(detail.seconds)
       ) {
         const targetSec = Math.max(0, Math.floor(detail.seconds));
+        const guardCheck = evaluateVideoPlaybackGuard({
+          currentTimeSec: targetSec,
+          maxWatchedSec: stage1MaxLegitSecRef.current,
+          playbackRate: 1,
+          introBoundarySec: stage1GuardBridgeRef.current.introBoundarySec,
+          toleranceSec: 2,
+        });
+        if (guardCheck.skipBlocked && !(detail.allowIntroSkip && guardCheck.inIntro)) {
+          const msg =
+            guardCheck.messageAr ??
+            'ممنوع تقديم الشرح الأساسي — مسموح فقط تخطي المقدمة.';
+          setStage1GuardBannerAr(msg);
+          emitNahoolVideoGuardAlert({
+            kind: 'skip_blocked',
+            safeTimeSec: guardCheck.safeSeekSec,
+            introBoundarySec: stage1GuardBridgeRef.current.introBoundarySec,
+            messageAr: msg,
+            speakEn: 'Skipping core explanation is blocked. Let us watch step by step!',
+          });
+          return;
+        }
+        if (detail.allowIntroSkip || targetSec > stage1MaxLegitSecRef.current) {
+          stage1MaxLegitSecRef.current = Math.max(stage1MaxLegitSecRef.current, targetSec);
+        }
         sendStage1YouTubeCommand('seekTo', [targetSec, true]);
         setModalVideoTimeSec(targetSec);
       } else if (
@@ -998,20 +1107,46 @@ export function LessonPlayerModal({
         typeof detail.seconds === 'number' &&
         Number.isFinite(detail.seconds)
       ) {
-        setModalVideoTimeSec((prev) => {
-          const targetSec = Math.max(0, Math.floor(prev + (detail.seconds ?? 0)));
-          sendStage1YouTubeCommand('seekTo', [targetSec, true]);
-          sendStage1YouTubeCommand('playVideo');
-          return targetSec;
-        });
+        const currentPos = stage1GuardBridgeRef.current.modalVideoTimeSec;
+        const targetSec = Math.max(0, Math.floor(currentPos + (detail.seconds ?? 0)));
+        if ((detail.seconds ?? 0) > 0) {
+          const introEnd = stage1GuardBridgeRef.current.introBoundarySec;
+          if (currentPos > introEnd || targetSec > Math.max(introEnd, stage1MaxLegitSecRef.current)) {
+            const msg = `تخطي المقدمة فقط مسموح (أول ${introEnd} ثانية) — لا يمكن تقديم الشرح الأساسي قبل مشاهدته.`;
+            setStage1GuardBannerAr(msg);
+            emitNahoolVideoGuardAlert({
+              kind: 'skip_blocked',
+              safeTimeSec: Math.floor(stage1MaxLegitSecRef.current),
+              introBoundarySec: introEnd,
+              messageAr: msg,
+              speakEn: 'Only intro skipping is permitted so you never miss lesson concepts!',
+            });
+            return;
+          }
+          stage1MaxLegitSecRef.current = Math.max(stage1MaxLegitSecRef.current, targetSec);
+        }
+        sendStage1YouTubeCommand('seekTo', [targetSec, true]);
+        sendStage1YouTubeCommand('playVideo');
+        setModalVideoTimeSec(targetSec);
         setModalVideoPlaying(true);
       } else if (
         detail.action === 'rate' &&
         typeof detail.rate === 'number' &&
         Number.isFinite(detail.rate)
       ) {
-        sendStage1YouTubeCommand('setPlaybackRate', [detail.rate]);
-        setModalVideoPlaybackRate(detail.rate);
+        const clampedRate = detail.rate > 1 ? 1 : detail.rate;
+        sendStage1YouTubeCommand('setPlaybackRate', [clampedRate]);
+        setModalVideoPlaybackRate(clampedRate);
+        if (detail.rate > 1.02) {
+          const msg = 'حماية الاستيعاب مفعلة: الحد الأقصى لسرعة الفيديو هو 1x.';
+          setStage1GuardBannerAr(msg);
+          emitNahoolVideoGuardAlert({
+            kind: 'speed_blocked',
+            blockedRate: detail.rate,
+            messageAr: msg,
+            speakEn: 'Speed above 1x is locked so every explanation stays clear!',
+          });
+        }
       }
     };
 
@@ -1031,15 +1166,22 @@ export function LessonPlayerModal({
       }
     };
 
+    const handleStage1TheaterEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+      setIsStage1TheaterOpen(Boolean(detail?.open ?? true));
+    };
+
     window.addEventListener('message', handleYouTubeMessage);
     window.addEventListener('hea:video-control', handleVideoControl);
     window.addEventListener('hea:lesson-stage-command', handleLessonStageCommand);
     window.addEventListener('hea:lesson-video-autoplay', handleLessonVideoAutoplay);
+    window.addEventListener('hea:video-theater', handleStage1TheaterEvent);
     return () => {
       window.removeEventListener('message', handleYouTubeMessage);
       window.removeEventListener('hea:video-control', handleVideoControl);
       window.removeEventListener('hea:lesson-stage-command', handleLessonStageCommand);
       window.removeEventListener('hea:lesson-video-autoplay', handleLessonVideoAutoplay);
+      window.removeEventListener('hea:video-theater', handleStage1TheaterEvent);
     };
   }, [isOpen, currentLessonId, step]);
 
@@ -1206,6 +1348,15 @@ export function LessonPlayerModal({
     setStepNoticeAr(null);
     setStep(targetStep);
     persistDraft({ lastStep: targetStep });
+    if (targetStep > step) {
+      emitNahoolStudentAction({
+        type: 'lesson_completed',
+        labelAr: `الانتقال للمرحلة ${targetStep} من درس ${lesson?.titleAr ?? ''}`,
+        detailAr: 'أحسنت في إنجاز متطلبات المرحلة السابقة!',
+        passed: true,
+        coachingTipAr: 'استمر بنفس التركيز والهدوء في المرحلة الحالية.',
+      });
+    }
   };
 
   const safeCheckpointIdx =
@@ -2197,11 +2348,30 @@ export function LessonPlayerModal({
                 ) : null}
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                  {/* Video Player */}
-                  <div className="lg:col-span-7 space-y-3" data-tour="lesson-step1-video">
+                  {/* Video Player (8 cols on large, or Theater Enlarged keeping Nahool visible) */}
+                  <div className="lg:col-span-8 space-y-3" data-tour="lesson-step1-video">
                     {activeVideoEmbedUrl ? (
-                      <div className="studio-card overflow-hidden">
-                        <div className="aspect-video w-full bg-slate-950">
+                      <>
+                        {isStage1TheaterOpen ? (
+                          <div
+                            aria-hidden="true"
+                            className="fixed inset-0 z-[40] bg-slate-950/82 backdrop-blur-xs"
+                          />
+                        ) : null}
+                        <div
+                          className={
+                            isStage1TheaterOpen
+                              ? 'fixed inset-2 sm:inset-5 z-[41] flex flex-col justify-between bg-surface rounded-2xl border-2 border-warning-border shadow-2xl overflow-hidden'
+                              : 'studio-card overflow-hidden'
+                          }
+                        >
+                          <div
+                            className={
+                              isStage1TheaterOpen
+                                ? 'relative flex-1 min-h-0 w-full bg-slate-950'
+                                : 'aspect-video w-full bg-slate-950'
+                            }
+                          >
                           <iframe
                             ref={stage1IframeRef}
                             key={activeVideoEmbedUrl}
@@ -2270,15 +2440,111 @@ export function LessonPlayerModal({
                                 <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                 <span>إيقاف مؤقت مع نحول للتركيز</span>
                               </button>
+                              <button
+                                type="button"
+                                data-testid="lesson-skip-intro-btn"
+                                disabled={modalVideoTimeSec >= stage1IntroBoundarySec}
+                                onClick={() => {
+                                  if (modalVideoTimeSec >= stage1IntroBoundarySec) return;
+                                  stage1MaxLegitSecRef.current = Math.max(
+                                    stage1MaxLegitSecRef.current,
+                                    stage1IntroBoundarySec,
+                                  );
+                                  sendStage1YouTubeCommand('seekTo', [stage1IntroBoundarySec, true]);
+                                  sendStage1YouTubeCommand('playVideo');
+                                  setModalVideoTimeSec(stage1IntroBoundarySec);
+                                  setModalVideoPlaying(true);
+                                  setStage1GuardBannerAr(
+                                    `تم تخطي المقدمة فقط (إلى الثانية ${stage1IntroBoundarySec}) لنبدأ لب الشرح.`,
+                                  );
+                                  emitNahoolVideoGuardAlert({
+                                    kind: 'intro_skipped',
+                                    introBoundarySec: stage1IntroBoundarySec,
+                                    messageAr:
+                                      'تخطّيت المقدمة بنجاح — الشرح الأساسي الآن تحت حماية نحول.',
+                                    speakEn: 'Intro skipped! Focus carefully on the lesson.',
+                                  });
+                                }}
+                                className="studio-btn py-1 px-2.5 text-xs disabled:opacity-45"
+                              >
+                                <FastForward className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                                <span>تخطي المقدمة فقط</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="lesson-video-theater-toggle"
+                                aria-pressed={isStage1TheaterOpen}
+                                onClick={() => setIsStage1TheaterOpen((prev) => !prev)}
+                                className={`studio-btn py-1 px-2.5 text-xs font-extrabold ${
+                                  isStage1TheaterOpen
+                                    ? 'border-warning-border bg-warning-tint text-warning-hover'
+                                    : 'border-primary-border bg-primary-tint text-primary'
+                                }`}
+                              >
+                                {isStage1TheaterOpen ? (
+                                  <>
+                                    <Minimize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>تصغير العرض</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>تكبير مع نحول</span>
+                                  </>
+                                )}
+                              </button>
                             </div>
                           </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="font-bold text-ink-muted">السرعة (حد أقصى 1x):</span>
+                            {[0.75, 0.9, 1].map((rate) => (
+                              <button
+                                key={rate}
+                                type="button"
+                                onClick={() => {
+                                  setModalVideoPlaybackRate(rate);
+                                  sendStage1YouTubeCommand('setPlaybackRate', [rate]);
+                                }}
+                                className={`studio-btn min-h-[28px] py-0.5 px-2 text-[11px] tabular-nums ${
+                                  Math.abs(modalVideoPlaybackRate - rate) < 0.05
+                                    ? 'is-selected'
+                                    : 'bg-surface'
+                                }`}
+                              >
+                                <bdi dir="ltr">{rate}x</bdi>
+                              </button>
+                            ))}
+                            <span className="text-[10px] text-ink-muted">
+                              استخدم «تكبير مع نحول» بدل ملء شاشة يوتيوب حتى يبقى نحول ظاهراً معك
+                            </span>
+                          </div>
+                          {stage1GuardBannerAr ? (
+                            <div
+                              role="status"
+                              data-testid="lesson-video-guard-banner"
+                              className="flex items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-tint/70 px-3 py-1.5 text-[11px] font-bold text-warning-hover"
+                            >
+                              <span className="inline-flex items-center gap-1.5">
+                                <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>{stage1GuardBannerAr}</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setStage1GuardBannerAr(null)}
+                                className="underline text-[10px]"
+                              >
+                                إغلاق
+                              </button>
+                            </div>
+                          ) : null}
                           {activeBundleItem?.focusSummaryAr ? (
                             <p className="text-xs text-ink-muted">
                                {activeBundleItem.focusSummaryAr}
                             </p>
                           ) : null}
                         </div>
-                      </div>
+                        </div>
+                      </>
                     ) : null}
 
                     {lesson.videoTakeawaysAr && lesson.videoTakeawaysAr.length > 0 ? (
@@ -2299,7 +2565,7 @@ export function LessonPlayerModal({
                   </div>
 
                   {/* Edpuzzle Interactive Checkpoints Column (ONE-QUESTION-AT-A-TIME Stepper) */}
-                  <div className="lg:col-span-5 space-y-3" data-tour="lesson-step1-edpuzzle">
+                  <div className="lg:col-span-4 space-y-3" data-tour="lesson-step1-edpuzzle">
                     <div className="studio-card p-4 sm:p-5 space-y-4 border-primary-border/70">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-1.5">

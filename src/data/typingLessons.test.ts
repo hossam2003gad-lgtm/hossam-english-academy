@@ -25,8 +25,10 @@ import {
   buildYouTubeEmbedAtTimeUrl,
   buildYouTubeEmbedUrl,
   buildYouTubeWatchUrl,
+  evaluateVideoPlaybackGuard,
   getLessonVideoBundle,
   resolveVideoCefrLevel,
+  resolveVideoIntroBoundarySec,
 } from '@/data/curriculum';
 import { CHANGELOG_ENTRIES, SITE_VERSION } from '@/data/changelog';
 import {
@@ -43,6 +45,7 @@ import {
   askBeeAssistant,
   buildRoleWelcomeSummaryAr,
   buildUnifiedTutorSystemPrompt,
+  evaluateNahoolConversationalCoachTurn,
   generateLocalCoachReply,
   parseNahoolSiteCommand,
 } from '@/utils/aiTutor';
@@ -577,11 +580,11 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
 });
 
 describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Video Bridge & Changelog', () => {
-  it('verifies SITE_VERSION 2.9.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
+  it('verifies SITE_VERSION 3.0.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
     const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
-    expect(SITE_VERSION).toBe('2.9.0');
-    expect(CHANGELOG_ENTRIES[0].version).toBe('2.9.0');
-    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(8);
+    expect(SITE_VERSION).toBe('3.0.0');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('3.0.0');
+    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(9);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'major')).toBe(true);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'minor')).toBe(true);
     for (const entry of CHANGELOG_ENTRIES) {
@@ -764,8 +767,8 @@ describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Vi
     expect(coloredEmojiRe.test(resNav.replyAr)).toBe(false);
 
     // v2.9.0 Nahool browser/page/lesson/video controls & strict same-level enforcement
-    expect(SITE_VERSION).toBe('2.9.0');
-    expect(CHANGELOG_ENTRIES[0].version).toBe('2.9.0');
+    expect(SITE_VERSION).toBe('3.0.0');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('3.0.0');
 
     const cmdSmartPage = parseNahoolSiteCommand('افتحلي الصفحة', a0State, 'student');
     expect(cmdSmartPage?.command?.action).toBe('open_lesson');
@@ -801,5 +804,69 @@ describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Vi
     const cmdStage2 = parseNahoolSiteCommand('افتح المرحلة الثانية', a0State, 'student');
     expect(cmdStage2?.command?.action).toBe('lesson_stage');
     expect(cmdStage2?.command?.lessonStep).toBe(2);
+
+    // v3.0.0 Video Anti-Skip (Intro Only), 1x Speed Block, Theater Mode & Voice Pronunciation Coach
+    const introEnd = resolveVideoIntroBoundarySec(600, [], 0);
+    expect(introEnd).toBe(45);
+
+    const introAllowed = evaluateVideoPlaybackGuard({
+      currentTimeSec: 30,
+      maxWatchedSec: 0,
+      playbackRate: 1,
+      introBoundarySec: introEnd,
+    });
+    expect(introAllowed.inIntro).toBe(true);
+    expect(introAllowed.skipBlocked).toBe(false);
+    expect(introAllowed.speedBlocked).toBe(false);
+
+    const coreSkipBlocked = evaluateVideoPlaybackGuard({
+      currentTimeSec: 180,
+      maxWatchedSec: 20,
+      playbackRate: 1,
+      introBoundarySec: introEnd,
+    });
+    expect(coreSkipBlocked.skipBlocked).toBe(true);
+    expect(coreSkipBlocked.safeSeekSec).toBe(20);
+    expect(coreSkipBlocked.messageAr).toContain('ممنوع تقديم');
+
+    const speedBlocked = evaluateVideoPlaybackGuard({
+      currentTimeSec: 50,
+      maxWatchedSec: 50,
+      playbackRate: 1.5,
+      introBoundarySec: introEnd,
+    });
+    expect(speedBlocked.speedBlocked).toBe(true);
+    expect(speedBlocked.correctedRate).toBe(1);
+
+    const cmdSpeedUp = parseNahoolSiteCommand('سرع الفيديو', a0State, 'student');
+    expect(cmdSpeedUp?.command?.videoControl?.rate).toBe(1);
+    expect(cmdSpeedUp?.replyAr).toContain('ممنوع');
+
+    const cmdSkipIntro = parseNahoolSiteCommand('تخطي المقدمة', a0State, 'student');
+    expect(cmdSkipIntro?.command?.videoControl?.allowIntroSkip).toBe(true);
+
+    const cmdTheater = parseNahoolSiteCommand('كبر الفيديو مع نحول', a0State, 'student');
+    expect(cmdTheater?.command?.action).toBe('video_theater');
+    expect(cmdTheater?.command?.theaterOpen).toBe(true);
+
+    const voicePronEval = evaluateNahoolConversationalCoachTurn({
+      state: a0State,
+      userMessage: 'My name Hossam, I am practice speaking',
+      targetPhraseEn: 'Hello! My name is Hossam.',
+      fromVoiceMic: true,
+    });
+    expect(voicePronEval.correctedEn).toContain('My name is Hossam');
+    expect(voicePronEval.tipAr).toBeTruthy();
+    expect(coloredEmojiRe.test(voicePronEval.replyAr)).toBe(false);
+
+    const voiceMatchEval = await askBeeAssistant(
+      a0State,
+      'student',
+      'Hello! My name is Hossam',
+      { fromVoiceMic: true, voiceCoachMode: true, targetPhraseEn: 'Hello! My name is Hossam.' },
+    );
+    expect(voiceMatchEval.accuracyPct).toBeGreaterThanOrEqual(80);
+    expect(voiceMatchEval.replyAr).toContain('لفظ ممتاز');
+    expect(coloredEmojiRe.test(voiceMatchEval.replyAr)).toBe(false);
   });
 });
