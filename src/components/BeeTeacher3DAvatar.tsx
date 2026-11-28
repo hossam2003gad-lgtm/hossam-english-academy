@@ -66,7 +66,7 @@ import {
   getSpeechRecognitionCtor,
   normalizeSpeechWords,
   playFeedbackTone,
-  speakEnglish,
+  speakBilingualText,
   stopSpeaking,
   subscribeSpeechPlayback,
 } from '@/utils/audio';
@@ -129,6 +129,7 @@ interface VideoFocusSession {
 
 interface ActiveSpeechRecognitionHandle {
   stop: () => void;
+  abort?: () => void;
 }
 
 const BEE_SIZE = 108;
@@ -581,11 +582,16 @@ export function BeeTeacher3DAvatar({
   );
   const isChatOpenRef = useRef(isChatOpen);
   isChatOpenRef.current = isChatOpen;
+  const isListeningRef = useRef(isListening);
+  isListeningRef.current = isListening;
   const continuousVoiceModeRef = useRef(continuousVoiceMode);
   continuousVoiceModeRef.current = continuousVoiceMode;
   const voiceCoachModeRef = useRef(voiceCoachMode);
   voiceCoachModeRef.current = voiceCoachMode;
   const reactionToastTimerRef = useRef<number | null>(null);
+  const micSilenceTimerRef = useRef<number | null>(null);
+  const micBufferTextRef = useRef<string>('');
+  const micManualActionRef = useRef<'none' | 'cancel' | 'send'>('none');
   const startMicSessionRef = useRef<() => void>(() => {});
 
   const lessonAccessEntries = useMemo(() => {
@@ -642,12 +648,21 @@ export function BeeTeacher3DAvatar({
     if (continuousMicTimerRef.current !== null) {
       window.clearTimeout(continuousMicTimerRef.current);
     }
+    // Wait cleanly 950ms after Nahool finishes speaking, and NEVER toggle off an already-active mic!
     continuousMicTimerRef.current = window.setTimeout(() => {
       continuousMicTimerRef.current = null;
-      if (continuousVoiceModeRef.current && isChatOpenRef.current) {
+      const playbackNow = getSpeechPlaybackState();
+      if (
+        continuousVoiceModeRef.current &&
+        isChatOpenRef.current &&
+        !isListeningRef.current &&
+        !recognitionRef.current &&
+        !playbackNow.isSpeaking &&
+        !playbackNow.isLoading
+      ) {
         startMicSessionRef.current();
       }
-    }, 450);
+    }, 950);
   }, []);
 
   const speakBeeText = useCallback(
@@ -660,9 +675,32 @@ export function BeeTeacher3DAvatar({
         speakArabicFirst?: boolean;
       },
     ) => {
-      const englishCandidate =
+      // Unify voice output strictly with written chat content (prefer full chat message over separate hint)
+      const exactTextToSpeak = (
+        (arabicText && arabicText.trim()) ||
         (englishHint && englishHint.trim()) ||
-        (arabicText ? extractEnglishForSpeech(arabicText) : '');
+        ''
+      )
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (!exactTextToSpeak) return;
+
+      // Never leave active microphone open while Nahool speaks so it won't cut off or echo
+      if (micSilenceTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(micSilenceTimerRef.current);
+        micSilenceTimerRef.current = null;
+      }
+      if (recognitionRef.current) {
+        micManualActionRef.current = 'cancel';
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore stop errors
+        }
+        setIsListening(false);
+        setInterimSpeechText('');
+      }
 
       stopSpeaking();
       if (continuousMicTimerRef.current !== null && typeof window !== 'undefined') {
@@ -670,103 +708,23 @@ export function BeeTeacher3DAvatar({
         continuousMicTimerRef.current = null;
       }
 
-      const startEnglishSegment = () => {
-        if (!englishCandidate) {
+      const started = speakBilingualText(exactTextToSpeak, {
+        accent: audioPrefs?.accent ?? 'en-US',
+        rate: options?.rateOverride ?? audioPrefs?.rate ?? 0.95,
+        voicePreference: audioPrefs?.voicePreference ?? 'female',
+        preferredVoiceName: audioPrefs?.preferredVoiceName,
+        preferredNeuralVoiceId: audioPrefs?.preferredNeuralVoiceId,
+        useNeuralTts: options?.useNeuralTts ?? true,
+        onStart: () => setLocalSpeaking(true),
+        onEnd: () => {
           setLocalSpeaking(false);
           scheduleAutoResumeMicIfContinuous();
-          return;
-        }
-        const started = speakEnglish(englishCandidate, {
-          accent: audioPrefs?.accent ?? 'en-US',
-          rate: options?.rateOverride ?? audioPrefs?.rate ?? 0.95,
-          voicePreference: audioPrefs?.voicePreference ?? 'female',
-          preferredVoiceName: audioPrefs?.preferredVoiceName,
-          preferredNeuralVoiceId: audioPrefs?.preferredNeuralVoiceId,
-          useNeuralTts: options?.useNeuralTts ?? true,
-          onStart: () => setLocalSpeaking(true),
-          onEnd: () => {
-            setLocalSpeaking(false);
-            scheduleAutoResumeMicIfContinuous();
-          },
-          onError: () => setLocalSpeaking(false),
-        });
-        if (!started) {
-          setLocalSpeaking(false);
-          scheduleAutoResumeMicIfContinuous();
-        }
-      };
+        },
+        onError: () => setLocalSpeaking(false),
+      });
 
-      const cleanArabicLine = arabicText?.replace(/\s+/g, ' ').trim();
-      const hasArabicVoice =
-        typeof window !== 'undefined' &&
-        'speechSynthesis' in window &&
-        typeof window.speechSynthesis?.getVoices === 'function' &&
-        window.speechSynthesis
-          .getVoices()
-          .some((v) => v.lang?.toLowerCase().startsWith('ar'));
-
-      if (
-        options?.speakArabicFirst &&
-        cleanArabicLine &&
-        hasArabicVoice &&
-        typeof window !== 'undefined' &&
-        'speechSynthesis' in window &&
-        typeof SpeechSynthesisUtterance !== 'undefined'
-      ) {
-        try {
-          const shortAr = cleanArabicLine.slice(0, 175);
-          const utterance = new SpeechSynthesisUtterance(shortAr);
-          utterance.lang = 'ar-SA';
-          utterance.rate = 1.03;
-          utterance.pitch = 1.05;
-          let chained = false;
-          const finishArabic = () => {
-            if (chained) return;
-            chained = true;
-            if (englishCandidate) {
-              startEnglishSegment();
-            } else {
-              setLocalSpeaking(false);
-              scheduleAutoResumeMicIfContinuous();
-            }
-          };
-          utterance.onstart = () => setLocalSpeaking(true);
-          utterance.onend = finishArabic;
-          utterance.onerror = finishArabic;
-          setLocalSpeaking(true);
-          window.speechSynthesis.speak(utterance);
-          return;
-        } catch {
-          // Fall through seamlessly to English voice
-        }
-      }
-
-      if (englishCandidate) {
-        startEnglishSegment();
-        return;
-      }
-
-      if (
-        cleanArabicLine &&
-        typeof window !== 'undefined' &&
-        'speechSynthesis' in window &&
-        typeof SpeechSynthesisUtterance !== 'undefined'
-      ) {
-        try {
-          const utterance = new SpeechSynthesisUtterance(cleanArabicLine.slice(0, 180));
-          utterance.lang = 'ar-SA';
-          utterance.rate = 1.02;
-          utterance.pitch = 1.05;
-          utterance.onstart = () => setLocalSpeaking(true);
-          utterance.onend = () => {
-            setLocalSpeaking(false);
-            scheduleAutoResumeMicIfContinuous();
-          };
-          utterance.onerror = () => setLocalSpeaking(false);
-          window.speechSynthesis.speak(utterance);
-        } catch {
-          setLocalSpeaking(false);
-        }
+      if (!started) {
+        setLocalSpeaking(false);
       }
     },
     [audioPrefs, scheduleAutoResumeMicIfContinuous],
@@ -1064,9 +1022,9 @@ export function BeeTeacher3DAvatar({
       ]);
     }
 
-    if (voiceEnabled && welcomeSummary.speakTextEn) {
-      speakBeeText(welcomeSummary.speakTextEn, undefined, {
-        useNeuralTts: false,
+    if (voiceEnabled) {
+      speakBeeText(undefined, `${welcomeSummary.greetingAr} ${welcomeSummary.summaryAr}`, {
+        useNeuralTts: true,
       });
     }
   }, [role, welcomeSummary, voiceEnabled, speakBeeText]);
@@ -1608,6 +1566,10 @@ export function BeeTeacher3DAvatar({
           window.clearTimeout(continuousMicTimerRef.current);
           continuousMicTimerRef.current = null;
         }
+        if (micSilenceTimerRef.current !== null) {
+          window.clearTimeout(micSilenceTimerRef.current);
+          micSilenceTimerRef.current = null;
+        }
       }
     };
   }, [clearVideoDockTimers]);
@@ -1640,20 +1602,61 @@ export function BeeTeacher3DAvatar({
     (overrideText?: string, opts?: { fromVoiceMic?: boolean }) => Promise<void>
   >(async () => {});
 
-  const handleToggleMic = useCallback(() => {
+  const commitPendingSpeechNow = useCallback(() => {
+    if (micSilenceTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(micSilenceTimerRef.current);
+      micSilenceTimerRef.current = null;
+    }
+    const textToSend = micBufferTextRef.current.trim();
+    micBufferTextRef.current = '';
+    setInterimSpeechText('');
+    setInputText('');
+    if (recognitionRef.current) {
+      micManualActionRef.current = 'send';
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+    if (textToSend) {
+      void handleSendPromptRef.current(textToSend, { fromVoiceMic: true });
+    }
+  }, []);
+
+  const cancelListeningNow = useCallback(() => {
+    if (micSilenceTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(micSilenceTimerRef.current);
+      micSilenceTimerRef.current = null;
+    }
+    micBufferTextRef.current = '';
+    setInterimSpeechText('');
+    micManualActionRef.current = 'cancel';
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort?.();
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+  }, []);
+
+  const startMicListeningOnly = useCallback(() => {
     setVoiceEnabled(true);
+    if (isListeningRef.current || recognitionRef.current) {
+      return;
+    }
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setVoiceNoticeAr(
-        'متصفحك لا يدعم التعرف التلقائي عبر Web Speech — استخدم زر «مكالمة صوتية كاملة» بالأعلى أو اكتب أي جملة إنجليزية وسيفحصها نحول ويرد عليك بصوته فوراً.',
+        'متصفحك لا يدعم التعرف التلقائي عبر Web Speech — استخدم زر «مكالمة حية» أو اكتب أي جملة إنجليزية وسيفحصها نحول ويرد عليك بنفس النص صوتياً.',
       );
       window.setTimeout(() => chatInputRef.current?.focus(), 60);
-      return;
-    }
-    if (isListening) {
-      recognitionRef.current?.stop();
-      setIsListening(false);
-      setInterimSpeechText('');
       return;
     }
     if (isSpeaking) {
@@ -1663,50 +1666,75 @@ export function BeeTeacher3DAvatar({
 
     const activeLang =
       voiceCoachModeRef.current === 'pronunciation_check' ? 'en-US' : micLang;
+    const silenceHoldMs =
+      voiceCoachModeRef.current === 'pronunciation_check' ? 2600 : 2100;
+
     const startRec = () => {
+      if (isListeningRef.current || recognitionRef.current) return;
       try {
         const rec = new Ctor();
         rec.lang = activeLang;
+        rec.continuous = true;
         rec.interimResults = true;
-        rec.maxAlternatives = 2;
+        rec.maxAlternatives = 1;
+        micBufferTextRef.current = '';
+        micManualActionRef.current = 'none';
+
         rec.onresult = (event) => {
           const resultsArr = event.results;
           if (!resultsArr || resultsArr.length === 0) return;
-          let interimBuf = '';
-          let finalBuf = '';
+          const allPieces: string[] = [];
           for (let i = 0; i < resultsArr.length; i += 1) {
             const item = resultsArr[i] as {
               isFinal?: boolean;
               [idx: number]: { transcript?: string } | undefined;
             };
             const piece = item?.[0]?.transcript?.trim() ?? '';
-            if (!piece) continue;
-            if (item.isFinal) {
-              finalBuf = finalBuf ? `${finalBuf} ${piece}` : piece;
-            } else {
-              interimBuf = interimBuf ? `${interimBuf} ${piece}` : piece;
+            if (piece) {
+              allPieces.push(piece);
             }
           }
-          if (interimBuf) {
-            setInterimSpeechText(interimBuf);
+          const combined = allPieces.join(' ').replace(/\s+/g, ' ').trim();
+          if (!combined) return;
+
+          micBufferTextRef.current = combined;
+          setInterimSpeechText(combined);
+
+          // Reset patient silence timer on every word/pause so Nahool NEVER interrupts mid-sentence!
+          if (micSilenceTimerRef.current !== null && typeof window !== 'undefined') {
+            window.clearTimeout(micSilenceTimerRef.current);
           }
-          if (finalBuf) {
-            setInterimSpeechText('');
-            setInputText('');
-            void handleSendPromptRef.current(finalBuf, { fromVoiceMic: true });
-          }
+          micSilenceTimerRef.current = window.setTimeout(() => {
+            micSilenceTimerRef.current = null;
+            commitPendingSpeechNow();
+          }, silenceHoldMs);
         };
+
         rec.onerror = (errEvent: unknown) => {
+          if (micSilenceTimerRef.current !== null && typeof window !== 'undefined') {
+            window.clearTimeout(micSilenceTimerRef.current);
+            micSilenceTimerRef.current = null;
+          }
+          recognitionRef.current = null;
           setIsListening(false);
+          const pending = micBufferTextRef.current.trim();
+          micBufferTextRef.current = '';
           setInterimSpeechText('');
           const errCode = (errEvent as { error?: string })?.error;
+          if (errCode === 'aborted' || micManualActionRef.current !== 'none') {
+            return;
+          }
+          if (pending) {
+            void handleSendPromptRef.current(pending, { fromVoiceMic: true });
+            return;
+          }
           if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
             setVoiceNoticeAr(
               'إذن المايكروفون محظور في المتصفح — اضغط أيقونة القفل بجانب رابط الموقع واسمح بالمايكروفون ثم أعد المحاولة.',
             );
           } else if (errCode === 'no-speech') {
             setVoiceNoticeAr(
-              'لم يلتقط المايكروفون كلاماً — اقترب وتحدث بصوت واضح أو جرّب «فحص نطقي الآن» للإنجليزية.',
+              'لم يلتقط المايكروفون كلاماً — اقترب وتحدث بصوت واضح أو جرّب وضع «فحص نطقي الآن».',
             );
           } else if (errCode === 'audio-capture') {
             setVoiceNoticeAr(
@@ -1714,29 +1742,58 @@ export function BeeTeacher3DAvatar({
             );
           } else {
             setVoiceNoticeAr(
-              'تعذر التعرف السحابي بالمتصفح — يمكنك فتح «مكالمة صوتية كاملة» أو كتابة عبارتك هنا.',
+              'تعذر التعرف السحابي بالمتصفح — يمكنك فتح «مكالمة حية» أو كتابة عبارتك هنا.',
             );
           }
         };
+
         rec.onend = () => {
+          recognitionRef.current = null;
           setIsListening(false);
+          if (micManualActionRef.current === 'cancel') {
+            return;
+          }
+          const remaining = micBufferTextRef.current.trim();
+          if (remaining && micManualActionRef.current === 'none') {
+            if (micSilenceTimerRef.current !== null && typeof window !== 'undefined') {
+              window.clearTimeout(micSilenceTimerRef.current);
+            }
+            micSilenceTimerRef.current = window.setTimeout(() => {
+              micSilenceTimerRef.current = null;
+              commitPendingSpeechNow();
+            }, 650);
+          }
         };
+
         recognitionRef.current = rec;
         setVoiceNoticeAr(null);
         setInterimSpeechText('');
         setIsListening(true);
         rec.start();
       } catch {
+        recognitionRef.current = null;
         setIsListening(false);
         setVoiceNoticeAr('تعذر تشغيل المايكروفون.');
       }
     };
 
-    // Short delay so TTS speaker stops completely before mic opens
-    window.setTimeout(startRec, isSpeaking ? 160 : 20);
-  }, [isListening, isSpeaking, micLang]);
+    // Wait cleanly so TTS playback stops completely before opening the mic
+    window.setTimeout(startRec, isSpeaking ? 260 : 40);
+  }, [commitPendingSpeechNow, isSpeaking, micLang]);
 
-  startMicSessionRef.current = handleToggleMic;
+  startMicSessionRef.current = startMicListeningOnly;
+
+  const handleToggleMic = useCallback(() => {
+    if (isListeningRef.current || recognitionRef.current) {
+      if (micBufferTextRef.current.trim()) {
+        commitPendingSpeechNow();
+      } else {
+        cancelListeningNow();
+      }
+      return;
+    }
+    startMicListeningOnly();
+  }, [cancelListeningNow, commitPendingSpeechNow, startMicListeningOnly]);
 
   const handleActivateListenAndInteract = useCallback(() => {
     dismissActiveGuidedTour();
@@ -1745,12 +1802,14 @@ export function BeeTeacher3DAvatar({
     setVoiceEnabled(true);
     setContinuousVoiceMode(true);
     playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
-    if (!isListening) {
+    if (isListeningRef.current || recognitionRef.current) {
+      handleToggleMic();
+    } else {
       window.setTimeout(() => {
         startMicSessionRef.current();
       }, 90);
     }
-  }, [audioPrefs?.soundEffects, isListening]);
+  }, [audioPrefs?.soundEffects, handleToggleMic]);
 
   const handleLessonSelectChange = (lessonId: string) => {
     if (!lessonId) return;
@@ -1775,20 +1834,19 @@ export function BeeTeacher3DAvatar({
     onUpdateState(nextState);
     playFeedbackTone('success', audioPrefs?.soundEffects ?? true);
 
-    const speakConfirm = `Great choice! Today's lesson is now ${selectedLesson.titleEn}.`;
+    const chatConfirmText = confirmationAr;
     setMessages((prev) => [
       ...prev.slice(-18),
       {
         id: `nahool-swap-${Date.now()}`,
         sender: 'bee',
-        textAr: confirmationAr,
-        speakEn: speakConfirm,
+        textAr: chatConfirmText,
         actionTakenAr: `تم تحديث درس اليوم إلى: ${selectedLesson.titleAr} (${selectedLesson.cefrLevel})`,
         createdAt: new Date().toISOString(),
       },
     ]);
     if (voiceEnabled) {
-      speakBeeText(speakConfirm);
+      speakBeeText(undefined, chatConfirmText);
     }
   };
 
@@ -1856,7 +1914,7 @@ export function BeeTeacher3DAvatar({
 
     if (role === 'student' && text === 'ابدأ الدرس الآن') {
       const targetLesson = activeTodayLesson;
-      const speakLine = `Let's start ${targetLesson.titleEn} right now!`;
+      const startChatText = `هيا نبدأ الآن مع درس: ${targetLesson.titleAr} (${targetLesson.cefrLevel}).`;
       setMessages((prev) => [
         ...prev.slice(-18),
         {
@@ -1868,14 +1926,13 @@ export function BeeTeacher3DAvatar({
         {
           id: `nahool-${Date.now() + 1}`,
           sender: 'bee',
-          textAr: `هيا نبدأ الآن مع درس: ${targetLesson.titleAr} (${targetLesson.cefrLevel}).`,
-          speakEn: speakLine,
+          textAr: startChatText,
           actionTakenAr: `فتح ${targetLesson.titleAr}`,
           createdAt: new Date().toISOString(),
         },
       ]);
       if (voiceEnabled) {
-        speakBeeText(speakLine);
+        speakBeeText(undefined, startChatText);
       }
       onOpenTodayLesson?.(targetLesson);
       return;
@@ -1913,16 +1970,13 @@ export function BeeTeacher3DAvatar({
         id: `nahool-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         sender: 'bee',
         textAr: res.replyAr,
-        speakEn: res.speakEn,
         actionTakenAr: res.actionTakenAr,
         createdAt: new Date().toISOString(),
       };
       setMessages((prev) => [...prev.slice(-18), beeBubble]);
 
       if (voiceEnabled) {
-        speakBeeText(res.speakEn, res.replyAr, {
-          speakArabicFirst: true,
-        });
+        speakBeeText(undefined, res.replyAr);
       }
 
       if (
@@ -2854,13 +2908,41 @@ export function BeeTeacher3DAvatar({
                     </div>
                   ) : null}
 
-                  {interimSpeechText ? (
-                    <p
+                  {isListening || interimSpeechText ? (
+                    <div
                       data-testid="nahool-live-interim"
-                      className="text-[11px] font-bold text-primary bg-surface px-2 py-1 rounded-lg border border-primary-border truncate"
+                      className="rounded-lg border border-primary-border bg-surface px-2.5 py-1.5 space-y-1.5"
                     >
-                      نحول يسمعك الآن: <bdi dir="auto">{interimSpeechText}</bdi>
-                    </p>
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold text-primary">
+                        <span>
+                          نحول يسمعك بصبر ولن يقاطعك — أكمل كلامك براحتك...
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {interimSpeechText ? (
+                            <button
+                              type="button"
+                              data-testid="nahool-send-speech-now-btn"
+                              onClick={commitPendingSpeechNow}
+                              className="rounded-md border border-success-border bg-success text-white px-2 py-0.5 text-[10px] font-bold"
+                            >
+                              أرسل الآن
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={cancelListeningNow}
+                            className="rounded-md border border-border-strong bg-surface-muted text-ink-muted px-1.5 py-0.5 text-[10px] font-bold"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      </div>
+                      {interimSpeechText ? (
+                        <p className="text-[11px] font-bold text-ink break-words">
+                          <bdi dir="auto">{interimSpeechText}</bdi>
+                        </p>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
 
@@ -2977,21 +3059,13 @@ export function BeeTeacher3DAvatar({
                     <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border-hairline/70 pt-1">
                       <button
                         type="button"
-                        onClick={() => speakBeeText(msg.speakEn, msg.textAr)}
-                        aria-label="استماع لصوت نحول على هذه الرسالة"
+                        onClick={() => speakBeeText(undefined, msg.textAr)}
+                        aria-label="استماع لنفس نص هذه الرسالة بصوت نحول"
                         className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline"
                       >
                         <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>استماع</span>
+                        <span>استماع لنفس النص</span>
                       </button>
-                      {msg.speakEn ? (
-                        <span
-                          dir="ltr"
-                          className="text-[10px] text-ink-subtle font-latin truncate max-w-[170px]"
-                        >
-                          {msg.speakEn}
-                        </span>
-                      ) : null}
                     </div>
                   ) : null}
                 </div>

@@ -16,6 +16,9 @@ export const ALLOWED_FEMALE_NEURAL_VOICES = [
   'en-US-JennyNeural',
   'en-GB-SoniaNeural',
   'en-GB-LibbyNeural',
+  'ar-SA-ZariyahNeural',
+  'ar-EG-SalmaNeural',
+  'ar-AE-FatimaNeural',
 ] as const;
 
 export type AllowedFemaleNeuralVoice = (typeof ALLOWED_FEMALE_NEURAL_VOICES)[number];
@@ -184,7 +187,11 @@ async function runEdgeTtsSynthesisOnce(
   const secMsGec = generateSecMsGecBigInt(adjustedMs);
   const connectionId = crypto.randomUUID().replace(/-/g, '');
   const muid = IsomorphicDRM.generateMuid();
-  const locale = voice.startsWith('en-GB') ? 'en-GB' : 'en-US';
+  const locale = voice.startsWith('ar-')
+    ? voice.slice(0, 5)
+    : voice.startsWith('en-GB')
+      ? 'en-GB'
+      : 'en-US';
 
   const wssUrl =
     `${EDGE_TTS_WSS_BASE}?Ocp-Apim-Subscription-Key=${TRUSTED_CLIENT_TOKEN}` +
@@ -359,7 +366,11 @@ async function synthesizeGoogleFemaleBackup(
   text: string,
   voice: AllowedFemaleNeuralVoice,
 ): Promise<Buffer> {
-  const locale = voice.startsWith('en-GB') ? 'en-GB' : 'en-US';
+  const locale = voice.startsWith('ar-')
+    ? 'ar'
+    : voice.startsWith('en-GB')
+      ? 'en-GB'
+      : 'en-US';
   const chunks = splitTtsChunks(text, 175);
   const buffers: Buffer[] = [];
   for (const chunk of chunks) {

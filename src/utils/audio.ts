@@ -487,7 +487,50 @@ export function stopSpeaking(): void {
   }
 }
 
-function speakWithWebSpeech(clean: string, options: SpeakOptions): boolean {
+export const NEURAL_ARABIC_VOICE = 'ar-SA-ZariyahNeural' as const;
+
+export interface BilingualSpeechSegment {
+  lang: 'ar' | 'en';
+  text: string;
+}
+
+export function splitBilingualSpeechSegments(
+  rawText: string,
+): BilingualSpeechSegment[] {
+  const cleaned = rawText
+    .replace(/[*_#•]|[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu, ' ')
+    .replace(/[«»()[\]{}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+
+  // Match contiguous Latin/English phrases vs non-Latin runs while preserving exact reading order
+  const pieces = cleaned.split(/([A-Za-z][A-Za-z0-9\s,'".!?:/%-]*[A-Za-z0-9!?."']|[A-Za-z]+)/g);
+  const rawSegments: BilingualSpeechSegment[] = [];
+
+  for (const part of pieces) {
+    const t = part.replace(/^[\s\-—–·،؛:]+|[\s\-—–·،؛:]+$/g, '').trim();
+    if (!t) continue;
+    const hasLatin = /[A-Za-z]/.test(t);
+    const hasArabic = /[\u0600-\u06FF]/.test(t);
+    const lang: 'ar' | 'en' = hasLatin && !hasArabic ? 'en' : 'ar';
+
+    const prev = rawSegments[rawSegments.length - 1];
+    if (prev && prev.lang === lang) {
+      prev.text = `${prev.text} ${t}`.trim();
+    } else {
+      rawSegments.push({ lang, text: t });
+    }
+  }
+
+  return rawSegments.filter((seg) => /[\p{L}\p{N}]/u.test(seg.text));
+}
+
+function speakSegmentWithWebSpeech(
+  clean: string,
+  lang: 'ar' | 'en',
+  options: SpeakOptions,
+): boolean {
   if (!isSpeechSynthesisSupported()) {
     notifySpeechState({ isSpeaking: false, isLoading: false });
     options.onError?.();
@@ -501,21 +544,31 @@ function speakWithWebSpeech(clean: string, options: SpeakOptions): boolean {
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(clean);
-    utterance.lang = accent;
-    utterance.rate = rate;
 
-    const voice = pickBestEnglishVoice(
-      accent,
-      voicePreference,
-      options.preferredVoiceName,
-    );
-    if (voice) {
-      utterance.voice = voice;
-      utterance.lang = voice.lang || accent;
+    if (lang === 'ar') {
+      const voices = window.speechSynthesis.getVoices?.() ?? [];
+      const arVoice = voices.find((v) => v.lang?.toLowerCase().startsWith('ar'));
+      if (arVoice) {
+        utterance.voice = arVoice;
+      }
+      utterance.lang = arVoice?.lang || 'ar-SA';
+      utterance.rate = Math.min(1.15, Math.max(0.85, rate));
+      utterance.pitch = 1.04;
+    } else {
+      utterance.lang = accent;
+      utterance.rate = rate;
+      const voice = pickBestEnglishVoice(
+        accent,
+        voicePreference,
+        options.preferredVoiceName,
+      );
+      if (voice) {
+        utterance.voice = voice;
+        utterance.lang = voice.lang || accent;
+      }
+      // Apply gentle warm pitch (1.06) when voice lacks an explicit female name so it never sounds deep male
+      utterance.pitch = voice && hasExplicitFemaleName(voice) ? 1.0 : 1.06;
     }
-
-    // Apply gentle warm pitch (1.06) when voice lacks an explicit female name so it never sounds deep male
-    utterance.pitch = voice && hasExplicitFemaleName(voice) ? 1.0 : 1.06;
 
     const preview = clean.slice(0, 72);
     utterance.onstart = () => {
@@ -523,7 +576,10 @@ function speakWithWebSpeech(clean: string, options: SpeakOptions): boolean {
         isSpeaking: true,
         isLoading: false,
         textPreview: preview,
-        voiceLabel: voice?.name || 'Female Voice',
+        voiceLabel:
+          lang === 'ar'
+            ? 'نحول (عربي)'
+            : utterance.voice?.name || 'Female Voice',
       });
       options.onStart?.();
     };
@@ -545,19 +601,16 @@ function speakWithWebSpeech(clean: string, options: SpeakOptions): boolean {
   }
 }
 
-export function speakEnglish(text: string, options: SpeakOptions = {}): boolean {
-  const clean = text
-    .replace(/[*_`#]|[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!clean) {
-    options.onError?.();
-    return false;
-  }
-
+function runSingleSpeechSegment(
+  clean: string,
+  lang: 'ar' | 'en',
+  generation: number,
+  options: SpeakOptions,
+): boolean {
   const accent: AudioAccent = options.accent ?? 'en-US';
   const rate = options.rate ?? 0.95;
   const hasExplicitLocalVoiceOverride =
+    lang === 'en' &&
     Boolean(options.preferredVoiceName?.trim()) &&
     !options.preferredNeuralVoiceId?.trim();
 
@@ -571,22 +624,24 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
     typeof URL.createObjectURL === 'function';
 
   if (!canUseNeuralTts) {
-    stopActiveAudioPlayback();
-    return speakWithWebSpeech(clean, options);
+    return speakSegmentWithWebSpeech(clean, lang, options);
   }
 
-  stopSpeaking();
-  const generation = activeSpeechGeneration;
-  const neuralVoice = resolveNeuralFemaleVoice(
-    accent,
-    options.preferredNeuralVoiceId,
-  );
-  const cacheKey = `${neuralVoice.id}|${clean}`;
+  const voiceId =
+    lang === 'ar'
+      ? NEURAL_ARABIC_VOICE
+      : resolveNeuralFemaleVoice(accent, options.preferredNeuralVoiceId).id;
+  const shortVoiceLabel =
+    lang === 'ar'
+      ? 'نحول الطبيعي (عربي)'
+      : resolveNeuralFemaleVoice(accent, options.preferredNeuralVoiceId).shortName;
+  const cacheKey = `${voiceId}|${clean}`;
+
   notifySpeechState({
     isSpeaking: false,
     isLoading: true,
     textPreview: clean.slice(0, 72),
-    voiceLabel: neuralVoice.shortName,
+    voiceLabel: shortVoiceLabel,
   });
 
   const playFromBlobUrl = (blobUrl: string) => {
@@ -601,7 +656,7 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
             isSpeaking: true,
             isLoading: false,
             textPreview: clean.slice(0, 72),
-            voiceLabel: neuralVoice.shortName,
+            voiceLabel: shortVoiceLabel,
           });
           options.onStart?.();
         }
@@ -620,7 +675,7 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
           activeAudioPlayer = null;
         }
         if (generation === activeSpeechGeneration) {
-          speakWithWebSpeech(clean, options);
+          speakSegmentWithWebSpeech(clean, lang, options);
         }
       };
       const playPromise = player.play();
@@ -630,13 +685,13 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
             activeAudioPlayer = null;
           }
           if (generation === activeSpeechGeneration) {
-            speakWithWebSpeech(clean, options);
+            speakSegmentWithWebSpeech(clean, lang, options);
           }
         });
       }
     } catch {
       if (generation === activeSpeechGeneration) {
-        speakWithWebSpeech(clean, options);
+        speakSegmentWithWebSpeech(clean, lang, options);
       }
     }
   };
@@ -656,7 +711,7 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
 
   const ttsRequestUrl =
     clean.length <= 450
-      ? `/api/tts?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(neuralVoice.id)}&rate=-5%`
+      ? `/api/tts?text=${encodeURIComponent(clean)}&voice=${encodeURIComponent(voiceId)}&rate=-5%`
       : '/api/tts';
   const fetchInit: RequestInit =
     clean.length <= 450
@@ -666,7 +721,7 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             text: clean,
-            voice: neuralVoice.id,
+            voice: voiceId,
             rate: '-5%',
           }),
           signal: controller?.signal,
@@ -692,7 +747,7 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
     })
     .catch(() => {
       if (generation === activeSpeechGeneration) {
-        speakWithWebSpeech(clean, options);
+        speakSegmentWithWebSpeech(clean, lang, options);
       }
     })
     .finally(() => {
@@ -702,6 +757,75 @@ export function speakEnglish(text: string, options: SpeakOptions = {}): boolean 
       }
     });
 
+  return true;
+}
+
+export function speakEnglish(text: string, options: SpeakOptions = {}): boolean {
+  const clean = text
+    .replace(/[*_`#]|[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\uFE0F\u200D]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) {
+    options.onError?.();
+    return false;
+  }
+
+  stopSpeaking();
+  const generation = activeSpeechGeneration;
+  return runSingleSpeechSegment(clean, 'en', generation, options);
+}
+
+/**
+ * Speaks exact Arabic + English chat text sequentially segment-by-segment
+ * so spoken audio matches the written message word-for-word without substitutions.
+ */
+export function speakBilingualText(
+  exactText: string,
+  options: SpeakOptions = {},
+): boolean {
+  const segments = splitBilingualSpeechSegments(exactText);
+  if (segments.length === 0) {
+    options.onError?.();
+    return false;
+  }
+
+  stopSpeaking();
+  const generation = activeSpeechGeneration;
+  let notifiedStart = false;
+
+  const playSegmentAt = (idx: number) => {
+    if (generation !== activeSpeechGeneration) return;
+    if (idx >= segments.length) {
+      notifySpeechState({ isSpeaking: false, isLoading: false });
+      options.onEnd?.();
+      return;
+    }
+
+    const seg = segments[idx];
+    const started = runSingleSpeechSegment(seg.text, seg.lang, generation, {
+      ...options,
+      onStart: () => {
+        if (!notifiedStart) {
+          notifiedStart = true;
+          options.onStart?.();
+        }
+      },
+      onEnd: () => {
+        if (generation !== activeSpeechGeneration) return;
+        playSegmentAt(idx + 1);
+      },
+      onError: () => {
+        if (generation !== activeSpeechGeneration) return;
+        playSegmentAt(idx + 1);
+      },
+    });
+
+    if (!started && generation === activeSpeechGeneration) {
+      playSegmentAt(idx + 1);
+    }
+  };
+
+  playSegmentAt(0);
   return true;
 }
 
@@ -871,6 +995,7 @@ export function evaluateSpokenTranscript(
 export interface SpeechRecognitionCtor {
   new (): {
     lang: string;
+    continuous?: boolean;
     interimResults: boolean;
     maxAlternatives: number;
     onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
@@ -878,6 +1003,7 @@ export interface SpeechRecognitionCtor {
     onend: (() => void) | null;
     start: () => void;
     stop: () => void;
+    abort?: () => void;
   };
 }
 

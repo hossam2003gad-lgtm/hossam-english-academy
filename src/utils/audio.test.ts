@@ -11,7 +11,9 @@ import {
   normalizeSpeechWords,
   pickBestEnglishVoice,
   resolveNeuralFemaleVoice,
+  speakBilingualText,
   speakEnglish,
+  splitBilingualSpeechSegments,
   stopSpeaking,
 } from '@/utils/audio';
 
@@ -519,5 +521,70 @@ describe('V6 Natural Female Neural Voice & /api/tts routing', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(spokenUtterances.length).toBeGreaterThanOrEqual(1);
     expect(spokenUtterances[0].voice?.name).toContain('Ava Online (Natural)');
+  });
+
+  it('splits bilingual Arabic+English chat text in exact order and plays both ar-SA-ZariyahNeural and en-US-AvaNeural sequentially', async () => {
+    const exactChatReply = 'أحسنت يا حسام! التقطت منك: Hello! My name is Hossam بنسبة 100%';
+    const segments = splitBilingualSpeechSegments(exactChatReply);
+    expect(segments.map((s) => s.lang)).toEqual(['ar', 'en', 'ar']);
+    expect(segments[0].text).toContain('أحسنت يا حسام');
+    expect(segments[1].text).toContain('Hello! My name is Hossam');
+    expect(segments[2].text).toContain('بنسبة 100%');
+
+    stubBrowserSpeech([]);
+    const ttsUrls: string[] = [];
+    class SeqMockAudio {
+      src: string;
+      playbackRate = 1;
+      onplay: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      currentTime = 0;
+      constructor(src: string) {
+        this.src = src;
+      }
+      play = vi.fn(async () => {
+        this.onplay?.();
+        setTimeout(() => this.onended?.(), 5);
+      });
+      pause = vi.fn();
+    }
+
+    vi.stubGlobal('Audio', SeqMockAudio);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        ttsUrls.push(url);
+        return {
+          ok: true,
+          headers: new Headers({ 'content-type': 'audio/mpeg' }),
+          blob: async () => new Blob([new Uint8Array(600).fill(9)], { type: 'audio/mpeg' }),
+        };
+      }),
+    );
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:bilingual-seg'),
+      revokeObjectURL: vi.fn(),
+    });
+
+    let completed = false;
+    speakBilingualText(exactChatReply, {
+      accent: 'en-US',
+      rate: 0.95,
+      onEnd: () => {
+        completed = true;
+      },
+    });
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(ttsUrls.length).toBe(3);
+    const parsedTts = ttsUrls.map((u) => new URLSearchParams(u.split('?')[1] ?? ''));
+    expect(parsedTts[0].get('voice')).toBe('ar-SA-ZariyahNeural');
+    expect(parsedTts[0].get('text')).toContain('أحسنت يا حسام');
+    expect(parsedTts[1].get('voice')).toBe('en-US-AvaNeural');
+    expect(parsedTts[1].get('text')).toContain('Hello! My name is Hossam');
+    expect(parsedTts[2].get('voice')).toBe('ar-SA-ZariyahNeural');
+    expect(parsedTts[2].get('text')).toContain('بنسبة 100%');
+    expect(completed).toBe(true);
   });
 });

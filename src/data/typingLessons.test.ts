@@ -580,11 +580,11 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
 });
 
 describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Video Bridge & Changelog', () => {
-  it('verifies SITE_VERSION 3.0.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
+  it('verifies SITE_VERSION 3.0.1 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
     const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
-    expect(SITE_VERSION).toBe('3.0.0');
-    expect(CHANGELOG_ENTRIES[0].version).toBe('3.0.0');
-    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(9);
+    expect(SITE_VERSION).toBe('3.0.1');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('3.0.1');
+    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(10);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'major')).toBe(true);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'minor')).toBe(true);
     for (const entry of CHANGELOG_ENTRIES) {
@@ -767,8 +767,8 @@ describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Vi
     expect(coloredEmojiRe.test(resNav.replyAr)).toBe(false);
 
     // v2.9.0 Nahool browser/page/lesson/video controls & strict same-level enforcement
-    expect(SITE_VERSION).toBe('3.0.0');
-    expect(CHANGELOG_ENTRIES[0].version).toBe('3.0.0');
+    expect(SITE_VERSION).toBe('3.0.1');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('3.0.1');
 
     const cmdSmartPage = parseNahoolSiteCommand('افتحلي الصفحة', a0State, 'student');
     expect(cmdSmartPage?.command?.action).toBe('open_lesson');
