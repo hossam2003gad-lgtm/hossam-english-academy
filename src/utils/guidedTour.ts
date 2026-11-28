@@ -6,7 +6,13 @@ export type GuidedTourScope =
   | 'lesson_workspace'
   | 'quiz_engine'
   | 'typing_lab'
-  | 'media_studio';
+  | 'media_studio'
+  | 'challenges_tab'
+  | 'books_tab'
+  | 'work_english'
+  | 'setup_placement'
+  | 'ai_observer'
+  | 'profile_hub';
 
 export const GUIDED_TOUR_STORAGE_KEY = 'english-interview-coach:guided-tours:v2';
 
@@ -412,6 +418,266 @@ function getMediaStudioSteps(): DriveStep[] {
   ];
 }
 
+function getChallengesTabSteps(): DriveStep[] {
+  return [
+    {
+      element: '[data-tour="studio-library-tabs"]',
+      popover: {
+        title: 'تبويب التحديات التفاعلية اليومية',
+        description:
+          'من هنا تنتقل بسهولة بين استوديو الفيديو، التحديات التفاعلية، ومكتبة الكتب المجانية.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="studio-challenges"]',
+      popover: {
+        title: 'تحدٍ واحد في كل مرة بدون زحام',
+        description:
+          'تعرض التحديات سؤالاً واحداً مركّزاً يناسب مستواك وهدفك، وترسل نتائجك للمراقب الذكي لتطوير خطتك.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="challenges-card"]',
+      popover: {
+        title: 'أجب واحصل على التلميح والشرح الفوري',
+        description:
+          'اختر الإجابة الصحيحة لكسب نقاط XP ومعرفة السبب بالعربية، ثم انتقل للتحدي التالي بزر التالي أو Enter.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="challenges-platforms"]',
+      popover: {
+        title: 'أقوى منصات التحديات العالمية المجانية',
+        description:
+          'منصات عالمية موثوقة ومرتّبة حسب خطتك ومستواك لتدريب إضافي ممتع خارج المنصة.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+  ];
+}
+
+function getBooksTabSteps(): DriveStep[] {
+  return [
+    {
+      element: '[data-tour="studio-library-tabs"]',
+      popover: {
+        title: 'مكتبة الكتب والملفات المفتوحة المجانية',
+        description:
+          'مجموعة مختارة من الكتب والأدلة المجانية من VOA و ELLLO و British Council و LibreTexts.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="studio-books"]',
+      popover: {
+        title: 'تصفية الكتب حسب مستواك وخطتك',
+        description:
+          'اختر مستواك من الصفر A0 إلى B1 أو فعّل فلتر خطتي لعرض الكتب الأنسب لهدفك فقط.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="studio-books-grid"]',
+      popover: {
+        title: 'قراءة وتحميل PDF وتسجيل الإنجاز',
+        description:
+          'افتح أي كتاب أو ملف PDF واضغط تمت القراءة ليحسبه المراقب الذكي ضمن تقدمك.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+  ];
+}
+
+function getWorkEnglishSteps(): DriveStep[] {
+  return [
+    {
+      element: '[data-tour="work-hero"]',
+      popover: {
+        title: 'إنجليزية العمل والنسب المئوية (%)',
+        description:
+          'قسم مخصص لمصطلحات التداول والذكاء الاصطناعي والبرمجة والشبكات بالتوازي مع تأسيسك من الصفر.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="work-pct-reader"]',
+      popover: {
+        title: 'قارئ النسب المئوية والأرقام الفوري',
+        description:
+          'أدخل أي نسبة مئوية أو رقم عشري لتسمع نطقها الصحيح وتقرأها داخل أمثلة عملية من مجال شغلك.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="work-terms-grid"]',
+      popover: {
+        title: 'بطاقات المصطلحات والتدريب الصوتي',
+        description:
+          'تصفّح مصطلحات كل تخصص مع النطق العربي وتنبيهات الأخطاء الشائعة وجرّب المايك أو الحفظ.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="work-practice-actions"]',
+      popover: {
+        title: 'اختبارات الشغل والتدريب الذكي',
+        description:
+          'اختبر نفسك في قراءة النسب والمصطلحات أو ابدأ جلسة تدريب مخصصة مع المعلم الذكي AI.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+  ];
+}
+
+function getSetupPlacementSteps(): DriveStep[] {
+  return [
+    {
+      element: '[data-tour="placement-test-header"]',
+      popover: {
+        title: 'اختبار تحديد البداية الذكي',
+        description:
+          '٨ أسئلة متدرجة من الحروف الأساسية A0 إلى الطلاقة B2 لتحديد مستواك الحقيقي بدقة وإعادة ترتيب خطتك.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="placement-test-question"]',
+      popover: {
+        title: 'سؤال واحد في كل شاشة بدون توتر',
+        description:
+          'إن لم تعرف الإجابة لا تخمّن؛ اختر «لا أعرف / ابدأ من الصفر» لنضبط نقطة انطلاقك الصحيحة بدقة.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="placement-test-nav"]',
+      popover: {
+        title: 'حفظ النتيجة وإعادة ترتيب الخطة',
+        description:
+          'عند انتهاء الأسئلة سيُحدّث النظام مستواك ويعيد ترتيب مهامك ومصادرك تلقائياً لتبدأ من المكان الصحيح.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+  ];
+}
+
+function getAiObserverSteps(): DriveStep[] {
+  return [
+    {
+      element: '[data-tour="today-ai-observer"]',
+      popover: {
+        title: 'المراقب الذكي لكل نشاطك في الموقع',
+        description:
+          'يتابع هذا المراقب الفيديوهات التي شاهدتها ودقائق الدراسة والتحديات ودرجات الاختبارات تلقائياً.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="today-ai-observer-highlights"]',
+      popover: {
+        title: 'تشخيص التقدم ونقاط التركيز',
+        description:
+          'يعرض لك ملخصاً واضحاً لما أنجزته وأي مهارة تحتاج إلى تقوية في الجلسة القادمة.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="today-ai-observer-evolve"]',
+      popover: {
+        title: 'إعادة ترتيب وتطوير خطتك بذكاء',
+        description:
+          'اضغط هنا ليقوم المراقب بإعادة ترتيب مهامك القادمة وترقية مستواك ومصادرك حسب تقدمك الفعلي.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="today-ai-brain"]',
+      popover: {
+        title: 'تعديل الجلسة بطلب مباشر بالعربية',
+        description:
+          'اكتب أي طلب مثل تخفيف حمل اليوم أو التركيز على النطق وسيرتب المعلم جلستك فوراً.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+  ];
+}
+
+function getProfileHubSteps(): DriveStep[] {
+  return [
+    {
+      element: '[data-tour="profile-summary-metrics"]',
+      popover: {
+        title: 'ملخص وقتك الفعلي وإنجازاتك',
+        description:
+          'يعرض ساعات المذاكرة الحقيقية، الدروس المتقنة، الكتب والفيديوهات، وأسرع نتيجة لك في الكيبورد.',
+        side: 'bottom',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="profile-weekly-report"]',
+      popover: {
+        title: 'تقرير النمو الأسبوعي ودرع المواظبة',
+        description:
+          'يوضح ما تحسنت فيه وأولوياتك القادمة مع درع Streak Freeze الذي يحمي سلسلتك عند الانشغال.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="profile-fsrs-queue"]',
+      popover: {
+        title: 'مراجعات الذاكرة المتباعدة FSRS',
+        description:
+          'راجع الكلمات التي حفظتها من الدروس قبل نسيانها أو صدّرها كملف Anki CSV بضغطة واحدة.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="profile-assessments-hub"]',
+      popover: {
+        title: 'نقاط التحقق وامتحانات المستويات الشاملة',
+        description:
+          'تابع سُلّم الطلاقة نحو C1 وخض نقاط التحقق التراكمية وامتحانات Capstone لنيل الشهادات.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+    {
+      element: '[data-tour="profile-workbooks-archive"]',
+      popover: {
+        title: 'أرشيف ملفات PDF والكتب المجانية',
+        description:
+          'حمّل أوراق عمل الـ ١٢ درساً ودليل الموقع PDF وتصفح مكتبة الكتب المفتوحة.',
+        side: 'top',
+        align: 'center',
+      },
+    },
+  ];
+}
+
 export function getGuidedTourSteps(
   scope: GuidedTourScope,
   lessonStep?: 1 | 2 | 3 | 4,
@@ -428,7 +694,33 @@ export function getGuidedTourSteps(
       return getTypingLabSteps();
     case 'media_studio':
       return getMediaStudioSteps();
+    case 'challenges_tab':
+      return getChallengesTabSteps();
+    case 'books_tab':
+      return getBooksTabSteps();
+    case 'work_english':
+      return getWorkEnglishSteps();
+    case 'setup_placement':
+      return getSetupPlacementSteps();
+    case 'ai_observer':
+      return getAiObserverSteps();
+    case 'profile_hub':
+      return getProfileHubSteps();
   }
+}
+
+export function isGuidedTourActive(): boolean {
+  return Boolean(activeDriver);
+}
+
+export function dismissActiveGuidedTour(): void {
+  if (!activeDriver) return;
+  try {
+    activeDriver.destroy();
+  } catch {
+    // Ignore cleanup errors when dismissing an active tour
+  }
+  activeDriver = null;
 }
 
 function isElementVisibleForTour(el: Element): boolean {
@@ -579,4 +871,28 @@ export function startTypingGuidedTour(options?: { onComplete?: () => void }): vo
 
 export function startMediaStudioGuidedTour(options?: { onComplete?: () => void }): void {
   launchScopedTour('media_studio', getGuidedTourSteps('media_studio'), options);
+}
+
+export function startChallengesGuidedTour(options?: { onComplete?: () => void }): void {
+  launchScopedTour('challenges_tab', getGuidedTourSteps('challenges_tab'), options);
+}
+
+export function startBooksGuidedTour(options?: { onComplete?: () => void }): void {
+  launchScopedTour('books_tab', getGuidedTourSteps('books_tab'), options);
+}
+
+export function startWorkEnglishGuidedTour(options?: { onComplete?: () => void }): void {
+  launchScopedTour('work_english', getGuidedTourSteps('work_english'), options);
+}
+
+export function startSetupPlacementGuidedTour(options?: { onComplete?: () => void }): void {
+  launchScopedTour('setup_placement', getGuidedTourSteps('setup_placement'), options);
+}
+
+export function startAiObserverGuidedTour(options?: { onComplete?: () => void }): void {
+  launchScopedTour('ai_observer', getGuidedTourSteps('ai_observer'), options);
+}
+
+export function startProfileGuidedTour(options?: { onComplete?: () => void }): void {
+  launchScopedTour('profile_hub', getGuidedTourSteps('profile_hub'), options);
 }

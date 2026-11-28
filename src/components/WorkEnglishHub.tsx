@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AnimatedProgressBar,
   BeginnerGuideBox,
@@ -8,6 +8,7 @@ import {
   Bot,
   Briefcase,
   CheckCircle2,
+  Compass,
   Cpu,
   Code2,
   Film,
@@ -46,6 +47,11 @@ import {
   speakEnglish,
   type PronunciationEvaluation,
 } from '@/utils/audio';
+import {
+  hasSeenGuidedTour,
+  isGuidedTourActive,
+  startWorkEnglishGuidedTour,
+} from '@/utils/guidedTour';
 
 export interface WorkEnglishHubProps {
   state: AppState;
@@ -107,6 +113,16 @@ export function WorkEnglishHub({
     soundEffects: true,
     voicePreference: 'female',
   };
+
+  useEffect(() => {
+    if (hasSeenGuidedTour('work_english')) return;
+    const timer = window.setTimeout(() => {
+      if (!hasSeenGuidedTour('work_english') && !isGuidedTourActive()) {
+        startWorkEnglishGuidedTour();
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, []);
   const voicePreference = audio.voicePreference ?? 'female';
   const voiceLabelAr = getSelectedVoiceLabelAr(
     audio.accent,
@@ -298,6 +314,7 @@ export function WorkEnglishHub({
     <div className="space-y-6">
       {/* Hero Banner */}
       <section
+        data-tour="work-hero"
         aria-label="مركز لغة الشغل والنسب المئوية"
         className="studio-card p-5 sm:p-6 space-y-4"
       >
@@ -332,7 +349,15 @@ export function WorkEnglishHub({
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-2 shrink-0">
+          <div data-tour="work-practice-actions" className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => startWorkEnglishGuidedTour()}
+              className="studio-btn py-2 px-3.5 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
+            >
+              <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>جولة إنجليزية العمل</span>
+            </button>
             <button
               type="button"
               onClick={() => onOpenQuiz('quiz-work-percentages-numbers')}
@@ -410,6 +435,7 @@ export function WorkEnglishHub({
 
       {/* Section 1: Interactive Percentage & Metric Reader */}
       <section
+        data-tour="work-pct-reader"
         aria-label="قارئ النسب المئوية والأرقام بالإنجليزية"
         className="studio-card p-5 sm:p-6 space-y-5"
       >
@@ -666,6 +692,7 @@ export function WorkEnglishHub({
 
       {/* Section 2: Domain Vocabulary Studio */}
       <section
+        data-tour="work-terms-grid"
         aria-label="قاموس مصطلحات العمل التخصصية"
         className="studio-card p-5 sm:p-6 space-y-4"
       >

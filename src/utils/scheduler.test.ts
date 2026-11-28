@@ -3,15 +3,19 @@ import {
   CURRICULUM_RESOURCES,
   DEFAULT_USER_SETTINGS,
 } from '@/data/curriculum';
-import { INTERACTIVE_LESSONS } from '@/data/lessons';
+import { INTERACTIVE_LESSONS, PHONETIC_DRILLS } from '@/data/lessons';
 import { hydrateCloudState, reconcileStates } from '@/utils/cloudSync';
 import {
   buildLocalAiSourceAndLessonRecommendation,
   buildUnifiedTutorSystemPrompt,
+  generateLocalCoachReply,
+  isFoundationalZeroBeginner,
   rankSourcesAndPickNextLessonWithAi,
 } from '@/utils/aiTutor';
+import { createLiveVoiceController } from '@/utils/liveVoiceEngine';
 import {
   Rating,
+  SMART_PLACEMENT_QUESTIONS,
   State,
   adaptScheduleToProgress,
   addCustomResource,
@@ -23,6 +27,7 @@ import {
   applyStreakFreezeIfNeeded,
   createFsrsCardRecord,
   createInitialAppState,
+  evaluatePlacementAndReorderPlan,
   generateSchedule,
   generateWeeklyGrowthReport,
   getCurrentStreakDays,
@@ -53,6 +58,7 @@ import {
   recordQuizResult,
   recordSiteActivityEvent,
   recordVideoWatchProgress,
+  reorderPlanByLiveProgress,
   rescheduleOnDelay,
   reviewFsrsCardInState,
   sanitizeStudyTelemetry,
@@ -2141,5 +2147,183 @@ describe('In-App AI Source Ranking & Next Lesson Picker', () => {
     expect(evolved.evolved).toBe(true);
     expect(evolved.nextLevel).toBe('A2-B1');
     expect(evolved.state.settings.currentLevel).toBe('A2-B1');
+  });
+});
+
+describe('A0 Foundational Zero Pedagogy, Smart Placement & Live Plan Reordering', () => {
+  it('marks Lessons 1-3 as A0 listen-only & foundational-zero with A-Z vowel and single starter word drills', () => {
+    expect(INTERACTIVE_LESSONS[0].cefrLevel).toBe('A0');
+    expect(INTERACTIVE_LESSONS[0].isListenOnlyStage3).toBe(true);
+    expect(INTERACTIVE_LESSONS[0].isFoundationalZero).toBe(true);
+    expect(INTERACTIVE_LESSONS[1].isListenOnlyStage3).toBe(true);
+    expect(INTERACTIVE_LESSONS[1].isFoundationalZero).toBe(true);
+    expect(INTERACTIVE_LESSONS[2].isListenOnlyStage3).toBe(true);
+    expect(INTERACTIVE_LESSONS[2].isFoundationalZero).toBe(true);
+    expect(INTERACTIVE_LESSONS[3].isListenOnlyStage3).toBeUndefined();
+
+    const l1Words = INTERACTIVE_LESSONS[0].vocabCards.map((c) => c.wordEn);
+    expect(l1Words).toEqual(
+      expect.arrayContaining(['A, E, I, O, U', 'Book', 'Pen', 'Name', 'Hello / Hi']),
+    );
+    expect(PHONETIC_DRILLS.some((d) => d.id === 'ph-az-vowels')).toBe(true);
+
+    const freshState = createInitialAppState({ currentLevel: 'A1-A2' });
+    expect(isFoundationalZeroBeginner(freshState, INTERACTIVE_LESSONS[0])).toBe(true);
+
+    const prompt = buildUnifiedTutorSystemPrompt({
+      state: freshState,
+      mode: 'daily_chat',
+      lesson: INTERACTIVE_LESSONS[0],
+    });
+    expect(prompt).toContain('FOUNDATIONAL ZERO (A0) STRICT RULE');
+    expect(prompt).toContain('STRICTLY FORBID open-ended English conversation questions');
+
+    const localReply = generateLocalCoachReply({
+      message: 'مرحبا',
+      state: freshState,
+      mode: 'daily_chat',
+      lesson: INTERACTIVE_LESSONS[0],
+    });
+    expect(localReply).toContain('A, E, I, O, U');
+    expect(localReply).toContain('Book');
+    expect(localReply).not.toContain('Past Simple');
+  });
+
+  it('evaluates SMART_PLACEMENT_QUESTIONS accurately for A0 zero, A2 intermediate, and B2-C1 mastery and persists via storage', () => {
+    expect(SMART_PLACEMENT_QUESTIONS).toHaveLength(8);
+    const baseState = createInitialAppState();
+
+    // Case 1: Learner picks "unknown" on Q1 -> A0 starting at Step 1 with phonics/Murad/Taleek first
+    const a0Outcome = evaluatePlacementAndReorderPlan(baseState, {
+      'pl-q1-a0-alphabet': 'unknown',
+    });
+    expect(a0Outcome.result.detectedCefr).toBe('A0');
+    expect(a0Outcome.result.detectedBand).toBe('A1-A2');
+    expect(a0Outcome.result.startingLessonOrder).toBe(1);
+    expect(a0Outcome.nextState.settings.currentLevel).toBe('A1-A2');
+    expect(a0Outcome.nextState.placementResult?.detectedCefr).toBe('A0');
+    expect(a0Outcome.nextState.lastAiBrainDecision?.headlineAr).toContain('A0');
+    expect(getLearnerProgressReport(a0Outcome.nextState).unlockedStepNumber).toBe(1);
+
+    const day1IdsA0 = a0Outcome.nextState.tasks
+      .filter((t) => t.dayIndex === 1)
+      .map((t) => t.resourceId)
+      .filter(Boolean);
+    expect(day1IdsA0).toEqual(
+      expect.arrayContaining(['res-zamerican-letters']),
+    );
+
+    // Storage round-trip keeps placementResult & smartPlanNotesAr intact
+    const memStorage = createMemoryStorage();
+    saveAppState(a0Outcome.nextState, memStorage);
+    const reloaded = loadAppState(memStorage);
+    expect(reloaded.placementResult?.detectedCefr).toBe('A0');
+    expect((reloaded.smartPlanNotesAr ?? []).length).toBeGreaterThan(0);
+
+    // Case 2: Passes Q1-Q4, misses Q5 (past tense) -> A2-B1 starting at Step 8
+    const a2Answers: Record<string, number | 'unknown'> = {};
+    SMART_PLACEMENT_QUESTIONS.slice(0, 4).forEach((q) => {
+      a2Answers[q.id] = q.correctIndex;
+    });
+    a2Answers['pl-q5-a2-past'] = 0; // wrong 'goed'
+    const a2Outcome = evaluatePlacementAndReorderPlan(baseState, a2Answers);
+    expect(a2Outcome.result.detectedCefr).toBe('A2');
+    expect(a2Outcome.result.detectedBand).toBe('A2-B1');
+    expect(a2Outcome.result.startingLessonOrder).toBe(8);
+    expect(getLearnerProgressReport(a2Outcome.nextState).unlockedStepNumber).toBe(8);
+
+    // Case 3: Passes all 8 questions -> B2-C1 with all 12 core lessons unlocked
+    const allCorrect: Record<string, number> = {};
+    SMART_PLACEMENT_QUESTIONS.forEach((q) => {
+      allCorrect[q.id] = q.correctIndex;
+    });
+    const b2Outcome = evaluatePlacementAndReorderPlan(baseState, allCorrect);
+    expect(b2Outcome.result.detectedBand).toBe('B2-C1');
+    expect(b2Outcome.result.correctCount).toBe(8);
+    expect(getLearnerProgressReport(b2Outcome.nextState).completedStepsCount).toBe(12);
+  });
+
+  it('reorders incomplete tasks non-randomly via reorderPlanByLiveProgress based on telemetry, quizzes, pronunciation, and lessonGates', () => {
+    let state = createInitialAppState({ currentLevel: 'A1-A2' });
+    // Complete one task first to ensure completed tasks stay untouched
+    const firstTaskId = state.tasks[0].id;
+    state = toggleTaskStatus(state, firstTaskId, 'completed');
+    const completedSnapshot = state.tasks.find((t) => t.id === firstTaskId)!;
+
+    // Pick a lower-priority task deep in the schedule and simulate partial watch + active lesson gate + weak quiz
+    const deepVideoTask = [...state.tasks]
+      .reverse()
+      .find((t) => t.status === 'pending' && Boolean(t.resourceId));
+    expect(deepVideoTask).toBeDefined();
+    const targetResId = deepVideoTask!.resourceId!;
+
+    state = recordVideoWatchProgress(state, {
+      resourceId: targetResId,
+      titleAr: deepVideoTask!.titleAr,
+      lastPositionSec: 180,
+      durationSec: 600,
+      deltaWatchedSeconds: 180,
+    });
+    state = recordPronunciationScore(state, 'ph-p-b', 45);
+    state = recordChallengeCompletion(state, 'mc-a0-intro', 60, 25, 'تحدي البداية');
+    state = recordQuizResult(state, {
+      quizId: 'quiz-a0-alphabet-greetings',
+      completed: false,
+      bestScorePct: 50,
+      lastScorePct: 50,
+      attemptsCount: 1,
+      lastAttemptAt: '2026-11-28T11:00:00Z',
+      wrongQuestionIds: ['q1'],
+    });
+    state = updateLessonStageGate(state, 'lesson-1-alphabet-greetings', {
+      videoWatchedPct: 50,
+      workbookStudied: true,
+    });
+
+    const { nextState, summaryAr } = reorderPlanByLiveProgress(state);
+    expect(summaryAr).toContain('إعادة ترتيب');
+    expect(nextState.lastAiBrainDecision?.model).toBe('live-progress-rebalancer-v1');
+
+    // Completed task preserved on its original day & slot
+    const preservedCompleted = nextState.tasks.find((t) => t.id === firstTaskId);
+    expect(preservedCompleted?.status).toBe('completed');
+    expect(preservedCompleted?.dayIndex).toBe(completedSnapshot.dayIndex);
+    expect(preservedCompleted?.slot).toBe(completedSnapshot.slot);
+
+    // Partially watched resource was promoted ahead to the earliest incomplete day
+    const movedVideoTask = nextState.tasks.find(
+      (t) => t.resourceId === targetResId && t.status !== 'completed',
+    );
+    expect(movedVideoTask).toBeDefined();
+    expect(movedVideoTask!.dayIndex).toBeLessThan(deepVideoTask!.dayIndex);
+    expect(movedVideoTask!.planMatchReasonAr).toContain('استكمال فيديو بدأته بالفعل');
+  });
+
+  it('forces liveVoiceEngine Track 2 opening greeting on Lesson 1 to echo letter sounds & single starter words without open-ended conversation', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ ok: false, configured: false }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const controller = createLiveVoiceController({
+        state: createInitialAppState({ currentLevel: 'A1-A2' }),
+        lesson: INTERACTIVE_LESSONS[0],
+        mode: 'daily_chat',
+      });
+      await controller.start();
+      const turns = controller.getTranscript();
+      await controller.stop();
+
+      expect(turns.length).toBeGreaterThanOrEqual(1);
+      expect(turns[0].textEn).toContain('Book');
+      expect(turns[0].textEn).toContain('Pen');
+      expect(turns[0].textAr).toContain('أصوات الحروف');
+      expect(turns[0].textEn).not.toContain('say one sentence');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

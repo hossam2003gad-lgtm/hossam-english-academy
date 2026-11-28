@@ -55,7 +55,11 @@ import { requestAiTutorChat } from '@/utils/aiTutor';
 import { isCapstoneUnlocked, isCheckpointUnlocked } from '@/utils/scheduler';
 import { EnglishQuestionHeader } from '@/components/EnglishQuestionHeader';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
-import { startQuizGuidedTour } from '@/utils/guidedTour';
+import {
+  hasSeenGuidedTour,
+  isGuidedTourActive,
+  startQuizGuidedTour,
+} from '@/utils/guidedTour';
 
 export type AssessmentPyramidMode = 'units' | 'checkpoints' | 'capstone';
 
@@ -938,6 +942,151 @@ function QuestionInteractionCard({
 // 4-Section Level Capstone Exam Runner (Listening + Reading + Oral AI + Written)
 // ===========================================================================
 
+interface CapstoneMcqSectionStepperProps {
+  questions: McqQuestion[];
+  questionIdx: number;
+  onChangeIdx: (idx: number) => void;
+  attempts: Record<string, QuestionAttempt>;
+  onAnswer: (q: McqQuestion, optIdx: number) => void;
+  prefix: 'L' | 'R';
+  effectiveAudio: AudioSettings;
+}
+
+function CapstoneMcqSectionStepper({
+  questions,
+  questionIdx,
+  onChangeIdx,
+  attempts,
+  onAnswer,
+  prefix,
+  effectiveAudio,
+}: CapstoneMcqSectionStepperProps) {
+  const safeIdx = Math.max(0, Math.min(questionIdx, Math.max(0, questions.length - 1)));
+  const q = questions[safeIdx];
+  if (!q) return null;
+
+  const firstUnanswered = questions.findIndex((item) => !attempts[item.id]?.answered);
+  const furthestUnlocked = firstUnanswered === -1 ? questions.length - 1 : firstUnanswered;
+  const att = attempts[q.id];
+  const answered = Boolean(att?.answered);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums text-xs">
+          السؤال {safeIdx + 1} من {questions.length}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {questions.map((item, idx) => {
+            const itemAtt = attempts[item.id];
+            const locked = idx > furthestUnlocked;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={locked}
+                data-locked={locked ? 'true' : undefined}
+                onClick={() => onChangeIdx(idx)}
+                className={`studio-btn min-h-[36px] min-w-[38px] py-1 px-2.5 text-xs font-bold tabular-nums ${
+                  itemAtt?.answered
+                    ? itemAtt.isCorrect
+                      ? 'bg-success-tint text-success border-success-border'
+                      : 'bg-danger-tint text-danger border-danger-border'
+                    : idx === safeIdx
+                      ? 'studio-btn-primary'
+                      : ''
+                }`}
+              >
+                {locked ? <Lock className="h-3 w-3" aria-hidden="true" /> : null}
+                <span>{idx + 1}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-border-hairline bg-surface p-4 space-y-3">
+        <EnglishQuestionHeader
+          compact
+          questionNumberLabel={`${prefix}${safeIdx + 1}.`}
+          questionEn={getQuestionEnText(q)}
+          promptAr={q.promptAr}
+          hintEn={q.hintEn}
+          audio={effectiveAudio}
+          resetKey={q.id}
+        />
+
+        <div className="space-y-2">
+          {q.options.map((opt, optIdx) => {
+            const isSelected = att?.selectedOptionIndex === optIdx;
+            const isRight = optIdx === q.correctIndex;
+            return (
+              <button
+                key={optIdx}
+                type="button"
+                disabled={answered}
+                onClick={() => onAnswer(q, optIdx)}
+                className={`studio-card w-full min-h-[44px] p-3 flex items-center justify-between gap-2 text-start ${
+                  answered
+                    ? isRight
+                      ? 'border-success bg-success-tint/55'
+                      : isSelected
+                        ? 'border-danger bg-danger-tint/55'
+                        : 'bg-surface-muted/60'
+                    : 'studio-card-interactive bg-surface'
+                }`}
+              >
+                <span dir="ltr" className="text-sm font-latin font-semibold text-ink">
+                  <bdi dir="ltr">{opt}</bdi>
+                </span>
+                {answered && isRight ? (
+                  <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
+                ) : answered && isSelected ? (
+                  <XCircle className="h-4 w-4 text-danger shrink-0" aria-hidden="true" />
+                ) : !answered && optIdx < 4 ? (
+                  <KeycapHint label={String(optIdx + 1)} />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {answered ? (
+          <p className="text-xs text-ink-muted bg-surface-muted/50 rounded-lg p-2.5">
+            {q.explanationAr}
+          </p>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-hairline">
+          <button
+            type="button"
+            disabled={safeIdx === 0}
+            onClick={() => onChangeIdx(Math.max(0, safeIdx - 1))}
+            className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+          >
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>السؤال السابق</span>
+          </button>
+
+          {safeIdx < questions.length - 1 ? (
+            <button
+              type="button"
+              disabled={!answered}
+              onClick={() => onChangeIdx(Math.min(questions.length - 1, safeIdx + 1))}
+              className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3.5 text-xs"
+            >
+              {!answered ? <Lock className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+              <span>السؤال التالي</span>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              {answered ? <KeycapHint label="Enter" onPrimary /> : null}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CapstoneExamRunner({
   exam,
   effectiveAudio,
@@ -955,11 +1104,13 @@ function CapstoneExamRunner({
 }) {
   const [sectionIdx, setSectionIdx] = useState<1 | 2 | 3 | 4 | 5>(1);
 
-  // Section 1: Listening MCQs
+  // Section 1: Listening MCQs (one at a time)
+  const [listeningIdx, setListeningIdx] = useState(0);
   const [listeningAttempts, setListeningAttempts] = useState<Record<string, QuestionAttempt>>({});
   const [showTranscript, setShowTranscript] = useState(false);
 
-  // Section 2: Reading MCQs
+  // Section 2: Reading MCQs (one at a time)
+  const [readingIdx, setReadingIdx] = useState(0);
   const [readingAttempts, setReadingAttempts] = useState<Record<string, QuestionAttempt>>({});
 
   // Section 3: Oral AI Discussion
@@ -996,8 +1147,10 @@ function CapstoneExamRunner({
     stopSpeaking();
     recognitionRef.current?.stop();
     setSectionIdx(1);
+    setListeningIdx(0);
     setListeningAttempts({});
     setShowTranscript(false);
+    setReadingIdx(0);
     setReadingAttempts({});
     setOralTurn1('');
     setOralTurn2('');
@@ -1311,12 +1464,24 @@ function CapstoneExamRunner({
     Boolean,
   ).length;
 
-  const activeListeningMcq = listeningQs.find(
-    (q) => !listeningAttempts[q.id]?.answered,
+  const safeListeningIdx = Math.max(
+    0,
+    Math.min(listeningIdx, Math.max(0, listeningQs.length - 1)),
   );
-  const activeReadingMcq = readingQs.find(
-    (q) => !readingAttempts[q.id]?.answered,
+  const safeReadingIdx = Math.max(
+    0,
+    Math.min(readingIdx, Math.max(0, readingQs.length - 1)),
   );
+  const currentListeningMcq = listeningQs[safeListeningIdx];
+  const currentReadingMcq = readingQs[safeReadingIdx];
+  const activeListeningMcq =
+    currentListeningMcq && !listeningAttempts[currentListeningMcq.id]?.answered
+      ? currentListeningMcq
+      : undefined;
+  const activeReadingMcq =
+    currentReadingMcq && !readingAttempts[currentReadingMcq.id]?.answered
+      ? currentReadingMcq
+      : undefined;
 
   const handleCapstoneMcqAnswer = (
     q: McqQuestion,
@@ -1407,6 +1572,10 @@ function CapstoneExamRunner({
     writtenDone: boolean;
     activeListeningMcq?: McqQuestion;
     activeReadingMcq?: McqQuestion;
+    currentListeningAnswered: boolean;
+    hasNextListening: boolean;
+    currentReadingAnswered: boolean;
+    hasNextReading: boolean;
     currentWrittenQ?: QuizQuestion;
     currentWrittenAnswered: boolean;
     hasNextWritten: boolean;
@@ -1419,6 +1588,8 @@ function CapstoneExamRunner({
     submitWrittenFix: (q: FixQuestion) => void;
     submitWrittenFill: (q: FillQuestion) => void;
     saveWrittenInterview: (q: InterviewPromptQuestion) => void;
+    advanceListeningQuestion: () => void;
+    advanceReadingQuestion: () => void;
     advanceSection: (next: 1 | 2 | 3 | 4) => void;
     advanceWrittenQuestion: () => void;
     finalizeCapstone: () => void;
@@ -1432,6 +1603,14 @@ function CapstoneExamRunner({
     writtenDone,
     activeListeningMcq,
     activeReadingMcq,
+    currentListeningAnswered: Boolean(
+      currentListeningMcq && listeningAttempts[currentListeningMcq.id]?.answered,
+    ),
+    hasNextListening: safeListeningIdx < listeningQs.length - 1,
+    currentReadingAnswered: Boolean(
+      currentReadingMcq && readingAttempts[currentReadingMcq.id]?.answered,
+    ),
+    hasNextReading: safeReadingIdx < readingQs.length - 1,
     currentWrittenQ,
     currentWrittenAnswered: Boolean(
       currentWrittenQ && writtenAttempts[currentWrittenQ.id]?.answered,
@@ -1449,6 +1628,8 @@ function CapstoneExamRunner({
     submitWrittenFix: handleCapstoneWrittenFix,
     submitWrittenFill: handleCapstoneWrittenFill,
     saveWrittenInterview: (q) => handleCapstoneWrittenInterview(q),
+    advanceListeningQuestion: () => setListeningIdx((p) => p + 1),
+    advanceReadingQuestion: () => setReadingIdx((p) => p + 1),
     advanceSection: (next) => setSectionIdx(next),
     advanceWrittenQuestion: () => setWrittenIdx((p) => p + 1),
     finalizeCapstone: handleFinalizeCapstone,
@@ -1497,15 +1678,29 @@ function CapstoneExamRunner({
         if (isEditableQuizTarget(e.target) || isInteractiveQuizControl(e.target)) {
           return;
         }
-        if (ctx.sectionIdx === 1 && ctx.listeningDone) {
-          e.preventDefault();
-          ctx.advanceSection(2);
-          return;
+        if (ctx.sectionIdx === 1) {
+          if (ctx.currentListeningAnswered && ctx.hasNextListening) {
+            e.preventDefault();
+            ctx.advanceListeningQuestion();
+            return;
+          }
+          if (ctx.listeningDone) {
+            e.preventDefault();
+            ctx.advanceSection(2);
+            return;
+          }
         }
-        if (ctx.sectionIdx === 2 && ctx.readingDone) {
-          e.preventDefault();
-          ctx.advanceSection(3);
-          return;
+        if (ctx.sectionIdx === 2) {
+          if (ctx.currentReadingAnswered && ctx.hasNextReading) {
+            e.preventDefault();
+            ctx.advanceReadingQuestion();
+            return;
+          }
+          if (ctx.readingDone) {
+            e.preventDefault();
+            ctx.advanceSection(3);
+            return;
+          }
         }
         if (ctx.sectionIdx === 3 && ctx.oralDone) {
           e.preventDefault();
@@ -1689,89 +1884,22 @@ function CapstoneExamRunner({
             ) : null}
           </div>
 
-          <div className="space-y-5">
-            {listeningQs.map((q, idx) => {
-              const att = listeningAttempts[q.id];
-              const unlocked =
-                idx === 0 || Boolean(listeningAttempts[listeningQs[idx - 1].id]?.answered);
-              return (
-                <div
-                  key={q.id}
-                  className={`rounded-2xl border p-4 space-y-3 ${
-                    unlocked
-                      ? 'border-border-hairline bg-surface'
-                      : 'studio-card-locked p-4'
-                  }`}
-                >
-                  {!unlocked ? (
-                    <p className="text-xs font-bold text-ink-muted flex items-center gap-1.5">
-                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>السؤال {idx + 1} مقفول حتى إجابة السؤال السابق.</span>
-                    </p>
-                  ) : (
-                    <>
-                      <EnglishQuestionHeader
-                        compact
-                        questionNumberLabel={`L${idx + 1}.`}
-                        questionEn={getQuestionEnText(q)}
-                        promptAr={q.promptAr}
-                        hintEn={q.hintEn}
-                        audio={effectiveAudio}
-                        resetKey={q.id}
-                      />
-                      <div className="space-y-2">
-                        {q.options.map((opt, optIdx) => {
-                          const answered = Boolean(att?.answered);
-                          const isSelected = att?.selectedOptionIndex === optIdx;
-                          const isRight = optIdx === q.correctIndex;
-                          return (
-                            <button
-                              key={optIdx}
-                              type="button"
-                              disabled={answered}
-                              onClick={() =>
-                                handleCapstoneMcqAnswer(
-                                  q,
-                                  optIdx,
-                                  listeningAttempts,
-                                  setListeningAttempts,
-                                )
-                              }
-                              className={`studio-card w-full min-h-[44px] p-3 flex items-center justify-between gap-2 text-start ${
-                                answered
-                                  ? isRight
-                                    ? 'border-success bg-success-tint/55'
-                                    : isSelected
-                                      ? 'border-danger bg-danger-tint/55'
-                                      : 'bg-surface-muted/60'
-                                  : 'studio-card-interactive bg-surface'
-                              }`}
-                            >
-                              <span dir="ltr" className="text-sm font-latin font-semibold text-ink">
-                                <bdi dir="ltr">{opt}</bdi>
-                              </span>
-                              {answered && isRight ? (
-                                <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
-                              ) : answered && isSelected ? (
-                                <XCircle className="h-4 w-4 text-danger shrink-0" aria-hidden="true" />
-                              ) : !answered && activeListeningMcq?.id === q.id && optIdx < 4 ? (
-                                <KeycapHint label={String(optIdx + 1)} />
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {att?.answered ? (
-                        <p className="text-xs text-ink-muted bg-surface-muted/50 rounded-lg p-2.5">
-                          {q.explanationAr}
-                        </p>
-                      ) : null}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <CapstoneMcqSectionStepper
+            questions={listeningQs}
+            questionIdx={safeListeningIdx}
+            onChangeIdx={setListeningIdx}
+            attempts={listeningAttempts}
+            onAnswer={(q, optIdx) =>
+              handleCapstoneMcqAnswer(
+                q,
+                optIdx,
+                listeningAttempts,
+                setListeningAttempts,
+              )
+            }
+            prefix="L"
+            effectiveAudio={effectiveAudio}
+          />
 
           <div className="flex justify-end pt-2 border-t border-border-hairline">
             <button
@@ -1832,89 +1960,22 @@ function CapstoneExamRunner({
             </p>
           </article>
 
-          <div className="space-y-5">
-            {readingQs.map((q, idx) => {
-              const att = readingAttempts[q.id];
-              const unlocked =
-                idx === 0 || Boolean(readingAttempts[readingQs[idx - 1].id]?.answered);
-              return (
-                <div
-                  key={q.id}
-                  className={`rounded-2xl border p-4 space-y-3 ${
-                    unlocked
-                      ? 'border-border-hairline bg-surface'
-                      : 'studio-card-locked p-4'
-                  }`}
-                >
-                  {!unlocked ? (
-                    <p className="text-xs font-bold text-ink-muted flex items-center gap-1.5">
-                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>السؤال {idx + 1} مقفول حتى إجابة السؤال السابق.</span>
-                    </p>
-                  ) : (
-                    <>
-                      <EnglishQuestionHeader
-                        compact
-                        questionNumberLabel={`R${idx + 1}.`}
-                        questionEn={getQuestionEnText(q)}
-                        promptAr={q.promptAr}
-                        hintEn={q.hintEn}
-                        audio={effectiveAudio}
-                        resetKey={q.id}
-                      />
-                      <div className="space-y-2">
-                        {q.options.map((opt, optIdx) => {
-                          const answered = Boolean(att?.answered);
-                          const isSelected = att?.selectedOptionIndex === optIdx;
-                          const isRight = optIdx === q.correctIndex;
-                          return (
-                            <button
-                              key={optIdx}
-                              type="button"
-                              disabled={answered}
-                              onClick={() =>
-                                handleCapstoneMcqAnswer(
-                                  q,
-                                  optIdx,
-                                  readingAttempts,
-                                  setReadingAttempts,
-                                )
-                              }
-                              className={`studio-card w-full min-h-[44px] p-3 flex items-center justify-between gap-2 text-start ${
-                                answered
-                                  ? isRight
-                                    ? 'border-success bg-success-tint/55'
-                                    : isSelected
-                                      ? 'border-danger bg-danger-tint/55'
-                                      : 'bg-surface-muted/60'
-                                  : 'studio-card-interactive bg-surface'
-                              }`}
-                            >
-                              <span dir="ltr" className="text-sm font-latin font-semibold text-ink">
-                                <bdi dir="ltr">{opt}</bdi>
-                              </span>
-                              {answered && isRight ? (
-                                <CheckCircle2 className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
-                              ) : answered && isSelected ? (
-                                <XCircle className="h-4 w-4 text-danger shrink-0" aria-hidden="true" />
-                              ) : !answered && activeReadingMcq?.id === q.id && optIdx < 4 ? (
-                                <KeycapHint label={String(optIdx + 1)} />
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {att?.answered ? (
-                        <p className="text-xs text-ink-muted bg-surface-muted/50 rounded-lg p-2.5">
-                          {q.explanationAr}
-                        </p>
-                      ) : null}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <CapstoneMcqSectionStepper
+            questions={readingQs}
+            questionIdx={safeReadingIdx}
+            onChangeIdx={setReadingIdx}
+            attempts={readingAttempts}
+            onAnswer={(q, optIdx) =>
+              handleCapstoneMcqAnswer(
+                q,
+                optIdx,
+                readingAttempts,
+                setReadingAttempts,
+              )
+            }
+            prefix="R"
+            effectiveAudio={effectiveAudio}
+          />
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-hairline">
             <button
@@ -2682,6 +2743,17 @@ export function QuizEngine({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentQuestion?.id, runNonce]);
+
+  // Auto-launch quiz guided tour once on first visit
+  useEffect(() => {
+    if (hasSeenGuidedTour('quiz_engine')) return;
+    const timer = window.setTimeout(() => {
+      if (!hasSeenGuidedTour('quiz_engine') && !isGuidedTourActive()) {
+        startQuizGuidedTour();
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Speaking countdown effect
   useEffect(() => {

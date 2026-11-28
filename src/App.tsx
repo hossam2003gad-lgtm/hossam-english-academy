@@ -19,6 +19,7 @@ import type {
   LessonDraftProgress,
   LessonStageGateState,
   PeriodicCheckpointProgress,
+  PlacementDiagnosticResult,
   PostVideoComprehensionRecord,
   QuizProgress,
   RescheduleResult,
@@ -90,6 +91,7 @@ import {
   recordTypingResult,
   recordVideoWatchProgress,
   removeCustomResource,
+  reorderPlanByLiveProgress,
   rescheduleOnDelay,
   reviewFsrsCardInState,
   saveLessonDraft,
@@ -107,6 +109,7 @@ import {
   updateSettingsAndRebalance,
   updateVideoTimeLimit,
   upsertFsrsCardInState,
+  evaluatePlacementAndReorderPlan,
   type CreateFsrsCardInput,
   type VideoWatchUpdateInput,
 } from '@/utils/scheduler';
@@ -118,7 +121,9 @@ import {
 } from '@/utils/aiTutor';
 import { CURATED_EXTERNAL_CHANNELS } from '@/data/learningLibrary';
 import {
+  dismissActiveGuidedTour,
   hasSeenGuidedTour,
+  isGuidedTourActive,
   startAppOnboardingTour,
 } from '@/utils/guidedTour';
 import {
@@ -710,7 +715,7 @@ export function App() {
     }
 
     const timerId = window.setTimeout(() => {
-      if (!hasSeenGuidedTour('app_onboarding')) {
+      if (!hasSeenGuidedTour('app_onboarding') && !isGuidedTourActive()) {
         startAppOnboardingTour();
       }
     }, 750);
@@ -1247,6 +1252,7 @@ export function App() {
   };
 
   const openSubView = (nextTab: ActiveTab, returnTo?: 'today' | 'profile') => {
+    dismissActiveGuidedTour();
     clearActiveLessonState();
     if (returnTo) {
       setSubViewReturnTab(returnTo);
@@ -1264,6 +1270,7 @@ export function App() {
   };
 
   const handleChangeTab = (nextTab: ActiveTab) => {
+    dismissActiveGuidedTour();
     clearActiveLessonState();
     if (nextTab === 'profile') {
       setProfileSubView('achievements');
@@ -1688,6 +1695,27 @@ export function App() {
     return applyRescheduleOutcome(result);
   };
 
+  const handleSubmitPlacementAnswers = (
+    answers: Record<string, number | 'unknown'>,
+  ): PlacementDiagnosticResult => {
+    const { nextState, result } = evaluatePlacementAndReorderPlan(
+      latestStateRef.current,
+      answers,
+    );
+    setState(nextState);
+    setShowRescheduleBanner(true);
+    return result;
+  };
+
+  const handleReorderPlanByProgress = (): string => {
+    const { nextState, summaryAr } = reorderPlanByLiveProgress(
+      latestStateRef.current,
+    );
+    setState(nextState);
+    setShowRescheduleBanner(true);
+    return summaryAr;
+  };
+
   const handleImportBackup = (jsonText: string): ImportBackupResult => {
     const res = importBackupJson(jsonText);
     if (res.ok) {
@@ -2019,6 +2047,8 @@ export function App() {
               logTabActivity('studio');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            onSubmitPlacementAnswers={handleSubmitPlacementAnswers}
+            onReorderPlanByProgress={handleReorderPlanByProgress}
           />
         ) : null}
 
@@ -2344,6 +2374,8 @@ export function App() {
             onToggleMoaLite={handleToggleMoaLite}
             theme={theme}
             onToggleTheme={handleToggleTheme}
+            onSubmitPlacementAnswers={handleSubmitPlacementAnswers}
+            onReorderPlanByProgress={handleReorderPlanByProgress}
           />
         ) : null}
         </>

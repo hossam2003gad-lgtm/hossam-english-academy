@@ -132,6 +132,7 @@ export interface BuildUnifiedPromptOptions {
   mode: AiTutorMode;
   taskRole?: TutorTaskRole;
   lessonContext?: StudyTask | VideoResource | null;
+  lesson?: InteractiveLesson | null;
   dailyMood?: DailyMood;
   hesitationDetected?: boolean;
   userMessage?: string;
@@ -146,6 +147,7 @@ export interface SendAiTutorOptions {
   mode: AiTutorMode;
   history?: AiChatMessage[];
   lessonContext?: StudyTask | VideoResource | null;
+  lesson?: InteractiveLesson | null;
   taskRole?: TutorTaskRole;
   moaLite?: boolean;
   dailyMood?: DailyMood;
@@ -464,6 +466,53 @@ function describeLessonContext(
 }
 
 /**
+ * Returns true when the active lesson is A0/foundational-zero OR the learner is on the
+ * starter A1-A2 track with fewer than 3 completed lessons, enforcing Arabic-guided
+ * letter sounds and 1-2 word echoes instead of open-ended conversation.
+ */
+export function isFoundationalZeroBeginner(
+  state: AppState,
+  lessonOrContext?: InteractiveLesson | StudyTask | VideoResource | null,
+): boolean {
+  if (lessonOrContext && 'cefrLevel' in lessonOrContext) {
+    if (
+      ('isFoundationalZero' in lessonOrContext && lessonOrContext.isFoundationalZero) ||
+      lessonOrContext.cefrLevel === 'A0'
+    ) {
+      return true;
+    }
+    if (
+      lessonOrContext.cefrLevel === 'A2' ||
+      lessonOrContext.cefrLevel === 'B1' ||
+      lessonOrContext.cefrLevel === 'B2' ||
+      lessonOrContext.cefrLevel === 'C1'
+    ) {
+      return false;
+    }
+  }
+
+  if (lessonOrContext && 'id' in lessonOrContext) {
+    const id = lessonOrContext.id;
+    if (
+      id.includes('lesson-1') ||
+      id.includes('lesson-2') ||
+      id.includes('lesson-3') ||
+      id.includes('zamerican-letters') ||
+      id.includes('rachel-alphabet') ||
+      id.includes('taleek-a0')
+    ) {
+      return true;
+    }
+  }
+
+  const completedSet = new Set(state.completedLessonIds ?? []);
+  for (const [lid, verif] of Object.entries(state.aiVerifiedLessons ?? {})) {
+    if (verif?.passed) completedSet.add(lid);
+  }
+  return state.settings.currentLevel === 'A1-A2' && completedSet.size < 3;
+}
+
+/**
  * Builds the v2 Unified Pedagogical System Prompt activating all 8 Affective Skills,
  * LearnerMemoryProfile, mood/hesitation adaptation, Hossam's personal work domains,
  * FSRS due words, and strict XML data-vs-instruction isolation.
@@ -476,10 +525,12 @@ export function buildUnifiedTutorSystemPrompt(
     mode,
     taskRole,
     lessonContext,
+    lesson,
     userMessage,
     activeWorkbookSummary,
     fsrsDueWords,
   } = options;
+  const foundationalZero = isFoundationalZeroBeginner(state, lesson ?? lessonContext);
   const userName = state.settings.userName || 'حسام';
   const level = state.settings.currentLevel || 'A2-B1';
   const goal = state.settings.learningGoal || 'daily_fluency';
@@ -594,6 +645,9 @@ export function buildUnifiedTutorSystemPrompt(
       ? `Plan evolution advisor: Hossam is ready to upgrade from ${level} to ${siteEvolution.suggestedNextLevel} — mention/encourage this progression naturally.`
       : '',
     moodGuidance,
+    foundationalZero
+      ? 'FOUNDATIONAL ZERO (A0) STRICT RULE: Hossam is at absolute-zero beginner stage (Lesson 1-3 or < 3 completed A1-A2 lessons). Teach ONLY letter sounds (A, E, I, O, U, P vs B) and 1-2 simple starter words (Book, Pen, Name, Hello) with patient Arabic explanation first. STRICTLY FORBID open-ended English conversation questions or multi-sentence prompts on Lesson 1 / A0.'
+      : '',
     'Active Affective Coaching Skills (8 Modular Skills):',
     ...activeSkillLines,
     modeDirectives[mode],
@@ -710,11 +764,13 @@ export function generateLocalCoachReply(options: {
   state: AppState;
   mode: AiTutorMode;
   lessonContext?: StudyTask | VideoResource | null;
+  lesson?: InteractiveLesson | null;
 }): string {
-  const { message, state, mode, lessonContext } = options;
+  const { message, state, mode, lessonContext, lesson } = options;
   const userName = state.settings.userName || 'حسام';
   const metrics = getScheduleMetrics(state);
   const trimmed = message.trim();
+  const foundationalZero = isFoundationalZeroBeginner(state, lesson ?? lessonContext);
 
   const guard = checkClientEducationalGuardrail(trimmed);
   if (!guard.allowed) {
@@ -791,6 +847,13 @@ export function generateLocalCoachReply(options: {
         'جرب الرد بـ: "Sure, here you go. I only have one carry-on bag."',
       ].join('\n');
     }
+    if (foundationalZero) {
+      return [
+        `أهلاً ${userName}! سنبدأ بلطف وبخطوة بسيطة بدون أي ضغط محادثة:`,
+        'Book (بوك = كتاب) · Pen (پين = قلم) · Hello (هيلّو = مرحباً)',
+        'اسمع وردد كلمة واحدة فقط الآن: Hello أو Book.',
+      ].join('\n');
+    }
     return [
       `Hi ${userName}! Nice to meet you. Tell me briefly: what did you do today, and what is your favorite hobby?`,
       '',
@@ -822,6 +885,22 @@ export function generateLocalCoachReply(options: {
         ].join('\n');
       }
     }
+  }
+
+  if (foundationalZero && mode === 'daily_chat') {
+    const cleanEcho = trimmed.toLowerCase();
+    if (/^(book|pen|name|hello|hi|a|e|i|o|u)$/i.test(cleanEcho)) {
+      return [
+        `ممتاز يا ${userName}! نطقت وكتبت "${trimmed}" بشكل صحيح.`,
+        'لنثبت الآن صوتاً وكلمة واحدة فقط: B -> Book (بوك = كتاب)، و P -> Pen (پين = قلم بنفخة هواء).',
+        'اسمع وردّد كلمة واحدة: Pen أو Name.',
+      ].join('\n');
+    }
+    return [
+      `أهلاً بك يا ${userName} في بداية التأسيس الهادئ من الصفر!`,
+      'الحروف المتحركة الخمسة: A, E, I, O, U — والكلمات المفردة الأولى: Book (كتاب)، Pen (قلم)، Name (اسم)، Hello (مرحباً).',
+      'لا داعي لتكوين جمل طويلة الآن؛ فقط اسمع وردّد كلمة واحدة: Book أو Hello.',
+    ].join('\n');
   }
 
   if (/hello|hi|hey|good morning|good evening|مرحبا|اهلا|السلام/i.test(trimmed)) {
@@ -1139,6 +1218,7 @@ export async function sendAiTutorMessage(
         state: options.state,
         mode: options.mode,
         lessonContext: options.lessonContext,
+        lesson: options.lesson,
       }),
     );
     return {
@@ -1161,6 +1241,7 @@ export async function sendAiTutorMessage(
     mode: options.mode,
     taskRole: options.taskRole,
     lessonContext: options.lessonContext,
+    lesson: options.lesson,
     dailyMood: options.dailyMood,
     hesitationDetected: options.hesitationDetected,
     userMessage: options.userMessage,
@@ -1370,6 +1451,7 @@ export async function sendAiTutorMessage(
       state: options.state,
       mode: options.mode,
       lessonContext: options.lessonContext,
+      lesson: options.lesson,
     }),
   );
   const missingKeyNote =
@@ -1877,9 +1959,13 @@ function evaluateSocraticDiscussionLocally(
       ? `حوار جيد (${scorePct}٪)، لكن لاحظنا تكرار نقطة (${allErrors[0].wrongExample} -> ${allErrors[0].fixedExample}): ${allErrors[0].explanationAr}`
       : `محاولة طيبة (${scorePct}٪). أضف جملة ثانية تستخدم فيها "${lesson.correctFormEn}" لنعتمد إتقانك للدرس.`;
 
-  const nextFollowUpEn = passed
-    ? `Awesome work, Hossam! Can you expand your answer using Answer -> Add -> Ask with one detail about your day?`
-    : `Let's try one more turn together: how would you say "${lesson.correctFormEn}" in your own words?`;
+  const nextFollowUpEn = lesson.isFoundationalZero
+    ? passed
+      ? 'Great job! Listen and repeat calmly: Book. Pen. Name. Hello!'
+      : 'No stress! Just echo one starter word with me: Book, Pen, or Hello.'
+    : passed
+      ? `Awesome work, Hossam! Can you expand your answer using Answer -> Add -> Ask with one detail about your day?`
+      : `Let's try one more turn together: how would you say "${lesson.correctFormEn}" in your own words?`;
 
   return {
     passed,

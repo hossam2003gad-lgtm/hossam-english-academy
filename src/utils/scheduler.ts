@@ -65,6 +65,8 @@ import type {
   LessonStageGateState,
   PeriodicCheckpointProgress,
   PersonalTeacherDailyPlan,
+  PlacementDiagnosticQuestion,
+  PlacementDiagnosticResult,
   PlaylistEpisode,
   PostVideoComprehensionRecord,
   Quiz,
@@ -6592,4 +6594,826 @@ export function applyPlanEvolution(state: AppState): {
     summaryAr,
     nextLevel,
   };
+}
+
+// ===========================================================================
+// V5 Intelligent Placement Test & Live-Progress Task Reordering Engine
+// ===========================================================================
+
+export const SMART_PLACEMENT_QUESTIONS: PlacementDiagnosticQuestion[] = [
+  {
+    id: 'pl-q1-a0-alphabet',
+    order: 1,
+    cefrTarget: 'A0',
+    skillTag: 'alphabet_sounds',
+    promptAr: 'السؤال ١: الحروف المتحركة الأساسية (Vowels)',
+    promptEn: 'Which 5 letters are the core English vowels?',
+    hintAr: 'هي الحروف الخمسة التي تشبه التشكيل في نطق الكلمات الإنجليزية.',
+    options: ['A, E, I, O, U', 'B, C, D, F, G', 'M, N, P, R, S'],
+    correctIndex: 0,
+    unknownLabelAr: 'لا أعرف / ابدأ من الصفر',
+    explanationAr: 'الحروف المتحركة الخمسة هي A, E, I, O, U وتتحكم في فتح ومدّ نطق الكلمات.',
+  },
+  {
+    id: 'pl-q2-a0-vocab',
+    order: 2,
+    cefrTarget: 'A0',
+    skillTag: 'basic_vocab',
+    promptAr: 'السؤال ٢: اختر الكلمة الإنجليزية التي معناها «كتاب»:',
+    promptEn: 'Choose the correct English starter word matching the Arabic meaning above:',
+    hintAr: 'كلمة تبدأ بصوت /b/ ونتعلمها في الدرس الأول.',
+    options: ['Book', 'Ball', 'Bag'],
+    correctIndex: 0,
+    unknownLabelAr: 'لا أعرف / ابدأ من الصفر',
+    explanationAr: 'Book تعني كتاب، بينما Ball كرة وBag حقيبة.',
+  },
+  {
+    id: 'pl-q3-a1-tobe',
+    order: 3,
+    cefrTarget: 'A1',
+    skillTag: 'pronouns_to_be',
+    promptAr: 'السؤال ٣: الضمائر وفعل الكينونة (Verb to be)',
+    promptEn: "Choose the correct verb: 'She ___ a student.'",
+    hintAr: 'الضمير المفرد She يأخذ فعل الكينونة الخاص بالمفرد.',
+    options: ['am', 'is', 'are'],
+    correctIndex: 1,
+    unknownLabelAr: 'لا أعرف / ابدأ من الصفر',
+    explanationAr: 'مع He و She و It نستخدم is دائماً، ومع I نستخدم am، ومع You/We/They نستخدم are.',
+  },
+  {
+    id: 'pl-q4-a1-present',
+    order: 4,
+    cefrTarget: 'A1',
+    skillTag: 'present_simple',
+    promptAr: 'السؤال ٤: المضارع البسيط والسؤال بـ Do / Does',
+    promptEn: "Choose the correct question starter: '___ he work in Cairo?'",
+    hintAr: 'مع الفاعل المفرد he والفعل الأساسي work نستخدم أداة السؤال المناسبة.',
+    options: ['Do', 'Does', 'Is'],
+    correctIndex: 1,
+    unknownLabelAr: 'لا أعرف / ابدأ من الصفر',
+    explanationAr: 'للسؤال عن فعل أساسي (work) مع he أو she نستخدم Does وليس Do أو Is.',
+  },
+  {
+    id: 'pl-q5-a2-past',
+    order: 5,
+    cefrTarget: 'A2',
+    skillTag: 'past_simple',
+    promptAr: 'السؤال ٥: الأفعال الشاذة في الماضي البسيط',
+    promptEn: "What is the past tense of 'go' in 'Yesterday I ___ to work'?",
+    hintAr: 'الفعل go من الأفعال الشاذة في الماضي ولا يأخذ -ed.',
+    options: ['goed', 'went', 'gone'],
+    correctIndex: 1,
+    unknownLabelAr: 'لا أعرف / ابدأ من الصفر',
+    explanationAr: 'الماضي البسيط من go هو went، أما gone فهي التصريف الثالث.',
+  },
+  {
+    id: 'pl-q6-b1-connectors',
+    order: 6,
+    cefrTarget: 'B1',
+    skillTag: 'connectors',
+    promptAr: 'السؤال ٦: أدوات الربط والتعبير عن التناقض',
+    promptEn: "Complete naturally: '___ it was raining, we walked to the meeting.'",
+    hintAr: 'نحتاج أداة ربط تأتي قبل جملة كاملة (فاعل + فعل) بمعنى «بالرغم من».',
+    options: ['Because', 'Although', 'Despite of'],
+    correctIndex: 1,
+    unknownLabelAr: 'لا أعرف / ابدأ من الصفر',
+    explanationAr: 'Although تتبعها جملة كاملة للتعبير عن التناقض، بينما Despite لا تأخذ of.',
+  },
+  {
+    id: 'pl-q7-b1-listening',
+    order: 7,
+    cefrTarget: 'B1',
+    skillTag: 'listening_comprehension',
+    promptAr: 'السؤال ٧: فهم الكلام السريع المترابط (Connected Speech)',
+    promptEn: "In natural spoken English, what does 'Couldja send me the file?' mean?",
+    hintAr: 'في الكلام السريع يندمج صوت /d/ في could مع /j/ في you.',
+    options: [
+      'Did you send the file yesterday?',
+      'Could you send me the file?',
+      'Should I delete the file?',
+    ],
+    correctIndex: 1,
+    unknownLabelAr: 'لا أعرف / ابدأ من الصفر',
+    explanationAr: 'يدمج المتحدثون الأصليون Could + you إلى Couldja في الكلام الطبيعي السريع.',
+  },
+  {
+    id: 'pl-q8-b2-fluency',
+    order: 8,
+    cefrTarget: 'B2',
+    skillTag: 'fluency_modal',
+    promptAr: 'السؤال ٨: الطلاقة المهنية والمبني للمجهول (B2)',
+    promptEn: "Choose the accurate B2 sentence: 'The final report ___ submitted by Friday.'",
+    hintAr: 'التقرير يُقدَّم (مبني للمجهول) بعد الفعل الناقص must.',
+    options: ['must be', 'must', 'must is'],
+    correctIndex: 0,
+    unknownLabelAr: 'لا أعرف / ابدأ من الصفر',
+    explanationAr: 'بعد الأفعال الناقصة مثل must في المبني للمجهول نستخدم be + التصريف الثالث: must be submitted.',
+  },
+];
+
+interface TaskReorderScore {
+  score: number;
+  reasonAr?: string;
+  priority?: TaskPriority;
+}
+
+function reorderIncompleteTasksByScorer(
+  tasks: StudyTask[],
+  scoreTask: (task: StudyTask) => TaskReorderScore,
+): StudyTask[] {
+  const completed: StudyTask[] = [];
+  const incomplete: StudyTask[] = [];
+
+  for (const task of tasks) {
+    if (task.status === 'completed') {
+      completed.push(task);
+    } else {
+      incomplete.push(task);
+    }
+  }
+
+  if (incomplete.length <= 1) {
+    return sortTasksChronologically(tasks);
+  }
+
+  const orderedSlots = [...incomplete]
+    .sort((a, b) => {
+      if (a.dayIndex !== b.dayIndex) return a.dayIndex - b.dayIndex;
+      const slotDiff = SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot);
+      if (slotDiff !== 0) return slotDiff;
+      return a.id.localeCompare(b.id);
+    })
+    .map((t) => ({
+      dayIndex: t.dayIndex,
+      scheduledDate: t.scheduledDate,
+      slot: t.slot,
+    }));
+
+  const scored = incomplete
+    .map((task) => {
+      const meta = scoreTask(task);
+      const effectivePriority = meta.priority ?? task.priority;
+      return {
+        task,
+        score: meta.score,
+        reasonAr: meta.reasonAr,
+        effectivePriority,
+      };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const prioDiff =
+        PRIORITY_WEIGHT[a.effectivePriority] - PRIORITY_WEIGHT[b.effectivePriority];
+      if (prioDiff !== 0) return prioDiff;
+      const kindDiff = KIND_ORDER[a.task.kind] - KIND_ORDER[b.task.kind];
+      if (kindDiff !== 0) return kindDiff;
+      return a.task.id.localeCompare(b.task.id);
+    });
+
+  const reassigned = scored.map((entry, idx) => {
+    const slotTarget = orderedSlots[idx];
+    const nextScore = Math.max(0, Math.min(100, Math.round(entry.score)));
+    return {
+      ...entry.task,
+      dayIndex: slotTarget.dayIndex,
+      scheduledDate: slotTarget.scheduledDate,
+      slot: slotTarget.slot,
+      priority: entry.effectivePriority,
+      planSuitabilityScore: nextScore,
+      planMatchReasonAr: entry.reasonAr ?? entry.task.planMatchReasonAr,
+    };
+  });
+
+  return sortTasksChronologically([...completed, ...reassigned]);
+}
+
+const PLACEMENT_AUTO_VERIFIED_TAG = 'placement-auto-verified';
+
+function applyStartingStepUnlock(
+  state: AppState,
+  startingLessonOrder: number,
+  markAllCoreDone: boolean,
+): Pick<AppState, 'completedLessonIds' | 'aiVerifiedLessons'> {
+  const ordered = [...INTERACTIVE_LESSONS].sort((a, b) => a.orderIndex - b.orderIndex);
+  const completedSet = new Set(state.completedLessonIds ?? []);
+  const verifiedMap: Record<string, AiLessonVerification> = {
+    ...(state.aiVerifiedLessons ?? {}),
+  };
+
+  for (const lesson of ordered) {
+    const existing = verifiedMap[lesson.id];
+    const isPlacementAuto =
+      existing?.studentAnswerEn === PLACEMENT_AUTO_VERIFIED_TAG;
+    const shouldPreVerify =
+      markAllCoreDone || lesson.orderIndex < startingLessonOrder;
+
+    if (shouldPreVerify) {
+      completedSet.add(lesson.id);
+      if (!existing?.passed) {
+        verifiedMap[lesson.id] = {
+          lessonId: lesson.id,
+          passed: true,
+          scorePct: 85,
+          feedbackAr:
+            'تم اجتياز هذه الخطوة تلقائياً بناءً على إجاباتك الصحيحة في اختبار تحديد المستوى الذكي.',
+          correctedEn: lesson.correctFormEn,
+          studentAnswerEn: PLACEMENT_AUTO_VERIFIED_TAG,
+          verifiedAt: new Date().toISOString(),
+        };
+      }
+    } else if (isPlacementAuto) {
+      delete verifiedMap[lesson.id];
+      completedSet.delete(lesson.id);
+    }
+  }
+
+  return {
+    completedLessonIds: Array.from(completedSet),
+    aiVerifiedLessons: verifiedMap,
+  };
+}
+
+export function sanitizePlacementDiagnosticResult(
+  raw: unknown,
+): PlacementDiagnosticResult | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const validBands: EnglishLevel[] = ['A1-A2', 'A2-B1', 'B1-B2', 'B2-C1'];
+  const validCefrs: CefrLevel[] = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1'];
+  const detectedBand = validBands.includes(obj.detectedBand as EnglishLevel)
+    ? (obj.detectedBand as EnglishLevel)
+    : 'A1-A2';
+  const detectedCefr = validCefrs.includes(obj.detectedCefr as CefrLevel)
+    ? (obj.detectedCefr as CefrLevel)
+    : 'A0';
+  if (typeof obj.diagnosisSummaryAr !== 'string') return undefined;
+
+  return {
+    completedAt:
+      typeof obj.completedAt === 'string'
+        ? obj.completedAt
+        : new Date().toISOString(),
+    detectedBand,
+    detectedCefr,
+    startingLessonOrder:
+      typeof obj.startingLessonOrder === 'number' &&
+      Number.isFinite(obj.startingLessonOrder)
+        ? Math.max(1, Math.min(12, Math.round(obj.startingLessonOrder)))
+        : 1,
+    firstWeaknessQuestionId:
+      typeof obj.firstWeaknessQuestionId === 'string'
+        ? obj.firstWeaknessQuestionId
+        : undefined,
+    correctCount:
+      typeof obj.correctCount === 'number' && Number.isFinite(obj.correctCount)
+        ? Math.max(0, Math.round(obj.correctCount))
+        : 0,
+    unknownCount:
+      typeof obj.unknownCount === 'number' && Number.isFinite(obj.unknownCount)
+        ? Math.max(0, Math.round(obj.unknownCount))
+        : 0,
+    totalQuestions:
+      typeof obj.totalQuestions === 'number' && Number.isFinite(obj.totalQuestions)
+        ? Math.max(1, Math.round(obj.totalQuestions))
+        : SMART_PLACEMENT_QUESTIONS.length,
+    recommendedFocusAr:
+      typeof obj.recommendedFocusAr === 'string' ? obj.recommendedFocusAr : '',
+    diagnosisSummaryAr: obj.diagnosisSummaryAr,
+    prioritizedTrackIds: Array.isArray(obj.prioritizedTrackIds)
+      ? obj.prioritizedTrackIds.filter((id): id is string => typeof id === 'string')
+      : [],
+  };
+}
+
+/**
+ * Evaluates the 8-question Smart Placement Test, determines Hossam's exact starting CEFR
+ * band & lesson step, activates matched tracks, and intelligently reorders incomplete
+ * schedule tasks (putting A0 phonics/alphabet/Murad/Taleek FIRST when needed, or
+ * listening/fluency FIRST for higher levels).
+ */
+export function evaluatePlacementAndReorderPlan(
+  state: AppState,
+  answers: Record<string, number | 'unknown'>,
+): { nextState: AppState; result: PlacementDiagnosticResult } {
+  let correctCount = 0;
+  let unknownCount = 0;
+  let firstWeakness: PlacementDiagnosticQuestion | undefined;
+
+  for (const q of SMART_PLACEMENT_QUESTIONS) {
+    const ans = answers[q.id];
+    if (ans === q.correctIndex) {
+      correctCount += 1;
+    } else {
+      if (ans === 'unknown' || ans === undefined) {
+        unknownCount += 1;
+      }
+      if (!firstWeakness) {
+        firstWeakness = q;
+      }
+    }
+  }
+
+  let detectedBand: EnglishLevel = 'B2-C1';
+  let detectedCefr: CefrLevel = 'B2';
+  let startingLessonOrder = 12;
+  let markAllCoreDone = false;
+  let recommendedFocusAr =
+    'طلاقة متقدمة: استماع أصلي غير مكتوب، بودكاست احترافي، وتواصل العمل والأعمال';
+  let prioritizedTrackIds: string[] = [
+    'res-all-ears-english-b2',
+    'res-vanessa-fast-native-b2',
+    'res-lucy-advanced-c1',
+    'res-ted-mastery-c1',
+    'res-bbc-6min-english',
+    'res-engvid-business-work',
+  ];
+
+  if (!firstWeakness) {
+    detectedBand = 'B2-C1';
+    detectedCefr = 'B2';
+    startingLessonOrder = 12;
+    markAllCoreDone = true;
+    recommendedFocusAr =
+      'أجبت عن كل الأسئلة بدقة! تركيزك الآن على البودكاست الأصلي السريع، TED، وإنجليزية العمل المتقدمة (B2-C1).';
+  } else if (
+    firstWeakness.id === 'pl-q1-a0-alphabet' ||
+    firstWeakness.id === 'pl-q2-a0-vocab'
+  ) {
+    detectedBand = 'A1-A2';
+    detectedCefr = 'A0';
+    startingLessonOrder = 1;
+    recommendedFocusAr =
+      'التأسيس الهادئ من الصفر (A0): أصوات الحروف A-Z، المتحرك والساكن، والكلمات المفردة الأولى مع زأمريكان إنجلش وطليق ومراد.';
+    prioritizedTrackIds = [
+      'res-zamerican-letters',
+      'res-zamerican-phonetics',
+      'res-taleek-a0-foundations',
+      'res-murad-highyield',
+      'res-rachel-alphabet',
+      'res-zamerican-reading',
+    ];
+  } else if (firstWeakness.id === 'pl-q3-a1-tobe') {
+    detectedBand = 'A1-A2';
+    detectedCefr = 'A1';
+    startingLessonOrder = 3;
+    recommendedFocusAr =
+      'تقوية الضمائر وفعل الكينونة (am/is/are) والأدوات ثم الانطلاق في جمل المضارع البسيط.';
+    prioritizedTrackIds = [
+      'res-taleek-a0-foundations',
+      'res-zamerican-grammar',
+      'res-murad-highyield',
+      'res-zamerican-phonetics',
+      'res-voa-lets-learn-1',
+    ];
+  } else if (firstWeakness.id === 'pl-q4-a1-present') {
+    detectedBand = 'A1-A2';
+    detectedCefr = 'A1';
+    startingLessonOrder = 5;
+    recommendedFocusAr =
+      'المضارع البسيط (Do/Does)، حروف الجر، وتنمية أذن الاستماع الأولية بمستوى A1.';
+    prioritizedTrackIds = [
+      'res-zamerican-grammar',
+      'res-zamerican-listening',
+      'res-bbc-tim-pronunciation',
+      'res-murad-highyield',
+      'res-easy-english-slow',
+    ];
+  } else if (firstWeakness.id === 'pl-q5-a2-past') {
+    detectedBand = 'A2-B1';
+    detectedCefr = 'A2';
+    startingLessonOrder = 8;
+    recommendedFocusAr =
+      'الماضي البسيط والأفعال الشاذة، محادثات المواقف اليومية، والاستماع المتدرج (A2).';
+    prioritizedTrackIds = [
+      'res-zamerican-conversation',
+      'res-zamerican-listening',
+      'res-bbc-real-easy-conversations',
+      'res-vanessa-slow-conversation',
+      'res-murad-conversations',
+    ];
+  } else if (
+    firstWeakness.id === 'pl-q6-b1-connectors' ||
+    firstWeakness.id === 'pl-q7-b1-listening'
+  ) {
+    detectedBand = 'B1-B2';
+    detectedCefr = 'B1';
+    startingLessonOrder = 11;
+    recommendedFocusAr =
+      'أدوات الربط المتقدمة، فهم الكلام المترابط السريع (Connected Speech)، والمحادثات الواقعية B1.';
+    prioritizedTrackIds = [
+      'res-bbc-6min-english',
+      'res-vanessa-speakwithme',
+      'res-ahmad-yaghi-100h',
+      'res-mmmenglish-small-talk',
+      'res-reallife-native-fluency',
+    ];
+  } else {
+    // Missed Q8 (B2) after passing A0..B1
+    detectedBand = 'B1-B2';
+    detectedCefr = 'B2';
+    startingLessonOrder = 12;
+    recommendedFocusAr =
+      'إتقان المضارع التام والانتقال إلى الطلاقة المهنية والبودكاست الأصلي (B1 -> B2).';
+    prioritizedTrackIds = [
+      'res-all-ears-english-b2',
+      'res-bbc-6min-english',
+      'res-vanessa-speakwithme',
+      'res-engvid-business-work',
+      'res-ahmad-yaghi-100h',
+    ];
+  }
+
+  const allResources = getAllAvailableResources(state.customResources);
+  const availableIdSet = new Set(allResources.map((r) => r.id));
+  const validPriorityIds = prioritizedTrackIds.filter((id) => availableIdSet.has(id));
+  const baseRecommended = getRecommendedTrackIdsForPlan(
+    { ...state.settings, currentLevel: detectedBand },
+    allResources,
+  );
+  const customIds = (state.customResources ?? []).map((r) => r.id);
+  const mergedTrackIds = Array.from(
+    new Set([...validPriorityIds, ...baseRecommended, ...customIds]),
+  );
+
+  const rebalanced = updateSettingsAndRebalance(state, {
+    currentLevel: detectedBand,
+    activeTrackIds: mergedTrackIds,
+    lockActiveTracks: false,
+  });
+
+  const priorityRankMap = new Map<string, number>();
+  validPriorityIds.forEach((id, idx) => {
+    priorityRankMap.set(id, idx);
+  });
+
+  const reorderedTasks = reorderIncompleteTasksByScorer(
+    rebalanced.state.tasks,
+    (task) => {
+      const res = task.resourceId
+        ? allResources.find((r) => r.id === task.resourceId)
+        : undefined;
+      const baseFit = res
+        ? getResourcePlanFit(res, rebalanced.state.settings).score
+        : (task.planSuitabilityScore ?? 72);
+      const priorityIdx = task.resourceId
+        ? priorityRankMap.get(task.resourceId)
+        : undefined;
+
+      let boost = 0;
+      let reasonAr = task.planMatchReasonAr;
+      let nextPriority = task.priority;
+
+      if (priorityIdx !== undefined) {
+        boost += 48 - priorityIdx * 5;
+        nextPriority = priorityIdx < 3 ? 'critical' : 'high';
+        reasonAr =
+          detectedCefr === 'A0'
+            ? `أولوية التأسيس من الصفر (ترتيب #${priorityIdx + 1} بناءً على اختبار المستوى)`
+            : `أولوية مسارك المشخّص ${detectedCefr} (ترتيب #${priorityIdx + 1})`;
+      }
+
+      if (detectedCefr === 'A0') {
+        const isA0Foundation =
+          task.id.includes('day1') ||
+          task.id.includes('a0') ||
+          res?.cefrLevel === 'A0' ||
+          res?.category === 'phonetics' ||
+          res?.category === 'foundation';
+        const isAdvancedNative =
+          res?.cefrLevel === 'B2' ||
+          res?.cefrLevel === 'C1' ||
+          res?.nativeConversationTier;
+
+        if (isA0Foundation) {
+          boost += 26;
+          if (!reasonAr || priorityIdx === undefined) {
+            reasonAr = 'تأسيس الحروف والأصوات والكلمات الأولى في بداية جدولك';
+          }
+        } else if (isAdvancedNative) {
+          boost -= 38;
+        }
+      } else {
+        const isListeningOrFluency =
+          res?.category === 'listening' ||
+          res?.category === 'conversation' ||
+          res?.category === 'shadowing' ||
+          res?.nativeConversationTier ||
+          task.kind === 'practice';
+        if (isListeningOrFluency) {
+          boost += 18;
+          if (!reasonAr || priorityIdx === undefined) {
+            reasonAr = `تعزيز الاستماع والطلاقة لمستوى ${detectedCefr}`;
+          }
+        }
+        if (res?.cefrLevel === 'A0' && (detectedCefr === 'A2' || detectedCefr === 'B1' || detectedCefr === 'B2')) {
+          boost -= 25;
+        }
+      }
+
+      return {
+        score: baseFit + boost,
+        reasonAr,
+        priority: nextPriority,
+      };
+    },
+  );
+
+  const unlockedPatch = applyStartingStepUnlock(
+    rebalanced.state,
+    startingLessonOrder,
+    markAllCoreDone,
+  );
+
+  const diagnosisSummaryAr = !firstWeakness
+    ? `ممتاز! أجبت عن جميع الأسئلة (${correctCount}/${SMART_PLACEMENT_QUESTIONS.length}) بنجاح — تم ضبط خطتك على ${detectedBand} وتقديم مسارات الطلاقة والاستماع المتقدمة في المقدمة.`
+    : `نتيجة التشخيص (${correctCount}/${SMART_PLACEMENT_QUESTIONS.length}): نقطة البداية الأنسب لك هي مستوى ${detectedCefr} (الدرس ${startingLessonOrder} · حزمة ${detectedBand}). ${recommendedFocusAr}`;
+
+  const nowIso = new Date().toISOString();
+  const result: PlacementDiagnosticResult = {
+    completedAt: nowIso,
+    detectedBand,
+    detectedCefr,
+    startingLessonOrder,
+    firstWeaknessQuestionId: firstWeakness?.id,
+    correctCount,
+    unknownCount,
+    totalQuestions: SMART_PLACEMENT_QUESTIONS.length,
+    recommendedFocusAr,
+    diagnosisSummaryAr,
+    prioritizedTrackIds: validPriorityIds,
+  };
+
+  const brainDecision: AiBrainPlanDecision = {
+    reasoningAr: diagnosisSummaryAr,
+    headlineAr: `خطة ذكية مخصّصة من اختبار المستوى (${detectedCefr} · الخطوة ${startingLessonOrder})`,
+    difficultyAdjustment:
+      detectedCefr === 'A0' ? 'ease' : detectedCefr === 'B1' || detectedCefr === 'B2' ? 'accelerate' : 'steady',
+    focusDomainAr: recommendedFocusAr,
+    newAdaptiveTasks: [],
+    highlightTipAr:
+      detectedCefr === 'A0'
+        ? 'تم وضع الحروف والأصوات وزأمريكان إنجلش وطليق ومراد في بداية الأيام الأولى — لا داعي للاستعجال.'
+        : `تم فتح الدروس حتى الخطوة ${startingLessonOrder} وتقديم الاستماع والطلاقة في مقدمة جدولك.`,
+    providerId: 'local',
+    model: 'placement-rebalancer-v1',
+    usedFallback: true,
+    createdAt: nowIso,
+  };
+
+  let nextState: AppState = {
+    ...rebalanced.state,
+    tasks: reorderedTasks,
+    completedLessonIds: unlockedPatch.completedLessonIds,
+    aiVerifiedLessons: unlockedPatch.aiVerifiedLessons,
+    placementResult: result,
+    lastAiBrainDecision: brainDecision,
+    smartPlanNotesAr: [
+      diagnosisSummaryAr,
+      ...(rebalanced.state.smartPlanNotesAr ?? []).slice(0, 3),
+    ],
+    updatedAt: nowIso,
+  };
+
+  nextState = recordSiteActivityEvent(nextState, {
+    kind: 'plan_evolved',
+    titleAr: `إعادة ضبط الخطة عبر اختبار المستوى: ${detectedCefr} (خطوة ${startingLessonOrder})`,
+    detailAr: `${correctCount}/${SMART_PLACEMENT_QUESTIONS.length} إجابات صحيحة`,
+    routeTab: 'today',
+  });
+
+  return { nextState, result };
+}
+
+/**
+ * Inspects real learner telemetry (`videoWatchLogs`, `completedChallengeIds`,
+ * `quizProgress`, `pronunciationScores`, and `lessonGates`) to non-randomly
+ * reorder upcoming incomplete tasks so weak skills and in-progress items appear first.
+ */
+export function reorderPlanByLiveProgress(
+  state: AppState,
+): { nextState: AppState; summaryAr: string } {
+  const telemetry = state.studyTelemetry;
+  const watchLogs = telemetry?.videoWatchLogs ?? {};
+  const completedVideos = new Set(telemetry?.completedVideoIds ?? []);
+  const completedChallenges = new Set(telemetry?.completedChallengeIds ?? []);
+  const challengeScores = telemetry?.challengeScores ?? {};
+  const quizProgress = state.quizProgress ?? {};
+  const pronScores = state.pronunciationScores ?? {};
+  const lessonGates = state.lessonGates ?? {};
+
+  const inProgressResourceIds = new Set<string>();
+  const finishedResourceIds = new Set<string>(completedVideos);
+  for (const [resId, log] of Object.entries(watchLogs)) {
+    if (log.watchPct >= 80) {
+      finishedResourceIds.add(resId);
+    } else if (log.watchPct > 0) {
+      inProgressResourceIds.add(resId);
+    }
+  }
+
+  const weakQuizIds = new Set<string>();
+  const weakQuizResourceIds = new Set<string>();
+  const masteredQuizIds = new Set<string>();
+  const quizMap = new Map(QUIZZES.map((q) => [q.id, q]));
+
+  for (const [qid, qp] of Object.entries(quizProgress)) {
+    const qMeta = quizMap.get(qid);
+    if (qp.attemptsCount > 0 && (qp.bestScorePct < 75 || qp.wrongQuestionIds.length > 0)) {
+      weakQuizIds.add(qid);
+      qMeta?.relatedResourceIds?.forEach((rid) => weakQuizResourceIds.add(rid));
+    } else if (qp.completed && qp.bestScorePct >= 85) {
+      masteredQuizIds.add(qid);
+    }
+  }
+
+  // Inspect pronunciationScores
+  const pronEntries = Object.entries(pronScores);
+  const lowPronCount = pronEntries.filter(([, score]) => score < 75).length;
+  const avgPronScore =
+    pronEntries.length > 0
+      ? pronEntries.reduce((sum, [, score]) => sum + score, 0) / pronEntries.length
+      : 0;
+  const needsPronunciationBoost = lowPronCount > 0 || (pronEntries.length > 0 && avgPronScore < 75);
+
+  // Inspect completedChallengeIds & challengeScores
+  const weakChallengeSkills = new Set<string>();
+  for (const ch of DAILY_MICRO_CHALLENGES) {
+    const done = completedChallenges.has(ch.id);
+    const chScore = challengeScores[ch.id];
+    if (done && typeof chScore === 'number' && chScore < 80) {
+      weakChallengeSkills.add(ch.cefrLevel);
+    }
+  }
+  const hasStrongChallenges =
+    completedChallenges.size >= 3 &&
+    Array.from(completedChallenges).every((id) => (challengeScores[id] ?? 100) >= 80);
+
+  // Inspect lessonGates (boost active unfinished lesson's resource/quiz, advance past passed A0 gates)
+  const activeGateResourceIds = new Set<string>();
+  const activeGateQuizIds = new Set<string>();
+  let passedA0GatesCount = 0;
+
+  for (const lesson of INTERACTIVE_LESSONS) {
+    const gate = lessonGates[lesson.id];
+    if (!gate) continue;
+    if (lesson.cefrLevel === 'A0' && gate.quizPassed && gate.discussionPassed) {
+      passedA0GatesCount += 1;
+    }
+    const startedNotFinished =
+      (gate.videoWatchedPct > 0 ||
+        gate.videoCheckpointsPassed.length > 0 ||
+        gate.workbookStudied) &&
+      !gate.quizPassed;
+    if (startedNotFinished) {
+      if (lesson.linkedResourceId) activeGateResourceIds.add(lesson.linkedResourceId);
+      if (lesson.linkedQuizId) activeGateQuizIds.add(lesson.linkedQuizId);
+    }
+  }
+
+  const allResources = getAllAvailableResources(state.customResources);
+  const resourcesById = new Map(allResources.map((r) => [r.id, r]));
+  const incompleteCount = state.tasks.filter((t) => t.status !== 'completed').length;
+
+  if (incompleteCount === 0) {
+    return {
+      nextState: state,
+      summaryAr: 'جميع المهام الحالية في جدولك مكتملة بالفعل — لا توجد مهام غير منجزة لإعادة ترتيبها.',
+    };
+  }
+
+  const signalReasons: string[] = [];
+  if (inProgressResourceIds.size > 0) {
+    signalReasons.push(`تقديم ${inProgressResourceIds.size} فيديو قيد المشاهدة`);
+  }
+  if (weakQuizIds.size > 0) {
+    signalReasons.push(`تثبيت ${weakQuizIds.size} اختبارات/نقاط ضعف`);
+  }
+  if (needsPronunciationBoost) {
+    signalReasons.push('تقوية مخارج النطق والصوتيات');
+  }
+  if (activeGateResourceIds.size > 0 || activeGateQuizIds.size > 0) {
+    signalReasons.push('إتمام بوابة الدرس النشط');
+  }
+  if (passedA0GatesCount >= 3 || hasStrongChallenges) {
+    signalReasons.push('تصعيد مهام الاستماع والمحادثة');
+  }
+
+  const reorderedTasks = reorderIncompleteTasksByScorer(state.tasks, (task) => {
+    const res = task.resourceId ? resourcesById.get(task.resourceId) : undefined;
+    const baseFit = res
+      ? getResourcePlanFit(res, state.settings).score
+      : (task.planSuitabilityScore ?? 72);
+
+    let boost = 0;
+    const reasons: string[] = [];
+    let nextPriority = task.priority;
+
+    if (task.resourceId && inProgressResourceIds.has(task.resourceId)) {
+      boost += 42;
+      nextPriority = 'critical';
+      reasons.push('استكمال فيديو بدأته بالفعل');
+    }
+
+    if (
+      (task.quizId && weakQuizIds.has(task.quizId)) ||
+      (task.resourceId && weakQuizResourceIds.has(task.resourceId))
+    ) {
+      boost += 36;
+      nextPriority = 'critical';
+      reasons.push('مراجعة نقطة ضعف من نتائج الاختبارات');
+    }
+
+    if (
+      (task.resourceId && activeGateResourceIds.has(task.resourceId)) ||
+      (task.quizId && activeGateQuizIds.has(task.quizId))
+    ) {
+      boost += 30;
+      if (nextPriority === 'normal') nextPriority = 'high';
+      reasons.push('مرتبط بمرحلة درسك المفتوحة الآن');
+    }
+
+    if (
+      needsPronunciationBoost &&
+      (res?.category === 'phonetics' ||
+        res?.category === 'shadowing' ||
+        task.kind === 'practice')
+    ) {
+      boost += 28;
+      if (nextPriority === 'normal') nextPriority = 'high';
+      reasons.push('تقوية النطق بناءً على تقييمات الميكروفون');
+    }
+
+    if (res && weakChallengeSkills.has(resolveVideoCefrLevel(res))) {
+      boost += 20;
+      reasons.push('تعزيز مهارة من التحديات اليومية');
+    }
+
+    if (
+      (passedA0GatesCount >= 3 || hasStrongChallenges) &&
+      (res?.category === 'listening' ||
+        res?.category === 'conversation' ||
+        res?.nativeConversationTier)
+    ) {
+      boost += 22;
+      reasons.push('تقدم واضح يفتح الاستماع والمحادثة الطبيعية');
+    }
+
+    if (task.resourceId && finishedResourceIds.has(task.resourceId)) {
+      boost -= 35;
+      reasons.push('فيديو مُشاهد بنسبة مرتفعة — مؤجل للمراجعة');
+    }
+
+    if (task.quizId && masteredQuizIds.has(task.quizId)) {
+      boost -= 25;
+    }
+
+    return {
+      score: baseFit + boost,
+      reasonAr: reasons.length > 0 ? reasons.join(' · ') : task.planMatchReasonAr,
+      priority: nextPriority,
+    };
+  });
+
+  const summaryAr =
+    signalReasons.length > 0
+      ? `تمت إعادة ترتيب ${incompleteCount} مهمة غير مكتملة بذكاء حسب تقدمك الفعلي: ${signalReasons.join('، ')}.`
+      : `تم فحص تقدمك (${completedVideos.size} فيديو، ${completedChallenges.size} تحدٍ، ${Object.keys(quizProgress).length} اختبار) وإعادة ترتيب ${incompleteCount} مهمة حسب أولوية الخطة.`;
+
+  const nowIso = new Date().toISOString();
+  const brainDecision: AiBrainPlanDecision = {
+    reasoningAr: summaryAr,
+    headlineAr: 'إعادة ترتيب ذكية للخطة حسب التقدم الفعلي',
+    difficultyAdjustment:
+      weakQuizIds.size > 0 || needsPronunciationBoost
+        ? 'ease'
+        : passedA0GatesCount >= 3 || hasStrongChallenges
+          ? 'accelerate'
+          : 'steady',
+    focusDomainAr: signalReasons[0] ?? 'توازن الاستماع والممارسة',
+    newAdaptiveTasks: [],
+    highlightTipAr: summaryAr,
+    providerId: 'local',
+    model: 'live-progress-rebalancer-v1',
+    usedFallback: true,
+    createdAt: nowIso,
+  };
+
+  let nextState: AppState = {
+    ...state,
+    tasks: reorderedTasks,
+    lastAiBrainDecision: brainDecision,
+    smartPlanNotesAr: [
+      summaryAr,
+      ...(state.smartPlanNotesAr ?? []).filter((n) => n !== summaryAr).slice(0, 3),
+    ],
+    updatedAt: nowIso,
+  };
+
+  nextState = recordSiteActivityEvent(nextState, {
+    kind: 'plan_evolved',
+    titleAr: summaryAr,
+    routeTab: 'today',
+  });
+
+  return { nextState, summaryAr };
 }

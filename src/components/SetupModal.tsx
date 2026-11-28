@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Bot,
   Check,
   CheckCircle2,
@@ -8,6 +10,7 @@ import {
   ChevronUp,
   Cloud,
   CloudOff,
+  Compass,
   Copy,
   DatabaseBackup,
   Download,
@@ -15,6 +18,7 @@ import {
   Eye,
   EyeOff,
   Film,
+  GraduationCap,
   KeyRound,
   Layers,
   ListVideo,
@@ -44,6 +48,7 @@ import type {
   EpisodeRange,
   EnglishLevel,
   LearningGoal,
+  PlacementDiagnosticResult,
   ResourceCategory,
   RescheduleResult,
   TaskPriority,
@@ -86,11 +91,19 @@ import type {
   PushCloudStateResult,
 } from '@/utils/cloudSync';
 import {
+  SMART_PLACEMENT_QUESTIONS,
   addDays,
+  evaluatePlacementAndReorderPlan,
   getRecommendedTrackIdsForPlan,
   getResourcePlanFit,
   getSlotCapacities,
+  reorderPlanByLiveProgress,
 } from '@/utils/scheduler';
+import {
+  hasSeenGuidedTour,
+  isGuidedTourActive,
+  startSetupPlacementGuidedTour,
+} from '@/utils/guidedTour';
 import { exportBackupJson, type ImportBackupResult } from '@/utils/storage';
 import type { CloudSyncStatus } from '@/components/HeaderStats';
 import { parseYouTubeUrl } from '@/components/YouTubeStudio';
@@ -144,6 +157,336 @@ export interface SetupModalProps {
   onToggleMoaLite?: (enabled: boolean) => void;
   theme?: 'light' | 'dark';
   onToggleTheme?: (nextTheme: 'light' | 'dark') => void;
+  onSubmitPlacementAnswers?: (
+    answers: Record<string, number | 'unknown'>,
+  ) => PlacementDiagnosticResult;
+  onReorderPlanByProgress?: () => string;
+}
+
+export interface SmartPlacementWizardProps {
+  state: AppState;
+  onEvaluatePlacement: (
+    answers: Record<string, number | 'unknown'>,
+  ) => PlacementDiagnosticResult;
+  onClose?: () => void;
+}
+
+export function SmartPlacementWizard({
+  state,
+  onEvaluatePlacement,
+  onClose,
+}: SmartPlacementWizardProps) {
+  const [stepIdx, setStepIdx] = useState(0);
+  const [answers, setAnswers] = useState<Record<string, number | 'unknown'>>({});
+  const [result, setResult] = useState<PlacementDiagnosticResult | null>(null);
+
+  useEffect(() => {
+    if (hasSeenGuidedTour('setup_placement')) return;
+    const timer = window.setTimeout(() => {
+      if (!hasSeenGuidedTour('setup_placement') && !isGuidedTourActive()) {
+        startSetupPlacementGuidedTour();
+      }
+    }, 550);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const totalQuestions = SMART_PLACEMENT_QUESTIONS.length;
+  const currentQ = SMART_PLACEMENT_QUESTIONS[stepIdx];
+  const currentPick = currentQ ? answers[currentQ.id] : undefined;
+  const answeredCount = SMART_PLACEMENT_QUESTIONS.filter(
+    (q) => answers[q.id] !== undefined,
+  ).length;
+  const progressPct = Math.round(
+    ((result ? totalQuestions : stepIdx + (currentPick !== undefined ? 1 : 0)) /
+      Math.max(1, totalQuestions)) *
+      100,
+  );
+
+  const handleFinalize = () => {
+    const computed = onEvaluatePlacement(answers);
+    setResult(computed);
+  };
+
+  useEffect(() => {
+    if (result || !currentQ) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('.driver-popover')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (e.key === 'Enter' && currentPick !== undefined) {
+        if (
+          target &&
+          (target.tagName === 'BUTTON' || target.tagName === 'A')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        if (stepIdx < totalQuestions - 1) {
+          setStepIdx((prev) => Math.min(totalQuestions - 1, prev + 1));
+        } else {
+          handleFinalize();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  return (
+    <div
+      role="region"
+      aria-label="معالج اختبار تحديد البداية الذكي"
+      className="rounded-2xl border border-primary-border bg-surface p-4 sm:p-5 space-y-4 shadow-sm"
+    >
+      <div
+        data-tour="placement-test-header"
+        className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border-hairline pb-3"
+      >
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
+              <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>اختبار تحديد البداية الذكي</span>
+            </span>
+            {!result ? (
+              <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs tabular-nums">
+                السؤال {stepIdx + 1} من {totalQuestions}
+              </span>
+            ) : (
+              <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums">
+                تم التشخيص: {result.detectedCefr} · الخطوة {result.startingLessonOrder}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-ink-muted">
+            أسئلة متدرجة من الصفر (<bdi dir="ltr">A0 → B2</bdi>) لإعادة ترتيب خطتك ومصادرك من المكان الدقيق الذي تحتاجه.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => startSetupPlacementGuidedTour()}
+            className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-surface border-primary-border text-primary"
+          >
+            <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>جولة الاختبار</span>
+          </button>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="studio-btn studio-btn-ghost min-h-[36px] py-1 px-2.5 text-xs"
+            >
+              إغلاق
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Progress Bar */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[11px] font-bold text-ink-muted tabular-nums">
+          <span>التقدم في التشخيص</span>
+          <span>
+            {answeredCount} / {totalQuestions} ({progressPct}%)
+          </span>
+        </div>
+        <div
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progressPct}
+          aria-label="تقدم اختبار تحديد المستوى"
+          className="h-2.5 w-full overflow-hidden rounded-full bg-surface-subtle"
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      </div>
+
+      {result ? (
+        <div className="rounded-xl border border-success-border bg-success-tint/35 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-2">
+              <CheckCircle2 className="h-5 w-5 text-success shrink-0" aria-hidden="true" />
+              <span>نتيجة تحديد المستوى وإعادة ترتيب الخطة</span>
+            </h4>
+            <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs tabular-nums">
+              <bdi dir="ltr">{result.detectedCefr}</bdi> · <bdi dir="ltr">{result.detectedBand}</bdi>
+            </span>
+          </div>
+
+          <p className="text-xs sm:text-sm font-bold text-ink leading-relaxed">
+            {result.diagnosisSummaryAr}
+          </p>
+          <p className="text-xs text-ink-muted leading-relaxed">
+            <strong className="text-primary">التركيز المقترح: </strong>
+            {result.recommendedFocusAr}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+            <span className="studio-badge bg-surface text-ink border-border-hairline">
+              إجابات صحيحة: {result.correctCount} / {result.totalQuestions}
+            </span>
+            <span className="studio-badge bg-surface text-ink-muted border-border-hairline">
+              لا أعرف: {result.unknownCount}
+            </span>
+            <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+              الخطوة المفتوحة لك: الدرس {result.startingLessonOrder}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setResult(null);
+                setStepIdx(0);
+                setAnswers({});
+              }}
+              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>إعادة اختبار المستوى</span>
+            </button>
+            {onClose ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-4 text-xs"
+              >
+                <span>متابعة الدراسة وفق الخطة المرتّبة</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : currentQ ? (
+        <div className="space-y-4">
+          <div
+            data-tour="placement-test-question"
+            className="rounded-xl border border-border-hairline bg-surface-muted/45 p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-extrabold text-primary">{currentQ.promptAr}</span>
+              <span className="studio-badge bg-surface text-ink-muted border-border-hairline text-[11px]">
+                مستوى السؤال: <bdi dir="ltr">{currentQ.cefrTarget}</bdi>
+              </span>
+            </div>
+
+            <p dir="ltr" className="text-sm sm:text-base font-extrabold text-ink font-latin text-start">
+              <bdi dir="ltr">{currentQ.promptEn}</bdi>
+            </p>
+            <p className="text-xs text-ink-muted">{currentQ.hintAr}</p>
+
+            <div className="space-y-2 pt-1">
+              {currentQ.options.map((opt, optIdx) => {
+                const selected = currentPick === optIdx;
+                return (
+                  <button
+                    key={optIdx}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setAnswers((prev) => ({ ...prev, [currentQ.id]: optIdx }))
+                    }
+                    className={`studio-card-interactive w-full min-h-[44px] p-3 text-start flex items-center justify-between gap-2 ${
+                      selected
+                        ? 'is-selected border-primary bg-primary-tint/35 text-ink'
+                        : 'bg-surface text-ink'
+                    }`}
+                  >
+                    <span dir="ltr" className="text-xs sm:text-sm font-latin font-bold">
+                      <bdi dir="ltr">{opt}</bdi>
+                    </span>
+                    {selected ? (
+                      <CheckCircle2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                    ) : null}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                aria-pressed={currentPick === 'unknown'}
+                onClick={() =>
+                  setAnswers((prev) => ({ ...prev, [currentQ.id]: 'unknown' }))
+                }
+                className={`studio-card-interactive w-full min-h-[44px] p-3 text-start flex items-center justify-between gap-2 border-dashed ${
+                  currentPick === 'unknown'
+                    ? 'is-selected border-warning bg-warning-tint/45 text-ink'
+                    : 'bg-surface-muted/40 text-ink-muted'
+                }`}
+              >
+                <span className="text-xs sm:text-sm font-bold">
+                  {currentQ.unknownLabelAr ?? 'لا أعرف / ابدأ من الصفر'}
+                </span>
+                {currentPick === 'unknown' ? (
+                  <CheckCircle2 className="h-4 w-4 text-warning-hover shrink-0" aria-hidden="true" />
+                ) : null}
+              </button>
+            </div>
+          </div>
+
+          <div
+            data-tour="placement-test-nav"
+            className="flex flex-wrap items-center justify-between gap-2 pt-1"
+          >
+            <button
+              type="button"
+              disabled={stepIdx === 0}
+              onClick={() => setStepIdx((prev) => Math.max(0, prev - 1))}
+              className="studio-btn min-h-[42px] py-1.5 px-3.5 text-xs sm:text-sm"
+            >
+              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>السؤال السابق</span>
+            </button>
+
+            {stepIdx < totalQuestions - 1 ? (
+              <button
+                type="button"
+                disabled={currentPick === undefined}
+                onClick={() =>
+                  setStepIdx((prev) => Math.min(totalQuestions - 1, prev + 1))
+                }
+                className="studio-btn studio-btn-primary min-h-[42px] py-1.5 px-4 text-xs sm:text-sm"
+              >
+                <span>السؤال التالي</span>
+                <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={currentPick === undefined}
+                onClick={handleFinalize}
+                className="studio-btn studio-btn-primary min-h-[42px] py-1.5 px-4 text-xs sm:text-sm"
+              >
+                <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>اعرض نتيجتي وأعد ترتيب الخطة</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {!result && state.placementResult ? (
+        <p className="text-[11px] text-ink-muted border-t border-border-hairline pt-2">
+          آخر تشخيص محفوظ: <strong className="text-ink">{state.placementResult.detectedCefr}</strong> (الدرس {state.placementResult.startingLessonOrder}) — {state.placementResult.diagnosisSummaryAr}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 const LEARNING_GOAL_ORDER: LearningGoal[] = [
@@ -207,9 +550,12 @@ export function SetupModal({
   onCloudPullNow,
   onUpdateAiSettings,
   onToggleMoaLite,
+  onSubmitPlacementAnswers,
+  onReorderPlanByProgress,
 }: SetupModalProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [section, setSection] = useState<SetupSection>(initialSection);
+  const [placementOpen, setPlacementOpen] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     type: 'success' | 'error';
     textAr: string;
@@ -367,6 +713,17 @@ export function SetupModal({
       setManualSupabaseKey('');
     }
   }, [isOpen, initialSection]);
+
+  // Auto-launch setup placement guided tour once on first visit to general settings
+  useEffect(() => {
+    if (!isOpen || section !== 'general' || hasSeenGuidedTour('setup_placement')) return;
+    const timer = window.setTimeout(() => {
+      if (!hasSeenGuidedTour('setup_placement') && !isGuidedTourActive()) {
+        startSetupPlacementGuidedTour();
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, section]);
 
   // Monitor Online + PWA Service Worker / Cache status safely
   useEffect(() => {
@@ -1369,7 +1726,7 @@ export function SetupModal({
             <form onSubmit={handleSaveGeneral} className="space-y-5">
               {renderUnifiedAiOverviewCard(true)}
 
-              {/* Personalization row: name + level */}
+              {/* Personalization row: name + level + Placement Test & Smart Reorder */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="setup-student-name" className="block text-xs font-bold text-ink mb-1">
@@ -1384,24 +1741,89 @@ export function SetupModal({
                     className="studio-input"
                   />
                 </div>
-                <div>
+                <div className="space-y-2">
                   <label htmlFor="setup-level" className="block text-xs font-bold text-ink mb-1">
                     مستواك الحالي في الإنجليزية
                   </label>
-                  <select
-                    id="setup-level"
-                    value={currentLevel}
-                    onChange={(e) => setCurrentLevel(e.target.value as EnglishLevel)}
-                    className="studio-input text-sm"
-                  >
-                    {ENGLISH_LEVEL_ORDER.map((lvl) => (
-                      <option key={lvl} value={lvl}>
-                        {ENGLISH_LEVEL_METADATA[lvl].labelAr}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      id="setup-level"
+                      value={currentLevel}
+                      onChange={(e) => setCurrentLevel(e.target.value as EnglishLevel)}
+                      className="studio-input text-sm flex-1 min-w-[11rem]"
+                    >
+                      {ENGLISH_LEVEL_ORDER.map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {ENGLISH_LEVEL_METADATA[lvl].labelAr}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      data-tour={placementOpen ? undefined : 'placement-test-header'}
+                      onClick={() => setPlacementOpen((prev) => !prev)}
+                      className="studio-btn min-h-[42px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint text-primary shrink-0"
+                    >
+                      <GraduationCap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {placementOpen
+                          ? 'إخفاء اختبار المستوى'
+                          : 'اختبار تحديد المستوى السريع وإعادة الترتيب'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
+
+              {/* Smart Progress Reorder + Placement Quick Strip */}
+              <div
+                data-tour={placementOpen ? undefined : 'placement-test-nav'}
+                className="rounded-xl border border-primary-border/60 bg-primary-tint/15 p-3.5 flex flex-wrap items-center justify-between gap-2.5"
+              >
+                <div className="space-y-0.5 text-xs">
+                  <p className="font-extrabold text-ink">
+                    ضبط نقطة البداية وترتيب الخطة بذكاء
+                  </p>
+                  <p className="text-ink-muted">
+                    {state.placementResult
+                      ? state.placementResult.diagnosisSummaryAr
+                      : 'ابدأ اختباراً سريعاً من ٨ أسئلة أو أعد ترتيب مهامك تلقائياً حسب نشاطك ودرجاتك الحالية.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const summaryAr = onReorderPlanByProgress
+                        ? onReorderPlanByProgress()
+                        : reorderPlanByLiveProgress(state).summaryAr;
+                      setFeedbackBanner({ type: 'success', textAr: summaryAr });
+                    }}
+                    className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-surface border-primary-border text-primary"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>إعادة ترتيب الخطة بذكاء حسب تقدمي الفعلي</span>
+                  </button>
+                </div>
+              </div>
+
+              {placementOpen ? (
+                <SmartPlacementWizard
+                  state={state}
+                  onEvaluatePlacement={(answers) => {
+                    const res = onSubmitPlacementAnswers
+                      ? onSubmitPlacementAnswers(answers)
+                      : evaluatePlacementAndReorderPlan(state, answers).result;
+                    setCurrentLevel(res.detectedBand);
+                    setFeedbackBanner({
+                      type: 'success',
+                      textAr: res.diagnosisSummaryAr,
+                    });
+                    return res;
+                  }}
+                  onClose={() => setPlacementOpen(false)}
+                />
+              ) : null}
 
               {/* Learning Goal */}
               <div className="space-y-2">

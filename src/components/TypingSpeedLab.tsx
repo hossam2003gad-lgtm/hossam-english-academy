@@ -31,7 +31,11 @@ import {
 } from '@/data/typingLessons';
 import { playFeedbackTone, speakEnglish } from '@/utils/audio';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
-import { hasSeenGuidedTour, startTypingGuidedTour } from '@/utils/guidedTour';
+import {
+  hasSeenGuidedTour,
+  isGuidedTourActive,
+  startTypingGuidedTour,
+} from '@/utils/guidedTour';
 
 const FINGER_ZONE_META: Record<
   FingerZoneId,
@@ -563,7 +567,7 @@ export function TypingSpeedLab({
   useEffect(() => {
     if (hasSeenGuidedTour('typing_lab')) return;
     const timer = window.setTimeout(() => {
-      if (!hasSeenGuidedTour('typing_lab')) {
+      if (!hasSeenGuidedTour('typing_lab') && !isGuidedTourActive()) {
         startTypingGuidedTour();
       }
     }, 650);

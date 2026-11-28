@@ -92,15 +92,23 @@ vi.mock('driver.js/dist/driver.css', () => ({}));
 
 import {
   GUIDED_TOUR_STORAGE_KEY,
+  dismissActiveGuidedTour,
   getGuidedTourSteps,
   hasSeenGuidedTour,
+  isGuidedTourActive,
   markGuidedTourSeen,
   resetAllGuidedTours,
+  startAiObserverGuidedTour,
   startAppOnboardingTour,
+  startBooksGuidedTour,
+  startChallengesGuidedTour,
   startLessonStepTour,
   startMediaStudioGuidedTour,
+  startProfileGuidedTour,
   startQuizGuidedTour,
+  startSetupPlacementGuidedTour,
   startTypingGuidedTour,
+  startWorkEnglishGuidedTour,
   type GuidedTourScope,
 } from '@/utils/guidedTour';
 
@@ -300,6 +308,53 @@ describe('guidedTour', () => {
         '[data-tour="studio-comprehension"]',
       ]);
     });
+
+    it('builds all new section scopes with 3-5 Arabic steps and zero colored Unicode emojis', () => {
+      const newScopes: GuidedTourScope[] = [
+        'challenges_tab',
+        'books_tab',
+        'work_english',
+        'setup_placement',
+        'ai_observer',
+        'profile_hub',
+      ];
+      const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+
+      for (const scope of newScopes) {
+        const steps = getGuidedTourSteps(scope);
+        expect(steps.length).toBeGreaterThanOrEqual(3);
+        expect(steps.length).toBeLessThanOrEqual(5);
+        for (const step of steps) {
+          expect(typeof step.element).toBe('string');
+          expect(step.popover?.title).toBeTruthy();
+          expect(step.popover?.description).toBeTruthy();
+          expect(emojiRe.test(`${step.popover?.title} ${step.popover?.description}`)).toBe(false);
+        }
+      }
+
+      expect(getGuidedTourSteps('challenges_tab').map((s) => s.element)).toEqual([
+        '[data-tour="studio-library-tabs"]',
+        '[data-tour="studio-challenges"]',
+        '[data-tour="challenges-card"]',
+        '[data-tour="challenges-platforms"]',
+      ]);
+      expect(getGuidedTourSteps('books_tab').map((s) => s.element)).toEqual([
+        '[data-tour="studio-library-tabs"]',
+        '[data-tour="studio-books"]',
+        '[data-tour="studio-books-grid"]',
+      ]);
+      expect(getGuidedTourSteps('ai_observer').map((s) => s.element)).toEqual([
+        '[data-tour="today-ai-observer"]',
+        '[data-tour="today-ai-observer-highlights"]',
+        '[data-tour="today-ai-observer-evolve"]',
+        '[data-tour="today-ai-brain"]',
+      ]);
+      expect(getGuidedTourSteps('setup_placement').map((s) => s.element)).toEqual([
+        '[data-tour="placement-test-header"]',
+        '[data-tour="placement-test-question"]',
+        '[data-tour="placement-test-nav"]',
+      ]);
+    });
   });
 
   describe('DOM filtering, lifecycle, and no-DOM fallback', () => {
@@ -423,6 +478,52 @@ describe('guidedTour', () => {
 
       expect(hasSeenGuidedTour('typing_lab')).toBe(true);
       expect(onComplete).toHaveBeenCalledTimes(1);
+    });
+
+    it('tracks active driver state and launches new scoped tours cleanly', () => {
+      const storage = createMemoryStorage();
+      stubWindowStorage(storage);
+      const mounted = new Set([
+        '[data-tour="studio-library-tabs"]',
+        '[data-tour="studio-challenges"]',
+        '[data-tour="studio-books"]',
+        '[data-tour="work-hero"]',
+        '[data-tour="placement-test-header"]',
+        '[data-tour="today-ai-observer"]',
+        '[data-tour="profile-summary-metrics"]',
+      ]);
+      vi.stubGlobal('document', {
+        querySelector: vi.fn((selector: string) => (mounted.has(selector) ? {} : null)),
+      });
+
+      expect(isGuidedTourActive()).toBe(false);
+
+      startChallengesGuidedTour();
+      expect(isGuidedTourActive()).toBe(true);
+      driverMockState.instances[0].simulateDestroy('done');
+      expect(isGuidedTourActive()).toBe(false);
+      expect(hasSeenGuidedTour('challenges_tab')).toBe(true);
+
+      startBooksGuidedTour();
+      expect(isGuidedTourActive()).toBe(true);
+      dismissActiveGuidedTour();
+      expect(isGuidedTourActive()).toBe(false);
+
+      startWorkEnglishGuidedTour();
+      driverMockState.instances[2].simulateDestroy('done');
+      expect(hasSeenGuidedTour('work_english')).toBe(true);
+
+      startSetupPlacementGuidedTour();
+      driverMockState.instances[3].simulateDestroy('done');
+      expect(hasSeenGuidedTour('setup_placement')).toBe(true);
+
+      startAiObserverGuidedTour();
+      driverMockState.instances[4].simulateDestroy('done');
+      expect(hasSeenGuidedTour('ai_observer')).toBe(true);
+
+      startProfileGuidedTour();
+      driverMockState.instances[5].simulateDestroy('done');
+      expect(hasSeenGuidedTour('profile_hub')).toBe(true);
     });
   });
 });

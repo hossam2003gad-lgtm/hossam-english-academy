@@ -252,6 +252,10 @@ export interface InteractiveLesson {
   linkedResourceId?: string;
   videoTakeawaysAr?: string[];
   linkedQuizId?: string;
+  /** Gentle listen-and-echo Stage 3 without forced conversation for A0 beginners */
+  isListenOnlyStage3?: boolean;
+  /** Marks absolute-zero starter lessons (A0 Steps 1-3) for strict beginner scaffolding */
+  isFoundationalZero?: boolean;
 }
 
 export type AiTutorMode =
@@ -1071,6 +1075,44 @@ export interface CapstoneExamProgress {
   feedbackAr?: string;
 }
 
+export type PlacementSkillTag =
+  | 'alphabet_sounds'
+  | 'basic_vocab'
+  | 'pronouns_to_be'
+  | 'present_simple'
+  | 'past_simple'
+  | 'connectors'
+  | 'listening_comprehension'
+  | 'fluency_modal';
+
+export interface PlacementDiagnosticQuestion {
+  id: string;
+  order: number;
+  cefrTarget: CefrLevel;
+  skillTag: PlacementSkillTag;
+  promptAr: string;
+  promptEn: string;
+  hintAr: string;
+  options: string[];
+  correctIndex: number;
+  unknownLabelAr?: string;
+  explanationAr: string;
+}
+
+export interface PlacementDiagnosticResult {
+  completedAt: string;
+  detectedBand: EnglishLevel;
+  detectedCefr: CefrLevel;
+  startingLessonOrder: number;
+  firstWeaknessQuestionId?: string;
+  correctCount: number;
+  unknownCount: number;
+  totalQuestions: number;
+  recommendedFocusAr: string;
+  diagnosisSummaryAr: string;
+  prioritizedTrackIds: string[];
+}
+
 export interface AppState {
   version: number;
   settings: UserSettings;
@@ -1127,5 +1169,9 @@ export interface AppState {
   capstoneExams?: Record<string, CapstoneExamProgress>;
   /** v2 Enable lightweight Mixture-of-Agents synthesis for deep tutor roles */
   moaLiteEnabled?: boolean;
+  /** Intelligent Placement Test diagnostic summary and unlocked starting point */
+  placementResult?: PlacementDiagnosticResult;
+  /** Ordered live plan adaptation notes displayed to the learner */
+  smartPlanNotesAr?: string[];
   updatedAt: string;
 }

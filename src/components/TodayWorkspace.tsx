@@ -1,17 +1,22 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { AnimatedProgressBar } from '@/components/MotionPrimitives';
 import {
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   Bot,
   Brain,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Compass,
   ExternalLink,
   FileText,
   Film,
   GraduationCap,
+  Headphones,
   Loader2,
   Lock,
   PhoneCall,
@@ -32,6 +37,7 @@ import type {
   LearnerMemoryProfile,
   LearnerProgressReport,
   LessonStageGateState,
+  PlacementDiagnosticResult,
   StreakFreezeState,
   StudyTask,
   VideoResource,
@@ -61,14 +67,22 @@ import {
 } from '@/utils/aiTutor';
 import {
   analyzeProgressAndEvolvePlan,
+  evaluatePlacementAndReorderPlan,
   formatArabicDate,
   getArabicDayName,
   getDaySummaries,
   getFluencyRoadmapProgress,
   getLearnerProgressReport,
   getScheduleMetrics,
+  reorderPlanByLiveProgress,
 } from '@/utils/scheduler';
 import { playFeedbackTone } from '@/utils/audio';
+import {
+  hasSeenGuidedTour,
+  isGuidedTourActive,
+  startAiObserverGuidedTour,
+} from '@/utils/guidedTour';
+import { SmartPlacementWizard } from '@/components/SetupModal';
 
 export interface TodayWorkspaceProps {
   state: AppState;
@@ -127,7 +141,20 @@ export interface TodayWorkspaceProps {
     titleAr: string,
   ) => void;
   onOpenInteractiveChallenges?: () => void;
+  onSubmitPlacementAnswers?: (
+    answers: Record<string, number | 'unknown'>,
+  ) => PlacementDiagnosticResult;
+  onReorderPlanByProgress?: () => string;
 }
+
+const CEFR_RANK: Record<CefrLevel, number> = {
+  A0: 0,
+  A1: 1,
+  A2: 2,
+  B1: 3,
+  B2: 4,
+  C1: 5,
+};
 
 const CEFR_BADGE_STYLES: Record<CefrLevel, string> = {
   A0: 'bg-warning-tint text-warning-hover border-warning-border',
@@ -176,6 +203,8 @@ export function TodayWorkspace({
   onEvolvePlanFromActivity,
   onCompleteMicroChallenge,
   onOpenInteractiveChallenges,
+  onSubmitPlacementAnswers,
+  onReorderPlanByProgress,
 }: TodayWorkspaceProps) {
   const effectiveMemory = learnerMemory ?? state.learnerMemory;
   const userName = effectiveMemory?.learnerName || state.settings.userName || 'حسام';
@@ -194,6 +223,22 @@ export function TodayWorkspace({
   const [localAiSourceRec, setLocalAiSourceRec] =
     useState<AiSourceAndLessonRecommendation | null>(null);
   const [localSourceRankingBusy, setLocalSourceRankingBusy] = useState(false);
+  const [showPlacementWizard, setShowPlacementWizard] = useState(false);
+  const [secondaryTab, setSecondaryTab] = useState<
+    'ai_observer' | 'tasks' | 'sources' | 'fluency' | null
+  >(null);
+  const [starterChallengeIdx, setStarterChallengeIdx] = useState(0);
+  const [reorderFeedbackAr, setReorderFeedbackAr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (secondaryTab !== 'ai_observer' || hasSeenGuidedTour('ai_observer')) return;
+    const timer = window.setTimeout(() => {
+      if (!hasSeenGuidedTour('ai_observer') && !isGuidedTourActive()) {
+        startAiObserverGuidedTour();
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [secondaryTab]);
 
   const activeMood: DailyMood =
     dailyMood ?? state.dailyMood ?? state.settings.dailyMood ?? 'steady';
@@ -292,12 +337,32 @@ export function TodayWorkspace({
   const [challengePick, setChallengePick] = useState<number | null>(null);
   const [challengeChecked, setChallengeChecked] = useState(false);
 
-  const recommendedChallenge = useMemo(
-    () =>
-      DAILY_MICRO_CHALLENGES.find((c) => c.id === planEvolution.recommendedChallengeId) ??
-      DAILY_MICRO_CHALLENGES[0],
-    [planEvolution.recommendedChallengeId],
+  const orderedStarterChallenges = useMemo(() => {
+    const learnerRank = CEFR_RANK[report.currentCefrLevel] ?? 0;
+    return [...DAILY_MICRO_CHALLENGES].sort((a, b) => {
+      const rankA = CEFR_RANK[a.cefrLevel] ?? 0;
+      const rankB = CEFR_RANK[b.cefrLevel] ?? 0;
+      const distA = rankA > learnerRank ? 10 + (rankA - learnerRank) : learnerRank - rankA;
+      const distB = rankB > learnerRank ? 10 + (rankB - learnerRank) : learnerRank - rankB;
+      if (distA !== distB) return distA - distB;
+      const goalA = a.learningGoals.includes(effectiveState.settings.learningGoal) ? 0 : 1;
+      const goalB = b.learningGoals.includes(effectiveState.settings.learningGoal) ? 0 : 1;
+      if (goalA !== goalB) return goalA - goalB;
+      if (a.id === planEvolution.recommendedChallengeId) return -1;
+      if (b.id === planEvolution.recommendedChallengeId) return 1;
+      return 0;
+    });
+  }, [
+    report.currentCefrLevel,
+    effectiveState.settings.learningGoal,
+    planEvolution.recommendedChallengeId,
+  ]);
+  const safeStarterIdx = Math.max(
+    0,
+    Math.min(starterChallengeIdx, Math.max(0, orderedStarterChallenges.length - 1)),
   );
+  const recommendedChallenge =
+    orderedStarterChallenges[safeStarterIdx] ?? DAILY_MICRO_CHALLENGES[0];
   const completedChallengeIds = useMemo(
     () => new Set(effectiveState.studyTelemetry?.completedChallengeIds ?? []),
     [effectiveState.studyTelemetry?.completedChallengeIds],
@@ -377,6 +442,8 @@ export function TodayWorkspace({
     );
   const stage4Done = isLessonPassed || Boolean(activeGate?.quizPassed);
 
+  const isListenOnlyLesson = Boolean(activeUnlockedLesson.isListenOnlyStage3);
+
   const lessonStages = useMemo(() => {
     const doneFlags = [stage1Done, stage2Done, stage3Done, stage4Done] as const;
     const firstPendingIdx = doneFlags.findIndex((d) => !d);
@@ -413,11 +480,15 @@ export function TodayWorkspace({
         id: 'discussion_live_voice' as const,
         step: 3 as const,
         order: 3,
-        titleAr: '٣. مناقشة ومكالمة حية مع المعلم',
-        subtitleAr: 'حوار سقراطي أو مكالمة صوتية حية فورية بدون قلق',
+        titleAr: isListenOnlyLesson
+          ? '٣. استمع وكرّر بهدوء (بدون ضغط محادثة)'
+          : '٣. مناقشة ومكالمة حية مع المعلم',
+        subtitleAr: isListenOnlyLesson
+          ? 'اسمع المعلم ينطق الكلمات واضغط سمعتها — بدون ضغط التحدث'
+          : 'حوار سقراطي أو مكالمة صوتية حية فورية بدون قلق',
         estMinutes: activeMood === 'energized' ? 12 : 8,
         status: statusFor(2),
-        Icon: PhoneCall,
+        Icon: isListenOnlyLesson ? Headphones : PhoneCall,
       },
       {
         id: 'lesson_evaluation' as const,
@@ -430,7 +501,16 @@ export function TodayWorkspace({
         Icon: GraduationCap,
       },
     ];
-  }, [stage1Done, stage2Done, stage3Done, stage4Done, isStrictLock, videoBundle.length, activeMood]);
+  }, [
+    stage1Done,
+    stage2Done,
+    stage3Done,
+    stage4Done,
+    isStrictLock,
+    videoBundle.length,
+    activeMood,
+    isListenOnlyLesson,
+  ]);
 
   const completedStagesCount = lessonStages.filter((s) => s.status === 'done').length;
   const nextActiveStage =
@@ -465,13 +545,17 @@ export function TodayWorkspace({
             </div>
 
             <h2 className="text-xl sm:text-2xl font-extrabold text-ink leading-snug">
-              أهلاً {userName} — جلستك الفردية الآن
+              أهلاً {userName} — خطوتك الآن: التأسيس خطوة بخطوة
             </h2>
             <p className="text-sm sm:text-base text-ink-muted leading-relaxed">
               <strong className="text-ink">{activeUnlockedLesson.titleAr}</strong> —{' '}
               {activeUnlockedLesson.goalAr}
             </p>
-            {topRecurringError || effectiveMemory?.lastCoachNoteAr ? (
+            {state.placementResult ? (
+              <p className="text-xs text-primary font-semibold">
+                {state.placementResult.diagnosisSummaryAr}
+              </p>
+            ) : topRecurringError || effectiveMemory?.lastCoachNoteAr ? (
               <p className="text-xs text-primary font-semibold">
                 {effectiveMemory?.lastCoachNoteAr ??
                   `تركيز اليوم: ${topRecurringError?.tag}`}
@@ -479,7 +563,7 @@ export function TodayWorkspace({
             ) : null}
           </div>
 
-          {/* ONLY 2 Clear Primary Actions */}
+          {/* Clear Primary Actions + Smart Placement Trigger */}
           <div className="flex flex-col items-stretch sm:items-end gap-2.5 shrink-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <button
@@ -497,14 +581,38 @@ export function TodayWorkspace({
               <button
                 type="button"
                 onClick={() =>
-                  onOpenLiveVoice
-                    ? onOpenLiveVoice()
-                    : onOpenLessonModal(activeUnlockedLesson, 3)
+                  isListenOnlyLesson
+                    ? onOpenLessonModal(activeUnlockedLesson, 3)
+                    : onOpenLiveVoice
+                      ? onOpenLiveVoice()
+                      : onOpenLessonModal(activeUnlockedLesson, 3)
                 }
                 className="studio-btn min-h-[48px] py-2.5 px-4 text-xs sm:text-sm border-primary-border bg-primary-tint text-primary"
               >
-                <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>مكالمة صوتية حية</span>
+                {isListenOnlyLesson ? (
+                  <Headphones className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {isListenOnlyLesson
+                    ? 'استمع للأصوات والكلمات بهدوء'
+                    : 'مكالمة صوتية حية'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                aria-expanded={showPlacementWizard}
+                onClick={() => setShowPlacementWizard((prev) => !prev)}
+                className="studio-btn min-h-[48px] py-2.5 px-4 text-xs sm:text-sm"
+              >
+                <GraduationCap className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                <span>
+                  {showPlacementWizard
+                    ? 'إخفاء اختبار البداية'
+                    : 'اختبار تحديد البداية الذكي'}
+                </span>
               </button>
             </div>
             <p className="text-xs text-ink-muted text-start sm:text-end">
@@ -513,6 +621,20 @@ export function TodayWorkspace({
           </div>
         </div>
       </section>
+
+      {showPlacementWizard ? (
+        <SmartPlacementWizard
+          state={effectiveState}
+          onEvaluatePlacement={(answers) => {
+            const res = onSubmitPlacementAnswers
+              ? onSubmitPlacementAnswers(answers)
+              : evaluatePlacementAndReorderPlan(effectiveState, answers).result;
+            playFeedbackTone('success', audio.soundEffects);
+            return res;
+          }}
+          onClose={() => setShowPlacementWizard(false)}
+        />
+      ) : null}
 
       {/* 2. Sequential 4-Stage Lesson Flow (Strict LessonGate Locks) */}
       <section
@@ -662,617 +784,758 @@ export function TodayWorkspace({
           ) : null}
         </div>
 
-        {/* Progressive Foreign Native-Conversation Bridge (A0 -> B2 -> C1 Fluent English) */}
-        <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="space-y-0.5">
-              <p className="text-xs sm:text-sm font-extrabold text-ink">
-                سُلّم الطلاقة الكاملة عبر محادثات الأجانب (<bdi dir="ltr">A0 → B1 → B2 → C1</bdi>)
-              </p>
-              <p className="text-[11px] text-ink-muted">
-                كل مستوى يتدرّج بك من الشرح البسيط إلى بودكاست ومقابلات الأجانب الحقيقية (<bdi dir="ltr">{fluencyRoadmap.overallFluencyPct}%</bdi> نحو <bdi dir="ltr">C1</bdi>).
-              </p>
-            </div>
-            {fluencyRoadmap.nextRecommendedResourceId && onOpenStudioResource ? (
-              <button
-                type="button"
-                onClick={() => onOpenStudioResource(fluencyRoadmap.nextRecommendedResourceId!)}
-                className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-primary-tint border-primary-border text-primary"
-              >
-                <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>فيديوهات محادثة الأجانب ({fluencyRoadmap.currentFluencyLevel})</span>
-              </button>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {fluencyRoadmap.tiers.map((tier) => {
-              const isCurrent = tier.level === fluencyRoadmap.currentFluencyLevel;
-              return (
-                <button
-                  key={tier.level}
-                  type="button"
-                  title={tier.goalAr}
-                  onClick={() =>
-                    tier.recommendedResourceId && onOpenStudioResource?.(tier.recommendedResourceId)
-                  }
-                  className={`studio-badge text-[11px] transition-colors cursor-pointer ${
-                    tier.completed
-                      ? 'bg-success-tint text-success border-success-border'
-                      : isCurrent
-                        ? 'bg-primary text-primary-foreground border-primary'
-                        : 'bg-surface-muted text-ink-muted border-border-hairline hover:border-primary-border'
-                  }`}
-                >
-                  <bdi dir="ltr">{tier.level}</bdi>
-                  <span className="tabular-nums">({tier.completionPct}%)</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </section>
 
-      {/* 2.5 Quick In-App AI Source Ranker & Next Lesson Pick */}
+      {/* 3. ONE Calm Starter Quick Challenge (CEFR-aligned first, 1 at a time) */}
       <section
-        aria-label="توصية المعلم الذكي لأفضل درس وفيديو ومنصة الآن"
-        className="studio-card p-4 sm:p-5 border-primary-border bg-surface space-y-4"
+        aria-label="التحدي التفاعلي اليومي السريع"
+        className="studio-card p-4 sm:p-5 bg-surface space-y-3"
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="studio-badge bg-primary text-primary-foreground border-primary">
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>المعلم الذكي — أفضل درس ومصدر لك الآن</span>
-              </span>
-              <span className="studio-badge bg-primary-tint text-primary border-primary-border">
-                {activePlanGoalShort} · <bdi dir="ltr">{effectiveState.settings.currentLevel}</bdi>
-              </span>
-              <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px]">
-                {effectiveSourceRec.usedFallback
-                  ? 'تحليل فوري حسب خطتك'
-                  : `توجيه AI (${effectiveSourceRec.model})`}
-              </span>
-            </div>
-            <h3 className="text-sm sm:text-base font-extrabold text-ink">
-              {effectiveSourceRec.headlineAr}
-            </h3>
-            <p className="text-xs text-ink-muted leading-relaxed">
-              {effectiveSourceRec.summaryAr}
-            </p>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleTriggerSourceRanking();
-            }}
-            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0 lg:min-w-[24rem]"
-          >
-            <input
-              type="text"
-              value={sourceFocusNote}
-              onChange={(e) => setSourceFocusNote(e.target.value)}
-              aria-label="اكتب تركيزك أو هدفك المخصص للترشيح الذكي"
-              placeholder="ملاحظة هدف مخصص (مثال: عمل وتداول أو استماع سريع)..."
-              className="studio-input min-h-[40px] text-xs flex-1"
-            />
-            <button
-              type="submit"
-              disabled={sourceRankingBusy}
-              className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3 text-xs shrink-0"
-            >
-              {sourceRankingBusy ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  <span>جاري الترتيب...</span>
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>أعد الترتيب والاختيار بالـ AI</span>
-                </>
-              )}
-            </button>
-          </form>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {/* Pick 1: Best Next Lesson */}
-          <div className="rounded-xl border border-primary-border/70 bg-primary-tint/25 p-3.5 flex flex-col justify-between gap-2.5">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-extrabold text-primary">١. الدرس التالي الأنسب</span>
-                <span className="studio-badge bg-surface text-ink border-border-hairline tabular-nums">
-                  خطوة {effectiveSourceRec.nextLesson.orderIndex} ·{' '}
-                  <bdi dir="ltr">{effectiveSourceRec.nextLesson.cefrLevel}</bdi>
-                </span>
-              </div>
-              <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
-                {effectiveSourceRec.nextLesson.titleAr}
-              </p>
-              <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
-                {effectiveSourceRec.nextLesson.reasonAr}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenLessonModal(
-                  aiRecommendedLesson,
-                  effectiveSourceRec.nextLesson.suggestedStep,
-                )
-              }
-              className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs w-full"
-            >
-              <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>افتح الدرس الآن (مرحلة {effectiveSourceRec.nextLesson.suggestedStep})</span>
-            </button>
-          </div>
-
-          {/* Pick 2: Top YouTube Resource */}
-          <div className="rounded-xl border border-border-hairline bg-surface-muted/50 p-3.5 flex flex-col justify-between gap-2.5">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-extrabold text-primary">٢. أفضل فيديو يوتيوب الآن</span>
-                {aiTopVideoRank ? (
-                  <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
-                    {aiTopVideoRank.score}% تطابق
-                  </span>
-                ) : null}
-              </div>
-              <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug line-clamp-2">
-                {aiRecommendedVideo?.titleAr ?? effectiveSourceRec.topVideoResourceId}
-              </p>
-              <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
-                {aiRecommendedVideo?.channel ? `${aiRecommendedVideo.channel} · ` : ''}
-                {effectiveSourceRec.topVideoEpisodeIndex
-                  ? `الحلقة المرشّحة #${effectiveSourceRec.topVideoEpisodeIndex} · `
-                  : ''}
-                {effectiveSourceRec.topVideoReasonAr}
-              </p>
-            </div>
-            {onOpenStudioResource && aiRecommendedVideo ? (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenStudioResource(aiRecommendedVideo.id, {
-                    episodeIndex: effectiveSourceRec.topVideoEpisodeIndex,
-                    segmentId: effectiveSourceRec.topVideoSegmentId,
-                  })
-                }
-                className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full bg-surface"
-              >
-                <Film className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                <span>شاهد في استوديو الفيديو</span>
-              </button>
-            ) : null}
-          </div>
-
-          {/* Pick 3: Top External Platform */}
-          <div className="rounded-xl border border-border-hairline bg-surface-muted/50 p-3.5 flex flex-col justify-between gap-2.5">
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-extrabold text-primary">٣. أفضل منصة مجانية مرافقة</span>
-                {aiTopChannelRank ? (
-                  <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
-                    {aiTopChannelRank.score}%
-                  </span>
-                ) : null}
-              </div>
-              <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
-                <bdi dir="ltr">{aiRecommendedChannel?.name ?? activePlanLevelLabel}</bdi>
-              </p>
-              <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
-                {effectiveSourceRec.topExternalChannelReasonAr}
-              </p>
-            </div>
-            {aiRecommendedChannel ? (
-              <a
-                href={aiRecommendedChannel.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full bg-surface"
-              >
-                <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                <span>افتح المنصة الآن</span>
-              </a>
-            ) : null}
-          </div>
-        </div>
-      </section>
-
-      {/* 2.6 Site-Wide AI Activity Observer, Auto Plan Evolution & Quick Interactive Challenge */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section
-          aria-label="المراقب الذكي لنشاطك وتطوير الخطة"
-          className="studio-card p-4 sm:p-5 bg-surface space-y-3.5 lg:col-span-7"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="studio-badge bg-primary-tint text-primary border-primary-border">
-                <Brain className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>المراقب الذكي لكل نشاطك في الموقع</span>
-              </span>
-              <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
-                {planEvolution.completedVideosCount} فيديو · {planEvolution.watchedMinutesTotal} د ·{' '}
-                {planEvolution.completedChallengesCount} تحدٍ
-              </span>
-            </div>
-            {planEvolution.shouldUpgradeLevel && planEvolution.suggestedNextLevel ? (
-              <span className="studio-badge bg-success-tint text-success border-success-border text-[11px]">
-                جاهز للترقية إلى <bdi dir="ltr">{planEvolution.suggestedNextLevel}</bdi>
-              </span>
-            ) : null}
-          </div>
-
-          <p className="text-xs sm:text-sm font-bold text-ink leading-relaxed">
-            {planEvolution.observedSummaryAr}
-          </p>
-          <p className="text-xs text-ink-muted leading-relaxed">
-            {planEvolution.watchedVideosSummaryAr}
-          </p>
-
-          <ul className="space-y-1 text-[11px] text-ink-muted">
-            {planEvolution.activityHighlightsAr.slice(0, 3).map((hl, i) => (
-              <li key={i} className="flex items-start gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{hl}</span>
-              </li>
-            ))}
-          </ul>
-
-          <div className="rounded-xl border border-border-hairline bg-surface-muted/45 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <p className="text-xs text-ink leading-relaxed flex-1">
-              <strong className="text-primary">تطوير الخطة: </strong>
-              {planEvolution.upgradeReasonAr}
-            </p>
-            {onEvolvePlanFromActivity ? (
-              <button
-                type="button"
-                onClick={() => {
-                  const res = onEvolvePlanFromActivity();
-                  setEvolveFeedbackAr(res.summaryAr);
-                  playFeedbackTone('success', audio.soundEffects);
-                }}
-                className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs shrink-0"
-              >
-                <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  {planEvolution.shouldUpgradeLevel && planEvolution.suggestedNextLevel
-                    ? `ترقية الخطة إلى ${planEvolution.suggestedNextLevel}`
-                    : 'طوّر خطتي ومصادرها الآن'}
-                </span>
-              </button>
-            ) : null}
-          </div>
-
-          {evolveFeedbackAr ? (
-            <p role="status" className="text-xs font-bold text-success">
-              {evolveFeedbackAr}
-            </p>
-          ) : null}
-        </section>
-
-        <section
-          aria-label="التحدي التفاعلي اليومي السريع"
-          className="studio-card p-4 sm:p-5 bg-surface space-y-3 lg:col-span-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border text-xs">
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>التحدي التفاعلي السريع</span>
+              <span>التحدي السريع لمستواك</span>
             </span>
             <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px] tabular-nums">
+              التحدي {safeStarterIdx + 1} من {orderedStarterChallenges.length} ·{' '}
               <bdi dir="ltr">{recommendedChallenge.cefrLevel}</bdi> · +{recommendedChallenge.xpReward} XP
             </span>
           </div>
 
-          <div className="space-y-1">
-            <h3 className="text-sm font-extrabold text-ink leading-snug">
-              {recommendedChallenge.titleAr}
-            </h3>
-            <p className="text-xs text-ink-muted">{recommendedChallenge.promptAr}</p>
-            <p dir="ltr" className="text-xs font-latin font-bold text-ink pt-0.5">
-              {recommendedChallenge.promptEn}
-            </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safeStarterIdx === 0}
+              onClick={() => {
+                setStarterChallengeIdx((prev) => Math.max(0, prev - 1));
+                setChallengePick(null);
+                setChallengeChecked(false);
+              }}
+              aria-label="التحدي السابق"
+              className="studio-btn min-h-[34px] py-1 px-2.5 text-xs"
+            >
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>السابق</span>
+            </button>
+            <button
+              type="button"
+              disabled={safeStarterIdx >= orderedStarterChallenges.length - 1}
+              onClick={() => {
+                setStarterChallengeIdx((prev) =>
+                  Math.min(orderedStarterChallenges.length - 1, prev + 1),
+                );
+                setChallengePick(null);
+                setChallengeChecked(false);
+              }}
+              aria-label="التحدي التالي"
+              className="studio-btn min-h-[34px] py-1 px-2.5 text-xs"
+            >
+              <span>التالي</span>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </div>
+        </div>
 
-          <div dir="ltr" className="space-y-1.5">
-            {recommendedChallenge.options.map((opt, idx) => {
-              const picked = challengePick === idx;
-              const isRight = idx === recommendedChallenge.correctIndex;
+        <div className="space-y-1">
+          <h3 className="text-sm sm:text-base font-extrabold text-ink leading-snug">
+            {recommendedChallenge.titleAr}
+          </h3>
+          <p className="text-xs text-ink-muted">{recommendedChallenge.promptAr}</p>
+          <p dir="ltr" className="text-xs sm:text-sm font-latin font-bold text-ink pt-0.5">
+            {recommendedChallenge.promptEn}
+          </p>
+        </div>
+
+        <div dir="ltr" className="space-y-1.5">
+          {recommendedChallenge.options.map((opt, idx) => {
+            const picked = challengePick === idx;
+            const isRight = idx === recommendedChallenge.correctIndex;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => {
+                  setChallengePick(idx);
+                  setChallengeChecked(true);
+                  const ok = idx === recommendedChallenge.correctIndex;
+                  playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
+                  if (ok && onCompleteMicroChallenge) {
+                    onCompleteMicroChallenge(
+                      recommendedChallenge.id,
+                      100,
+                      recommendedChallenge.xpReward,
+                      recommendedChallenge.titleAr,
+                    );
+                  }
+                }}
+                className={`studio-card-interactive w-full p-2.5 text-start text-xs sm:text-sm font-latin font-semibold ${
+                  challengeChecked && isRight
+                    ? 'border-success bg-success-tint/40 text-success'
+                    : challengeChecked && picked && !isRight
+                      ? 'border-danger bg-danger-tint/40 text-danger'
+                      : picked
+                        ? 'is-selected border-primary bg-primary-tint/30'
+                        : 'bg-surface-muted/40 text-ink'
+                }`}
+              >
+                <bdi dir="ltr">{opt}</bdi>
+              </button>
+            );
+          })}
+        </div>
+
+        {challengeChecked ? (
+          <p className="text-xs text-ink-muted bg-surface-muted/50 rounded-lg p-2.5">
+            {recommendedChallenge.explanationAr}
+          </p>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border-hairline">
+          <span className="text-[11px] text-ink-muted">
+            منجز: {completedChallengeIds.size}/{DAILY_MICRO_CHALLENGES.length} تحديات
+          </span>
+          {onOpenInteractiveChallenges ? (
+            <button
+              type="button"
+              onClick={onOpenInteractiveChallenges}
+              className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-primary-tint border-primary-border text-primary"
+            >
+              <span>كل التحديات التفاعلية والمنصات</span>
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </section>
+
+      {/* 4. Secondary Sections Organized Behind Crisp Toggle Tabs (Zero Wall of Boxes) */}
+      <section
+        aria-label="أدوات المتابعة الذكية والجدول والمصادر"
+        className="studio-card p-3.5 sm:p-4 bg-surface space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-extrabold text-ink-muted">
+            أدوات المتابعة والجدول (افتح القسم الذي تحتاجه فقط):
+          </span>
+          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="أقسام المتابعة الإضافية">
+            {(
+              [
+                {
+                  id: 'ai_observer' as const,
+                  label: 'المراقب الذكي AI وتعديل الخطة',
+                  Icon: Brain,
+                },
+                {
+                  id: 'tasks' as const,
+                  label: `مهام اليوم (${todayTasks.length})`,
+                  Icon: Clock,
+                },
+                {
+                  id: 'sources' as const,
+                  label: `أفضل مصادر خطتك (${activePlanGoalShort})`,
+                  Icon: Sparkles,
+                },
+                {
+                  id: 'fluency' as const,
+                  label: `سُلّم الطلاقة (${fluencyRoadmap.overallFluencyPct}%)`,
+                  Icon: Film,
+                },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = secondaryTab === id;
               return (
                 <button
-                  key={idx}
+                  key={id}
                   type="button"
-                  onClick={() => {
-                    setChallengePick(idx);
-                    setChallengeChecked(true);
-                    const ok = idx === recommendedChallenge.correctIndex;
-                    playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
-                    if (ok && onCompleteMicroChallenge) {
-                      onCompleteMicroChallenge(
-                        recommendedChallenge.id,
-                        100,
-                        recommendedChallenge.xpReward,
-                        recommendedChallenge.titleAr,
-                      );
-                    }
-                  }}
-                  className={`studio-card-interactive w-full p-2 text-start text-xs font-latin font-semibold ${
-                    challengeChecked && isRight
-                      ? 'border-success bg-success-tint/40 text-success'
-                      : challengeChecked && picked && !isRight
-                        ? 'border-danger bg-danger-tint/40 text-danger'
-                        : picked
-                          ? 'is-selected border-primary bg-primary-tint/30'
-                          : 'bg-surface-muted/40 text-ink'
+                  role="tab"
+                  aria-selected={active}
+                  data-tour={
+                    id === 'ai_observer' && !active ? 'today-ai-brain' : undefined
+                  }
+                  onClick={() => setSecondaryTab((prev) => (prev === id ? null : id))}
+                  className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
+                    active ? 'studio-btn-primary' : ''
                   }`}
                 >
-                  <bdi dir="ltr">{opt}</bdi>
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{label}</span>
+                  {active ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
                 </button>
               );
             })}
           </div>
+        </div>
 
-          {challengeChecked ? (
-            <p className="text-[11px] text-ink-muted bg-surface-muted/50 rounded-lg p-2">
-              {recommendedChallenge.explanationAr}
-            </p>
-          ) : null}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border-hairline">
-            <span className="text-[11px] text-ink-muted">
-              منجز: {completedChallengeIds.size}/{DAILY_MICRO_CHALLENGES.length} تحديات
-            </span>
-            {onOpenInteractiveChallenges ? (
-              <button
-                type="button"
-                onClick={onOpenInteractiveChallenges}
-                className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-primary-tint border-primary-border text-primary"
-              >
-                <span>كل التحديات التفاعلية والمنصات</span>
-                <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-        </section>
-      </div>
-
-      {/* 3. Today's Focused Tasks + Compact Unified AI Brain */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section
-          id="today-scheduled-tasks"
-          className="studio-card p-4 sm:p-5 space-y-4 lg:col-span-7"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-extrabold text-ink">
-                مهام اليوم ({todayTasks.length})
-              </h3>
-              <p className="text-xs text-ink-muted tabular-nums">
-                الإنجاز الكلي في المسار: {metrics.completionPct}% ({metrics.completedTasks} / {metrics.totalTasks})
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenTimeline}
-              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+        {/* Panel A: AI Observer + Smart Progress Reorder + AI Session Adjuster */}
+        {secondaryTab === 'ai_observer' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2 border-t border-border-hairline">
+            <section
+              data-tour="today-ai-observer"
+              aria-label="المراقب الذكي لنشاطك وتطوير الخطة"
+              className="studio-card p-4 sm:p-5 bg-surface space-y-3.5 lg:col-span-7"
             >
-              <span>عرض الجدول الزمني</span>
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                    <Brain className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>المراقب الذكي لكل نشاطك في الموقع</span>
+                  </span>
+                  <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline tabular-nums">
+                    {planEvolution.completedVideosCount} فيديو · {planEvolution.watchedMinutesTotal} د ·{' '}
+                    {planEvolution.completedChallengesCount} تحدٍ
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {planEvolution.shouldUpgradeLevel && planEvolution.suggestedNextLevel ? (
+                    <span className="studio-badge bg-success-tint text-success border-success-border text-[11px]">
+                      جاهز للترقية إلى <bdi dir="ltr">{planEvolution.suggestedNextLevel}</bdi>
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => startAiObserverGuidedTour()}
+                    className="studio-btn min-h-[34px] py-1 px-2.5 text-[11px] border-primary-border text-primary"
+                  >
+                    <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>جولة المراقب الذكي</span>
+                  </button>
+                </div>
+              </div>
 
-          <div className="space-y-2.5">
-            {todayTasks.slice(0, 4).map((task) => {
-              const isCompleted = task.status === 'completed';
-              const res = task.resourceId
-                ? getResourceById(task.resourceId, state.customResources)
-                : undefined;
-              return (
-                <div
-                  key={task.id}
-                  className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                    isCompleted
-                      ? 'border-success-border bg-success-tint/50'
-                      : 'border-border-hairline bg-surface-muted'
-                  }`}
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted tabular-nums">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{task.estMinutes} د</span>
+              <div data-tour="today-ai-observer-highlights" className="space-y-2">
+                <p className="text-xs sm:text-sm font-bold text-ink leading-relaxed">
+                  {planEvolution.observedSummaryAr}
+                </p>
+                <p className="text-xs text-ink-muted leading-relaxed">
+                  {planEvolution.watchedVideosSummaryAr}
+                </p>
+
+                <ul className="space-y-1 text-[11px] text-ink-muted">
+                  {planEvolution.activityHighlightsAr.slice(0, 3).map((hl, i) => (
+                    <li key={i} className="flex items-start gap-1.5">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>{hl}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div
+                data-tour="today-ai-observer-evolve"
+                className="rounded-xl border border-border-hairline bg-surface-muted/45 p-3 space-y-2.5"
+              >
+                <p className="text-xs text-ink leading-relaxed">
+                  <strong className="text-primary">تطوير الخطة: </strong>
+                  {planEvolution.upgradeReasonAr}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const summaryAr = onReorderPlanByProgress
+                        ? onReorderPlanByProgress()
+                        : reorderPlanByLiveProgress(effectiveState).summaryAr;
+                      setReorderFeedbackAr(summaryAr);
+                      playFeedbackTone('success', audio.soundEffects);
+                    }}
+                    className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-surface border-primary-border text-primary"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>إعادة ترتيب الخطة بذكاء حسب تقدمي الفعلي</span>
+                  </button>
+                  {onEvolvePlanFromActivity ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = onEvolvePlanFromActivity();
+                        setEvolveFeedbackAr(res.summaryAr);
+                        playFeedbackTone('success', audio.soundEffects);
+                      }}
+                      className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs shrink-0"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {planEvolution.shouldUpgradeLevel && planEvolution.suggestedNextLevel
+                          ? `ترقية الخطة إلى ${planEvolution.suggestedNextLevel}`
+                          : 'طوّر خطتي ومصادرها الآن'}
                       </span>
-                      {isCompleted ? (
-                        <span className="text-success font-bold">منجز</span>
-                      ) : null}
-                    </div>
-                    <p className="text-xs sm:text-sm font-bold text-ink line-clamp-2 leading-snug">
-                      {task.titleAr}
-                    </p>
-                  </div>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {res ? (
+              {reorderFeedbackAr ? (
+                <p role="status" className="text-xs font-bold text-primary">
+                  {reorderFeedbackAr}
+                </p>
+              ) : null}
+              {evolveFeedbackAr ? (
+                <p role="status" className="text-xs font-bold text-success">
+                  {evolveFeedbackAr}
+                </p>
+              ) : null}
+            </section>
+
+            {onThinkAndModifyPlan ? (
+              <section
+                data-tour="today-ai-brain"
+                aria-label="العقل المفكر لتعديل الخطة بالذكاء الاصطناعي"
+                className="studio-card p-4 sm:p-5 border-primary-border bg-primary-tint/40 space-y-3.5 lg:col-span-5"
+              >
+                <div className="space-y-1">
+                  <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
+                    <span>عقل واحد موحّد AI</span>
+                  </span>
+                  <h3 className="text-base font-extrabold text-ink">
+                    اطلب من معلمك تعديل جلستك فوراً
+                  </h3>
+                  <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+                    يحلّل درجات الاختبارات والنطق ويُعدّل المهام تلقائياً.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    'ركّز غداً على مصطلحات التداول XAUUSD',
+                    'خفف حمل اليوم',
+                    'مراجعة في الـ AI و FastAPI',
+                  ].map((presetReq) => (
+                    <button
+                      key={presetReq}
+                      type="button"
+                      onClick={() => setBrainRequestInput(presetReq)}
+                      className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+                    >
+                      {presetReq}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (isBrainThinking) return;
+                    setIsBrainThinking(true);
+                    setBrainActionErrorAr(null);
+                    try {
+                      await onThinkAndModifyPlan(brainRequestInput.trim() || undefined);
+                      playFeedbackTone('success', audio.soundEffects);
+                    } catch {
+                      setBrainActionErrorAr('تعذر تحديث الخطة الآن — حاول مرة أخرى.');
+                    } finally {
+                      setIsBrainThinking(false);
+                    }
+                  }}
+                  className="space-y-2.5"
+                >
+                  <input
+                    type="text"
+                    aria-label="طلب تعديل الخطة بالذكاء الاصطناعي"
+                    value={brainRequestInput}
+                    onChange={(e) => setBrainRequestInput(e.target.value)}
+                    placeholder="مثال: خفف اليوم / اقترح محادثة للنطق..."
+                    className="studio-input text-xs sm:text-sm min-h-[44px]"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={isBrainThinking}
+                      data-loading={isBrainThinking ? 'true' : undefined}
+                      className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm flex-1"
+                    >
+                      {isBrainThinking ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          <span>جاري التعديل...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Brain className="h-4 w-4" aria-hidden="true" />
+                          <span>عدّل خطتي بذكاء الآن</span>
+                        </>
+                      )}
+                    </button>
+                    {onAdaptScheduleToProgress ? (
                       <button
                         type="button"
-                        onClick={() => onOpenTaskInStudio(res.id, task)}
-                        className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+                        onClick={() => {
+                          const res = onAdaptScheduleToProgress();
+                          setAdaptiveAppliedNote(res.summaryAr);
+                        }}
+                        className="studio-btn min-h-[44px] py-2 px-3 text-xs"
                       >
-                        <Film className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                        <span>الفيديو</span>
-                      </button>
-                    ) : null}
-                    {task.kind === 'quiz' && task.quizId ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenQuiz(task.quizId!)}
-                        className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
-                      >
-                        <GraduationCap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                        <span>الاختبار</span>
+                        <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        <span>تحديث تلقائي</span>
                       </button>
                     ) : null}
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!isCompleted) playFeedbackTone('success', audio.soundEffects);
-                        onToggleTaskStatus(task.id);
-                      }}
-                      className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
-                        isCompleted ? 'is-selected' : 'studio-btn-primary'
-                      }`}
+                      onClick={() => onOpenAiWithContext(todayTasks[0] ?? prescribedVideo ?? null)}
+                      className="studio-btn min-h-[44px] py-2 px-3 text-xs"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isCompleted ? 'تراجع' : 'تم'}</span>
+                      <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <span>حوار</span>
                     </button>
-                    {!isCompleted ? (
+                  </div>
+                </form>
+
+                {brainActionErrorAr ? (
+                  <p className="text-xs font-semibold text-danger">{brainActionErrorAr}</p>
+                ) : null}
+                {adaptiveAppliedNote ? (
+                  <p role="status" className="text-xs font-semibold text-primary">
+                    {adaptiveAppliedNote}
+                  </p>
+                ) : null}
+                {effectiveAiBrainDecision ? (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-primary-border bg-surface p-3 text-xs space-y-1"
+                  >
+                    <p className="font-extrabold text-primary">
+                      {effectiveAiBrainDecision.headlineAr}
+                    </p>
+                    <p className="text-ink-muted leading-relaxed">
+                      {effectiveAiBrainDecision.reasoningAr}
+                    </p>
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Panel B: Full Daily Tasks List */}
+        {secondaryTab === 'tasks' ? (
+          <section
+            id="today-scheduled-tasks"
+            className="pt-2 border-t border-border-hairline space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-ink">
+                  مهام اليوم ({todayTasks.length})
+                </h3>
+                <p className="text-xs text-ink-muted tabular-nums">
+                  الإنجاز الكلي في المسار: {metrics.completionPct}% ({metrics.completedTasks} / {metrics.totalTasks})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenTimeline}
+                className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+              >
+                <span>عرض الجدول الزمني</span>
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {todayTasks.slice(0, 4).map((task) => {
+                const isCompleted = task.status === 'completed';
+                const res = task.resourceId
+                  ? getResourceById(task.resourceId, state.customResources)
+                  : undefined;
+                return (
+                  <div
+                    key={task.id}
+                    className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      isCompleted
+                        ? 'border-success-border bg-success-tint/50'
+                        : 'border-border-hairline bg-surface-muted'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{task.estMinutes} د</span>
+                        </span>
+                        {isCompleted ? (
+                          <span className="text-success font-bold">منجز</span>
+                        ) : null}
+                      </div>
+                      <p className="text-xs sm:text-sm font-bold text-ink line-clamp-2 leading-snug">
+                        {task.titleAr}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {res ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTaskInStudio(res.id, task)}
+                          className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+                        >
+                          <Film className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                          <span>الفيديو</span>
+                        </button>
+                      ) : null}
+                      {task.kind === 'quiz' && task.quizId ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenQuiz(task.quizId!)}
+                          className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+                        >
+                          <GraduationCap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                          <span>الاختبار</span>
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        onClick={() => onDelayTask(task.id, 'تأجيل طوعي من صفحة اليوم')}
-                        className="studio-btn studio-btn-ghost min-h-[40px] py-1.5 px-2.5 text-xs"
+                        onClick={() => {
+                          if (!isCompleted) playFeedbackTone('success', audio.soundEffects);
+                          onToggleTaskStatus(task.id);
+                        }}
+                        className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
+                          isCompleted ? 'is-selected' : 'studio-btn-primary'
+                        }`}
                       >
-                        <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>أجّل</span>
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{isCompleted ? 'تراجع' : 'تم'}</span>
                       </button>
-                    ) : null}
+                      {!isCompleted ? (
+                        <button
+                          type="button"
+                          onClick={() => onDelayTask(task.id, 'تأجيل طوعي من صفحة اليوم')}
+                          className="studio-btn studio-btn-ghost min-h-[40px] py-1.5 px-2.5 text-xs"
+                        >
+                          <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>أجّل</span>
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
 
-        {onThinkAndModifyPlan ? (
+        {/* Panel C: In-App AI Source Ranker & Next Lesson Pick */}
+        {secondaryTab === 'sources' ? (
           <section
-            data-tour="today-ai-brain"
-            aria-label="العقل المفكر لتعديل الخطة بالذكاء الاصطناعي"
-            className="studio-card p-4 sm:p-5 border-primary-border bg-primary-tint/40 space-y-3.5 lg:col-span-5"
+            aria-label="توصية المعلم الذكي لأفضل درس وفيديو ومنصة الآن"
+            className="pt-2 border-t border-border-hairline space-y-4"
           >
-            <div className="space-y-1">
-              <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs">
-                <span>عقل واحد موحّد AI</span>
-              </span>
-              <h3 className="text-base font-extrabold text-ink">
-                اطلب من معلمك تعديل جلستك فوراً
-              </h3>
-              <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-                يحلّل درجات الاختبارات والنطق ويُعدّل المهام تلقائياً.
-              </p>
-            </div>
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>المعلم الذكي — أفضل درس ومصدر لك الآن</span>
+                  </span>
+                  <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                    {activePlanGoalShort} · <bdi dir="ltr">{effectiveState.settings.currentLevel}</bdi>
+                  </span>
+                  <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px]">
+                    {effectiveSourceRec.usedFallback
+                      ? 'تحليل فوري حسب خطتك'
+                      : `توجيه AI (${effectiveSourceRec.model})`}
+                  </span>
+                </div>
+                <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                  {effectiveSourceRec.headlineAr}
+                </h3>
+                <p className="text-xs text-ink-muted leading-relaxed">
+                  {effectiveSourceRec.summaryAr}
+                </p>
+              </div>
 
-            <div className="flex flex-wrap gap-2">
-              {[
-                'ركّز غداً على مصطلحات التداول XAUUSD',
-                'خفف حمل اليوم',
-                'مراجعة في الـ AI و FastAPI',
-              ].map((presetReq) => (
-                <button
-                  key={presetReq}
-                  type="button"
-                  onClick={() => setBrainRequestInput(presetReq)}
-                  className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
-                >
-                  {presetReq}
-                </button>
-              ))}
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (isBrainThinking) return;
-                setIsBrainThinking(true);
-                setBrainActionErrorAr(null);
-                try {
-                  await onThinkAndModifyPlan(brainRequestInput.trim() || undefined);
-                  playFeedbackTone('success', audio.soundEffects);
-                } catch {
-                  setBrainActionErrorAr('تعذر تحديث الخطة الآن — حاول مرة أخرى.');
-                } finally {
-                  setIsBrainThinking(false);
-                }
-              }}
-              className="space-y-2.5"
-            >
-              <input
-                type="text"
-                aria-label="طلب تعديل الخطة بالذكاء الاصطناعي"
-                value={brainRequestInput}
-                onChange={(e) => setBrainRequestInput(e.target.value)}
-                placeholder="مثال: خفف اليوم / اقترح محادثة للنطق..."
-                className="studio-input text-xs sm:text-sm min-h-[44px]"
-              />
-              <div className="flex flex-wrap items-center gap-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleTriggerSourceRanking();
+                }}
+                className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0 lg:min-w-[24rem]"
+              >
+                <input
+                  type="text"
+                  value={sourceFocusNote}
+                  onChange={(e) => setSourceFocusNote(e.target.value)}
+                  aria-label="اكتب تركيزك أو هدفك المخصص للترشيح الذكي"
+                  placeholder="ملاحظة هدف مخصص (مثال: عمل وتداول أو استماع سريع)..."
+                  className="studio-input min-h-[40px] text-xs flex-1"
+                />
                 <button
                   type="submit"
-                  disabled={isBrainThinking}
-                  data-loading={isBrainThinking ? 'true' : undefined}
-                  className="studio-btn studio-btn-primary min-h-[44px] py-2 px-4 text-xs sm:text-sm flex-1"
+                  disabled={sourceRankingBusy}
+                  className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3 text-xs shrink-0"
                 >
-                  {isBrainThinking ? (
+                  {sourceRankingBusy ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                      <span>جاري التعديل...</span>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      <span>جاري الترتيب...</span>
                     </>
                   ) : (
                     <>
-                      <Brain className="h-4 w-4" aria-hidden="true" />
-                      <span>عدّل خطتي بذكاء الآن</span>
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>أعد الترتيب والاختيار بالـ AI</span>
                     </>
                   )}
                 </button>
-                {onAdaptScheduleToProgress ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const res = onAdaptScheduleToProgress();
-                      setAdaptiveAppliedNote(res.summaryAr);
-                    }}
-                    className="studio-btn min-h-[44px] py-2 px-3 text-xs"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                    <span>تحديث تلقائي</span>
-                  </button>
-                ) : null}
+              </form>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="rounded-xl border border-primary-border/70 bg-primary-tint/25 p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-extrabold text-primary">١. الدرس التالي الأنسب</span>
+                    <span className="studio-badge bg-surface text-ink border-border-hairline tabular-nums">
+                      خطوة {effectiveSourceRec.nextLesson.orderIndex} ·{' '}
+                      <bdi dir="ltr">{effectiveSourceRec.nextLesson.cefrLevel}</bdi>
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                    {effectiveSourceRec.nextLesson.titleAr}
+                  </p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
+                    {effectiveSourceRec.nextLesson.reasonAr}
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => onOpenAiWithContext(todayTasks[0] ?? prescribedVideo ?? null)}
-                  className="studio-btn min-h-[44px] py-2 px-3 text-xs"
+                  onClick={() =>
+                    onOpenLessonModal(
+                      aiRecommendedLesson,
+                      effectiveSourceRec.nextLesson.suggestedStep,
+                    )
+                  }
+                  className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs w-full"
                 >
-                  <Bot className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  <span>حوار</span>
+                  <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>افتح الدرس الآن (مرحلة {effectiveSourceRec.nextLesson.suggestedStep})</span>
                 </button>
               </div>
-            </form>
 
-            {brainActionErrorAr ? (
-              <p className="text-xs font-semibold text-danger">{brainActionErrorAr}</p>
-            ) : null}
-            {adaptiveAppliedNote ? (
-              <p role="status" className="text-xs font-semibold text-primary">
-                {adaptiveAppliedNote}
-              </p>
-            ) : null}
-            {effectiveAiBrainDecision ? (
-              <div
-                role="status"
-                className="rounded-xl border border-primary-border bg-surface p-3 text-xs space-y-1"
-              >
-                <p className="font-extrabold text-primary">
-                  {effectiveAiBrainDecision.headlineAr}
-                </p>
-                <p className="text-ink-muted leading-relaxed">
-                  {effectiveAiBrainDecision.reasoningAr}
-                </p>
+              <div className="rounded-xl border border-border-hairline bg-surface-muted/50 p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-extrabold text-primary">٢. أفضل فيديو يوتيوب الآن</span>
+                    {aiTopVideoRank ? (
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+                        {aiTopVideoRank.score}% تطابق
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug line-clamp-2">
+                    {aiRecommendedVideo?.titleAr ?? effectiveSourceRec.topVideoResourceId}
+                  </p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
+                    {aiRecommendedVideo?.channel ? `${aiRecommendedVideo.channel} · ` : ''}
+                    {effectiveSourceRec.topVideoEpisodeIndex
+                      ? `الحلقة المرشّحة #${effectiveSourceRec.topVideoEpisodeIndex} · `
+                      : ''}
+                    {effectiveSourceRec.topVideoReasonAr}
+                  </p>
+                </div>
+                {onOpenStudioResource && aiRecommendedVideo ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenStudioResource(aiRecommendedVideo.id, {
+                        episodeIndex: effectiveSourceRec.topVideoEpisodeIndex,
+                        segmentId: effectiveSourceRec.topVideoSegmentId,
+                      })
+                    }
+                    className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full bg-surface"
+                  >
+                    <Film className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                    <span>شاهد في استوديو الفيديو</span>
+                  </button>
+                ) : null}
               </div>
-            ) : null}
+
+              <div className="rounded-xl border border-border-hairline bg-surface-muted/50 p-3.5 flex flex-col justify-between gap-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-extrabold text-primary">٣. أفضل منصة مجانية مرافقة</span>
+                    {aiTopChannelRank ? (
+                      <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+                        {aiTopChannelRank.score}%
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                    <bdi dir="ltr">{aiRecommendedChannel?.name ?? activePlanLevelLabel}</bdi>
+                  </p>
+                  <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
+                    {effectiveSourceRec.topExternalChannelReasonAr}
+                  </p>
+                </div>
+                {aiRecommendedChannel ? (
+                  <a
+                    href={aiRecommendedChannel.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full bg-surface"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                    <span>افتح المنصة الآن</span>
+                  </a>
+                ) : null}
+              </div>
+            </div>
           </section>
         ) : null}
-      </div>
+
+        {/* Panel D: Progressive Native-Conversation Fluency Ladder */}
+        {secondaryTab === 'fluency' ? (
+          <div className="pt-2 border-t border-border-hairline rounded-xl bg-surface p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-xs sm:text-sm font-extrabold text-ink">
+                  سُلّم الطلاقة الكاملة عبر محادثات الأجانب (<bdi dir="ltr">A0 → B1 → B2 → C1</bdi>)
+                </p>
+                <p className="text-[11px] text-ink-muted">
+                  كل مستوى يتدرّج بك من الشرح البسيط إلى بودكاست ومقابلات الأجانب الحقيقية (<bdi dir="ltr">{fluencyRoadmap.overallFluencyPct}%</bdi> نحو <bdi dir="ltr">C1</bdi>).
+                </p>
+              </div>
+              {fluencyRoadmap.nextRecommendedResourceId && onOpenStudioResource ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenStudioResource(fluencyRoadmap.nextRecommendedResourceId!)}
+                  className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-primary-tint border-primary-border text-primary"
+                >
+                  <Film className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>فيديوهات محادثة الأجانب ({fluencyRoadmap.currentFluencyLevel})</span>
+                </button>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {fluencyRoadmap.tiers.map((tier) => {
+                const isCurrent = tier.level === fluencyRoadmap.currentFluencyLevel;
+                return (
+                  <button
+                    key={tier.level}
+                    type="button"
+                    title={tier.goalAr}
+                    onClick={() =>
+                      tier.recommendedResourceId && onOpenStudioResource?.(tier.recommendedResourceId)
+                    }
+                    className={`studio-badge text-[11px] transition-colors cursor-pointer ${
+                      tier.completed
+                        ? 'bg-success-tint text-success border-success-border'
+                        : isCurrent
+                          ? 'bg-primary text-primary-foreground border-primary'
+                          : 'bg-surface-muted text-ink-muted border-border-hairline hover:border-primary-border'
+                    }`}
+                  >
+                    <bdi dir="ltr">{tier.level}</bdi>
+                    <span className="tabular-nums">({tier.completionPct}%)</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }

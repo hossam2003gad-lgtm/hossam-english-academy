@@ -20,6 +20,7 @@ import type {
 import {
   buildUnifiedTutorSystemPrompt,
   detectLearnerHesitation,
+  isFoundationalZeroBeginner,
   parseApiKeyPool,
   redactClientSecrets,
   sendAiTutorMessage,
@@ -704,29 +705,44 @@ function createAudioContextSafe(sampleRate?: number): AudioContext | null {
 
 function buildLiveVoiceSystemPrompt(config: LiveVoiceCallConfig): string {
   const mode = config.mode ?? 'daily_chat';
+  const foundationalZero = isFoundationalZeroBeginner(
+    config.state,
+    config.lesson ?? config.lessonContext,
+  );
   const base = buildUnifiedTutorSystemPrompt({
     state: config.state,
     mode,
     taskRole: 'live-voice',
     lessonContext: config.lessonContext,
+    lesson: config.lesson,
     dailyMood: config.dailyMood,
     learnerMemory: config.state.learnerMemory,
     activeWorkbookSummary: config.activeWorkbookSummary,
     fsrsDueWords: config.fsrsDueWords,
   });
 
-  const extraLines = [
-    'LIVE VOICE CALL RULES:',
-    '- Respond in natural spoken English (1–3 concise, clear sentences) ideal for real-time audio dialogue.',
-    '- Practice Answer -> Add -> Ask rhythm: answer Hossam warmly, add one helpful detail or gentle recast if needed, and ask one inviting follow-up question.',
-    '- Include at most 1 short Arabic coaching hint line only when helpful for clarity or encouragement.',
-    config.lesson
-      ? `Active Lesson Focus: "${config.lesson.titleEn}" — Pattern: "${config.lesson.correctFormEn}".`
-      : '',
-    config.roleplayScenarioTitleEn
-      ? `Roleplay Mission Active: "${config.roleplayScenarioTitleEn}". Stay in character and encourage Hossam to reply naturally.`
-      : '',
-  ].filter(Boolean);
+  const extraLines = foundationalZero
+    ? [
+        'LIVE VOICE CALL RULES (A0 FOUNDATIONAL ZERO MODE):',
+        '- Greet Hossam gently in Arabic first, then pronounce ONLY 1-2 English letter sounds or single starter words (e.g. "A, E, I, O, U", "Book", "Pen", "Name", "Hello") slowly.',
+        '- Ask him ONLY to listen and echo 1-2 single words or sounds after you.',
+        '- STRICTLY FORBID open-ended English conversation questions or full multi-word sentences on Lesson 1 / A0 zero foundation.',
+        config.lesson
+          ? `Active A0 Lesson Focus: "${config.lesson.titleEn}" — Starter words: "${config.lesson.correctFormEn}".`
+          : '',
+      ].filter(Boolean)
+    : [
+        'LIVE VOICE CALL RULES:',
+        '- Respond in natural spoken English (1–3 concise, clear sentences) ideal for real-time audio dialogue.',
+        '- Practice Answer -> Add -> Ask rhythm: answer Hossam warmly, add one helpful detail or gentle recast if needed, and ask one inviting follow-up question.',
+        '- Include at most 1 short Arabic coaching hint line only when helpful for clarity or encouragement.',
+        config.lesson
+          ? `Active Lesson Focus: "${config.lesson.titleEn}" — Pattern: "${config.lesson.correctFormEn}".`
+          : '',
+        config.roleplayScenarioTitleEn
+          ? `Roleplay Mission Active: "${config.roleplayScenarioTitleEn}". Stay in character and encourage Hossam to reply naturally.`
+          : '',
+      ].filter(Boolean);
 
   return `${base}\n${extraLines.join('\n')}`;
 }
@@ -1313,6 +1329,7 @@ export function createLiveVoiceController(
         mode: config.mode ?? 'daily_chat',
         history: chatHistory,
         lessonContext: config.lessonContext,
+        lesson: config.lesson,
         taskRole: 'live-voice',
         dailyMood: config.dailyMood,
         hesitationDetected: hesitant,
@@ -1595,9 +1612,15 @@ export function createLiveVoiceController(
       setPhase(isMuted ? 'muted' : 'listening');
 
       // Send warm opening greeting turn from teacher
-      const openingHint = config.lesson
-        ? `Greet Hossam briefly in 1 warm English sentence and ask him a simple starter question about "${config.lesson.titleEn}".`
-        : 'Greet Hossam briefly in 1 warm English sentence and ask how he is feeling today.';
+      const foundationalZero = isFoundationalZeroBeginner(
+        config.state,
+        config.lesson ?? config.lessonContext,
+      );
+      const openingHint = foundationalZero
+        ? 'Greet Hossam kindly in Arabic first, then teach ONLY 1 letter sound and 1-2 starter words to echo (e.g., "B, Book. P, Pen. Hello!"). Do NOT ask open-ended English conversation questions.'
+        : config.lesson
+          ? `Greet Hossam briefly in 1 warm English sentence and ask him a simple starter question about "${config.lesson.titleEn}".`
+          : 'Greet Hossam briefly in 1 warm English sentence and ask how he is feeling today.';
       try {
         session.sendClientContent({
           turns: [{ role: 'user', parts: [{ text: openingHint }] }],
@@ -1948,16 +1971,24 @@ export function createLiveVoiceController(
 
     // Play warm opening line in Track 2 if transcript is empty
     if (transcript.length === 0 && !stopped) {
-      const greetingEn = config.lesson
-        ? `Hi Hossam! I am ready for our live voice practice on ${config.lesson.titleEn}. Go ahead and say one sentence when you are ready!`
-        : 'Hi Hossam! I am listening. How is your English practice going today?';
+      const foundationalZero = isFoundationalZeroBeginner(
+        config.state,
+        config.lesson ?? config.lessonContext,
+      );
+      const greetingEn = foundationalZero
+        ? 'Hello Hossam! Let us start gently with sounds. Listen and repeat: B, Book. P, Pen. Hello!'
+        : config.lesson
+          ? `Hi Hossam! I am ready for our live voice practice on ${config.lesson.titleEn}. Go ahead and say one sentence when you are ready!`
+          : 'Hi Hossam! I am listening. How is your English practice going today?';
       const greetingTurn: LiveTranscriptTurn = {
         id: nextTurnId('lv-greet'),
         role: 'assistant',
         textEn: stripMarkdownFormatting(greetingEn),
-        textAr: config.lesson
-          ? `مرحباً حسام! أنا أستمع لك الآن — جرّب نطق جملة بسيطة عن درس "${config.lesson.titleAr}".`
-          : 'مرحباً حسام! أنا أستمع لك الآن — تكلّم بحرية وسأرد عليك فوراً.',
+        textAr: foundationalZero
+          ? 'مرحباً حسام! نبدأ بهدوء تام بأصوات الحروف والكلمات المفردة: B مثل Book (كتاب)، و P مثل Pen (قلم). اسمع وكرّر كلمة واحدة فقط: Book أو Hello — بدون أسئلة محادثة.'
+          : config.lesson
+            ? `مرحباً حسام! أنا أستمع لك الآن — جرّب نطق جملة بسيطة عن درس "${config.lesson.titleAr}".`
+            : 'مرحباً حسام! أنا أستمع لك الآن — تكلّم بحرية وسأرد عليك فوراً.',
         timestamp: new Date().toISOString(),
         providerLabel: 'Live Voice Coach',
       };

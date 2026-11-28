@@ -287,26 +287,28 @@ export function LessonPlayerModal({
   const [step, setStep] = useState<LessonStep>(1);
   const [stepNoticeAr, setStepNoticeAr] = useState<string | null>(null);
 
-  // Stage 1: Multi-Video Bundle + Edpuzzle Checkpoints
+  // Stage 1: Multi-Video Bundle + Edpuzzle Checkpoints (one-at-a-time stepper)
   const [activeBundleIdx, setActiveBundleIdx] = useState(0);
   const [videoSeekSec, setVideoSeekSec] = useState<number | undefined>(undefined);
   const [passedCheckpointIds, setPassedCheckpointIds] = useState<string[]>([]);
   const [checkpointChoices, setCheckpointChoices] = useState<Record<string, number>>({});
+  const [checkpointIdx, setCheckpointIdx] = useState(0);
   const [stage1ManualConfirmed, setStage1ManualConfirmed] = useState(false);
 
-  // Stage 2: Interactive Workbook + PDF + Click-to-Save FSRS + 4 Micro-Drills
+  // Stage 2: Interactive Workbook + PDF + Click-to-Save FSRS + Step-by-Step Carousel
   const [pdfDownloadedNotice, setPdfDownloadedNotice] = useState(false);
   const [discoverySelections, setDiscoverySelections] = useState<Record<string, string>>({});
   const [discoveryDiagChoice, setDiscoveryDiagChoice] = useState<number | null>(null);
+  const [semanticChunkIdx, setSemanticChunkIdx] = useState(0);
+  const [stage2DrillIdx, setStage2DrillIdx] = useState(0);
   const [selectedWordPopup, setSelectedWordPopup] = useState<ClickableWordItem | null>(null);
   const [locallySavedFsrsIds, setLocallySavedFsrsIds] = useState<Record<string, boolean>>({});
   const [heardVocabIds, setHeardVocabIds] = useState<string[]>([]);
 
   // Drill 1: @dnd-kit Sentence Builder
-  const [builderItemIdx, setBuilderItemIdx] = useState(0);
   const [sortableTokens, setSortableTokens] = useState<SortableTokenItem[]>([]);
   const [builderSolvedIds, setBuilderSolvedIds] = useState<Record<string, boolean>>({});
-  const [builderLastChecked, setBuilderLastChecked] = useState<boolean | null>(null);
+  const [builderLastChecked, setBuilderLastChecked] = useState<Record<string, boolean | null>>({});
 
   // Drill 2: Audio Cloze
   const [clozeChoices, setClozeChoices] = useState<Record<string, string>>({});
@@ -325,7 +327,7 @@ export function LessonPlayerModal({
     }>
   >([]);
 
-  // Drill 4: Pimsleur Recall + Inline Shadowing Mic
+  // Drill 4: Pimsleur Recall + Inline Shadowing
   const [pimsleurShadowSolved, setPimsleurShadowSolved] = useState(false);
   const [listeningShadow, setListeningShadow] = useState(false);
   const [micLevelPct, setMicLevelPct] = useState(0);
@@ -337,14 +339,23 @@ export function LessonPlayerModal({
   const [micNoticeAr, setMicNoticeAr] = useState<string | null>(null);
   const [workbookCompletedLocal, setWorkbookCompletedLocal] = useState(false);
 
-  // Stage 3: Socratic Chat & Live Voice Call
+  // Stage 3: Step-by-Step Phrase / Listen-Only Coach + Socratic Chat & Live Voice Call
+  const [stage3CardIdx, setStage3CardIdx] = useState(0);
+  const [heardStage3CardIds, setHeardStage3CardIds] = useState<string[]>([]);
+  const [stage3MicListening, setStage3MicListening] = useState(false);
+  const [stage3MicDiag, setStage3MicDiag] =
+    useState<DetailedPronunciationDiagnosis | null>(null);
+  const [stage3MicNoticeAr, setStage3MicNoticeAr] = useState<string | null>(null);
   const [localChatMsgs, setLocalChatMsgs] = useState<AiChatMessage[]>([]);
   const [socraticEval, setSocraticEval] =
     useState<SocraticDiscussionEvaluation | null>(null);
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
 
+  const checkpointAdvanceTimerRef = useRef<number | null>(null);
   const micMonitorRef = useRef<MicAudioMonitor | null>(null);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
+  const stage3MicMonitorRef = useRef<MicAudioMonitor | null>(null);
+  const stage3SpeechRecRef = useRef<{ stop: () => void } | null>(null);
   const recordedAudioRef = useRef<HTMLAudioElement | null>(null);
   const micPeakRef = useRef(0);
 
@@ -371,9 +382,113 @@ export function LessonPlayerModal({
     [lesson?.id],
   );
 
+  const stage2Exercises = useMemo(() => {
+    if (!workbook) return [];
+    const list: Array<
+      | { id: string; kind: 'diagnostic'; labelAr: string }
+      | { id: string; kind: 'builder'; labelAr: string; item: (typeof workbook.sentenceBuilderItems)[number] }
+      | { id: string; kind: 'cloze'; labelAr: string; item: (typeof workbook.audioClozeItems)[number] }
+      | { id: string; kind: 'branch'; labelAr: string }
+      | { id: string; kind: 'pimsleur'; labelAr: string }
+    > = [];
+    list.push({
+      id: 'diag-check',
+      kind: 'diagnostic',
+      labelAr: 'فحص فهم القاعدة السريع',
+    });
+    workbook.sentenceBuilderItems.forEach((item, idx) => {
+      list.push({
+        id: item.id,
+        kind: 'builder',
+        labelAr: `بناء الجملة (${idx + 1}/${workbook.sentenceBuilderItems.length})`,
+        item,
+      });
+    });
+    workbook.audioClozeItems.forEach((item, idx) => {
+      list.push({
+        id: item.id,
+        kind: 'cloze',
+        labelAr: `الإكمال السمعي (${idx + 1}/${workbook.audioClozeItems.length})`,
+        item,
+      });
+    });
+    list.push({
+      id: workbook.branchingDialogue.id,
+      kind: 'branch',
+      labelAr: 'محادثة تفاعلية متشعبة',
+    });
+    list.push({
+      id: workbook.pimsleurRecallPrompt.id,
+      kind: 'pimsleur',
+      labelAr: lesson?.isListenOnlyStage3
+        ? 'الاستماع والاسترجاع الهادئ'
+        : 'الاسترجاع السمعي والتظليل',
+    });
+    return list;
+  }, [workbook, lesson?.isListenOnlyStage3]);
+
+  const stage3Cards = useMemo(() => {
+    if (!lesson) return [];
+    const cards: Array<{
+      id: string;
+      titleEn: string;
+      speechTextEn: string;
+      ipa?: string;
+      phoneticAr: string;
+      meaningAr: string;
+      explanationAr: string;
+      exampleEn?: string;
+      exampleAr?: string;
+      badgeAr: string;
+    }> = [];
+    const seen = new Set<string>();
+    const normalizeKey = (txt: string) =>
+      txt.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+    if (lesson.isListenOnlyStage3) {
+      lesson.vocabCards.forEach((vc) => {
+        seen.add(normalizeKey(vc.wordEn));
+        cards.push({
+          id: vc.id,
+          titleEn: vc.wordEn,
+          speechTextEn: vc.wordEn.replace(/\s*\/\s*/g, ', '),
+          ipa: vc.ipa,
+          phoneticAr: vc.phoneticAr,
+          meaningAr: vc.meaningAr,
+          explanationAr: vc.exampleAr
+            ? `${vc.meaningAr} — ${vc.exampleAr}`
+            : vc.meaningAr,
+          exampleEn: vc.exampleEn,
+          exampleAr: vc.exampleAr,
+          badgeAr: 'صوت وكلمة أساسية',
+        });
+      });
+    }
+
+    lesson.speakingPhrases.forEach((sp, idx) => {
+      const key = normalizeKey(sp.en);
+      if (lesson.isListenOnlyStage3 && seen.has(key)) return;
+      seen.add(key);
+      cards.push({
+        id: `sp-${lesson.id}-${idx}`,
+        titleEn: sp.en,
+        speechTextEn: sp.en,
+        phoneticAr: sp.phoneticAr,
+        meaningAr: sp.ar,
+        explanationAr: sp.ar,
+        badgeAr: lesson.isListenOnlyStage3 ? 'تحية أو كلمة بسيطة' : 'عبارة محادثة',
+      });
+    });
+    return cards;
+  }, [lesson]);
+
   // Reset per-lesson state cleanly when opening a new lesson
   useEffect(() => {
     if (!isOpen || !lesson) return;
+    if (checkpointAdvanceTimerRef.current !== null) {
+      window.clearTimeout(checkpointAdvanceTimerRef.current);
+      checkpointAdvanceTimerRef.current = null;
+    }
     const savedDraft = state?.lessonDrafts?.[lesson.id] ?? lessonDraft;
     const savedVerif = verifiedMap[lesson.id];
     const gate = lessonGate ?? state?.lessonGates?.[lesson.id];
@@ -414,6 +529,7 @@ export function LessonPlayerModal({
     setVideoSeekSec(undefined);
     setPassedCheckpointIds(initPassedCheckpoints);
     setCheckpointChoices({});
+    setCheckpointIdx(0);
     setStage1ManualConfirmed(Boolean(savedDraft?.videoTakeawaysConfirmed));
 
     setPdfDownloadedNotice(false);
@@ -423,12 +539,13 @@ export function LessonPlayerModal({
     });
     setDiscoverySelections(defaultControls);
     setDiscoveryDiagChoice(null);
+    setSemanticChunkIdx(0);
+    setStage2DrillIdx(0);
     setSelectedWordPopup(null);
     setHeardVocabIds(savedDraft?.heardVocabIds ?? []);
 
-    setBuilderItemIdx(0);
     setBuilderSolvedIds({});
-    setBuilderLastChecked(null);
+    setBuilderLastChecked({});
     setClozeChoices({});
     setClozeSolvedIds({});
     setBranchTurnIdx(0);
@@ -440,35 +557,55 @@ export function LessonPlayerModal({
     setPlayingShadowRecording(false);
     setMicNoticeAr(null);
     setWorkbookCompletedLocal(Boolean(gate?.workbookStudied));
+    setStage3CardIdx(0);
+    setHeardStage3CardIds([]);
+    setStage3MicListening(false);
+    setStage3MicDiag(null);
+    setStage3MicNoticeAr(null);
     setLocalChatMsgs([]);
     setSocraticEval(null);
     setLiveVoiceOpen(false);
   }, [isOpen, lesson?.id]);
 
-  // Keep Sentence Builder sortable tokens synced with current builderItemIdx
+  // Keep Sentence Builder sortable tokens synced with active Stage 2 builder exercise
+  const safeStage2DrillIdx =
+    stage2Exercises.length > 0
+      ? Math.min(stage2DrillIdx, stage2Exercises.length - 1)
+      : 0;
+  const activeStage2Exercise = stage2Exercises[safeStage2DrillIdx];
+  const activeBuilderItem =
+    activeStage2Exercise?.kind === 'builder' ? activeStage2Exercise.item : undefined;
+
   useEffect(() => {
-    const item = workbook?.sentenceBuilderItems[builderItemIdx];
-    if (!item) {
+    if (!activeBuilderItem) {
       setSortableTokens([]);
       return;
     }
     setSortableTokens(
-      item.shuffledTokens.map((word, idx) => ({
-        id: `${item.id}-tok-${idx}-${word}`,
+      activeBuilderItem.shuffledTokens.map((word, idx) => ({
+        id: `${activeBuilderItem.id}-tok-${idx}-${word}`,
         word,
       })),
     );
-    setBuilderLastChecked(null);
-  }, [workbook?.lessonId, builderItemIdx]);
+  }, [workbook?.lessonId, activeBuilderItem?.id]);
 
   useEffect(() => {
     return () => {
+      if (checkpointAdvanceTimerRef.current !== null) {
+        window.clearTimeout(checkpointAdvanceTimerRef.current);
+      }
       try {
         speechRecRef.current?.stop();
       } catch {
         // Ignore
       }
+      try {
+        stage3SpeechRecRef.current?.stop();
+      } catch {
+        // Ignore
+      }
       micMonitorRef.current?.cleanup();
+      stage3MicMonitorRef.current?.cleanup();
       recordedAudioRef.current?.pause();
     };
   }, []);
@@ -485,6 +622,12 @@ export function LessonPlayerModal({
     stage2Complete: boolean;
     stage3Complete: boolean;
     hasNextSequentialLesson: boolean;
+    canAdvanceStage1Checkpoint: boolean;
+    canAdvanceStage2Drill: boolean;
+    canAdvanceStage3Card: boolean;
+    advanceStage1Checkpoint: () => void;
+    advanceStage2Drill: () => void;
+    advanceStage3Card: () => void;
     canUnlockStep: (target: LessonStep) => boolean;
     navigateToStep: (target: LessonStep) => void;
     markWorkbookStudied: () => void;
@@ -536,22 +679,47 @@ export function LessonPlayerModal({
       }
 
       if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-        if (isFormOrInteractiveTarget(e.target)) return;
+        const target = e.target;
+        const isAnsweredStepperOption =
+          target instanceof HTMLElement &&
+          target.closest('button')?.dataset.stepperOptionAnswered === 'true';
+        if (!isAnsweredStepperOption && isFormOrInteractiveTarget(target)) return;
 
-        if (ctx.step === 1 && ctx.stage1Complete) {
-          e.preventDefault();
-          ctx.navigateToStep(2);
+        if (ctx.step === 1) {
+          if (ctx.canAdvanceStage1Checkpoint) {
+            e.preventDefault();
+            ctx.advanceStage1Checkpoint();
+            return;
+          }
+          if (ctx.stage1Complete) {
+            e.preventDefault();
+            ctx.navigateToStep(2);
+          }
           return;
         }
-        if (ctx.step === 2 && ctx.stage2Complete) {
-          e.preventDefault();
-          ctx.markWorkbookStudied();
-          ctx.navigateToStep(3);
+        if (ctx.step === 2) {
+          if (ctx.canAdvanceStage2Drill) {
+            e.preventDefault();
+            ctx.advanceStage2Drill();
+            return;
+          }
+          if (ctx.stage2Complete) {
+            e.preventDefault();
+            ctx.markWorkbookStudied();
+            ctx.navigateToStep(3);
+          }
           return;
         }
-        if (ctx.step === 3 && ctx.stage3Complete) {
-          e.preventDefault();
-          ctx.navigateToStep(4);
+        if (ctx.step === 3) {
+          if (ctx.canAdvanceStage3Card) {
+            e.preventDefault();
+            ctx.advanceStage3Card();
+            return;
+          }
+          if (ctx.stage3Complete) {
+            e.preventDefault();
+            ctx.navigateToStep(4);
+          }
           return;
         }
         if (ctx.step === 4) {
@@ -688,8 +856,15 @@ export function LessonPlayerModal({
     workbookCompletedLocal ||
     stage2DrillsScoreCount >= 3;
 
+  const listenOnlyStage3Done = Boolean(
+    lesson.isListenOnlyStage3 &&
+      stage3Cards.length > 0 &&
+      heardStage3CardIds.length >= stage3Cards.length,
+  );
+
   const stage3Complete =
     reviewModeUnlocked ||
+    listenOnlyStage3Done ||
     Boolean(activeGate?.discussionPassed) ||
     Boolean(socraticEval?.passed) ||
     Boolean(existingVerification?.passed);
@@ -725,14 +900,60 @@ export function LessonPlayerModal({
         targetStep === 2
           ? 'أجب عن نقاط الفهم التفاعلية في الفيديو (أو أكد إتمام المشاهدة) لفتح ملف الدراسة التفاعلي.'
           : targetStep === 3
-            ? 'أكمل ٣ تمارين تفاعلية في كراسة الدرس (أو اعتمد الكراسة) لفتح المناقشة السقراطية والمكالمة الحية.'
-            : 'أكمل المناقشة السقراطية أو المكالمة الصوتية الحية لفتح اختبار تقييم الدرس.',
+            ? lesson.isListenOnlyStage3
+              ? 'أكمل تمارين كراسة الدرس (أو اعتمد الكراسة) لفتح جلسة الاستماع وتكرار الأصوات بهدوء.'
+              : 'أكمل ٣ تمارين تفاعلية في كراسة الدرس (أو اعتمد الكراسة) لفتح المناقشة السقراطية والمكالمة الحية.'
+            : lesson.isListenOnlyStage3
+              ? 'استمع وكرّر جميع بطاقات الأصوات والكلمات لفتح اختبار تقييم الدرس.'
+              : 'أكمل المناقشة السقراطية أو المكالمة الصوتية الحية لفتح اختبار تقييم الدرس.',
       );
       return;
     }
     setStepNoticeAr(null);
     setStep(targetStep);
     persistDraft({ lastStep: targetStep });
+  };
+
+  const safeCheckpointIdx =
+    videoCheckpoints.length > 0
+      ? Math.min(checkpointIdx, videoCheckpoints.length - 1)
+      : 0;
+  const activeCheckpoint = videoCheckpoints[safeCheckpointIdx];
+  const canAdvanceStage1Checkpoint =
+    videoCheckpoints.length > 1 &&
+    safeCheckpointIdx < videoCheckpoints.length - 1 &&
+    Boolean(activeCheckpoint && checkpointChoices[activeCheckpoint.id] !== undefined);
+
+  const canAdvanceStage2Drill =
+    stage2Exercises.length > 1 && safeStage2DrillIdx < stage2Exercises.length - 1;
+
+  const safeStage3CardIdx =
+    stage3Cards.length > 0 ? Math.min(stage3CardIdx, stage3Cards.length - 1) : 0;
+  const activeStage3Card = stage3Cards[safeStage3CardIdx];
+  const canAdvanceStage3Card =
+    stage3Cards.length > 1 && safeStage3CardIdx < stage3Cards.length - 1;
+
+  const handleMarkStage3CardHeard = (cardId: string, shouldAdvance: boolean) => {
+    const nextHeard = heardStage3CardIds.includes(cardId)
+      ? heardStage3CardIds
+      : [...heardStage3CardIds, cardId];
+    setHeardStage3CardIds(nextHeard);
+    playFeedbackTone('success', audio.soundEffects);
+    if (
+      lesson.isListenOnlyStage3 &&
+      stage3Cards.length > 0 &&
+      nextHeard.length >= stage3Cards.length
+    ) {
+      onUpdateLessonGate?.(lesson.id, {
+        discussionPassed: true,
+        discussionTurns: nextHeard.length,
+      });
+    }
+    if (shouldAdvance && safeStage3CardIdx < stage3Cards.length - 1) {
+      setStage3MicDiag(null);
+      setStage3MicNoticeAr(null);
+      setStage3CardIdx((prev) => Math.min(stage3Cards.length - 1, prev + 1));
+    }
   };
 
   keyboardShortcutRef.current = {
@@ -747,6 +968,26 @@ export function LessonPlayerModal({
     stage2Complete,
     stage3Complete,
     hasNextSequentialLesson: Boolean(nextSequentialLesson && onOpenNextLesson),
+    canAdvanceStage1Checkpoint,
+    canAdvanceStage2Drill,
+    canAdvanceStage3Card,
+    advanceStage1Checkpoint: () => {
+      if (checkpointAdvanceTimerRef.current !== null) {
+        window.clearTimeout(checkpointAdvanceTimerRef.current);
+        checkpointAdvanceTimerRef.current = null;
+      }
+      setCheckpointIdx((prev) => Math.min(videoCheckpoints.length - 1, prev + 1));
+    },
+    advanceStage2Drill: () => {
+      setStage2DrillIdx((prev) => Math.min(stage2Exercises.length - 1, prev + 1));
+    },
+    advanceStage3Card: () => {
+      if (lesson.isListenOnlyStage3 && activeStage3Card) {
+        handleMarkStage3CardHeard(activeStage3Card.id, true);
+      } else {
+        setStage3CardIdx((prev) => Math.min(stage3Cards.length - 1, prev + 1));
+      }
+    },
     canUnlockStep: isStepUnlocked,
     navigateToStep: handleNavigateStep,
     markWorkbookStudied: () => onUpdateLessonGate?.(lesson.id, { workbookStudied: true }),
@@ -787,6 +1028,10 @@ export function LessonPlayerModal({
     setCheckpointChoices((prev) => ({ ...prev, [cp.id]: optIdx }));
     const correct = optIdx === cp.correctIndex;
     playFeedbackTone(correct ? 'success' : 'error', audio.soundEffects);
+    if (checkpointAdvanceTimerRef.current !== null) {
+      window.clearTimeout(checkpointAdvanceTimerRef.current);
+      checkpointAdvanceTimerRef.current = null;
+    }
     if (correct) {
       const nextPassed = passedCheckpointIds.includes(cp.id)
         ? passedCheckpointIds
@@ -801,6 +1046,15 @@ export function LessonPlayerModal({
       });
       if (reachedThreshold) {
         persistDraft({ videoTakeawaysConfirmed: true });
+      }
+      const cpIdx = videoCheckpoints.findIndex((item) => item.id === cp.id);
+      if (cpIdx >= 0 && cpIdx < videoCheckpoints.length - 1) {
+        checkpointAdvanceTimerRef.current = window.setTimeout(() => {
+          setCheckpointIdx((prev) =>
+            Math.min(videoCheckpoints.length - 1, Math.max(prev + 1, cpIdx + 1)),
+          );
+          checkpointAdvanceTimerRef.current = null;
+        }, 850);
       }
     }
   };
@@ -903,7 +1157,9 @@ export function LessonPlayerModal({
       if (oldIndex === -1 || newIndex === -1) return items;
       return arrayMove(items, oldIndex, newIndex);
     });
-    setBuilderLastChecked(null);
+    if (activeBuilderItem) {
+      setBuilderLastChecked((prev) => ({ ...prev, [activeBuilderItem.id]: null }));
+    }
   };
 
   const handleTapSwapToken = (idx: number) => {
@@ -913,16 +1169,18 @@ export function LessonPlayerModal({
       const next = arrayMove(items, idx, targetIdx);
       return next;
     });
-    setBuilderLastChecked(null);
+    if (activeBuilderItem) {
+      setBuilderLastChecked((prev) => ({ ...prev, [activeBuilderItem.id]: null }));
+    }
   };
 
   const handleCheckSentenceBuilder = () => {
-    const item = workbook?.sentenceBuilderItems[builderItemIdx];
+    const item = activeBuilderItem;
     if (!item) return;
     const built = normalizeSpeechWords(sortableTokens.map((t) => t.word).join(' ')).join(' ');
     const target = normalizeSpeechWords(item.targetSentenceEn).join(' ');
     const ok = Boolean(built) && built === target;
-    setBuilderLastChecked(ok);
+    setBuilderLastChecked((prev) => ({ ...prev, [item.id]: ok }));
     playFeedbackTone(ok ? 'success' : 'error', audio.soundEffects);
     if (ok) {
       setBuilderSolvedIds((prev) => ({ ...prev, [item.id]: true }));
@@ -1097,6 +1355,85 @@ export function LessonPlayerModal({
     }
   };
 
+  const handleStartStage3OptionalMic = async (targetPhraseEn: string) => {
+    if (stage3MicListening) {
+      try {
+        stage3SpeechRecRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      if (!stage3SpeechRecRef.current && stage3MicMonitorRef.current) {
+        const mon = await stage3MicMonitorRef.current.stop();
+        setStage3MicDiag(diagnosePronunciationIssues(targetPhraseEn, '', mon.peakLevelPct));
+        setStage3MicListening(false);
+      }
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!stage3MicMonitorRef.current) {
+      stage3MicMonitorRef.current = createMicAudioMonitor();
+    }
+    if (!Ctor && !stage3MicMonitorRef.current.isSupported) {
+      setStage3MicNoticeAr(
+        'الميكروفون غير متاح في هذا المتصفح — هذا التدريب اختياري تماماً، اضغط «سمعتها وكررتها» للمتابعة بهدوء.',
+      );
+      return;
+    }
+
+    setStage3MicNoticeAr(null);
+    setStage3MicDiag(null);
+    setStage3MicListening(true);
+    await stage3MicMonitorRef.current.start();
+
+    if (!Ctor) {
+      return;
+    }
+
+    try {
+      let handled = false;
+      const rec = new Ctor();
+      stage3SpeechRecRef.current = rec;
+      rec.lang = audio.accent;
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = async (ev) => {
+        handled = true;
+        const spoken = ev.results?.[0]?.[0]?.transcript ?? '';
+        const mon = stage3MicMonitorRef.current ? await stage3MicMonitorRef.current.stop() : null;
+        const diag = diagnosePronunciationIssues(
+          targetPhraseEn,
+          spoken,
+          mon?.peakLevelPct ?? 0,
+        );
+        setStage3MicDiag(diag);
+        onRecordPronunciationScore(`${lesson.id}-s3-opt`, diag.accuracyPct);
+        playFeedbackTone(diag.accuracyPct >= 70 ? 'success' : 'step', audio.soundEffects);
+        stage3SpeechRecRef.current = null;
+        setStage3MicListening(false);
+      };
+      rec.onerror = async () => {
+        if (handled) return;
+        await stage3MicMonitorRef.current?.stop();
+        stage3SpeechRecRef.current = null;
+        setStage3MicListening(false);
+        setStage3MicNoticeAr('تعذر التقاط الصوت — التدريب اختياري، يمكنك الضغط على «سمعتها وكررتها».');
+      };
+      rec.onend = async () => {
+        if (!handled) {
+          await stage3MicMonitorRef.current?.stop();
+        }
+        stage3SpeechRecRef.current = null;
+        setStage3MicListening(false);
+      };
+      rec.start();
+    } catch {
+      await stage3MicMonitorRef.current?.stop();
+      stage3SpeechRecRef.current = null;
+      setStage3MicListening(false);
+    }
+  };
+
   const isModalMode = renderMode === 'modal';
 
   return (
@@ -1162,20 +1499,22 @@ export function LessonPlayerModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (onStartLiveVoiceCall) {
-                  onStartLiveVoiceCall(lesson);
-                } else {
-                  setLiveVoiceOpen(true);
-                }
-              }}
-              className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3.5 text-xs"
-            >
-              <PhoneCall className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>ابدأ مكالمة صوتية حية</span>
-            </button>
+            {!lesson.isListenOnlyStage3 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onStartLiveVoiceCall) {
+                    onStartLiveVoiceCall(lesson);
+                  } else {
+                    setLiveVoiceOpen(true);
+                  }
+                }}
+                className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3.5 text-xs"
+              >
+                <PhoneCall className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>ابدأ مكالمة صوتية حية</span>
+              </button>
+            ) : null}
             <button
               type="button"
               data-tour="lesson-tour-btn"
@@ -1231,7 +1570,12 @@ export function LessonPlayerModal({
               [
                 { n: 1 as LessonStep, label: '١. حزمة الفيديوهات التفاعلية' },
                 { n: 2 as LessonStep, label: '٢. ملف الدراسة والـ PDF' },
-                { n: 3 as LessonStep, label: '٣. المناقشة والمكالمة الحية' },
+                {
+                  n: 3 as LessonStep,
+                  label: lesson.isListenOnlyStage3
+                    ? '٣. استمع وكرّر بهدوء'
+                    : '٣. المناقشة والمكالمة الحية',
+                },
                 { n: 4 as LessonStep, label: '٤. اختبار تقييم الدرس' },
               ] as const
             ).map((item) => {
@@ -1414,97 +1758,188 @@ export function LessonPlayerModal({
                     ) : null}
                   </div>
 
-                  {/* Edpuzzle Interactive Checkpoints Column */}
+                  {/* Edpuzzle Interactive Checkpoints Column (ONE-QUESTION-AT-A-TIME Stepper) */}
                   <div className="lg:col-span-5 space-y-3" data-tour="lesson-step1-edpuzzle">
-                    <div className="studio-card p-4 space-y-3 border-primary-border/70">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="studio-card p-4 sm:p-5 space-y-4 border-primary-border/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-1.5">
                           <Clock className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-                          <span>
-                            نقاط الفهم التفاعلية (<bdi dir="ltr">Edpuzzle Checkpoints</bdi>)
-                          </span>
+                          <span>نقاط الفهم التفاعلية</span>
                         </h4>
-                        <span className="text-[11px] font-bold text-primary tabular-nums">
-                          {passedCheckpointIds.length} / {videoCheckpoints.length}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          {videoCheckpoints.length > 0 ? (
+                            <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px] tabular-nums">
+                              السؤال {safeCheckpointIdx + 1} من {videoCheckpoints.length}
+                            </span>
+                          ) : null}
+                          <span className="text-[11px] font-bold text-primary tabular-nums">
+                            مجتاز: {passedCheckpointIds.length}/{videoCheckpoints.length}
+                          </span>
+                        </div>
                       </div>
 
-                      {videoCheckpoints.map((cp, idx) => {
-                        const chosen = checkpointChoices[cp.id];
-                        const isPassed = passedCheckpointIds.includes(cp.id);
-                        const mins = Math.floor(cp.timeSec / 60);
-                        const secs = String(cp.timeSec % 60).padStart(2, '0');
+                      {videoCheckpoints.length > 0 ? (
+                        <>
+                          <AnimatedProgressBar
+                            valuePct={((safeCheckpointIdx + 1) / videoCheckpoints.length) * 100}
+                            label="تقدم نقاط الفهم التفاعلية"
+                            heightClass="h-2"
+                          />
 
-                        return (
-                          <div
-                            key={cp.id}
-                            className={`rounded-xl border p-3.5 space-y-2.5 ${
-                              isPassed
-                                ? 'border-success-border bg-success-tint/25'
-                                : 'border-border-hairline bg-surface-muted/35'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleSelectCheckpoint(cp)}
-                                className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums cursor-pointer"
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {videoCheckpoints.map((cpItem, idx) => {
+                              const isCurrent = idx === safeCheckpointIdx;
+                              const isPassedItem = passedCheckpointIds.includes(cpItem.id);
+                              return (
+                                <button
+                                  key={cpItem.id}
+                                  type="button"
+                                  onClick={() => {
+                                    if (checkpointAdvanceTimerRef.current !== null) {
+                                      window.clearTimeout(checkpointAdvanceTimerRef.current);
+                                      checkpointAdvanceTimerRef.current = null;
+                                    }
+                                    setCheckpointIdx(idx);
+                                  }}
+                                  aria-label={`السؤال ${idx + 1}`}
+                                  aria-current={isCurrent ? 'step' : undefined}
+                                  className={`min-h-[32px] min-w-[32px] rounded-lg border px-2 text-xs font-bold tabular-nums transition-colors ${
+                                    isCurrent
+                                      ? 'border-primary bg-primary text-primary-foreground'
+                                      : isPassedItem
+                                        ? 'border-success-border bg-success-tint text-success'
+                                        : 'border-border-hairline bg-surface text-ink-muted hover:text-ink'
+                                  }`}
+                                >
+                                  {idx + 1}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {activeCheckpoint ? (() => {
+                            const cp = activeCheckpoint;
+                            const chosen = checkpointChoices[cp.id];
+                            const isPassed = passedCheckpointIds.includes(cp.id);
+                            const mins = Math.floor(cp.timeSec / 60);
+                            const secs = String(cp.timeSec % 60).padStart(2, '0');
+
+                            return (
+                              <div
+                                key={cp.id}
+                                className={`rounded-2xl border p-4 space-y-3 ${
+                                  isPassed
+                                    ? 'border-success-border bg-success-tint/25'
+                                    : 'border-border-hairline bg-surface-muted/35'
+                                }`}
                               >
-                                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                <span>
-                                  اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi> (نقطة {idx + 1})
-                                </span>
-                              </button>
-                              {isPassed ? (
-                                <span className="studio-badge bg-success text-white border-success text-[10px]">
-                                  تم الاجتياز
-                                </span>
-                              ) : null}
-                            </div>
-
-                            <EnglishQuestionHeader
-                              questionEn={cp.promptEn}
-                              promptAr={cp.explanationAr}
-                              hintEn={cp.explanationEn}
-                              audio={audio}
-                              resetKey={`${lesson.id}-${cp.id}`}
-                              compact
-                            />
-
-                            <div dir="ltr" className="space-y-1.5">
-                              {cp.options.map((opt, oIdx) => {
-                                const pickedThis = chosen === oIdx;
-                                const rightOpt = oIdx === cp.correctIndex;
-                                return (
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                   <button
-                                    key={oIdx}
                                     type="button"
-                                    onClick={() => handleAnswerCheckpoint(cp, oIdx)}
-                                    className={`studio-card-interactive w-full p-2.5 text-xs font-latin font-semibold text-start flex items-center justify-between gap-2 ${
-                                      pickedThis && rightOpt
-                                        ? 'border-success bg-success-tint/40 text-success'
-                                        : pickedThis && !rightOpt
-                                          ? 'border-danger bg-danger-tint/40 text-danger'
-                                          : 'bg-surface text-ink'
+                                    onClick={() => handleSelectCheckpoint(cp)}
+                                    className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums cursor-pointer"
+                                  >
+                                    <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span>
+                                      اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi>
+                                    </span>
+                                  </button>
+                                  {isPassed ? (
+                                    <span className="studio-badge bg-success text-white border-success text-[10px]">
+                                      تم الاجتياز
+                                    </span>
+                                  ) : null}
+                                </div>
+
+                                <EnglishQuestionHeader
+                                  questionEn={cp.promptEn}
+                                  promptAr={cp.explanationAr}
+                                  hintEn={cp.explanationEn}
+                                  audio={audio}
+                                  resetKey={`${lesson.id}-${cp.id}`}
+                                  compact
+                                />
+
+                                <div dir="ltr" className="space-y-2">
+                                  {cp.options.map((opt, oIdx) => {
+                                    const pickedThis = chosen === oIdx;
+                                    const rightOpt = oIdx === cp.correctIndex;
+                                    return (
+                                      <button
+                                        key={oIdx}
+                                        type="button"
+                                        data-stepper-option-answered={
+                                          chosen !== undefined ? 'true' : undefined
+                                        }
+                                        onClick={() => handleAnswerCheckpoint(cp, oIdx)}
+                                        className={`studio-card-interactive w-full min-h-[42px] p-3 text-xs font-latin font-semibold text-start flex items-center justify-between gap-2 ${
+                                          pickedThis && rightOpt
+                                            ? 'border-success bg-success-tint/40 text-success'
+                                            : pickedThis && !rightOpt
+                                              ? 'border-danger bg-danger-tint/40 text-danger'
+                                              : 'bg-surface text-ink'
+                                        }`}
+                                      >
+                                        <bdi dir="ltr">{opt}</bdi>
+                                        {pickedThis && rightOpt ? (
+                                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        ) : null}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {chosen !== undefined ? (
+                                  <p className="text-xs text-ink leading-relaxed pt-2 border-t border-border-hairline">
+                                    {cp.explanationAr}
+                                  </p>
+                                ) : null}
+
+                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-border-hairline">
+                                  <button
+                                    type="button"
+                                    disabled={safeCheckpointIdx === 0}
+                                    onClick={() => {
+                                      if (checkpointAdvanceTimerRef.current !== null) {
+                                        window.clearTimeout(checkpointAdvanceTimerRef.current);
+                                        checkpointAdvanceTimerRef.current = null;
+                                      }
+                                      setCheckpointIdx((prev) => Math.max(0, prev - 1));
+                                    }}
+                                    className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+                                  >
+                                    <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>السابق</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={safeCheckpointIdx >= videoCheckpoints.length - 1}
+                                    onClick={() => {
+                                      if (checkpointAdvanceTimerRef.current !== null) {
+                                        window.clearTimeout(checkpointAdvanceTimerRef.current);
+                                        checkpointAdvanceTimerRef.current = null;
+                                      }
+                                      setCheckpointIdx((prev) =>
+                                        Math.min(videoCheckpoints.length - 1, prev + 1),
+                                      );
+                                    }}
+                                    className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs ${
+                                      isPassed && safeCheckpointIdx < videoCheckpoints.length - 1
+                                        ? 'studio-btn-primary'
+                                        : 'bg-surface'
                                     }`}
                                   >
-                                    <bdi dir="ltr">{opt}</bdi>
-                                    {pickedThis && rightOpt ? (
-                                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                    ) : null}
+                                    <span>التالي</span>
+                                    <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    {canAdvanceStage1Checkpoint ? <PrimaryEnterKeyHint /> : null}
                                   </button>
-                                );
-                              })}
-                            </div>
-
-                            {chosen !== undefined ? (
-                              <p className="text-xs text-ink leading-relaxed pt-1 border-t border-border-hairline">
-                                 {cp.explanationAr}
-                              </p>
-                            ) : null}
-                          </div>
-                        );
-                      })}
+                                </div>
+                              </div>
+                            );
+                          })() : null}
+                        </>
+                      ) : null}
 
                       <div className="pt-2 border-t border-border-hairline flex flex-wrap items-center justify-between gap-2">
                         <button
@@ -1522,7 +1957,7 @@ export function LessonPlayerModal({
                           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span>
                             {stage1Complete
-                              ?'تم فتح ملف الدراسة التفاعلي'
+                              ? 'تم فتح ملف الدراسة التفاعلي'
                               : 'أنهيت المشاهدة وأؤكد فهمي'}
                           </span>
                         </button>
@@ -1621,15 +2056,12 @@ export function LessonPlayerModal({
                   </div>
                 ) : null}
 
-                {/* Lesson 1 A-Z Interactive Explorer */}
+                {/* Lesson 1 A-Z Interactive Explorer (collapsed by default for calm layout) */}
                 {lesson.orderIndex === 1 ? (
-                  <details
-                    open
-                    className="rounded-2xl border border-primary-border/70 bg-surface p-4 space-y-3"
-                  >
+                  <details className="rounded-2xl border border-primary-border/70 bg-surface p-4 space-y-3">
                     <summary className="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 min-h-[40px]">
                       <span className="text-sm sm:text-base font-extrabold text-ink">
-                         مستكشف الحروف التفاعلي (<bdi dir="ltr">A–Z</bdi>) — اضغط أي حرف لتسمع نطقه
+                        مستكشف الحروف التفاعلي (<bdi dir="ltr">A–Z</bdi>) — اضغط للفتح وسماع نطق أي حرف
                       </span>
                       <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
                         الحروف المتحركة: <bdi dir="ltr">A E I O U</bdi>
@@ -1661,15 +2093,13 @@ export function LessonPlayerModal({
                   </details>
                 ) : null}
 
-                {/* 1. Grammar Summary + Brilliant.org Active Discovery Manipulator */}
+                {/* 1. Grammar Summary + Brilliant.org Active Discovery Manipulator (collapsible for focus) */}
                 {workbook ? (
-                  <section
-                    className="studio-card p-5 space-y-4 border-primary-border/70"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                  <details className="studio-card p-5 space-y-4 border-primary-border/70">
+                    <summary className="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
-                          Brilliant.org Active Discovery · الاستكشاف التفاعلي للقاعدة
+                          ملخص القاعدة والاستكشاف التفاعلي (<bdi dir="ltr">Brilliant Discovery</bdi>)
                         </span>
                         <h4 className="text-base sm:text-lg font-extrabold text-ink mt-1">
                           {workbook.brilliantDiscovery.conceptTitleAr}
@@ -1681,151 +2111,120 @@ export function LessonPlayerModal({
                       >
                         {workbook.grammarSummary.formulaPattern}
                       </span>
-                    </div>
+                    </summary>
 
-                    <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
-                      {workbook.grammarSummary.explanationAr}
-                    </p>
-
-                    {/* Interactive Controls (<100ms instant syntax preview) */}
-                    <div className="rounded-2xl border border-primary-border bg-primary-tint/20 p-4 space-y-3.5">
-                      <p dir="ltr" className="text-xs sm:text-sm font-latin font-bold text-ink">
-                        {workbook.brilliantDiscovery.promptEn}
+                    <div className="space-y-4 pt-2 border-t border-border-hairline">
+                      <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">
+                        {workbook.grammarSummary.explanationAr}
                       </p>
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {workbook.brilliantDiscovery.controls.map((ctrl) => {
-                          const currentVal =
-                            discoverySelections[ctrl.id] ?? ctrl.options[0]?.value;
-                          return (
-                            <div key={ctrl.id} className="space-y-1.5">
-                              <span className="text-xs font-extrabold text-ink block">
-                                {ctrl.labelAr} (<bdi dir="ltr">{ctrl.labelEn}</bdi>)
-                              </span>
-                              <div className="flex flex-wrap gap-1.5">
-                                {ctrl.options.map((opt) => {
-                                  const selected = currentVal === opt.value;
-                                  return (
-                                    <button
-                                      key={opt.value}
-                                      type="button"
-                                      aria-pressed={selected}
-                                      onClick={() =>
-                                        setDiscoverySelections((prev) => ({
-                                          ...prev,
-                                          [ctrl.id]: opt.value,
-                                        }))
-                                      }
-                                      className={`studio-btn py-1.5 px-3 text-xs ${
-                                        selected ? 'is-selected' : 'bg-surface'
-                                      }`}
-                                    >
-                                      <bdi dir="ltr">{opt.labelEn}</bdi> · {opt.labelAr}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {brilliantRule ? (
-                        <div className="rounded-xl border border-primary-border bg-surface p-4 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p dir="ltr" className="text-base sm:text-lg font-extrabold font-latin text-primary">
-                              {brilliantRule.outputEn}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => speakWithFemaleVoice(brilliantRule.outputEn)}
-                              className="studio-btn studio-btn-primary py-1.5 px-3 text-xs shrink-0"
-                            >
-                              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>اسمع التركيب</span>
-                            </button>
-                          </div>
-                          <p className="text-xs sm:text-sm font-bold text-ink">
-                            {brilliantRule.translationAr}
-                          </p>
-                          <p className="text-xs text-ink-muted">
-                             {brilliantRule.explanationAr} (<bdi dir="ltr" className="font-latin">{brilliantRule.explanationEn}</bdi>)
-                          </p>
-                        </div>
-                      ) : null}
-
-                      {/* Smart Distractor Diagnostic */}
-                      <div className="rounded-xl border border-border-hairline bg-surface p-3.5 space-y-2.5">
-                        <p dir="ltr" className="text-xs sm:text-sm font-bold font-latin text-ink">
-                          Quick Check: {workbook.brilliantDiscovery.diagnosticQuestion.promptEn}
+                      {/* Interactive Controls (<100ms instant syntax preview) */}
+                      <div className="rounded-2xl border border-primary-border bg-primary-tint/20 p-4 space-y-3.5">
+                        <p dir="ltr" className="text-xs sm:text-sm font-latin font-bold text-ink">
+                          {workbook.brilliantDiscovery.promptEn}
                         </p>
-                        <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          {workbook.brilliantDiscovery.diagnosticQuestion.options.map((opt, idx) => {
-                            const picked = discoveryDiagChoice === idx;
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {workbook.brilliantDiscovery.controls.map((ctrl) => {
+                            const currentVal =
+                              discoverySelections[ctrl.id] ?? ctrl.options[0]?.value;
                             return (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => {
-                                  setDiscoveryDiagChoice(idx);
-                                  playFeedbackTone(
-                                    opt.isCorrect ? 'success' : 'error',
-                                    audio.soundEffects,
-                                  );
-                                }}
-                                className={`studio-card-interactive p-2.5 text-xs font-latin font-semibold text-start ${
-                                  picked
-                                    ? opt.isCorrect
-                                      ? 'border-success bg-success-tint/40 text-success'
-                                      : 'border-danger bg-danger-tint/40 text-danger'
-                                    : 'bg-surface-muted/40 text-ink'
-                                }`}
-                              >
-                                <bdi dir="ltr">{opt.labelEn}</bdi>
-                              </button>
+                              <div key={ctrl.id} className="space-y-1.5">
+                                <span className="text-xs font-extrabold text-ink block">
+                                  {ctrl.labelAr} (<bdi dir="ltr">{ctrl.labelEn}</bdi>)
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {ctrl.options.map((opt) => {
+                                    const selected = currentVal === opt.value;
+                                    return (
+                                      <button
+                                        key={opt.value}
+                                        type="button"
+                                        aria-pressed={selected}
+                                        onClick={() =>
+                                          setDiscoverySelections((prev) => ({
+                                            ...prev,
+                                            [ctrl.id]: opt.value,
+                                          }))
+                                        }
+                                        className={`studio-btn py-1.5 px-3 text-xs ${
+                                          selected ? 'is-selected' : 'bg-surface'
+                                        }`}
+                                      >
+                                        <bdi dir="ltr">{opt.labelEn}</bdi> · {opt.labelAr}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
                             );
                           })}
                         </div>
-                        {discoveryDiagChoice !== null ? (
-                          <p className="text-xs font-semibold text-ink pt-1">
-                            {workbook.brilliantDiscovery.diagnosticQuestion.options[discoveryDiagChoice]?.distractorHintAr}
-                          </p>
+
+                        {brilliantRule ? (
+                          <div className="rounded-xl border border-primary-border bg-surface p-4 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p dir="ltr" className="text-base sm:text-lg font-extrabold font-latin text-primary">
+                                {brilliantRule.outputEn}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => speakWithFemaleVoice(brilliantRule.outputEn)}
+                                className="studio-btn studio-btn-primary py-1.5 px-3 text-xs shrink-0"
+                              >
+                                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>اسمع التركيب</span>
+                              </button>
+                            </div>
+                            <p className="text-xs sm:text-sm font-bold text-ink">
+                              {brilliantRule.translationAr}
+                            </p>
+                            <p className="text-xs text-ink-muted">
+                              {brilliantRule.explanationAr} (<bdi dir="ltr" className="font-latin">{brilliantRule.explanationEn}</bdi>)
+                            </p>
+                          </div>
                         ) : null}
                       </div>
-                    </div>
 
-                    {/* Common Mistake vs Correct Form */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="rounded-xl border border-danger-border bg-danger-tint/40 p-3 space-y-1">
-                        <span className="text-xs font-extrabold text-danger">
-                           خطأ شائع تجنّبه:
-                        </span>
-                        <p dir="ltr" className="text-sm font-bold font-latin text-ink">
-                          {workbook.grammarSummary.commonMistake.wrongEn}
-                        </p>
-                        <p className="text-xs text-ink-muted">
-                          {workbook.grammarSummary.commonMistake.whyAr}
-                        </p>
-                      </div>
-                      <div className="rounded-xl border border-success-border bg-success-tint/40 p-3 space-y-1">
-                        <span className="text-xs font-extrabold text-success">
-                           الصياغة السليمة:
-                        </span>
-                        <p dir="ltr" className="text-sm font-bold font-latin text-ink">
-                          {workbook.grammarSummary.commonMistake.correctEn}
-                        </p>
+                      {/* Common Mistake vs Correct Form */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="rounded-xl border border-danger-border bg-danger-tint/40 p-3 space-y-1">
+                          <span className="text-xs font-extrabold text-danger">
+                            خطأ شائع تجنّبه:
+                          </span>
+                          <p dir="ltr" className="text-sm font-bold font-latin text-ink">
+                            {workbook.grammarSummary.commonMistake.wrongEn}
+                          </p>
+                          <p className="text-xs text-ink-muted">
+                            {workbook.grammarSummary.commonMistake.whyAr}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-success-border bg-success-tint/40 p-3 space-y-1">
+                          <span className="text-xs font-extrabold text-success">
+                            الصياغة السليمة:
+                          </span>
+                          <p dir="ltr" className="text-sm font-bold font-latin text-ink">
+                            {workbook.grammarSummary.commonMistake.correctEn}
+                          </p>
+                        </div>
                       </div>
                     </div>
-                  </section>
+                  </details>
                 ) : null}
 
-                {/* 2. Mango + Babbel Color-Coded Semantic Chunks */}
-                {workbook ? (
-                  <section className="studio-card p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* 2. Mango + Babbel Color-Coded Semantic Chunks (One Chunk at a Time) */}
+                {workbook && workbook.semanticChunks.length > 0 ? (() => {
+                  const safeChunkIdx = Math.min(
+                    semanticChunkIdx,
+                    workbook.semanticChunks.length - 1,
+                  );
+                  const chunk = workbook.semanticChunks[safeChunkIdx];
+                  return (
+                  <details className="studio-card p-5 space-y-4">
+                    <summary className="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
-                          Mango + Babbel · التجزئة اللونية لمعاني الجملة
+                          التجزئة اللونية لمعاني الجملة ({safeChunkIdx + 1} من {workbook.semanticChunks.length})
                         </span>
                         <h4 className="text-base font-extrabold text-ink mt-1">
                           افهم كيف تبني الإنجليزية الجملة (مقارنة المعنى الحرفي بالمعنى الطبيعي)
@@ -1843,63 +2242,89 @@ export function LessonPlayerModal({
                           ),
                         )}
                       </div>
-                    </div>
+                    </summary>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                      {workbook.semanticChunks.map((chunk) => (
-                        <div
-                          key={chunk.id}
-                          className="rounded-2xl border border-border-hairline bg-surface-muted/35 p-4 space-y-3"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span dir="ltr" className="text-xs font-extrabold font-latin text-primary">
-                              {chunk.titleEn}
+                    {chunk ? (
+                      <div className="rounded-2xl border border-border-hairline bg-surface-muted/35 p-4 space-y-3 mt-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span dir="ltr" className="text-xs font-extrabold font-latin text-primary">
+                            {chunk.titleEn}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakWithFemaleVoice(
+                                chunk.tokens.map((t) => t.textEn).join(' '),
+                              )
+                            }
+                            className="studio-btn py-1 px-2.5 text-xs bg-surface"
+                          >
+                            <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                            <span>استمع</span>
+                          </button>
+                        </div>
+
+                        <div dir="ltr" className="flex flex-wrap items-stretch gap-2">
+                          {chunk.tokens.map((tok, tIdx) => (
+                            <div
+                              key={`${chunk.id}-t-${tIdx}`}
+                              className={`rounded-xl border px-2.5 py-1.5 text-center space-y-0.5 ${
+                                SEMANTIC_ROLE_STYLES[tok.role].badgeClass
+                              }`}
+                            >
+                              <span className="block text-sm font-extrabold font-latin">
+                                {tok.textEn}
+                              </span>
+                              <span dir="rtl" className="block text-[10px] font-semibold opacity-90">
+                                {tok.literalAr}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="rounded-xl bg-surface border border-border-hairline px-3 py-2 text-xs space-y-0.5">
+                          <p className="font-bold text-ink">
+                            المعنى العربي الطبيعي: {chunk.naturalAr}
+                          </p>
+                          <p dir="ltr" className="text-ink-muted font-latin">
+                            {chunk.usageContextEn}
+                          </p>
+                        </div>
+
+                        {workbook.semanticChunks.length > 1 ? (
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={safeChunkIdx === 0}
+                              onClick={() => setSemanticChunkIdx((prev) => Math.max(0, prev - 1))}
+                              className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-surface"
+                            >
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>السابق</span>
+                            </button>
+                            <span className="text-xs font-bold text-ink-muted tabular-nums">
+                              التركيب {safeChunkIdx + 1} من {workbook.semanticChunks.length}
                             </span>
                             <button
                               type="button"
+                              disabled={safeChunkIdx >= workbook.semanticChunks.length - 1}
                               onClick={() =>
-                                speakWithFemaleVoice(
-                                  chunk.tokens.map((t) => t.textEn).join(' '),
+                                setSemanticChunkIdx((prev) =>
+                                  Math.min(workbook.semanticChunks.length - 1, prev + 1),
                                 )
                               }
-                              className="studio-btn py-1 px-2.5 text-xs bg-surface"
+                              className="studio-btn min-h-[36px] py-1 px-3 text-xs bg-surface"
                             >
-                              <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                              <span>استمع</span>
+                              <span>التالي</span>
+                              <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             </button>
                           </div>
-
-                          <div dir="ltr" className="flex flex-wrap items-stretch gap-2">
-                            {chunk.tokens.map((tok, tIdx) => (
-                              <div
-                                key={`${chunk.id}-t-${tIdx}`}
-                                className={`rounded-xl border px-2.5 py-1.5 text-center space-y-0.5 ${
-                                  SEMANTIC_ROLE_STYLES[tok.role].badgeClass
-                                }`}
-                              >
-                                <span className="block text-sm font-extrabold font-latin">
-                                  {tok.textEn}
-                                </span>
-                                <span dir="rtl" className="block text-[10px] font-semibold opacity-90">
-                                  {tok.literalAr}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-
-                          <div className="rounded-xl bg-surface border border-border-hairline px-3 py-2 text-xs space-y-0.5">
-                            <p className="font-bold text-ink">
-                              المعنى العربي الطبيعي: {chunk.naturalAr}
-                            </p>
-                            <p dir="ltr" className="text-ink-muted font-latin">
-                              {chunk.usageContextEn}
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </details>
+                  );
+                })() : null}
 
                 {/* 3. Click-to-Save Reader (LingQ + Language Reactor) + Dialogue & Word Bank */}
                 {workbook ? (
@@ -2109,18 +2534,120 @@ export function LessonPlayerModal({
                   </section>
                 ) : null}
 
-                {/* 4. The 4 Interactive Micro-Drills */}
-                {workbook ? (
-                  <div data-tour="lesson-step2-drills" className="space-y-5">
-                    {/* Drill 1: @dnd-kit/core Sentence Builder */}
-                    {workbook.sentenceBuilderItems[builderItemIdx] ? (() => {
-                      const sbItem = workbook.sentenceBuilderItems[builderItemIdx];
+                {/* 4. Unified One-Question-at-a-Time Focus Drills Carousel */}
+                {workbook && activeStage2Exercise ? (() => {
+                  const totalDrills = stage2Exercises.length;
+                  const drillProgressPct = ((safeStage2DrillIdx + 1) / Math.max(1, totalDrills)) * 100;
+                  const isExerciseDone = (ex: (typeof stage2Exercises)[number]): boolean => {
+                    if (ex.kind === 'diagnostic') return discoveryDiagChoice !== null;
+                    if (ex.kind === 'builder') return Boolean(builderSolvedIds[ex.item.id]);
+                    if (ex.kind === 'cloze') return Boolean(clozeSolvedIds[ex.item.id]);
+                    if (ex.kind === 'branch') return branchDone;
+                    return pimsleurShadowSolved;
+                  };
+
+                  return (
+                  <div data-tour="lesson-step2-drills" className="studio-card p-5 sm:p-6 space-y-4 border-primary-border/70">
+                    {/* Calm Stepper Progress Header */}
+                    <div className="space-y-3 pb-3 border-b border-border-hairline">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs tabular-nums">
+                            التمرين {safeStage2DrillIdx + 1} من {totalDrills}
+                          </span>
+                          <span className="text-xs sm:text-sm font-extrabold text-ink">
+                            {activeStage2Exercise.labelAr}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {stage2Exercises.map((ex, idx) => {
+                            const isCurrent = idx === safeStage2DrillIdx;
+                            const done = isExerciseDone(ex);
+                            return (
+                              <button
+                                key={ex.id}
+                                type="button"
+                                onClick={() => setStage2DrillIdx(idx)}
+                                aria-label={`التمرين ${idx + 1}: ${ex.labelAr}`}
+                                aria-current={isCurrent ? 'step' : undefined}
+                                className={`min-h-[32px] min-w-[32px] rounded-lg border px-2 text-xs font-bold tabular-nums transition-colors ${
+                                  isCurrent
+                                    ? 'border-primary bg-primary text-primary-foreground'
+                                    : done
+                                      ? 'border-success-border bg-success-tint text-success'
+                                      : 'border-border-hairline bg-surface text-ink-muted hover:text-ink'
+                                }`}
+                              >
+                                {idx + 1}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <AnimatedProgressBar
+                        valuePct={drillProgressPct}
+                        label="تقدم تمارين كراسة الدرس"
+                        heightClass="h-2"
+                      />
+                    </div>
+
+                    {/* Active Exercise 1: Quick Diagnostic Check */}
+                    {activeStage2Exercise.kind === 'diagnostic' ? (
+                      <section className="space-y-3.5">
+                        <p dir="ltr" className="text-sm sm:text-base font-bold font-latin text-ink">
+                          Quick Check: {workbook.brilliantDiscovery.diagnosticQuestion.promptEn}
+                        </p>
+                        <div dir="ltr" className="space-y-2">
+                          {workbook.brilliantDiscovery.diagnosticQuestion.options.map((opt, idx) => {
+                            const picked = discoveryDiagChoice === idx;
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                data-stepper-option-answered={
+                                  discoveryDiagChoice !== null ? 'true' : undefined
+                                }
+                                onClick={() => {
+                                  setDiscoveryDiagChoice(idx);
+                                  playFeedbackTone(
+                                    opt.isCorrect ? 'success' : 'error',
+                                    audio.soundEffects,
+                                  );
+                                }}
+                                className={`studio-card-interactive w-full min-h-[44px] p-3 text-xs sm:text-sm font-latin font-semibold text-start flex items-center justify-between gap-2 ${
+                                  picked
+                                    ? opt.isCorrect
+                                      ? 'border-success bg-success-tint/40 text-success'
+                                      : 'border-danger bg-danger-tint/40 text-danger'
+                                    : 'bg-surface-muted/40 text-ink'
+                                }`}
+                              >
+                                <bdi dir="ltr">{opt.labelEn}</bdi>
+                                {picked && opt.isCorrect ? (
+                                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {discoveryDiagChoice !== null ? (
+                          <p role="status" className="text-xs sm:text-sm font-semibold text-ink pt-1">
+                            {workbook.brilliantDiscovery.diagnosticQuestion.options[discoveryDiagChoice]?.distractorHintAr}
+                          </p>
+                        ) : null}
+                      </section>
+                    ) : null}
+
+                    {/* Active Exercise 2: Single Sentence Builder */}
+                    {activeStage2Exercise.kind === 'builder' ? (() => {
+                      const sbItem = activeStage2Exercise.item;
                       const solved = Boolean(builderSolvedIds[sbItem.id]);
+                      const checkedRes = builderLastChecked[sbItem.id] ?? null;
                       return (
-                        <section className="studio-card p-5 space-y-3.5 border-primary-border/70">
+                        <section className="space-y-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                               التدريب ١: بناء الجملة بالسحب أو النقر (<bdi dir="ltr">@dnd-kit Sentence Builder</bdi>)
+                              بناء الجملة بالسحب أو النقر
                             </h4>
                             {solved ? (
                               <span className="studio-badge bg-success text-white border-success text-xs">
@@ -2164,49 +2691,37 @@ export function LessonPlayerModal({
                             <button
                               type="button"
                               onClick={handleCheckSentenceBuilder}
-                              className="studio-btn studio-btn-primary py-2 px-4 text-xs sm:text-sm"
+                              className="studio-btn studio-btn-primary min-h-[42px] py-2 px-4 text-xs sm:text-sm"
                             >
                               تحقق من ترتيب الجملة
                             </button>
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
                                 setSortableTokens(
                                   sbItem.shuffledTokens.map((word, idx) => ({
                                     id: `${sbItem.id}-reset-${idx}-${word}`,
                                     word,
                                   })),
-                                )
-                              }
-                              className="studio-btn py-2 px-3 text-xs"
+                                );
+                                setBuilderLastChecked((prev) => ({ ...prev, [sbItem.id]: null }));
+                              }}
+                              className="studio-btn min-h-[42px] py-2 px-3 text-xs"
                             >
                               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>إعادة ضبط</span>
                             </button>
-                            {workbook.sentenceBuilderItems.length > 1 ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setBuilderItemIdx(
-                                    (i) => (i + 1) % workbook.sentenceBuilderItems.length,
-                                  )
-                                }
-                                className="studio-btn py-2 px-3 text-xs ms-auto"
-                              >
-                                جملة أخرى ({builderItemIdx + 1}/{workbook.sentenceBuilderItems.length})
-                              </button>
-                            ) : null}
                           </div>
 
-                          {builderLastChecked !== null ? (
+                          {checkedRes !== null ? (
                             <p
                               role="status"
-                              className={`text-xs font-bold ${
-                                builderLastChecked ? 'text-success' : 'text-warning-hover'
+                              className={`text-xs sm:text-sm font-bold ${
+                                checkedRes ? 'text-success' : 'text-warning-hover'
                               }`}
                             >
-                              {builderLastChecked
-                                ?`ممتاز! ${sbItem.targetSentenceEn}`
+                              {checkedRes
+                                ? `ممتاز! ${sbItem.targetSentenceEn}`
                                 : `حاول ترتيب الكلمات مجدداً — تلميح: ${sbItem.hintEn}`}
                             </p>
                           ) : null}
@@ -2214,350 +2729,392 @@ export function LessonPlayerModal({
                       );
                     })() : null}
 
-                    {/* Drill 2: Audio Cloze (Clozemaster) */}
-                    <section className="studio-card p-5 space-y-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                           التدريب ٢: الإكمال السمعي (<bdi dir="ltr">Clozemaster Audio Cloze</bdi>)
-                        </h4>
-                        <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs tabular-nums">
-                          {clozeSolvedCount} / {workbook.audioClozeItems.length}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {workbook.audioClozeItems.map((cItem) => {
-                          const chosenWord = clozeChoices[cItem.id];
-                          const isSolved = Boolean(clozeSolvedIds[cItem.id]);
-                          const options = [cItem.missingWord, ...cItem.distractors].sort();
-                          return (
-                            <div
-                              key={cItem.id}
-                              className={`rounded-xl border p-3.5 space-y-2.5 ${
-                                isSolved
-                                  ? 'border-success-border bg-success-tint/25'
-                                  : 'border-border-hairline bg-surface-muted/35'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <p dir="ltr" className="text-sm font-bold font-latin text-ink">
-                                  {cItem.maskedSentenceEn}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() => speakWithFemaleVoice(cItem.spokenSentenceEn, 0.85)}
-                                  aria-label="اسمع الجملة"
-                                  className="studio-btn py-1 px-2 text-xs shrink-0"
-                                >
-                                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                                </button>
-                              </div>
-                              <p className="text-xs text-ink-muted">{cItem.meaningAr}</p>
-                              <div dir="ltr" className="flex flex-wrap gap-1.5">
-                                {options.map((opt) => {
-                                  const picked = chosenWord === opt;
-                                  const right = opt === cItem.missingWord;
-                                  return (
-                                    <button
-                                      key={opt}
-                                      type="button"
-                                      onClick={() => {
-                                        setClozeChoices((prev) => ({ ...prev, [cItem.id]: opt }));
-                                        playFeedbackTone(
-                                          right ? 'success' : 'error',
-                                          audio.soundEffects,
-                                        );
-                                        if (right) {
-                                          setClozeSolvedIds((prev) => ({
-                                            ...prev,
-                                            [cItem.id]: true,
-                                          }));
-                                        }
-                                      }}
-                                      className={`studio-btn py-1 px-3 text-xs font-latin font-bold ${
-                                        picked
-                                          ? right
-                                            ? 'border-success bg-success-tint text-success'
-                                            : 'border-danger bg-danger-tint text-danger'
-                                          : 'bg-surface'
-                                      }`}
-                                    >
-                                      {opt}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-
-                    {/* Drill 3: WhatsApp-Style Branching Dialogue (Busuu) */}
-                    <section className="studio-card p-5 space-y-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-2">
-                          <MessageSquare className="h-4 w-4 text-primary" aria-hidden="true" />
-                          <span>
-                             التدريب ٣: محادثة تفاعلية متشعبة (<bdi dir="ltr">Busuu Branching Chat</bdi>)
-                          </span>
-                        </h4>
-                        <span className="studio-badge bg-surface-muted text-ink border-border-hairline text-xs">
-                          {workbook.branchingDialogue.partnerName} · {workbook.branchingDialogue.partnerRoleEn}
-                        </span>
-                      </div>
-
-                      <div className="rounded-2xl border border-border-hairline bg-canvas/70 p-4 space-y-3">
-                        {/* Opening Partner Message */}
-                        <div className="flex justify-end">
-                          <div className="max-w-md rounded-2xl border border-border-hairline bg-surface p-3 text-xs sm:text-sm space-y-1">
-                            <p className="text-[10px] font-bold text-primary">
-                              {workbook.branchingDialogue.partnerName}
-                            </p>
-                            <p dir="ltr" className="font-latin font-semibold text-ink">
-                              {workbook.branchingDialogue.openingMessageEn}
-                            </p>
+                    {/* Active Exercise 3: Single Audio Cloze Question (NEVER stacked) */}
+                    {activeStage2Exercise.kind === 'cloze' ? (() => {
+                      const cItem = activeStage2Exercise.item;
+                      const chosenWord = clozeChoices[cItem.id];
+                      const isSolved = Boolean(clozeSolvedIds[cItem.id]);
+                      const options = [cItem.missingWord, ...cItem.distractors].sort();
+                      return (
+                        <section className="space-y-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="text-sm sm:text-base font-extrabold text-ink">
+                              الإكمال السمعي (<bdi dir="ltr">Audio Cloze</bdi>)
+                            </h4>
+                            <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs tabular-nums">
+                              مجتاز: {clozeSolvedCount} / {workbook.audioClozeItems.length}
+                            </span>
                           </div>
-                        </div>
 
-                        {/* Completed Dialogue Bubbles */}
-                        {branchHistory.map((h) => (
-                          <div key={h.turnId} className="space-y-2">
-                            <div className="flex justify-end">
-                              <div className="max-w-md rounded-2xl border border-border-hairline bg-surface p-3 text-xs sm:text-sm">
-                                <p dir="ltr" className="font-latin font-semibold text-ink">
-                                  {h.partnerPromptEn}
-                                </p>
-                              </div>
+                          <div
+                            className={`rounded-2xl border p-4 space-y-3 ${
+                              isSolved
+                                ? 'border-success-border bg-success-tint/25'
+                                : 'border-border-hairline bg-surface-muted/35'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p dir="ltr" className="text-base font-bold font-latin text-ink">
+                                {cItem.maskedSentenceEn}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => speakWithFemaleVoice(cItem.spokenSentenceEn, 0.85)}
+                                aria-label="اسمع الجملة"
+                                className="studio-btn min-h-[40px] py-1.5 px-3 text-xs shrink-0"
+                              >
+                                <Volume2 className="h-4 w-4 text-primary" aria-hidden="true" />
+                                <span>اسمع الجملة</span>
+                              </button>
                             </div>
-                            <div className="flex justify-start">
-                              <div className="max-w-md rounded-2xl bg-primary text-primary-foreground p-3 text-xs sm:text-sm space-y-1">
-                                <p dir="ltr" className="font-latin font-bold">
-                                  {h.chosenTextEn}
-                                </p>
-                                <p className="text-[11px] opacity-90">{h.coachNoteAr}</p>
-                              </div>
-                            </div>
-                            <div className="flex justify-end">
-                              <div className="max-w-md rounded-2xl border border-primary-border bg-primary-tint/25 p-3 text-xs sm:text-sm">
-                                <p dir="ltr" className="font-latin text-ink">
-                                  {h.reactionEn}
-                                </p>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-
-                        {/* Active Turn Choices */}
-                        {workbook.branchingDialogue.turns[branchTurnIdx] && !branchDone ? (() => {
-                          const currentTurn = workbook.branchingDialogue.turns[branchTurnIdx];
-                          return (
-                            <div className="space-y-2.5 pt-2 border-t border-border-hairline">
-                              <div className="flex items-center justify-between gap-2">
-                                <p dir="ltr" className="text-xs sm:text-sm font-bold font-latin text-ink">
-                                  {currentTurn.partnerPromptEn}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() => speakWithFemaleVoice(currentTurn.partnerPromptEn)}
-                                  className="studio-btn py-1 px-2 text-xs shrink-0"
-                                >
-                                  <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                                </button>
-                              </div>
-                              <div dir="ltr" className="grid grid-cols-1 gap-2">
-                                {currentTurn.choices.map((ch) => (
+                            <p className="text-xs sm:text-sm text-ink-muted">{cItem.meaningAr}</p>
+                            <div dir="ltr" className="flex flex-wrap gap-2">
+                              {options.map((opt) => {
+                                const picked = chosenWord === opt;
+                                const right = opt === cItem.missingWord;
+                                return (
                                   <button
-                                    key={ch.id}
+                                    key={opt}
                                     type="button"
+                                    data-stepper-option-answered={isSolved ? 'true' : undefined}
                                     onClick={() => {
-                                      setBranchHistory((prev) => [
-                                        ...prev,
-                                        {
-                                          turnId: currentTurn.id,
-                                          partnerPromptEn: currentTurn.partnerPromptEn,
-                                          chosenTextEn: ch.textEn,
-                                          reactionEn: ch.reactionEn,
-                                          coachNoteAr: ch.gentleCoachNoteAr,
-                                          quality: ch.quality,
-                                        },
-                                      ]);
-                                      setBranchTurnIdx((i) => i + 1);
+                                      setClozeChoices((prev) => ({ ...prev, [cItem.id]: opt }));
                                       playFeedbackTone(
-                                        ch.quality === 'suboptimal' ? 'step' : 'success',
+                                        right ? 'success' : 'error',
                                         audio.soundEffects,
                                       );
-                                      speakWithFemaleVoice(ch.reactionEn);
+                                      if (right) {
+                                        setClozeSolvedIds((prev) => ({
+                                          ...prev,
+                                          [cItem.id]: true,
+                                        }));
+                                      }
                                     }}
-                                    className="studio-card-interactive p-3 text-xs sm:text-sm font-latin font-semibold text-start bg-surface text-ink"
+                                    className={`studio-btn min-h-[42px] py-1.5 px-4 text-xs sm:text-sm font-latin font-bold ${
+                                      picked
+                                        ? right
+                                          ? 'border-success bg-success-tint text-success'
+                                          : 'border-danger bg-danger-tint text-danger'
+                                        : 'bg-surface'
+                                    }`}
                                   >
-                                    {ch.textEn}
+                                    {opt}
                                   </button>
-                                ))}
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </section>
+                      );
+                    })() : null}
+
+                    {/* Active Exercise 4: Branching Dialogue */}
+                    {activeStage2Exercise.kind === 'branch' ? (
+                      <section className="space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-2">
+                            <MessageSquare className="h-4 w-4 text-primary" aria-hidden="true" />
+                            <span>محادثة تفاعلية متشعبة</span>
+                          </h4>
+                          <span className="studio-badge bg-surface-muted text-ink border-border-hairline text-xs">
+                            {workbook.branchingDialogue.partnerName} · {workbook.branchingDialogue.partnerRoleEn}
+                          </span>
+                        </div>
+
+                        <div className="rounded-2xl border border-border-hairline bg-canvas/70 p-4 space-y-3">
+                          <div className="flex justify-end">
+                            <div className="max-w-md rounded-2xl border border-border-hairline bg-surface p-3 text-xs sm:text-sm space-y-1">
+                              <p className="text-[10px] font-bold text-primary">
+                                {workbook.branchingDialogue.partnerName}
+                              </p>
+                              <p dir="ltr" className="font-latin font-semibold text-ink">
+                                {workbook.branchingDialogue.openingMessageEn}
+                              </p>
+                            </div>
+                          </div>
+
+                          {branchHistory.map((h) => (
+                            <div key={h.turnId} className="space-y-2">
+                              <div className="flex justify-end">
+                                <div className="max-w-md rounded-2xl border border-border-hairline bg-surface p-3 text-xs sm:text-sm">
+                                  <p dir="ltr" className="font-latin font-semibold text-ink">
+                                    {h.partnerPromptEn}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex justify-start">
+                                <div className="max-w-md rounded-2xl bg-primary text-primary-foreground p-3 text-xs sm:text-sm space-y-1">
+                                  <p dir="ltr" className="font-latin font-bold">
+                                    {h.chosenTextEn}
+                                  </p>
+                                  <p className="text-[11px] opacity-90">{h.coachNoteAr}</p>
+                                </div>
+                              </div>
+                              <div className="flex justify-end">
+                                <div className="max-w-md rounded-2xl border border-primary-border bg-primary-tint/25 p-3 text-xs sm:text-sm">
+                                  <p dir="ltr" className="font-latin text-ink">
+                                    {h.reactionEn}
+                                  </p>
+                                </div>
                               </div>
                             </div>
-                          );
-                        })() : (
-                          <div className="rounded-xl border border-success-border bg-success-tint/35 p-3 text-xs font-bold text-success flex items-center justify-between gap-2">
-                            <span> أنهيت المحادثة التفاعلية المتشعبة بنجاح!</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBranchTurnIdx(0);
-                                setBranchHistory([]);
-                              }}
-                              className="studio-btn py-1 px-2.5 text-xs bg-surface text-ink"
-                            >
-                              إعادة المحادثة
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </section>
+                          ))}
 
-                    {/* Drill 4: Pimsleur Delayed Recall + Inline Shadowing */}
-                    <section
-                      className="studio-card p-5 space-y-3.5 border-primary-border/70"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h4 className="text-sm sm:text-base font-extrabold text-ink">
-                           التدريب ٤: الاسترجاع السمعي وتقنية التظليل (<bdi dir="ltr">Pimsleur Recall + Shadowing</bdi>)
-                        </h4>
-                        {pimsleurShadowSolved ? (
-                          <span className="studio-badge bg-success text-white border-success text-xs">
-                            مكتمل
-                          </span>
-                        ) : null}
-                      </div>
-
-                      <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-4 space-y-2">
-                        <p dir="ltr" className="text-xs sm:text-sm font-latin font-semibold text-ink">
-                          {workbook.pimsleurRecallPrompt.delayedRecallPromptEn}
-                        </p>
-                        <p dir="ltr" className="text-sm sm:text-base font-extrabold font-latin text-primary">
-                          Target: &ldquo;{workbook.pimsleurRecallPrompt.targetResponseEn}&rdquo;
-                        </p>
-                        <p className="text-xs text-ink-muted">
-                           {workbook.pimsleurRecallPrompt.coachReminderAr}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            speakWithFemaleVoice(
-                              workbook.pimsleurRecallPrompt.targetResponseEn,
-                              0.75,
-                            )
-                          }
-                          className="studio-btn py-2 px-3 text-xs"
-                        >
-                          <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                          <span>اسمع المعلمة (0.75x) للتظليل</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleStartShadowingMic()}
-                          className={`studio-btn py-2 px-4 text-xs ${
-                            listeningShadow ? 'studio-btn-danger' : 'studio-btn-primary'
-                          }`}
-                        >
-                          {listeningShadow ? (
-                            <>
-                              <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>إيقاف التسجيل...</span>
-                            </>
-                          ) : (
-                            <>
-                              <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>تحدّث وظلّل بالمايك (Shadowing)</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPimsleurShadowSolved(true);
-                            persistDraft({ dictationSolved: true });
-                            playFeedbackTone('success', audio.soundEffects);
-                          }}
-                          className={`studio-btn py-2 px-3 text-xs ${
-                            pimsleurShadowSolved ? 'is-selected' : ''
-                          }`}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>أتممت الاسترجاع الشفهي</span>
-                        </button>
-                      </div>
-
-                      {listeningShadow ? (
-                        <div className="rounded-xl border border-primary-border bg-primary-tint/30 p-3 space-y-1.5">
-                          <div className="flex items-center justify-between text-xs font-bold text-primary">
-                            <span>مستشعر الميكروفون يستمع لتظليلك...</span>
-                            <span>{micPeakPct >= 4 ?'تم التقاط الصوت':'تحدث الآن...'}</span>
-                          </div>
-                          <div className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-primary transition-all duration-100"
-                              style={{ width: `${Math.max(8, micLevelPct)}%` }}
-                            />
-                          </div>
-                        </div>
-                      ) : null}
-
-                      {shadowDiag ? (
-                        <div className="rounded-xl border border-primary-border bg-surface p-3.5 text-xs space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-bold text-primary">
-                              نتيجة التظليل: <bdi dir="ltr">{shadowDiag.accuracyPct}%</bdi> — {shadowDiag.feedbackAr}
-                            </span>
-                            {shadowRecordedUrl ? (
+                          {workbook.branchingDialogue.turns[branchTurnIdx] && !branchDone ? (() => {
+                            const currentTurn = workbook.branchingDialogue.turns[branchTurnIdx];
+                            return (
+                              <div className="space-y-2.5 pt-2 border-t border-border-hairline">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p dir="ltr" className="text-xs sm:text-sm font-bold font-latin text-ink">
+                                    {currentTurn.partnerPromptEn}
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => speakWithFemaleVoice(currentTurn.partnerPromptEn)}
+                                    className="studio-btn py-1 px-2 text-xs shrink-0"
+                                  >
+                                    <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                  </button>
+                                </div>
+                                <div dir="ltr" className="grid grid-cols-1 gap-2">
+                                  {currentTurn.choices.map((ch) => (
+                                    <button
+                                      key={ch.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setBranchHistory((prev) => [
+                                          ...prev,
+                                          {
+                                            turnId: currentTurn.id,
+                                            partnerPromptEn: currentTurn.partnerPromptEn,
+                                            chosenTextEn: ch.textEn,
+                                            reactionEn: ch.reactionEn,
+                                            coachNoteAr: ch.gentleCoachNoteAr,
+                                            quality: ch.quality,
+                                          },
+                                        ]);
+                                        setBranchTurnIdx((i) => i + 1);
+                                        playFeedbackTone(
+                                          ch.quality === 'suboptimal' ? 'step' : 'success',
+                                          audio.soundEffects,
+                                        );
+                                        speakWithFemaleVoice(ch.reactionEn);
+                                      }}
+                                      className="studio-card-interactive p-3 text-xs sm:text-sm font-latin font-semibold text-start bg-surface text-ink"
+                                    >
+                                      {ch.textEn}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })() : (
+                            <div className="rounded-xl border border-success-border bg-success-tint/35 p-3 text-xs font-bold text-success flex items-center justify-between gap-2">
+                              <span>أنهيت المحادثة التفاعلية المتشعبة بنجاح!</span>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (playingShadowRecording) {
-                                    recordedAudioRef.current?.pause();
-                                    setPlayingShadowRecording(false);
-                                    return;
-                                  }
-                                  recordedAudioRef.current = playRecordedAudioUrl(shadowRecordedUrl, {
-                                    onStart: () => setPlayingShadowRecording(true),
-                                    onEnd: () => setPlayingShadowRecording(false),
-                                  });
+                                  setBranchTurnIdx(0);
+                                  setBranchHistory([]);
                                 }}
-                                className="studio-btn py-1 px-2.5 text-[11px]"
+                                className="studio-btn py-1 px-2.5 text-xs bg-surface text-ink"
                               >
-                                <Headphones className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                                <span>{playingShadowRecording ? 'إيقاف' : 'اسمع تسجيلك'}</span>
+                                إعادة المحادثة
                               </button>
-                            ) : null}
-                          </div>
-                          <div dir="ltr" className="flex flex-wrap gap-1.5">
-                            {shadowDiag.wordBreakdown.map((wb, idx) => (
-                              <span
-                                key={`${wb.word}-${idx}`}
-                                className={`px-2 py-0.5 rounded-lg border font-latin font-bold text-[11px] ${
-                                  wb.status === 'matched'
-                                    ? 'border-success-border bg-success-tint text-success'
-                                    : wb.status === 'close'
-                                      ? 'border-warning-border bg-warning-tint text-warning-hover'
-                                      : 'border-danger-border bg-danger-tint text-danger'
-                                }`}
-                              >
-                                {wb.status ==='matched'?`${wb.word}`: wb.status ==='close'?`~ ${wb.word}`:`${wb.word}`}
-                              </span>
-                            ))}
-                          </div>
+                            </div>
+                          )}
                         </div>
-                      ) : null}
+                      </section>
+                    ) : null}
 
-                      {micNoticeAr ? (
-                        <p className="text-xs text-warning-hover font-semibold">{micNoticeAr}</p>
-                      ) : null}
-                    </section>
+                    {/* Active Exercise 5: Pimsleur Recall + Optional Shadowing */}
+                    {activeStage2Exercise.kind === 'pimsleur' ? (
+                      <section className="space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="text-sm sm:text-base font-extrabold text-ink">
+                            {lesson.isListenOnlyStage3
+                              ? 'الاستماع وتثبيت العبارة بهدوء'
+                              : 'الاسترجاع السمعي وتقنية التظليل (Pimsleur Recall)'}
+                          </h4>
+                          {pimsleurShadowSolved ? (
+                            <span className="studio-badge bg-success text-white border-success text-xs">
+                              مكتمل
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-4 space-y-2">
+                          <p dir="ltr" className="text-xs sm:text-sm font-latin font-semibold text-ink">
+                            {workbook.pimsleurRecallPrompt.delayedRecallPromptEn}
+                          </p>
+                          <p dir="ltr" className="text-sm sm:text-base font-extrabold font-latin text-primary">
+                            Target: &ldquo;{workbook.pimsleurRecallPrompt.targetResponseEn}&rdquo;
+                          </p>
+                          <p className="text-xs text-ink-muted">
+                            {workbook.pimsleurRecallPrompt.coachReminderAr}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakWithFemaleVoice(
+                                workbook.pimsleurRecallPrompt.targetResponseEn,
+                                0.75,
+                              )
+                            }
+                            className="studio-btn min-h-[42px] py-2 px-3.5 text-xs"
+                          >
+                            <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                            <span>اسمع المعلمة (0.75x)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPimsleurShadowSolved(true);
+                              persistDraft({ dictationSolved: true });
+                              playFeedbackTone('success', audio.soundEffects);
+                            }}
+                            className={`studio-btn min-h-[42px] py-2 px-4 text-xs ${
+                              pimsleurShadowSolved ? 'is-selected' : 'studio-btn-primary'
+                            }`}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {lesson.isListenOnlyStage3
+                                ? 'سمعتها وكررتها بهدوء'
+                                : 'أتممت الاسترجاع الشفهي'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleStartShadowingMic()}
+                            className={`studio-btn min-h-[42px] py-2 px-3.5 text-xs ${
+                              listeningShadow ? 'studio-btn-danger' : 'bg-surface'
+                            }`}
+                          >
+                            {listeningShadow ? (
+                              <>
+                                <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>إيقاف التسجيل...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Mic className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                <span>
+                                  {lesson.isListenOnlyStage3
+                                    ? 'تدريب نطق اختياري بالمايك'
+                                    : 'تحدّث وظلّل بالمايك (Shadowing)'}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {listeningShadow ? (
+                          <div className="rounded-xl border border-primary-border bg-primary-tint/30 p-3 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs font-bold text-primary">
+                              <span>مستشعر الميكروفون يستمع لتظليلك...</span>
+                              <span>{micPeakPct >= 4 ? 'تم التقاط الصوت' : 'تحدث الآن...'}</span>
+                            </div>
+                            <div className="h-2 w-full rounded-full bg-surface-subtle overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-primary transition-all duration-100"
+                                style={{ width: `${Math.max(8, micLevelPct)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {shadowDiag ? (
+                          <div className="rounded-xl border border-primary-border bg-surface p-3.5 text-xs space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-primary">
+                                نتيجة التظليل: <bdi dir="ltr">{shadowDiag.accuracyPct}%</bdi> — {shadowDiag.feedbackAr}
+                              </span>
+                              {shadowRecordedUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (playingShadowRecording) {
+                                      recordedAudioRef.current?.pause();
+                                      setPlayingShadowRecording(false);
+                                      return;
+                                    }
+                                    recordedAudioRef.current = playRecordedAudioUrl(shadowRecordedUrl, {
+                                      onStart: () => setPlayingShadowRecording(true),
+                                      onEnd: () => setPlayingShadowRecording(false),
+                                    });
+                                  }}
+                                  className="studio-btn py-1 px-2.5 text-[11px]"
+                                >
+                                  <Headphones className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                  <span>{playingShadowRecording ? 'إيقاف' : 'اسمع تسجيلك'}</span>
+                                </button>
+                              ) : null}
+                            </div>
+                            <div dir="ltr" className="flex flex-wrap gap-1.5">
+                              {shadowDiag.wordBreakdown.map((wb, idx) => (
+                                <span
+                                  key={`${wb.word}-${idx}`}
+                                  className={`px-2 py-0.5 rounded-lg border font-latin font-bold text-[11px] ${
+                                    wb.status === 'matched'
+                                      ? 'border-success-border bg-success-tint text-success'
+                                      : wb.status === 'close'
+                                        ? 'border-warning-border bg-warning-tint text-warning-hover'
+                                        : 'border-danger-border bg-danger-tint text-danger'
+                                  }`}
+                                >
+                                  {wb.status === 'matched' ? `${wb.word}` : wb.status === 'close' ? `~ ${wb.word}` : `${wb.word}`}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {micNoticeAr ? (
+                          <p className="text-xs text-warning-hover font-semibold">{micNoticeAr}</p>
+                        ) : null}
+                      </section>
+                    ) : null}
+
+                    {/* Calm Prev / Next Navigation Footer */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border-hairline">
+                      <button
+                        type="button"
+                        disabled={safeStage2DrillIdx === 0}
+                        onClick={() => setStage2DrillIdx((prev) => Math.max(0, prev - 1))}
+                        className="studio-btn min-h-[42px] py-2 px-4 text-xs sm:text-sm"
+                      >
+                        <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>السابق</span>
+                      </button>
+
+                      <span className="text-xs font-bold text-ink-muted tabular-nums">
+                        {safeStage2DrillIdx + 1} / {totalDrills}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={safeStage2DrillIdx >= totalDrills - 1}
+                        onClick={() =>
+                          setStage2DrillIdx((prev) => Math.min(totalDrills - 1, prev + 1))
+                        }
+                        className={`studio-btn min-h-[42px] py-2 px-4 text-xs sm:text-sm ${
+                          isExerciseDone(activeStage2Exercise) && safeStage2DrillIdx < totalDrills - 1
+                            ? 'studio-btn-primary'
+                            : 'bg-surface'
+                        }`}
+                      >
+                        <span>التالي</span>
+                        <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        {canAdvanceStage2Drill ? <PrimaryEnterKeyHint /> : null}
+                      </button>
+                    </div>
                   </div>
-                ) : null}
+                  );
+                })() : null}
 
                 {/* Confirm Stage 2 & Proceed to Stage 3 */}
                 <div className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 flex flex-wrap items-center justify-between gap-3">
@@ -2575,7 +3132,7 @@ export function LessonPlayerModal({
                     <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
                       {stage2Complete
-                        ?'تم اعتماد كراسة الدرس بنجاح'
+                        ? 'تم اعتماد كراسة الدرس بنجاح'
                         : 'اعتماد إتقان كراسة الدرس'}
                     </span>
                   </button>
@@ -2589,7 +3146,11 @@ export function LessonPlayerModal({
                       }}
                       className="studio-btn studio-btn-primary min-h-[44px] px-5 text-xs sm:text-sm"
                     >
-                      <span>الانتقال إلى المناقشة والمكالمة الحية</span>
+                      <span>
+                        {lesson.isListenOnlyStage3
+                          ? 'الانتقال إلى الاستماع وتكرار الأصوات بهدوء'
+                          : 'الانتقال إلى المناقشة والمكالمة الحية'}
+                      </span>
                       <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <PrimaryEnterKeyHint />
                     </button>
@@ -2599,86 +3160,422 @@ export function LessonPlayerModal({
             ) : null}
 
             {/* ==============================================================
-                STAGE 3: Mandatory Socratic Discussion + Live Voice Call
+                STAGE 3: Listen-Only Phonics/Greetings Coach (A0 Lessons 1-3)
+                OR Phrase Stepper + Socratic Discussion & Live Voice (A1-B1)
                 ============================================================== */}
             {step === 3 ? (
               <div className="space-y-5">
-                <div
-                  data-tour="lesson-step3-livevoice"
-                  className="rounded-2xl border border-primary-border bg-primary-tint/30 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
-                      <Bot className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
-                      <span>المرحلة ٣: المناقشة السقراطية الإلزامية والمكالمة الصوتية الحية</span>
-                    </h3>
-                    <p className="text-xs sm:text-sm text-ink-muted">
-                      ناقش محتوى الفيديو وملف الدراسة عبر <bdi dir="ltr">3–4</bdi> تبادلات مع معلمك (كتابةً أو بمكالمة صوتية حية) لفتح اختبار تقييم الدرس.
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onStartLiveVoiceCall) {
-                        onStartLiveVoiceCall(lesson);
-                      } else {
-                        setLiveVoiceOpen(true);
-                      }
-                    }}
-                    className="studio-btn studio-btn-primary min-h-[44px] px-4 text-xs sm:text-sm shrink-0"
-                  >
-                    <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>ابدأ مكالمة صوتية حية الآن</span>
-                  </button>
-                </div>
-
-                <div data-tour="lesson-step3-socratic">
-                  <AiTutorChat
-                    state={effectiveState}
-                    activeLessonContext={lessonChatContext}
-                    activeLesson={lesson}
-                    activeWorkbookSummary={activeWorkbookSummary}
-                    lessonGate={activeGate}
-                    socraticMode
-                    onAppendChatMessages={(msgs) => {
-                      if (onAppendChatMessages) {
-                        onAppendChatMessages(msgs);
-                      } else {
-                        setLocalChatMsgs((prev) => [...prev, ...msgs]);
-                      }
-                    }}
-                    onUpdateAiSettings={(patch) => onUpdateAiSettings?.(patch)}
-                    onUpdateAudioSettings={onUpdateAudioSettings}
-                    onSocraticEvaluated={handleSocraticCompleted}
-                    onOpenLiveVoiceCall={() => {
-                      if (onStartLiveVoiceCall) {
-                        onStartLiveVoiceCall(lesson);
-                      } else {
-                        setLiveVoiceOpen(true);
-                      }
-                    }}
-                    onAddFsrsCard={onAddFsrsCard}
-                    onRecordMemoryError={onRecordMemoryError}
-                  />
-                </div>
-
-                {stage3Complete ? (
-                  <div className="rounded-2xl border border-success-border bg-success-tint/40 p-4 flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-xs sm:text-sm font-extrabold text-success">
-                       ممتاز! اجتزت المناقشة السقراطية وتم فتح اختبار تقييم الدرس (المرحلة ٤)!
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => handleNavigateStep(4)}
-                      className="studio-btn studio-btn-primary min-h-[44px] px-5 text-xs sm:text-sm"
+                {lesson.isListenOnlyStage3 ? (
+                  <>
+                    <div
+                      data-tour="lesson-step3-livevoice"
+                      className="rounded-2xl border border-primary-border bg-primary-tint/30 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3"
                     >
-                      <span>الانتقال إلى اختبار تقييم الدرس</span>
-                      <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <PrimaryEnterKeyHint />
-                    </button>
-                  </div>
-                ) : null}
+                      <div className="space-y-1">
+                        <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
+                          <Headphones className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
+                          <span>المرحلة ٣: استمع وتعرّف على الأصوات بهدوء</span>
+                        </h3>
+                        <p className="text-xs sm:text-sm text-ink-muted">
+                          استمع لكل صوت أو كلمة ببطء، اقرأ طريقة النطق بالعربية، ثم اضغط «سمعتها وكررتها» — بدون أي ضغط محادثة أو جمل طويلة.
+                        </p>
+                      </div>
+                      <span className="studio-badge bg-surface text-primary border-primary-border text-xs tabular-nums">
+                        منجز: {heardStage3CardIds.length} / {stage3Cards.length}
+                      </span>
+                    </div>
+
+                    {/* Stress-Free One-Card-at-a-Time Listen & Recognize Stepper */}
+                    {activeStage3Card ? (() => {
+                      const card = activeStage3Card;
+                      const isCardHeard = heardStage3CardIds.includes(card.id);
+                      const cardProgressPct =
+                        ((safeStage3CardIdx + 1) / Math.max(1, stage3Cards.length)) * 100;
+
+                      return (
+                        <div
+                          data-tour="lesson-step3-socratic"
+                          className="max-w-3xl mx-auto studio-card p-5 sm:p-6 space-y-5 border-primary-border/70"
+                        >
+                          <div className="space-y-2.5 pb-3 border-b border-border-hairline">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs tabular-nums">
+                                العبارة {safeStage3CardIdx + 1} من {stage3Cards.length}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {stage3Cards.map((item, idx) => {
+                                  const isCurr = idx === safeStage3CardIdx;
+                                  const isHeard = heardStage3CardIds.includes(item.id);
+                                  return (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setStage3MicDiag(null);
+                                        setStage3MicNoticeAr(null);
+                                        setStage3CardIdx(idx);
+                                      }}
+                                      aria-label={`العبارة ${idx + 1}`}
+                                      aria-current={isCurr ? 'step' : undefined}
+                                      className={`min-h-[32px] min-w-[32px] rounded-lg border px-2 text-xs font-bold tabular-nums transition-colors ${
+                                        isCurr
+                                          ? 'border-primary bg-primary text-primary-foreground'
+                                          : isHeard
+                                            ? 'border-success-border bg-success-tint text-success'
+                                            : 'border-border-hairline bg-surface text-ink-muted hover:text-ink'
+                                      }`}
+                                    >
+                                      {idx + 1}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            <AnimatedProgressBar
+                              valuePct={cardProgressPct}
+                              label="تقدم الاستماع وتكرار الأصوات"
+                              heightClass="h-2"
+                            />
+                          </div>
+
+                          <div className="rounded-2xl border border-border-hairline bg-surface-muted/35 p-5 sm:p-6 space-y-4 text-center">
+                            <div className="flex flex-wrap items-center justify-center gap-2">
+                              <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs">
+                                {card.badgeAr}
+                              </span>
+                              {card.ipa ? (
+                                <span
+                                  dir="ltr"
+                                  className="studio-badge bg-surface text-ink-muted border-border-hairline font-latin text-xs"
+                                >
+                                  {card.ipa}
+                                </span>
+                              ) : null}
+                              {isCardHeard ? (
+                                <span className="studio-badge bg-success text-white border-success text-xs">
+                                  سمعتها وكررتها
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <p
+                              dir="ltr"
+                              className="text-2xl sm:text-3xl font-extrabold font-latin text-ink tracking-tight"
+                            >
+                              {card.titleEn}
+                            </p>
+
+                            <div className="max-w-lg mx-auto rounded-xl border border-border-hairline bg-surface p-3.5 space-y-1.5 text-start">
+                              <p className="text-xs sm:text-sm font-extrabold text-primary">
+                                تقريب النطق: {card.phoneticAr}
+                              </p>
+                              <p className="text-xs sm:text-sm font-bold text-ink">
+                                المعنى: {card.meaningAr}
+                              </p>
+                              {card.exampleEn && card.exampleEn !== card.titleEn ? (
+                                <p dir="ltr" className="text-xs font-latin text-ink-muted pt-1">
+                                  {card.exampleEn}
+                                </p>
+                              ) : null}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => speakWithFemaleVoice(card.speechTextEn, 0.75)}
+                                className="studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm bg-surface"
+                              >
+                                <Volume2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                                <span>استمع ببطء (0.75x)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => speakWithFemaleVoice(card.speechTextEn, audio.rate)}
+                                className="studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm bg-surface"
+                              >
+                                <Volume2 className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                                <span>استمع بالسرعة العادية</span>
+                              </button>
+                            </div>
+
+                            <div className="pt-2">
+                              <button
+                                type="button"
+                                onClick={() => handleMarkStage3CardHeard(card.id, true)}
+                                className="studio-btn studio-btn-primary min-h-[48px] px-6 text-sm sm:text-base"
+                              >
+                                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                <span>
+                                  {safeStage3CardIdx < stage3Cards.length - 1
+                                    ? 'سمعتها وكررتها ← التالي'
+                                    : 'سمعتها وكررتها'}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Optional Low-Stress Mic Practice */}
+                          <details className="rounded-xl border border-border-hairline bg-surface-muted/30 p-3.5 space-y-2.5">
+                            <summary className="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-bold text-ink-muted">
+                              <span>تدريب نطق اختياري (غير إلزامي)</span>
+                              <span className="text-[11px] text-primary">اضغط للتجربة</span>
+                            </summary>
+                            <p className="text-xs text-ink-muted">
+                              اختياري تماماً — يمكنك متابعة الدرس بمجرد الاستماع، أو تجربة نطق الكلمة للمايك هنا للتدريب فقط.
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleStartStage3OptionalMic(card.speechTextEn)}
+                                className={`studio-btn min-h-[40px] py-1.5 px-3.5 text-xs ${
+                                  stage3MicListening ? 'studio-btn-danger' : 'bg-surface'
+                                }`}
+                              >
+                                {stage3MicListening ? (
+                                  <>
+                                    <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>إيقاف التسجيل...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Mic className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                                    <span>جرّب نطق الكلمة بالمايك</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            {stage3MicDiag ? (
+                              <p className="text-xs font-bold text-primary">
+                                النتيجة الاختيارية: <bdi dir="ltr">{stage3MicDiag.accuracyPct}%</bdi> — {stage3MicDiag.feedbackAr}
+                              </p>
+                            ) : null}
+                            {stage3MicNoticeAr ? (
+                              <p className="text-xs text-warning-hover">{stage3MicNoticeAr}</p>
+                            ) : null}
+                          </details>
+
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border-hairline">
+                            <button
+                              type="button"
+                              disabled={safeStage3CardIdx === 0}
+                              onClick={() => {
+                                setStage3MicDiag(null);
+                                setStage3MicNoticeAr(null);
+                                setStage3CardIdx((prev) => Math.max(0, prev - 1));
+                              }}
+                              className="studio-btn min-h-[42px] py-2 px-4 text-xs sm:text-sm"
+                            >
+                              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              <span>السابق</span>
+                            </button>
+
+                            <span className="text-xs font-bold text-ink-muted tabular-nums">
+                              {safeStage3CardIdx + 1} / {stage3Cards.length}
+                            </span>
+
+                            <button
+                              type="button"
+                              disabled={safeStage3CardIdx >= stage3Cards.length - 1}
+                              onClick={() => {
+                                setStage3MicDiag(null);
+                                setStage3MicNoticeAr(null);
+                                setStage3CardIdx((prev) =>
+                                  Math.min(stage3Cards.length - 1, prev + 1),
+                                );
+                              }}
+                              className="studio-btn min-h-[42px] py-2 px-4 text-xs sm:text-sm bg-surface"
+                            >
+                              <span>التالي</span>
+                              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              {canAdvanceStage3Card ? <PrimaryEnterKeyHint /> : null}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })() : null}
+
+                    {stage3Complete ? (
+                      <div className="rounded-2xl border border-success-border bg-success-tint/40 p-4 flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs sm:text-sm font-extrabold text-success">
+                          أحسنت! أتممت الاستماع وتكرار أصوات وكلمات الدرس بهدوء وتم فتح اختبار التقييم (المرحلة ٤)!
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleNavigateStep(4)}
+                          className="studio-btn studio-btn-primary min-h-[44px] px-5 text-xs sm:text-sm"
+                        >
+                          <span>الانتقال إلى اختبار تقييم الدرس</span>
+                          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <PrimaryEnterKeyHint />
+                        </button>
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    {/* One-Phrase-at-a-Time Practice Stepper for A1-B1 Lessons */}
+                    {activeStage3Card ? (() => {
+                      const card = activeStage3Card;
+                      const isCardHeard = heardStage3CardIds.includes(card.id);
+                      return (
+                        <div className="studio-card p-4 sm:p-5 space-y-3.5 border-primary-border/70">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs tabular-nums">
+                              العبارة {safeStage3CardIdx + 1} من {stage3Cards.length}
+                            </span>
+                            <span className="text-xs font-bold text-ink-muted">
+                              تدريب عبارات الدرس قبل المحادثة
+                            </span>
+                          </div>
+                          <AnimatedProgressBar
+                            valuePct={((safeStage3CardIdx + 1) / Math.max(1, stage3Cards.length)) * 100}
+                            label="تقدم عبارات المرحلة ٣"
+                            heightClass="h-2"
+                          />
+                          <div className="rounded-xl border border-border-hairline bg-surface-muted/35 p-4 space-y-2">
+                            <p dir="ltr" className="text-base sm:text-lg font-extrabold font-latin text-ink">
+                              {card.titleEn}
+                            </p>
+                            <p className="text-xs sm:text-sm font-bold text-primary">
+                              {card.phoneticAr}
+                            </p>
+                            <p className="text-xs text-ink-muted">{card.meaningAr}</p>
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => speakWithFemaleVoice(card.speechTextEn, 0.75)}
+                                className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-surface"
+                              >
+                                <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                <span>اسمع ببطء (0.75x)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => speakWithFemaleVoice(card.speechTextEn, audio.rate)}
+                                className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-surface"
+                              >
+                                <Volume2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                <span>اسمع طبيعي</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMarkStage3CardHeard(card.id, true)}
+                                className={`studio-btn min-h-[38px] py-1.5 px-3 text-xs ${
+                                  isCardHeard ? 'is-selected' : 'studio-btn-primary'
+                                }`}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>سمعتها وكررتها</span>
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              disabled={safeStage3CardIdx === 0}
+                              onClick={() => setStage3CardIdx((prev) => Math.max(0, prev - 1))}
+                              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs"
+                            >
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>السابق</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={safeStage3CardIdx >= stage3Cards.length - 1}
+                              onClick={() =>
+                                setStage3CardIdx((prev) =>
+                                  Math.min(stage3Cards.length - 1, prev + 1),
+                                )
+                              }
+                              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs bg-surface"
+                            >
+                              <span>التالي</span>
+                              <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              {canAdvanceStage3Card ? <PrimaryEnterKeyHint /> : null}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })() : null}
+
+                    <div
+                      data-tour="lesson-step3-livevoice"
+                      className="rounded-2xl border border-primary-border bg-primary-tint/30 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
+                          <Bot className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
+                          <span>المرحلة ٣: المناقشة السقراطية الإلزامية والمكالمة الصوتية الحية</span>
+                        </h3>
+                        <p className="text-xs sm:text-sm text-ink-muted">
+                          ناقش محتوى الفيديو وملف الدراسة عبر <bdi dir="ltr">3–4</bdi> تبادلات مع معلمك (كتابةً أو بمكالمة صوتية حية) لفتح اختبار تقييم الدرس.
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onStartLiveVoiceCall) {
+                            onStartLiveVoiceCall(lesson);
+                          } else {
+                            setLiveVoiceOpen(true);
+                          }
+                        }}
+                        className="studio-btn studio-btn-primary min-h-[44px] px-4 text-xs sm:text-sm shrink-0"
+                      >
+                        <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>ابدأ مكالمة صوتية حية الآن</span>
+                      </button>
+                    </div>
+
+                    <div data-tour="lesson-step3-socratic">
+                      <AiTutorChat
+                        state={effectiveState}
+                        activeLessonContext={lessonChatContext}
+                        activeLesson={lesson}
+                        activeWorkbookSummary={activeWorkbookSummary}
+                        lessonGate={activeGate}
+                        socraticMode
+                        onAppendChatMessages={(msgs) => {
+                          if (onAppendChatMessages) {
+                            onAppendChatMessages(msgs);
+                          } else {
+                            setLocalChatMsgs((prev) => [...prev, ...msgs]);
+                          }
+                        }}
+                        onUpdateAiSettings={(patch) => onUpdateAiSettings?.(patch)}
+                        onUpdateAudioSettings={onUpdateAudioSettings}
+                        onSocraticEvaluated={handleSocraticCompleted}
+                        onOpenLiveVoiceCall={() => {
+                          if (onStartLiveVoiceCall) {
+                            onStartLiveVoiceCall(lesson);
+                          } else {
+                            setLiveVoiceOpen(true);
+                          }
+                        }}
+                        onAddFsrsCard={onAddFsrsCard}
+                        onRecordMemoryError={onRecordMemoryError}
+                      />
+                    </div>
+
+                    {stage3Complete ? (
+                      <div className="rounded-2xl border border-success-border bg-success-tint/40 p-4 flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs sm:text-sm font-extrabold text-success">
+                          ممتاز! اجتزت المناقشة السقراطية وتم فتح اختبار تقييم الدرس (المرحلة ٤)!
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleNavigateStep(4)}
+                          className="studio-btn studio-btn-primary min-h-[44px] px-5 text-xs sm:text-sm"
+                        >
+                          <span>الانتقال إلى اختبار تقييم الدرس</span>
+                          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <PrimaryEnterKeyHint />
+                        </button>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </div>
             ) : null}
 
@@ -2700,7 +3597,9 @@ export function LessonPlayerModal({
                         جاهز لاختبار تقييم: {lesson.titleAr}
                       </h3>
                       <p className="text-xs sm:text-sm text-ink-muted">
-                        أتممت الفيديوهات التفاعلية، ملف الدراسة والـ PDF، والمناقشة السقراطية بنجاح.
+                        {lesson.isListenOnlyStage3
+                          ? 'أتممت الفيديوهات التفاعلية، ملف الدراسة، والاستماع الهادئ لأصوات الدرس بنجاح.'
+                          : 'أتممت الفيديوهات التفاعلية، ملف الدراسة والـ PDF، والمناقشة السقراطية بنجاح.'}
                       </p>
                     </div>
                     <GraduationCap className="h-10 w-10 text-primary shrink-0" aria-hidden="true" />
@@ -2716,9 +3615,13 @@ export function LessonPlayerModal({
                       <p className="font-extrabold text-success">مكتمل</p>
                     </div>
                     <div className="space-y-0.5">
-                      <span className="font-bold text-ink-muted">٣. المناقشة السقراطية</span>
+                      <span className="font-bold text-ink-muted">
+                        {lesson.isListenOnlyStage3
+                          ? '٣. الاستماع والتكرار الهادئ'
+                          : '٣. المناقشة السقراطية'}
+                      </span>
                       <p className="font-extrabold text-success">
-                        {socraticEval ?`اجتياز (${socraticEval.scorePct}%)`:'مكتمل'}
+                        {socraticEval ? `اجتياز (${socraticEval.scorePct}%)` : 'مكتمل'}
                       </p>
                     </div>
                   </div>

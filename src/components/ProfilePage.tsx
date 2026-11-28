@@ -6,6 +6,7 @@ import {
   Briefcase,
   CheckCircle2,
   Clock,
+  Compass,
   Download,
   ExternalLink,
   FileDown,
@@ -36,6 +37,7 @@ import type {
   FsrsCardRecord,
   InteractiveLesson,
   PeriodicCheckpointProgress,
+  PlacementDiagnosticResult,
   QuizProgress,
   RescheduleResult,
   StudyActivityBucket,
@@ -58,6 +60,11 @@ import {
 import { TYPING_LESSONS } from '@/data/typingLessons';
 import { downloadAnkiCsv, downloadSiteGuidePdf, downloadWorkbookPdf } from '@/utils/workbookPdf';
 import { speakEnglish } from '@/utils/audio';
+import {
+  hasSeenGuidedTour,
+  isGuidedTourActive,
+  startProfileGuidedTour,
+} from '@/utils/guidedTour';
 import { AnimatedProgressBar, CountUpNumber } from '@/components/MotionPrimitives';
 import { SetupModal, type SetupSection } from '@/components/SetupModal';
 import { QuizEngine } from '@/components/QuizEngine';
@@ -137,6 +144,10 @@ export interface ProfilePageProps {
   onToggleMoaLite?: (enabled: boolean) => void;
   theme?: 'light' | 'dark';
   onToggleTheme?: (nextTheme: 'light' | 'dark') => void;
+  onSubmitPlacementAnswers?: (
+    answers: Record<string, number | 'unknown'>,
+  ) => PlacementDiagnosticResult;
+  onReorderPlanByProgress?: () => string;
 }
 
 const BUCKET_META: Array<{
@@ -211,12 +222,24 @@ export function ProfilePage({
   onToggleMoaLite,
   theme,
   onToggleTheme,
+  onSubmitPlacementAnswers,
+  onReorderPlanByProgress,
 }: ProfilePageProps) {
   const [subView, setSubView] = useState<'achievements' | 'settings'>(initialSubView);
 
   useEffect(() => {
     setSubView(initialSubView);
   }, [initialSubView]);
+
+  useEffect(() => {
+    if (subView !== 'achievements' || hasSeenGuidedTour('profile_hub')) return;
+    const timer = window.setTimeout(() => {
+      if (!hasSeenGuidedTour('profile_hub') && !isGuidedTourActive()) {
+        startProfileGuidedTour();
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [subView]);
   const [bookCefrFilter, setBookCefrFilter] = useState<'all' | CefrLevel | 'A0-B1'>('all');
   const [bookSearch, setBookSearch] = useState('');
   const [workbookCefrFilter, setWorkbookCefrFilter] = useState<'all' | CefrLevel>('all');
@@ -363,6 +386,16 @@ export function ProfilePage({
               <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
               <span>إعدادات الخطة والمزامنة</span>
             </button>
+            {subView === 'achievements' ? (
+              <button
+                type="button"
+                onClick={() => startProfileGuidedTour()}
+                className="studio-btn min-h-[44px] text-xs sm:text-sm py-2 px-3.5 bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
+              >
+                <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>جولة صفحة التقدم</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -427,6 +460,7 @@ export function ProfilePage({
         <>
           {/* 1. 4 Big Clear Metrics Cards */}
           <section
+            data-tour="profile-summary-metrics"
             aria-label="ملخص الساعات والإنجازات"
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
           >
@@ -492,7 +526,7 @@ export function ProfilePage({
           </section>
 
           {/* 2. Weekly AI Growth Report Card + Streak Freeze Shield Widget */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div data-tour="profile-weekly-report" className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <section
               aria-label="تقرير النمو الأسبوعي بالذكاء الاصطناعي"
               className="studio-card p-4 sm:p-5 space-y-4 lg:col-span-8"
@@ -624,6 +658,7 @@ export function ProfilePage({
 
           {/* 3. FSRS Spaced Repetition Flashcard Queue + Anki CSV Export */}
           <section
+            data-tour="profile-fsrs-queue"
             aria-label="مراجعات الذاكرة المتباعدة FSRS وتصدير Anki"
             className="studio-card p-4 sm:p-5 space-y-4"
           >
@@ -771,6 +806,7 @@ export function ProfilePage({
 
           {/* 4. Periodic Spiral Checkpoints, Fluency A0->C1 Bridge & Level Capstone Exams Hub */}
           <section
+            data-tour="profile-assessments-hub"
             aria-label="نقاط التحقق التراكمية وسُلّم الطلاقة نحو C1"
             className="studio-card p-4 sm:p-5 space-y-5"
           >
@@ -1171,7 +1207,7 @@ export function ProfilePage({
           </div>
 
           {/* 6. All 12 Downloadable Study Workbooks PDF Archive + Free Books & Global Platforms Library */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div data-tour="profile-workbooks-archive" className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* All 12 Study Workbooks PDF Archive */}
             <section
               aria-label="أرشيف ملفات الدراسة PDF للـ 12 درساً"
@@ -1417,6 +1453,8 @@ export function ProfilePage({
           onToggleMoaLite={onToggleMoaLite}
           theme={theme}
           onToggleTheme={onToggleTheme}
+          onSubmitPlacementAnswers={onSubmitPlacementAnswers}
+          onReorderPlanByProgress={onReorderPlanByProgress}
         />
       )}
     </div>

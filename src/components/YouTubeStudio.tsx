@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Award,
   BookOpen,
   Check,
@@ -86,8 +88,15 @@ import {
   rankSourcesAndPickNextLessonWithAi,
   type PostVideoUnderstandingEvaluation,
 } from '@/utils/aiTutor';
+import { AnimatedProgressBar } from '@/components/MotionPrimitives';
 import { playFeedbackTone } from '@/utils/audio';
-import { startMediaStudioGuidedTour } from '@/utils/guidedTour';
+import {
+  hasSeenGuidedTour,
+  isGuidedTourActive,
+  startBooksGuidedTour,
+  startChallengesGuidedTour,
+  startMediaStudioGuidedTour,
+} from '@/utils/guidedTour';
 
 export interface YouTubeStudioProps {
   /** Combined curriculum + custom resources; falls back to CURRICULUM_RESOURCES if omitted */
@@ -515,9 +524,10 @@ export function YouTubeStudio({
   const lastWatchFlushRef = useRef<number>(0);
   const lastSampleSecRef = useRef<number>(0);
 
-  // In-app Interactive Challenges state
+  // In-app Interactive Challenges state (one-challenge-at-a-time stepper)
   const [challengeAnswers, setChallengeAnswers] = useState<Record<string, number>>({});
   const [challengeSubmitted, setChallengeSubmitted] = useState<Record<string, boolean>>({});
+  const [challengeStepIdx, setChallengeStepIdx] = useState(0);
   const [bookCefrFilter, setBookCefrFilter] = useState<'all' | CefrLevel | 'A0-B1'>('all');
   const [bookPlanOnly, setBookPlanOnly] = useState(false);
   const [pendingTargetJump, setPendingTargetJump] = useState<{
@@ -526,6 +536,7 @@ export function YouTubeStudio({
     segmentId?: string;
   } | null>(null);
   const [videoCompAnswers, setVideoCompAnswers] = useState<Record<string, number>>({});
+  const [videoCompIdx, setVideoCompIdx] = useState(0);
   const [videoCompSummary, setVideoCompSummary] = useState('');
   const [videoCompBusy, setVideoCompBusy] = useState(false);
   const [videoCompEval, setVideoCompEval] =
@@ -542,13 +553,15 @@ export function YouTubeStudio({
   const [pasteErrorAr, setPasteErrorAr] = useState<string | null>(null);
   const [actionBannerAr, setActionBannerAr] = useState<string | null>(null);
 
-  // Linked lesson video bundle & Edpuzzle checkpoints state
+  // Linked lesson video bundle & Edpuzzle checkpoints state (one-checkpoint-at-a-time stepper)
   const [activeBundleVideo, setActiveBundleVideo] = useState<{
     item: LessonVideoBundleItem;
     seekSec?: number;
   } | null>(null);
   const [studioCheckpointAnswers, setStudioCheckpointAnswers] = useState<Record<string, number>>({});
   const [passedStudioCheckpoints, setPassedStudioCheckpoints] = useState<string[]>([]);
+  const [studioCheckpointIdx, setStudioCheckpointIdx] = useState(0);
+  const studioCheckpointAdvanceTimerRef = useRef<number | null>(null);
 
   // Sync external activeResourceId or activeTask, or adapt default when plan changes
   useEffect(() => {
@@ -612,6 +625,12 @@ export function YouTubeStudio({
   useEffect(() => {
     setActiveBundleVideo(null);
     setStudioCheckpointAnswers({});
+    setStudioCheckpointIdx(0);
+    setVideoCompIdx(0);
+    if (studioCheckpointAdvanceTimerRef.current !== null) {
+      window.clearTimeout(studioCheckpointAdvanceTimerRef.current);
+      studioCheckpointAdvanceTimerRef.current = null;
+    }
     if (linkedLessonForVideo) {
       const gatePassed =
         (lessonGates ?? state?.lessonGates)?.[linkedLessonForVideo.id]?.videoCheckpointsPassed ?? [];
@@ -620,6 +639,36 @@ export function YouTubeStudio({
       setPassedStudioCheckpoints([]);
     }
   }, [activeResource?.id, linkedLessonForVideo?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (studioCheckpointAdvanceTimerRef.current !== null) {
+        window.clearTimeout(studioCheckpointAdvanceTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Auto-start scoped guided tour once per tab ('media_studio', 'challenges_tab', 'books_tab')
+  useEffect(() => {
+    const scope =
+      libraryTab === 'challenges'
+        ? 'challenges_tab'
+        : libraryTab === 'books'
+          ? 'books_tab'
+          : 'media_studio';
+    if (hasSeenGuidedTour(scope)) return;
+    const timer = window.setTimeout(() => {
+      if (hasSeenGuidedTour(scope) || isGuidedTourActive()) return;
+      if (scope === 'challenges_tab') {
+        startChallengesGuidedTour();
+      } else if (scope === 'books_tab') {
+        startBooksGuidedTour();
+      } else {
+        startMediaStudioGuidedTour();
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [libraryTab]);
 
   // Resolve matching StudyTask if activeTask wasn't directly supplied
   const matchedTask: StudyTask | undefined = useMemo(() => {
@@ -882,6 +931,47 @@ export function YouTubeStudio({
     );
   }, [settings.learningGoal]);
 
+  useEffect(() => {
+    setChallengeStepIdx(0);
+  }, [settings.learningGoal]);
+
+  const safeChallengeIdx =
+    sortedDailyChallenges.length > 0
+      ? Math.min(challengeStepIdx, sortedDailyChallenges.length - 1)
+      : 0;
+  const activeChallenge = sortedDailyChallenges[safeChallengeIdx];
+  const activeChallengeChecked = activeChallenge
+    ? Boolean(challengeSubmitted[activeChallenge.id])
+    : false;
+
+  useEffect(() => {
+    if (libraryTab !== 'challenges' || sortedDailyChallenges.length <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
+      if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], .driver-popover')) return;
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        if (target.isContentEditable) return;
+        if (target.closest('input, textarea, select, a, summary, [role="tab"], [role="link"]')) {
+          return;
+        }
+        const btn = target.closest('button');
+        if (btn) {
+          const isAnsweredChallengeOpt =
+            btn.dataset.challengeOption === 'true' && activeChallengeChecked;
+          if (!isAnsweredChallengeOpt) return;
+        }
+      }
+      if (safeChallengeIdx < sortedDailyChallenges.length - 1) {
+        e.preventDefault();
+        setChallengeStepIdx((prev) => Math.min(sortedDailyChallenges.length - 1, prev + 1));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [libraryTab, safeChallengeIdx, sortedDailyChallenges.length, activeChallengeChecked]);
+
   const [customStartMin, setCustomStartMin] = useState<string>('0');
   const [customEndMin, setCustomEndMin] = useState<string>('45');
 
@@ -1069,20 +1159,35 @@ export function YouTubeStudio({
     setStudioCheckpointAnswers((prev) => ({ ...prev, [cp.id]: optIdx }));
     const isCorrect = optIdx === cp.correctIndex;
     playFeedbackTone(isCorrect ? 'success' : 'error', state?.settings.audio?.soundEffects);
-    if (isCorrect && linkedLessonForVideo) {
-      const nextPassed = passedStudioCheckpoints.includes(cp.id)
-        ? passedStudioCheckpoints
-        : [...passedStudioCheckpoints, cp.id];
-      setPassedStudioCheckpoints(nextPassed);
-      const reachedThreshold =
-        lessonCheckpoints.length > 0 &&
-        nextPassed.length >= Math.max(1, Math.ceil(lessonCheckpoints.length * 0.7));
-      onUpdateLessonGate?.(linkedLessonForVideo.id, {
-        videoCheckpointsPassed: nextPassed,
-        videoWatchedPct: reachedThreshold
-          ? 100
-          : Math.round((nextPassed.length / Math.max(1, lessonCheckpoints.length)) * 100),
-      });
+    if (studioCheckpointAdvanceTimerRef.current !== null) {
+      window.clearTimeout(studioCheckpointAdvanceTimerRef.current);
+      studioCheckpointAdvanceTimerRef.current = null;
+    }
+    if (isCorrect) {
+      if (linkedLessonForVideo) {
+        const nextPassed = passedStudioCheckpoints.includes(cp.id)
+          ? passedStudioCheckpoints
+          : [...passedStudioCheckpoints, cp.id];
+        setPassedStudioCheckpoints(nextPassed);
+        const reachedThreshold =
+          lessonCheckpoints.length > 0 &&
+          nextPassed.length >= Math.max(1, Math.ceil(lessonCheckpoints.length * 0.7));
+        onUpdateLessonGate?.(linkedLessonForVideo.id, {
+          videoCheckpointsPassed: nextPassed,
+          videoWatchedPct: reachedThreshold
+            ? 100
+            : Math.round((nextPassed.length / Math.max(1, lessonCheckpoints.length)) * 100),
+        });
+      }
+      const currentIdx = lessonCheckpoints.findIndex((item) => item.id === cp.id);
+      if (currentIdx >= 0 && currentIdx < lessonCheckpoints.length - 1) {
+        studioCheckpointAdvanceTimerRef.current = window.setTimeout(() => {
+          setStudioCheckpointIdx((prev) =>
+            Math.min(lessonCheckpoints.length - 1, Math.max(prev + 1, currentIdx + 1)),
+          );
+          studioCheckpointAdvanceTimerRef.current = null;
+        }, 850);
+      }
     }
   };
 
@@ -1489,11 +1594,25 @@ export function YouTubeStudio({
             </div>
             <button
               type="button"
-              onClick={() => startMediaStudioGuidedTour()}
+              onClick={() => {
+                if (libraryTab === 'challenges') {
+                  startChallengesGuidedTour();
+                } else if (libraryTab === 'books') {
+                  startBooksGuidedTour();
+                } else {
+                  startMediaStudioGuidedTour();
+                }
+              }}
               className="studio-btn min-h-[44px] sm:min-h-[40px] py-1.5 px-3.5 text-xs sm:text-sm bg-surface border-primary-border text-primary hover:bg-primary-tint/40"
             >
               <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>جولة الفيديوهات والكتب</span>
+              <span>
+                {libraryTab === 'challenges'
+                  ? 'جولة التحديات'
+                  : libraryTab === 'books'
+                    ? 'جولة الكتب'
+                    : 'جولة الفيديوهات والكتب'}
+              </span>
             </button>
             {onClose ? (
               <button
@@ -1508,7 +1627,7 @@ export function YouTubeStudio({
         </div>
 
         {libraryTab === 'books' ? (
-          <div className="space-y-4 pt-2 border-t border-border-hairline">
+          <div data-tour="studio-books" className="space-y-4 pt-2 border-t border-border-hairline">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 {(
@@ -1551,7 +1670,7 @@ export function YouTubeStudio({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div data-tour="studio-books-grid" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {visibleBooks.map((book) => {
                 const isRead = readBooksSet.has(book.id);
                 return (
@@ -1611,15 +1730,15 @@ export function YouTubeStudio({
             </div>
           </div>
         ) : libraryTab === 'challenges' ? (
-          <div className="space-y-5 pt-2 border-t border-border-hairline">
-            <div className="rounded-xl border border-primary-border/60 bg-primary-tint/20 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div data-tour="studio-challenges" className="space-y-6 pt-3 border-t border-border-hairline">
+            <div className="rounded-xl border border-primary-border/60 bg-primary-tint/20 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
-                <p className="text-sm font-extrabold text-ink flex items-center gap-2">
+                <p className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-2">
                   <Flame className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                   <span>التحديات التفاعلية اليومية وأقوى منصات الألعاب اللغوية</span>
                 </p>
-                <p className="text-xs text-ink-muted">
-                  تتكيّف التحديات حسب خطتك ({goalMeta.shortAr} · {settings.currentLevel}) وتُرسل نتائجك فوراً لمراقب الذكاء الاصطناعي لتطوير خطتك.
+                <p className="text-xs sm:text-sm text-ink-muted">
+                  تحدٍ واحد مركّز في كل مرة حسب خطتك ({goalMeta.shortAr} · <bdi dir="ltr">{settings.currentLevel}</bdi>) لتكسب نقاط <bdi dir="ltr">XP</bdi> بدون زحام.
                 </p>
               </div>
               <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums">
@@ -1627,45 +1746,92 @@ export function YouTubeStudio({
               </span>
             </div>
 
-            {/* Built-in Interactive Micro-Challenges */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {sortedDailyChallenges.map((ch) => {
-                const picked = challengeAnswers[ch.id];
-                const checked = Boolean(challengeSubmitted[ch.id]);
-                const alreadySaved = (state?.studyTelemetry?.completedChallengeIds ?? []).includes(ch.id);
-                const matchesPlan = ch.learningGoals.includes(settings.learningGoal);
-                return (
+            {/* Built-in Interactive Micro-Challenges: ONE-CHALLENGE-AT-A-TIME Focus View */}
+            {activeChallenge ? (() => {
+              const ch = activeChallenge;
+              const picked = challengeAnswers[ch.id];
+              const checked = Boolean(challengeSubmitted[ch.id]);
+              const alreadySaved = (state?.studyTelemetry?.completedChallengeIds ?? []).includes(ch.id);
+              const matchesPlan = ch.learningGoals.includes(settings.learningGoal);
+              const totalChallenges = sortedDailyChallenges.length;
+              const progressPct = ((safeChallengeIdx + 1) / Math.max(1, totalChallenges)) * 100;
+
+              return (
+                <div data-tour="challenges-card" className="max-w-3xl mx-auto space-y-4">
+                  {/* Stepper Progress Header */}
+                  <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs tabular-nums">
+                        التحدي {safeChallengeIdx + 1} من {totalChallenges}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {sortedDailyChallenges.map((item, idx) => {
+                          const isCurrent = idx === safeChallengeIdx;
+                          const isItemDone =
+                            Boolean(challengeSubmitted[item.id]) ||
+                            (state?.studyTelemetry?.completedChallengeIds ?? []).includes(item.id);
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setChallengeStepIdx(idx)}
+                              aria-label={`التحدي ${idx + 1}`}
+                              aria-current={isCurrent ? 'step' : undefined}
+                              className={`min-h-[32px] min-w-[32px] rounded-lg border px-2 text-xs font-bold tabular-nums transition-colors ${
+                                isCurrent
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : isItemDone
+                                    ? 'border-success-border bg-success-tint text-success'
+                                    : 'border-border-hairline bg-surface text-ink-muted hover:text-ink'
+                              }`}
+                            >
+                              {idx + 1}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <AnimatedProgressBar
+                      valuePct={progressPct}
+                      label="تقدم التحديات التفاعلية"
+                      heightClass="h-2"
+                    />
+                  </div>
+
+                  {/* Single Focused Challenge Card */}
                   <article
-                    key={ch.id}
-                    className={`studio-card p-4 space-y-3 ${
+                    className={`studio-card p-5 sm:p-6 space-y-4 ${
                       alreadySaved ? 'border-success-border bg-success-tint/15' : 'bg-surface'
                     }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="studio-badge bg-primary-tint text-primary border-primary-border text-xs">
                           <bdi dir="ltr">{ch.cefrLevel}</bdi> · {ch.skillLabelAr}
                         </span>
                         {matchesPlan ? (
-                          <span className="studio-badge bg-success-tint text-success border-success-border text-[10px]">
+                          <span className="studio-badge bg-success-tint text-success border-success-border text-[11px]">
                             مناسب لخطتك
                           </span>
                         ) : null}
                       </div>
-                      <span className="text-[11px] font-extrabold text-primary tabular-nums">
-                        +{ch.xpReward} XP {alreadySaved ? '· مكتمل' : ''}
+                      <span className="text-xs font-extrabold text-primary tabular-nums">
+                        +<bdi dir="ltr">{ch.xpReward} XP</bdi> {alreadySaved ? '· مكتمل' : ''}
                       </span>
                     </div>
 
-                    <div className="space-y-1">
-                      <h3 className="text-sm font-extrabold text-ink">{ch.titleAr}</h3>
-                      <p className="text-xs text-ink-muted">{ch.promptAr}</p>
-                      <p dir="ltr" className="text-xs font-latin font-bold text-ink pt-0.5">
+                    <div className="space-y-1.5">
+                      <h3 className="text-base sm:text-lg font-extrabold text-ink">{ch.titleAr}</h3>
+                      <p className="text-xs sm:text-sm text-ink-muted leading-relaxed">{ch.promptAr}</p>
+                      <p
+                        dir="ltr"
+                        className="rounded-xl border border-border-hairline bg-surface-muted/45 px-4 py-3 text-sm sm:text-base font-latin font-bold text-ink"
+                      >
                         {ch.promptEn}
                       </p>
                     </div>
 
-                    <div dir="ltr" className="space-y-1.5">
+                    <div dir="ltr" className="space-y-2">
                       {ch.options.map((opt, idx) => {
                         const isPicked = picked === idx;
                         const isRight = idx === ch.correctIndex;
@@ -1673,6 +1839,7 @@ export function YouTubeStudio({
                           <button
                             key={idx}
                             type="button"
+                            data-challenge-option="true"
                             onClick={() => {
                               setChallengeAnswers((prev) => ({ ...prev, [ch.id]: idx }));
                               setChallengeSubmitted((prev) => ({ ...prev, [ch.id]: true }));
@@ -1682,7 +1849,7 @@ export function YouTubeStudio({
                                 onCompleteChallenge(ch.id, 100, ch.xpReward, ch.titleAr);
                               }
                             }}
-                            className={`studio-card-interactive w-full p-2.5 text-start text-xs font-latin font-semibold ${
+                            className={`studio-card-interactive w-full min-h-[46px] p-3.5 text-start text-xs sm:text-sm font-latin font-semibold flex items-center justify-between gap-2 ${
                               checked && isRight
                                 ? 'border-success bg-success-tint/40 text-success'
                                 : checked && isPicked && !isRight
@@ -1693,26 +1860,73 @@ export function YouTubeStudio({
                             }`}
                           >
                             <bdi dir="ltr">{opt}</bdi>
+                            {checked && isRight ? (
+                              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            ) : null}
                           </button>
                         );
                       })}
                     </div>
 
                     {checked ? (
-                      <div className="rounded-lg border border-border-hairline bg-surface-muted/40 p-2.5 text-xs text-ink-muted">
+                      <div
+                        role="status"
+                        className="rounded-xl border border-border-hairline bg-surface-muted/45 p-3.5 text-xs sm:text-sm text-ink-muted leading-relaxed"
+                      >
                         <strong className="text-ink">الشرح: </strong>
                         {ch.explanationAr}
                       </div>
                     ) : (
-                      <p className="text-[11px] text-ink-subtle">تلميح: {ch.hintAr}</p>
+                      <p className="text-xs text-ink-subtle">تلميح: {ch.hintAr}</p>
                     )}
+
+                    {/* Calm Prev / Next Navigation Footer */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border-hairline">
+                      <button
+                        type="button"
+                        disabled={safeChallengeIdx === 0}
+                        onClick={() => setChallengeStepIdx((prev) => Math.max(0, prev - 1))}
+                        className="studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm"
+                      >
+                        <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>السابق</span>
+                      </button>
+
+                      <span className="text-xs font-bold text-ink-muted tabular-nums">
+                        {safeChallengeIdx + 1} / {totalChallenges}
+                      </span>
+
+                      <button
+                        type="button"
+                        disabled={safeChallengeIdx >= totalChallenges - 1}
+                        onClick={() =>
+                          setChallengeStepIdx((prev) => Math.min(totalChallenges - 1, prev + 1))
+                        }
+                        className={`studio-btn min-h-[44px] py-2 px-4 text-xs sm:text-sm ${
+                          checked && safeChallengeIdx < totalChallenges - 1
+                            ? 'studio-btn-primary'
+                            : 'bg-surface'
+                        }`}
+                      >
+                        <span>التالي</span>
+                        <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        {safeChallengeIdx < totalChallenges - 1 ? (
+                          <kbd
+                            dir="ltr"
+                            className="inline-flex items-center rounded border border-current/30 bg-current/10 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none"
+                          >
+                            Enter
+                          </kbd>
+                        ) : null}
+                      </button>
+                    </div>
                   </article>
-                );
-              })}
-            </div>
+                </div>
+              );
+            })() : null}
 
             {/* External Verified Interactive Challenge Platforms */}
-            <div className="space-y-3 pt-2 border-t border-border-hairline">
+            <div data-tour="challenges-platforms" className="space-y-3 pt-3 border-t border-border-hairline">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm sm:text-base font-extrabold text-ink">
                   أقوى منصات التحديات والألعاب اللغوية العالمية ({sortedChallengePlatforms.length})
@@ -2705,87 +2919,161 @@ export function YouTubeStudio({
                 ) : null}
               </div>
 
-              {/* Edpuzzle Checkpoints & YouGlish Real-Speaker Links for Linked Lesson */}
-              {linkedLessonForVideo && lessonCheckpoints.length > 0 ? (
-                <div className="rounded-xl border border-primary-border/60 bg-surface p-3.5 sm:p-4 space-y-3">
+              {/* Edpuzzle Checkpoints & YouGlish Real-Speaker Links for Linked Lesson (ONE-AT-A-TIME Stepper) */}
+              {linkedLessonForVideo && lessonCheckpoints.length > 0 ? (() => {
+                const safeCpIdx = Math.min(
+                  studioCheckpointIdx,
+                  Math.max(0, lessonCheckpoints.length - 1),
+                );
+                const cp = lessonCheckpoints[safeCpIdx];
+                const chosen = cp ? studioCheckpointAnswers[cp.id] : undefined;
+                const isPassed = cp ? passedStudioCheckpoints.includes(cp.id) : false;
+                const mins = cp ? Math.floor(cp.timeSec / 60) : 0;
+                const secs = cp ? String(cp.timeSec % 60).padStart(2, '0') : '00';
+                const cpProgressPct = ((safeCpIdx + 1) / lessonCheckpoints.length) * 100;
+
+                const goStudioCp = (targetIdx: number) => {
+                  if (studioCheckpointAdvanceTimerRef.current !== null) {
+                    window.clearTimeout(studioCheckpointAdvanceTimerRef.current);
+                    studioCheckpointAdvanceTimerRef.current = null;
+                  }
+                  setStudioCheckpointIdx(
+                    Math.max(0, Math.min(lessonCheckpoints.length - 1, targetIdx)),
+                  );
+                };
+
+                return (
+                <div className="rounded-xl border border-primary-border/60 bg-surface p-4 sm:p-5 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
-                      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>
-                        نقاط الفهم التفاعلية أثناء المشاهدة (<bdi dir="ltr">Edpuzzle Checkpoints</bdi>)
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
+                        <Clock className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                        <span>
+                          نقطة الفهم {safeCpIdx + 1} من {lessonCheckpoints.length}
+                        </span>
+                      </p>
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
+                        مجتاز: <bdi dir="ltr">{passedStudioCheckpoints.length}/{lessonCheckpoints.length}</bdi>
                       </span>
-                    </p>
-                    <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums">
-                      <bdi dir="ltr">{passedStudioCheckpoints.length}/{lessonCheckpoints.length}</bdi>
-                    </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {lessonCheckpoints.map((item, idx) => {
+                        const itemPassed = passedStudioCheckpoints.includes(item.id);
+                        const itemCurrent = idx === safeCpIdx;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => goStudioCp(idx)}
+                            aria-label={`نقطة الفهم ${idx + 1}`}
+                            aria-current={itemCurrent ? 'step' : undefined}
+                            className={`min-h-[28px] min-w-[28px] rounded-lg border px-2 text-[11px] font-bold tabular-nums transition-colors ${
+                              itemCurrent
+                                ? 'border-primary bg-primary text-primary-foreground'
+                                : itemPassed
+                                  ? 'border-success-border bg-success-tint text-success'
+                                  : 'border-border-hairline bg-surface-muted/40 text-ink-muted'
+                            }`}
+                          >
+                            {idx + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <div className="space-y-2.5">
-                    {lessonCheckpoints.map((cp, idx) => {
-                      const chosen = studioCheckpointAnswers[cp.id];
-                      const isPassed = passedStudioCheckpoints.includes(cp.id);
-                      const mins = Math.floor(cp.timeSec / 60);
-                      const secs = String(cp.timeSec % 60).padStart(2, '0');
-                      return (
-                        <div
-                          key={cp.id}
-                          className={`rounded-xl border p-3 space-y-2 ${
-                            isPassed
-                              ? 'border-success-border bg-success-tint/25'
-                              : 'border-border-hairline bg-surface-muted/35'
+                  <AnimatedProgressBar
+                    valuePct={cpProgressPct}
+                    label="تقدم نقاط الفهم التفاعلية"
+                    heightClass="h-2"
+                  />
+
+                  {cp ? (
+                    <div
+                      key={cp.id}
+                      className={`rounded-xl border p-4 space-y-3 ${
+                        isPassed
+                          ? 'border-success-border bg-success-tint/25'
+                          : 'border-border-hairline bg-surface-muted/35'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToLessonCheckpoint(cp)}
+                          className="studio-badge bg-primary-tint text-primary border-primary-border text-xs tabular-nums cursor-pointer"
+                        >
+                          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi>
+                          </span>
+                        </button>
+                        {isPassed ? (
+                          <span className="studio-badge bg-success text-white border-success text-[11px]">
+                            مجتاز
+                          </span>
+                        ) : null}
+                      </div>
+                      <p dir="ltr" className="text-sm font-latin font-bold text-ink leading-relaxed">
+                        {cp.promptEn}
+                      </p>
+                      <div dir="ltr" className="space-y-2">
+                        {cp.options.map((opt, oIdx) => {
+                          const picked = chosen === oIdx;
+                          const isRight = oIdx === cp.correctIndex;
+                          return (
+                            <button
+                              key={oIdx}
+                              type="button"
+                              onClick={() => handleAnswerStudioCheckpoint(cp, oIdx)}
+                              className={`studio-card-interactive w-full min-h-[42px] p-3 text-xs sm:text-sm font-latin font-semibold text-start flex items-center justify-between gap-2 ${
+                                picked && isRight
+                                  ? 'border-success bg-success-tint/40 text-success'
+                                  : picked && !isRight
+                                    ? 'border-danger bg-danger-tint/40 text-danger'
+                                    : 'bg-surface text-ink'
+                              }`}
+                            >
+                              <bdi dir="ltr">{opt}</bdi>
+                              {picked && isRight ? (
+                                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {chosen !== undefined ? (
+                        <p className="text-xs sm:text-sm text-ink-muted pt-2 border-t border-border-hairline leading-relaxed">
+                          {cp.explanationAr}
+                        </p>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-hairline">
+                        <button
+                          type="button"
+                          disabled={safeCpIdx === 0}
+                          onClick={() => goStudioCp(safeCpIdx - 1)}
+                          className="studio-btn min-h-[40px] py-1.5 px-3.5 text-xs"
+                        >
+                          <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>السابق</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={safeCpIdx >= lessonCheckpoints.length - 1}
+                          onClick={() => goStudioCp(safeCpIdx + 1)}
+                          className={`studio-btn min-h-[40px] py-1.5 px-3.5 text-xs ${
+                            isPassed && safeCpIdx < lessonCheckpoints.length - 1
+                              ? 'studio-btn-primary'
+                              : 'bg-surface'
                           }`}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleJumpToLessonCheckpoint(cp)}
-                              className="studio-badge bg-primary-tint text-primary border-primary-border text-[11px] tabular-nums cursor-pointer"
-                            >
-                              <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                              <span>
-                                اقفز إلى <bdi dir="ltr">{mins}:{secs}</bdi> (نقطة {idx + 1})
-                              </span>
-                            </button>
-                            {isPassed ? (
-                              <span className="studio-badge bg-success text-white border-success text-[10px]">
-                                مجتاز
-                              </span>
-                            ) : null}
-                          </div>
-                          <p dir="ltr" className="text-xs sm:text-sm font-latin font-bold text-ink">
-                            {cp.promptEn}
-                          </p>
-                          <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                            {cp.options.map((opt, oIdx) => {
-                              const picked = chosen === oIdx;
-                              const isRight = oIdx === cp.correctIndex;
-                              return (
-                                <button
-                                  key={oIdx}
-                                  type="button"
-                                  onClick={() => handleAnswerStudioCheckpoint(cp, oIdx)}
-                                  className={`studio-card-interactive p-2 text-xs font-latin font-semibold text-start ${
-                                    picked && isRight
-                                      ? 'border-success bg-success-tint/40 text-success'
-                                      : picked && !isRight
-                                        ? 'border-danger bg-danger-tint/40 text-danger'
-                                        : 'bg-surface text-ink'
-                                  }`}
-                                >
-                                  <bdi dir="ltr">{opt}</bdi>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {chosen !== undefined ? (
-                            <p className="text-xs text-ink-muted pt-1 border-t border-border-hairline">
-                               {cp.explanationAr}
-                            </p>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
+                          <span>التالي</span>
+                          <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border-hairline">
                     <span className="text-[11px] font-bold text-ink-muted">
@@ -2814,60 +3102,114 @@ export function YouTubeStudio({
                     ))}
                   </div>
                 </div>
-              ) : null}
+                );
+              })() : null}
 
-              {/* Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟") inside Video Studio */}
+              {/* Post-Video Comprehension Check ("ماذا فهمت من الفيديو؟") inside Video Studio (1-Question Stepper) */}
               <div
                 data-tour="studio-comprehension"
-                className="rounded-xl border border-primary-border/70 bg-surface p-3.5 sm:p-4 space-y-3"
+                className="rounded-xl border border-primary-border/70 bg-surface p-4 sm:p-5 space-y-3.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs sm:text-sm font-extrabold text-ink flex items-center gap-1.5">
                     <Sparkles className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                     <span>اختبار الفهم بعد الفيديو — ليعرف معلمك ماذا فهمت ويحدّث خطتك</span>
                   </p>
-                  {savedVideoCheck ? (
-                    <span className="studio-badge bg-success-tint text-success border-success-border text-[11px] tabular-nums">
-                      آخر فحص: {savedVideoCheck.scorePct}%
-                    </span>
-                  ) : null}
+                  <div className="flex items-center gap-2">
+                    {comprehensionQs.length > 0 ? (
+                      <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px] tabular-nums">
+                        السؤال {Math.min(videoCompIdx, comprehensionQs.length - 1) + 1} من {comprehensionQs.length}
+                      </span>
+                    ) : null}
+                    {savedVideoCheck ? (
+                      <span className="studio-badge bg-success-tint text-success border-success-border text-[11px] tabular-nums">
+                        آخر فحص: {savedVideoCheck.scorePct}%
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
 
-                {comprehensionQs.map((cq, qIdx) => (
-                  <div key={cq.id} className="space-y-2">
-                    <EnglishQuestionHeader
-                      questionNumberLabel={`${qIdx + 1}.`}
-                      questionEn={cq.questionEn}
-                      promptAr={cq.questionAr}
-                      hintEn={cq.hintEn}
-                      hintAr={cq.explanationAr}
-                      audio={state?.settings.audio}
-                      resetKey={`${activeResource.id}-${cq.id}`}
-                      compact
-                    />
-                    <div dir="ltr" className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {cq.options.map((opt, oIdx) => (
-                        <button
-                          key={oIdx}
-                          type="button"
-                          onClick={() =>
-                            setVideoCompAnswers((prev) => ({
-                              ...prev,
-                              [cq.id]: oIdx,
-                            }))
-                          }
-                          className={`studio-card-interactive min-h-[44px] p-2.5 text-xs font-latin font-semibold text-start ${
-                            videoCompAnswers[cq.id] === oIdx
-                              ? 'is-selected border-primary bg-primary-tint/35'
-                              : 'bg-surface'
-                          }`}
-                        >
-                          <bdi dir="ltr">{opt}</bdi>
-                        </button>
-                      ))}
+                {comprehensionQs.length > 0 ? (() => {
+                  const safeCompIdx = Math.min(videoCompIdx, comprehensionQs.length - 1);
+                  const cq = comprehensionQs[safeCompIdx];
+                  if (!cq) return null;
+                  const answeredThis = videoCompAnswers[cq.id] !== undefined;
+                  return (
+                    <div key={cq.id} className="space-y-3">
+                      <AnimatedProgressBar
+                        valuePct={((safeCompIdx + 1) / comprehensionQs.length) * 100}
+                        label="تقدم اختبار الفهم بعد الفيديو"
+                        heightClass="h-1.5"
+                      />
+                      <EnglishQuestionHeader
+                        questionNumberLabel={`${safeCompIdx + 1}.`}
+                        questionEn={cq.questionEn}
+                        promptAr={cq.questionAr}
+                        hintEn={cq.hintEn}
+                        hintAr={cq.explanationAr}
+                        audio={state?.settings.audio}
+                        resetKey={`${activeResource.id}-${cq.id}`}
+                        compact
+                      />
+                      <div dir="ltr" className="grid grid-cols-1 gap-2">
+                        {cq.options.map((opt, oIdx) => (
+                          <button
+                            key={oIdx}
+                            type="button"
+                            onClick={() => {
+                              setVideoCompAnswers((prev) => ({
+                                ...prev,
+                                [cq.id]: oIdx,
+                              }));
+                              if (safeCompIdx < comprehensionQs.length - 1) {
+                                setVideoCompIdx((prev) =>
+                                  Math.min(comprehensionQs.length - 1, prev + 1),
+                                );
+                              }
+                            }}
+                            className={`studio-card-interactive min-h-[44px] p-3 text-xs sm:text-sm font-latin font-semibold text-start ${
+                              videoCompAnswers[cq.id] === oIdx
+                                ? 'is-selected border-primary bg-primary-tint/35'
+                                : 'bg-surface'
+                            }`}
+                          >
+                            <bdi dir="ltr">{opt}</bdi>
+                          </button>
+                        ))}
+                      </div>
+                      {comprehensionQs.length > 1 ? (
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={safeCompIdx === 0}
+                            onClick={() => setVideoCompIdx((prev) => Math.max(0, prev - 1))}
+                            className="studio-btn min-h-[38px] py-1 px-3 text-xs"
+                          >
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>السابق</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={safeCompIdx >= comprehensionQs.length - 1}
+                            onClick={() =>
+                              setVideoCompIdx((prev) =>
+                                Math.min(comprehensionQs.length - 1, prev + 1),
+                              )
+                            }
+                            className={`studio-btn min-h-[38px] py-1 px-3 text-xs ${
+                              answeredThis && safeCompIdx < comprehensionQs.length - 1
+                                ? 'studio-btn-primary'
+                                : 'bg-surface'
+                            }`}
+                          >
+                            <span>التالي</span>
+                            <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
-                  </div>
-                ))}
+                  );
+                })() : null}
 
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input

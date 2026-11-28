@@ -14,6 +14,7 @@ import {
   sanitizeLearnerMemoryProfile,
   sanitizeLessonDrafts,
   sanitizeLessonGates,
+  sanitizePlacementDiagnosticResult,
   sanitizeStreakFreezeState,
   sanitizeStudyTelemetry,
 } from '@/utils/scheduler';
@@ -304,6 +305,12 @@ function hydrateAppState(raw: unknown): AppState | null {
     lessonGates: sanitizeLessonGates(raw.lessonGates),
     checkpointProgress: sanitizeCheckpointProgress(raw.checkpointProgress),
     capstoneExams: sanitizeCapstoneExams(raw.capstoneExams),
+    placementResult: sanitizePlacementDiagnosticResult(raw.placementResult),
+    smartPlanNotesAr: Array.isArray(raw.smartPlanNotesAr)
+      ? (raw.smartPlanNotesAr as unknown[]).filter(
+          (x): x is string => typeof x === 'string' && x.trim().length > 0,
+        )
+      : undefined,
     updatedAt:
       typeof raw.updatedAt === 'string'
         ? raw.updatedAt
