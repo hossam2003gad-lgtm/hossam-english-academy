@@ -6,6 +6,7 @@ import type {
   AiBrainPlanDecision,
   AiChatMessage,
   AiLessonVerification,
+  AiSourceAndLessonRecommendation,
   AiTutorMode,
   AiTutorSettings,
   AppState,
@@ -104,9 +105,12 @@ import {
   type CreateFsrsCardInput,
 } from '@/utils/scheduler';
 import {
+  buildLocalAiSourceAndLessonRecommendation,
+  rankSourcesAndPickNextLessonWithAi,
   thinkAndModifyScheduleWithAi,
   type SocraticDiscussionEvaluation,
 } from '@/utils/aiTutor';
+import { CURATED_EXTERNAL_CHANNELS } from '@/data/learningLibrary';
 import {
   hasSeenGuidedTour,
   startAppOnboardingTour,
@@ -186,6 +190,31 @@ function resolveFsrsAsOfDate(currentDate?: string): Date {
   return new Date(wallNowMs);
 }
 
+function buildAiSourcePlanSignature(targetState: AppState): string {
+  const watchedEpsCount = Object.values(targetState.watchedEpisodes ?? {}).reduce(
+    (sum, arr) => sum + arr.length,
+    0,
+  );
+  const watchedSegsCount = Object.values(targetState.watchedSegments ?? {}).reduce(
+    (sum, arr) => sum + arr.length,
+    0,
+  );
+  return [
+    targetState.settings.learningGoal,
+    targetState.settings.currentLevel,
+    targetState.settings.pacePreset ?? 'balanced',
+    targetState.settings.dailyHours,
+    (targetState.settings.activeTrackIds ?? []).join(','),
+    (targetState.completedLessonIds ?? []).length,
+    Object.keys(targetState.aiVerifiedLessons ?? {}).length,
+    watchedEpsCount,
+    watchedSegsCount,
+    Object.keys(targetState.studyTelemetry?.postVideoChecks ?? {}).length,
+    Object.keys(targetState.quizProgress ?? {}).length,
+    Object.keys(targetState.pronunciationScores ?? {}).length,
+  ].join('|');
+}
+
 function SubViewReturnBar({
   titleAr,
   returnTab,
@@ -245,6 +274,14 @@ export function App() {
     initialRoute.studioResourceId,
   );
   const [studioTaskId, setStudioTaskId] = useState<string | undefined>(undefined);
+  const [studioEpisodeHint, setStudioEpisodeHint] = useState<number | undefined>(undefined);
+  const [studioSegmentHint, setStudioSegmentHint] = useState<string | undefined>(undefined);
+  const [aiSourceFocusNote, setAiSourceFocusNote] = useState<string>('');
+  const [isRankingSources, setIsRankingSources] = useState(false);
+  const [manualAiSourceRec, setManualAiSourceRec] = useState<{
+    signature: string;
+    rec: AiSourceAndLessonRecommendation;
+  } | null>(null);
   const [activeQuizId, setActiveQuizId] = useState<string | undefined>(() =>
     (!initialRoute.quizMode || initialRoute.quizMode === 'units') &&
     initialRoute.quizId
@@ -903,6 +940,62 @@ export function App() {
     return decision;
   };
 
+  const aiSourcePlanSignature = useMemo(
+    () => buildAiSourcePlanSignature(state),
+    [state],
+  );
+
+  const localAiSourceRec = useMemo(
+    () =>
+      buildLocalAiSourceAndLessonRecommendation(
+        state,
+        aiSourceFocusNote.trim() || undefined,
+        allResources,
+        CURATED_EXTERNAL_CHANNELS,
+      ),
+    [state, aiSourceFocusNote, allResources],
+  );
+
+  const activeAiSourceRec = useMemo(
+    () =>
+      manualAiSourceRec && manualAiSourceRec.signature === aiSourcePlanSignature
+        ? manualAiSourceRec.rec
+        : localAiSourceRec,
+    [manualAiSourceRec, aiSourcePlanSignature, localAiSourceRec],
+  );
+
+  const handleRankSourcesAndPickNext = async (
+    focusNoteAr?: string,
+  ): Promise<AiSourceAndLessonRecommendation> => {
+    const resolvedNote =
+      typeof focusNoteAr === 'string' ? focusNoteAr : aiSourceFocusNote;
+    if (typeof focusNoteAr === 'string') {
+      setAiSourceFocusNote(focusNoteAr);
+    }
+    setIsRankingSources(true);
+    try {
+      const current = latestStateRef.current;
+      const byId = new Map<string, VideoResource>();
+      for (const r of CURRICULUM_RESOURCES) byId.set(r.id, r);
+      for (const r of current.customResources) byId.set(r.id, r);
+
+      const rec = await rankSourcesAndPickNextLessonWithAi({
+        state: current,
+        userFocusNoteAr: resolvedNote.trim() || undefined,
+        resources: Array.from(byId.values()),
+        externalChannels: CURATED_EXTERNAL_CHANNELS,
+      });
+
+      setManualAiSourceRec({
+        signature: buildAiSourcePlanSignature(current),
+        rec,
+      });
+      return rec;
+    } finally {
+      setIsRankingSources(false);
+    }
+  };
+
   // Date Simulation & Delay Handlers
   const handleChangeSimulatedDate = (isoDate: string) => {
     setState((prev) => ({
@@ -1167,15 +1260,22 @@ export function App() {
     clearActiveLessonState();
     setStudioResourceId(task.resourceId);
     setStudioTaskId(task.id);
+    setStudioEpisodeHint(undefined);
+    setStudioSegmentHint(undefined);
     setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
     setActiveTab('studio');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleQuickOpenResource = (resourceId: string) => {
+  const handleQuickOpenResource = (
+    resourceId: string,
+    opts?: { episodeIndex?: number; segmentId?: string },
+  ) => {
     clearActiveLessonState();
     setStudioResourceId(resourceId);
     setStudioTaskId(undefined);
+    setStudioEpisodeHint(opts?.episodeIndex);
+    setStudioSegmentHint(opts?.segmentId);
     setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
     setActiveTab('studio');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1784,7 +1884,14 @@ export function App() {
             }}
             onOpenFsrsReview={() => handleChangeTab('profile')}
             onOpenFreeBooks={() => handleChangeTab('profile')}
-            onOpenStudioResource={(resourceId) => handleQuickOpenResource(resourceId)}
+            onOpenStudioResource={(resourceId, opts) =>
+              handleQuickOpenResource(resourceId, opts)
+            }
+            aiSourceRecommendation={activeAiSourceRec}
+            aiSourceFocusNote={aiSourceFocusNote}
+            onChangeAiSourceFocusNote={setAiSourceFocusNote}
+            isRankingSources={isRankingSources}
+            onRankSourcesWithAi={handleRankSourcesAndPickNext}
           />
         ) : null}
 
@@ -1804,6 +1911,12 @@ export function App() {
               onToggleStrictStepLock={handleToggleStrictStepLock}
               onOpenCheckpointQuiz={(checkpointId) =>
                 handleOpenCheckpointQuiz(checkpointId, subViewReturnTab)
+              }
+              aiRecommendation={activeAiSourceRec}
+              isRankingSources={isRankingSources}
+              onRankSourcesWithAi={handleRankSourcesAndPickNext}
+              onOpenStudioResource={(resourceId, opts) =>
+                handleQuickOpenResource(resourceId, opts)
               }
             />
           </>
@@ -1935,6 +2048,8 @@ export function App() {
             onSelectResource={(resId) => {
               setStudioResourceId(resId);
               setStudioTaskId(undefined);
+              setStudioEpisodeHint(undefined);
+              setStudioSegmentHint(undefined);
             }}
             onSelectQuiz={(quizId) => handleOpenQuizTask(quizId)}
             onUpdatePlaylistLimit={(resId, range) =>
@@ -1951,6 +2066,14 @@ export function App() {
               handleAddCustomResource(res, { scheduleImmediately: true })
             }
             onClose={() => handleChangeTab(subViewReturnTab)}
+            aiRecommendation={activeAiSourceRec}
+            aiFocusNote={aiSourceFocusNote}
+            onChangeAiFocusNote={setAiSourceFocusNote}
+            isRankingSources={isRankingSources}
+            onRankSourcesWithAi={handleRankSourcesAndPickNext}
+            onOpenLesson={handleOpenLessonPage}
+            initialEpisodeIndex={studioEpisodeHint}
+            initialSegmentId={studioSegmentHint}
           />
         ) : null}
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -59,7 +59,6 @@ import {
 } from '@/data/aiProviders';
 import {
   CURRICULUM_RESOURCES,
-  DEFAULT_ACTIVE_TRACK_IDS,
   ENGLISH_LEVEL_METADATA,
   LEARNING_GOAL_METADATA,
   OPTIONAL_RESOURCES,
@@ -67,6 +66,7 @@ import {
   RECOMMENDED_RESOURCES,
   getResourceById,
 } from '@/data/curriculum';
+import { CURATED_EXTERNAL_CHANNELS } from '@/data/learningLibrary';
 import {
   clearCustomSupabaseConfig,
   getSupabaseConfig,
@@ -79,12 +79,18 @@ import {
   speakEnglish,
   type VoicePreference,
 } from '@/utils/audio';
+import { buildLocalAiSourceAndLessonRecommendation } from '@/utils/aiTutor';
 import type {
   CloudAuthResult,
   CloudSignOutResult,
   PushCloudStateResult,
 } from '@/utils/cloudSync';
-import { addDays, getSlotCapacities } from '@/utils/scheduler';
+import {
+  addDays,
+  getRecommendedTrackIdsForPlan,
+  getResourcePlanFit,
+  getSlotCapacities,
+} from '@/utils/scheduler';
 import { exportBackupJson, type ImportBackupResult } from '@/utils/storage';
 import type { CloudSyncStatus } from '@/components/HeaderStats';
 import { parseYouTubeUrl } from '@/components/YouTubeStudio';
@@ -228,6 +234,9 @@ export function SetupModal({
   );
   const [currentLevel, setCurrentLevel] = useState<EnglishLevel>(
     state.settings.currentLevel ?? 'A2-B1',
+  );
+  const [lockActiveTracks, setLockActiveTracks] = useState<boolean>(
+    Boolean(state.settings.lockActiveTracks),
   );
   const [studentName, setStudentName] = useState(
     state.settings.userName || state.settings.studentName || 'حسام',
@@ -403,6 +412,7 @@ export function SetupModal({
         'daily_fluency',
     );
     setCurrentLevel(state.settings.currentLevel ?? 'A2-B1');
+    setLockActiveTracks(Boolean(state.settings.lockActiveTracks));
     setStudentName(state.settings.userName || state.settings.studentName || 'حسام');
     setMoaLiteEnabled(
       state.moaLiteEnabled ??
@@ -449,6 +459,59 @@ export function SetupModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen]);
+
+  const allPlanResources = useMemo(
+    () => [...CURRICULUM_RESOURCES, ...(state.customResources ?? [])],
+    [state.customResources],
+  );
+
+  const previewPlanSettings = useMemo<UserSettings>(
+    () => ({
+      ...state.settings,
+      learningGoal,
+      interviewType: learningGoal,
+      currentLevel,
+      pacePreset,
+      dailyHours: Math.max(1, Math.min(14, Number(dailyHours) || 3)),
+      lockActiveTracks,
+    }),
+    [state.settings, learningGoal, currentLevel, pacePreset, dailyHours, lockActiveTracks],
+  );
+
+  const planSourcesPreview = useMemo(() => {
+    const recommendedIds = getRecommendedTrackIdsForPlan(
+      previewPlanSettings,
+      allPlanResources,
+    );
+    const rankedVideos = recommendedIds
+      .map((id) => getResourceById(id, allPlanResources))
+      .filter((r): r is VideoResource => Boolean(r))
+      .map((resource) => ({
+        resource,
+        fit: getResourcePlanFit(resource, previewPlanSettings),
+      }))
+      .sort((a, b) => b.fit.score - a.fit.score);
+
+    const rec = buildLocalAiSourceAndLessonRecommendation(
+      {
+        ...state,
+        settings: {
+          ...previewPlanSettings,
+          activeTrackIds: recommendedIds,
+        },
+      },
+      undefined,
+      allPlanResources,
+      CURATED_EXTERNAL_CHANNELS,
+    );
+
+    return {
+      recommendedIds,
+      rankedVideos,
+      topExternalChannels: rec.rankedExternalChannels.slice(0, 5),
+      nextLesson: rec.nextLesson,
+    };
+  }, [previewPlanSettings, allPlanResources, state]);
 
   if (!isOpen) return null;
 
@@ -541,14 +604,24 @@ export function SetupModal({
     });
   };
 
-  const handleSaveGeneral = (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = onApplySettings({
+  const applyGeneralPlanSettings = (forcePlanTracks: boolean) => {
+    const cleanHours = Math.max(1, Math.min(14, Number(dailyHours) || 3));
+    const effectiveLock = forcePlanTracks ? false : lockActiveTracks;
+    if (forcePlanTracks && lockActiveTracks) {
+      setLockActiveTracks(false);
+    }
+
+    const planAxisWillChange =
+      learningGoal !== state.settings.learningGoal ||
+      currentLevel !== state.settings.currentLevel ||
+      pacePreset !== (state.settings.pacePreset ?? 'balanced');
+
+    const patch: Partial<UserSettings> = {
       masteryMode,
       startDate,
       targetDate: interviewDate,
       interviewDate,
-      dailyHours: Math.max(1, Math.min(14, Number(dailyHours) || 3)),
+      dailyHours: cleanHours,
       pacePreset,
       learningGoal,
       interviewType: learningGoal,
@@ -556,8 +629,24 @@ export function SetupModal({
       userName: studentName.trim() || 'حسام',
       studentName: studentName.trim() || 'حسام',
       moaLiteEnabled,
-    });
+      lockActiveTracks: effectiveLock,
+    };
+
+    if (forcePlanTracks && !planAxisWillChange) {
+      const customIds = new Set((state.customResources ?? []).map((r) => r.id));
+      const preserved = state.settings.activeTrackIds.filter((id) => customIds.has(id));
+      patch.activeTrackIds = Array.from(
+        new Set([...planSourcesPreview.recommendedIds, ...preserved]),
+      );
+    }
+
+    const res = onApplySettings(patch);
     setFeedbackBanner({ type: 'success', textAr: res.rescheduleSummary });
+  };
+
+  const handleSaveGeneral = (e: React.FormEvent) => {
+    e.preventDefault();
+    applyGeneralPlanSettings(false);
   };
 
   const handleToggleTrackActive = (resourceId: string) => {
@@ -570,10 +659,18 @@ export function SetupModal({
   };
 
   const handleRestoreRecommendedTracks = () => {
-    const res = onApplySettings({ activeTrackIds: [...DEFAULT_ACTIVE_TRACK_IDS] });
+    const recommendedIds = getRecommendedTrackIdsForPlan(
+      state.settings,
+      allPlanResources,
+    );
+    setLockActiveTracks(false);
+    const res = onApplySettings({
+      activeTrackIds: recommendedIds,
+      lockActiveTracks: false,
+    });
     setFeedbackBanner({
       type: 'success',
-      textAr: `تمت استعادة الخطة الذهبية الموصى بها. ${res.rescheduleSummary}`,
+      textAr: `تم تطبيق مصادر خطتك الحالية (${recommendedIds.length} مساراً). ${res.rescheduleSummary}`,
     });
   };
 
@@ -1411,6 +1508,116 @@ export function SetupModal({
                 </div>
               </div>
 
+              {/* Dynamic Plan-Reactive Sources Preview Card */}
+              <section
+                aria-label="معاينة المصادر النشطة حسب خطتك المختارة"
+                className="studio-card p-4 space-y-3.5 border-primary-border bg-primary-tint/25"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>معاينة مصادر الخطة المختارة تلقائياً</span>
+                      </span>
+                      <span className="studio-badge bg-surface text-ink border-border-hairline tabular-nums">
+                        {planSourcesPreview.rankedVideos.length} مصدر يوتيوب ·{' '}
+                        {planSourcesPreview.topExternalChannels.length} منصات عالمية
+                      </span>
+                    </div>
+                    <p className="text-xs text-ink-muted">
+                      تتغير قوائم التشغيل والمنصات الخارجية تلقائياً عند تبديل الهدف ({LEARNING_GOAL_METADATA[learningGoal].shortAr}) والمستوى (<bdi dir="ltr">{currentLevel}</bdi>) والوتيرة.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => applyGeneralPlanSettings(true)}
+                    className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs shrink-0"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>تطبيق هذه الخطة ومصادرها الآن</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {/* Matched YouTube Resources */}
+                  <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-2">
+                    <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+                      <Film className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                      <span>أفضل مصادر يوتيوب لخطتك الآن</span>
+                    </p>
+                    <ul className="space-y-1.5">
+                      {planSourcesPreview.rankedVideos.slice(0, 5).map(({ resource, fit }) => (
+                        <li
+                          key={resource.id}
+                          className="rounded-lg bg-surface-muted/60 px-2.5 py-1.5 text-xs flex items-start justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-ink truncate">{resource.titleAr}</p>
+                            <p className="text-[11px] text-ink-muted truncate">
+                              {resource.channel} · {fit.reasonAr}
+                            </p>
+                          </div>
+                          <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[10px] shrink-0 tabular-nums">
+                            <bdi dir="ltr">{fit.cefrLevel}</bdi> · {fit.score}%
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* Matched External Platforms */}
+                  <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-2">
+                    <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+                      <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                      <span>أفضل المنصات والقنوات المجانية المرافقة</span>
+                    </p>
+                    <ul className="space-y-1.5">
+                      {planSourcesPreview.topExternalChannels.slice(0, 4).map((ch) => (
+                        <li
+                          key={ch.channelId}
+                          className="rounded-lg bg-surface-muted/60 px-2.5 py-1.5 text-xs flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-ink truncate">
+                              <bdi dir="ltr">{ch.name}</bdi>
+                            </p>
+                            <p className="text-[11px] text-ink-muted truncate">{ch.reasonAr}</p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="studio-badge bg-success-tint text-success border-success-border text-[10px] tabular-nums">
+                              {ch.score}%
+                            </span>
+                            <a
+                              href={ch.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`فتح ${ch.name}`}
+                              className="text-primary hover:underline p-1"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            </a>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-ink cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={lockActiveTracks}
+                    onChange={(e) => setLockActiveTracks(e.target.checked)}
+                    className="h-4 w-4 accent-primary rounded shrink-0"
+                  />
+                  <span>
+                    تثبيت اختياراتي اليدوية للمسارات (عدم استبدال المصادر النشطة تلقائياً عند تغيير الخطة)
+                  </span>
+                </label>
+              </section>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
                 <div>
                   <label htmlFor="setup-start-date" className="block text-xs font-bold text-ink mb-1">
@@ -1704,18 +1911,33 @@ export function SetupModal({
           {section === 'tracks' ? (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-border bg-primary-tint p-3.5">
-                <p className="text-xs sm:text-sm text-ink leading-relaxed">
-                  <strong>الخطة الذهبية الموصى بها لحسام</strong> مفعلة افتراضياً لبناء الإنجليزية خطوة
-                  بخطوة، مع إمكانية ضبط حدود حلقات مراد و <bdi dir="ltr">ZAmericanEnglish</bdi> ومقاطع
-                  الـ ١٠٠ ساعة أو تفعيل أي مسار إضافي هنا.
-                </p>
+                <div className="space-y-1 min-w-0 flex-1">
+                  <p className="text-xs sm:text-sm text-ink leading-relaxed">
+                    <strong>مصادر خطتك النشطة ({LEARNING_GOAL_METADATA[state.settings.learningGoal]?.shortAr} · <bdi dir="ltr">{state.settings.currentLevel}</bdi>):</strong>{' '}
+                    مرتبة ومختارة تلقائياً حسب خطتك، مع إمكانية ضبط حدود حلقات مراد و <bdi dir="ltr">ZAmericanEnglish</bdi> ومقاطع الـ ١٠٠ ساعة أو تفعيل أي مسار إضافي هنا.
+                  </p>
+                  <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(state.settings.lockActiveTracks)}
+                      onChange={(e) => {
+                        const locked = e.target.checked;
+                        setLockActiveTracks(locked);
+                        const res = onApplySettings({ lockActiveTracks: locked });
+                        setFeedbackBanner({ type: 'success', textAr: res.rescheduleSummary });
+                      }}
+                      className="h-4 w-4 accent-primary rounded shrink-0"
+                    />
+                    <span>تثبيت اختياراتي اليدوية وعدم تحديثها تلقائياً عند تغيير الخطة</span>
+                  </label>
+                </div>
                 <button
                   type="button"
                   onClick={handleRestoreRecommendedTracks}
-                  className="studio-btn text-xs py-1.5 px-3 shrink-0"
+                  className="studio-btn studio-btn-primary text-xs py-1.5 px-3 shrink-0"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>استعادة المسار الذهبي الافتراضي</span>
+                  <span>تطبيق مصادر خطتي الحالية</span>
                 </button>
               </div>
 
@@ -2076,10 +2298,16 @@ export function SetupModal({
               {/* 4. Toggle All Recommended & Optional Resources */}
               <div className="studio-card p-4 space-y-3">
                 <h3 className="text-sm font-extrabold text-ink">
-                  جميع موارد الخطة ({CURRICULUM_RESOURCES.length})
+                  جميع موارد الخطة مرتبة حسب التطابق ({CURRICULUM_RESOURCES.length})
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[...RECOMMENDED_RESOURCES, ...OPTIONAL_RESOURCES].map((res) => {
+                  {[...RECOMMENDED_RESOURCES, ...OPTIONAL_RESOURCES]
+                    .map((res) => ({
+                      res,
+                      fit: getResourcePlanFit(res, state.settings),
+                    }))
+                    .sort((a, b) => b.fit.score - a.fit.score)
+                    .map(({ res, fit }) => {
                     const active = activeSet.has(res.id);
                     return (
                       <label
@@ -2094,11 +2322,15 @@ export function SetupModal({
                           onChange={() => handleToggleTrackActive(res.id)}
                           className="h-4 w-4 mt-0.5 accent-primary rounded shrink-0"
                         />
-                        <div className="min-w-0 space-y-0.5">
-                          <span className="font-bold text-ink block">{res.titleAr}</span>
-                          <span className="text-[11px] text-ink-muted block">
-                            {res.channel} · {res.track === 'optional' ? 'اختياري' : 'مسار موصى به'} ·{' '}
-                            {res.estMinutes} د
+                        <div className="min-w-0 space-y-0.5 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-bold text-ink block truncate">{res.titleAr}</span>
+                            <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[10px] shrink-0 tabular-nums">
+                              <bdi dir="ltr">{fit.cefrLevel}</bdi> · {fit.score}%
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-ink-muted block truncate">
+                            {res.channel} · {fit.reasonAr} · {res.estMinutes} د
                           </span>
                         </div>
                       </label>

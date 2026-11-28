@@ -1536,7 +1536,7 @@ export const LESSON_VIDEO_CHECKPOINTS: Record<string, VideoCheckpointItem[]> = {
     },
     {
       id: 'vc-l3-3',
-      videoIdOrIndex: '7v9_kF0lF9k',
+      videoIdOrIndex: '1-U7o9xjWQc',
       timeSec: 115,
       promptEn: 'How do you turn "You are ready." into a quick yes/no question?',
       options: ['Do you are ready?', 'Are you ready?', 'You ready are?'],
@@ -1630,8 +1630,8 @@ export const LESSON_VIDEO_CHECKPOINTS: Record<string, VideoCheckpointItem[]> = {
     },
     {
       id: 'vc-l5-4',
-      videoIdOrIndex: 'WR2sB5w8uY0',
-      timeSec: 150,
+      videoIdOrIndex: '7vhocM2c54I',
+      timeSec: 720,
       promptEn: 'Which frequency adverb describes something you do about 80% of days?',
       options: ['Never', 'Usually', 'Yesterday'],
       correctIndex: 1,

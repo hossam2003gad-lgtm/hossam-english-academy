@@ -13,6 +13,7 @@ import {
 } from '@/data/typingLessons';
 import {
   INTERACTIVE_LESSONS,
+  LESSON_VIDEO_CHECKPOINTS,
   getLessonCheckpoints,
   resolveCheckpointVideoIndex,
 } from '@/data/lessons';
@@ -21,6 +22,8 @@ import {
   CURRICULUM_RESOURCES,
   FLUENCY_PROGRESSION_TIERS,
   LESSON_VIDEO_BUNDLES,
+  buildYouTubeEmbedUrl,
+  buildYouTubeWatchUrl,
   getLessonVideoBundle,
   resolveVideoCefrLevel,
 } from '@/data/curriculum';
@@ -38,7 +41,7 @@ import {
   createInitialAppState,
   recordTypingResult,
 } from '@/utils/scheduler';
-import type { StudyTask } from '@/types/coach';
+import type { LearningGoal, StudyTask } from '@/types/coach';
 
 const hasArabicChars = (text: string) => /[\u0600-\u06FF]/.test(text);
 
@@ -417,5 +420,124 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
     expect(CURATED_EXTERNAL_CHANNELS.some((c) => c.name.includes('All Ears English'))).toBe(true);
     expect(CURATED_EXTERNAL_CHANNELS.some((c) => c.name.includes("Luke's ENGLISH Podcast"))).toBe(true);
     expect(CURATED_EXTERNAL_CHANNELS.some((c) => c.name.includes('Easy English'))).toBe(true);
+  });
+
+  it('verifies zero broken/unembeddable YouTube IDs, clean external URLs, plan metadata, and zero colored Unicode emojis across all catalogs', () => {
+    const knownBrokenVideoIds = new Set([
+      '7v9_kF0lF9k',
+      'WR2sB5w8uY0',
+      'hL1B4sP6s4Y',
+      'xr2DpHXxY3I',
+    ]);
+    const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+    const allGoals: LearningGoal[] = [
+      'daily_fluency',
+      'general_foundation',
+      'listening_speaking',
+      'work_career',
+    ];
+
+    expect(CURRICULUM_RESOURCES.length).toBeGreaterThanOrEqual(75);
+    for (const res of CURRICULUM_RESOURCES) {
+      expect(res.cefrLevel, `Missing cefrLevel on ${res.id}`).toBeTruthy();
+      expect(res.learningGoals?.length, `Missing learningGoals on ${res.id}`).toBeGreaterThan(0);
+      expect(res.bestForPlans?.length, `Missing bestForPlans on ${res.id}`).toBeGreaterThan(0);
+      expect(res.planPriorityByGoal, `Missing planPriorityByGoal on ${res.id}`).toBeDefined();
+
+      expect(coloredEmojiRe.test(res.titleAr), `Emoji in titleAr of ${res.id}`).toBe(false);
+      expect(coloredEmojiRe.test(res.descriptionAr), `Emoji in descriptionAr of ${res.id}`).toBe(false);
+      expect(coloredEmojiRe.test(res.channel), `Emoji in channel of ${res.id}`).toBe(false);
+
+      if (res.kind === 'video') {
+        expect(res.videoId, `Missing videoId on ${res.id}`).toMatch(/^[A-Za-z0-9_-]{11}$/);
+        expect(knownBrokenVideoIds.has(res.videoId!), `Broken ID on ${res.id}`).toBe(false);
+      } else {
+        expect(res.playlistId, `Missing playlistId on ${res.id}`).toBeTruthy();
+        expect(res.episodes?.length, `Missing episodes on ${res.id}`).toBeGreaterThan(0);
+        for (const ep of res.episodes ?? []) {
+          expect(ep.videoId, `Invalid episode videoId on ${res.id}#${ep.index}`).toMatch(
+            /^[A-Za-z0-9_-]{11}$/,
+          );
+          expect(knownBrokenVideoIds.has(ep.videoId), `Broken episode ID on ${res.id}`).toBe(false);
+          expect(coloredEmojiRe.test(ep.title), `Emoji in episode title ${res.id}#${ep.index}`).toBe(
+            false,
+          );
+        }
+      }
+
+      const watchUrl = buildYouTubeWatchUrl(res);
+      const embedUrl = buildYouTubeEmbedUrl(res);
+      expect(watchUrl).toMatch(/^https:\/\/www\.youtube\.com\//);
+      expect(embedUrl).toMatch(/^https:\/\/www\.youtube(?:-nocookie)?\.com\/embed\//);
+    }
+
+    // Verify all lesson video bundles + timestamped checkpoints resolve cleanly with zero broken IDs
+    for (const lesson of INTERACTIVE_LESSONS) {
+      const bundle = LESSON_VIDEO_BUNDLES[lesson.id] ?? [];
+      const checkpoints = LESSON_VIDEO_CHECKPOINTS[lesson.id] ?? [];
+      expect(bundle.length).toBeGreaterThanOrEqual(2);
+      expect(checkpoints.length).toBeGreaterThanOrEqual(3);
+
+      for (const item of bundle) {
+        expect(item.videoId).toMatch(/^[A-Za-z0-9_-]{11}$/);
+        expect(knownBrokenVideoIds.has(item.videoId), `Broken bundle videoId: ${item.videoId}`).toBe(
+          false,
+        );
+        expect(coloredEmojiRe.test(item.titleAr)).toBe(false);
+      }
+      for (const cp of checkpoints) {
+        if (typeof cp.videoIdOrIndex === 'string') {
+          expect(cp.videoIdOrIndex).toMatch(/^[A-Za-z0-9_-]{11}$/);
+          expect(
+            knownBrokenVideoIds.has(cp.videoIdOrIndex),
+            `Broken checkpoint videoId: ${cp.videoIdOrIndex}`,
+          ).toBe(false);
+          expect(
+            bundle.some((b) => b.videoId === cp.videoIdOrIndex),
+            `Checkpoint ${cp.id} references video not in ${lesson.id} bundle`,
+          ).toBe(true);
+        }
+        expect(coloredEmojiRe.test(cp.explanationAr)).toBe(false);
+      }
+    }
+
+    // Verify external channels & free books have valid https URLs, zero stale broken links, zero emojis, and distinct goal priorities
+    const staleBrokenUrls = [
+      'gdb.voanews.com',
+      'open.umn.edu/opentextbooks/subjects/english-as-a-second-language',
+      'learningenglish.voanews.com/p/6021.html',
+    ];
+    for (const ch of CURATED_EXTERNAL_CHANNELS) {
+      expect(ch.url).toMatch(/^https:\/\//);
+      for (const stale of staleBrokenUrls) {
+        expect(ch.url.includes(stale), `Stale URL in channel ${ch.id}`).toBe(false);
+      }
+      expect(coloredEmojiRe.test(`${ch.name} ${ch.accentLabelAr} ${ch.focusAr}`)).toBe(false);
+      expect(ch.planPriorityByGoal, `Missing planPriorityByGoal on channel ${ch.id}`).toBeDefined();
+    }
+
+    for (const book of FREE_ENGLISH_BOOKS_LIBRARY) {
+      expect(book.url).toMatch(/^https:\/\//);
+      for (const stale of staleBrokenUrls) {
+        expect(book.url.includes(stale), `Stale URL in book ${book.id}`).toBe(false);
+      }
+      expect(coloredEmojiRe.test(`${book.titleAr} ${book.descriptionAr}`)).toBe(false);
+      expect(book.planPriorityByGoal, `Missing planPriorityByGoal on book ${book.id}`).toBeDefined();
+    }
+
+    for (const goal of allGoals) {
+      const filteredBooks = filterFreeBooksLibrary({ learningGoal: goal });
+      expect(filteredBooks.length).toBeGreaterThanOrEqual(4);
+    }
+    const workTopChannel = [...CURATED_EXTERNAL_CHANNELS].sort(
+      (a, b) =>
+        (b.planPriorityByGoal?.work_career ?? 0) - (a.planPriorityByGoal?.work_career ?? 0),
+    )[0];
+    const foundationTopChannel = [...CURATED_EXTERNAL_CHANNELS].sort(
+      (a, b) =>
+        (b.planPriorityByGoal?.general_foundation ?? 0) -
+        (a.planPriorityByGoal?.general_foundation ?? 0),
+    )[0];
+    expect(workTopChannel.id).not.toBe(foundationTopChannel.id);
   });
 });

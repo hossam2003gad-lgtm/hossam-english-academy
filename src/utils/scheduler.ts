@@ -12,7 +12,9 @@ import {
   DEFAULT_PLAYLIST_LIMITS,
   DEFAULT_USER_SETTINGS,
   DEFAULT_VIDEO_TIME_LIMITS,
+  ENGLISH_LEVEL_METADATA,
   FLUENCY_PROGRESSION_TIERS,
+  LEARNING_GOAL_METADATA,
   PRACTICE_BLUEPRINT,
   getResourceById,
   getSelectedEpisodes,
@@ -42,6 +44,7 @@ import type {
   DailySkillTrack,
   DaySummary,
   DelayRescheduleOptions,
+  EnglishLevel,
   EpisodeRange,
   FluencyRoadmapProgress,
   FluencyRoadmapTierStat,
@@ -310,6 +313,264 @@ function resolveLearningGoal(
     return LEGACY_GOAL_MAP[legacyInterviewType];
   }
   return DEFAULT_USER_SETTINGS.learningGoal;
+}
+
+export interface ResourcePlanFit {
+  score: number;
+  reasonAr: string;
+  cefrLevel: CefrLevel;
+}
+
+const LEVEL_CEFR_FIT_SCORES: Record<EnglishLevel, Record<CefrLevel, number>> = {
+  'A1-A2': { A0: 33, A1: 35, A2: 26, B1: 14, B2: 2, C1: 0 },
+  'A2-B1': { A0: 14, A1: 31, A2: 35, B1: 33, B2: 14, C1: 2 },
+  'B1-B2': { A0: 0, A1: 5, A2: 18, B1: 33, B2: 36, C1: 20 },
+  'B2-C1': { A0: 0, A1: 0, A2: 4, B1: 18, B2: 33, C1: 38 },
+};
+
+function resolveEffectivePacePreset(
+  settings: Pick<UserSettings, 'pacePreset' | 'dailyHours'>,
+): 'light' | 'balanced' | 'intensive' {
+  if (
+    settings.pacePreset === 'light' ||
+    settings.pacePreset === 'balanced' ||
+    settings.pacePreset === 'intensive'
+  ) {
+    return settings.pacePreset;
+  }
+  if (settings.dailyHours >= 5) return 'intensive';
+  if (settings.dailyHours <= 2) return 'light';
+  return 'balanced';
+}
+
+/**
+ * Evaluates how well a VideoResource matches the learner's active plan
+ * (`learningGoal`, `currentLevel`, `pacePreset`, `dailyHours`) on a 0..100 scale.
+ */
+export function getResourcePlanFit(
+  resource: VideoResource,
+  settings: UserSettings,
+): ResourcePlanFit {
+  const goal = resolveLearningGoal(settings.learningGoal, settings.interviewType);
+  const level: EnglishLevel =
+    settings.currentLevel ?? DEFAULT_USER_SETTINGS.currentLevel;
+  const pace = resolveEffectivePacePreset(settings);
+  const cefrLevel = resolveVideoCefrLevel(resource);
+  const hay = `${resource.id} ${resource.titleEn ?? ''} ${resource.titleAr} ${resource.channel} ${(resource.tags ?? []).join(' ')}`.toLowerCase();
+
+  // 1. LearningGoal fit (0..45)
+  let goalScore: number;
+  const explicitGoalPriority = resource.planPriorityByGoal?.[goal];
+  if (typeof explicitGoalPriority === 'number' && Number.isFinite(explicitGoalPriority)) {
+    goalScore = Math.max(0, Math.min(45, Math.round(explicitGoalPriority * 0.45)));
+  } else {
+    const bestPlans = resource.bestForPlans ?? [];
+    const goals = resource.learningGoals ?? resource.interviewTypes ?? [];
+    let baseGoal = 16;
+    if (bestPlans.includes(goal)) {
+      baseGoal = 35;
+    } else if (goals[0] === goal) {
+      baseGoal = 32;
+    } else if (goals.includes(goal)) {
+      baseGoal = 23;
+    } else if (goals.length > 0) {
+      baseGoal = 4;
+    }
+
+    let affinity = 0;
+    if (goal === 'work_career') {
+      if (
+        resource.category === 'work_career' ||
+        resource.category === 'interview' ||
+        resource.category === 'mock'
+      ) {
+        affinity = 13;
+      } else if (
+        /\b(ted|engvid|all ears|work|business|xauusd|trading|ai|tech|dev|networking|numbers|percentages)\b|تداول|ذكاء|برمجة|شبكات|عمل|مهني|نسب|أرقام/.test(
+          hay,
+        )
+      ) {
+        affinity = 10;
+      } else if (!goals.includes('work_career')) {
+        affinity = -4;
+      }
+    } else if (goal === 'listening_speaking') {
+      if (
+        resource.category === 'listening' ||
+        resource.category === 'phonetics' ||
+        resource.category === 'shadowing'
+      ) {
+        affinity = 11;
+      } else if (
+        resource.nativeConversationTier ||
+        /bbc|rachel|easy english|podcast|voa|استماع|نطق|صوتيات/.test(hay)
+      ) {
+        affinity = 7;
+      }
+    } else if (goal === 'daily_fluency') {
+      if (
+        resource.category === 'conversation' ||
+        resource.category === 'shadowing'
+      ) {
+        affinity = 11;
+      } else if (
+        resource.nativeConversationTier ||
+        resource.category === 'listening' ||
+        /vanessa|mmmenglish|bob|cozy|محادث|تعارف|سفر/.test(hay)
+      ) {
+        affinity = 7;
+      }
+    } else if (goal === 'general_foundation') {
+      if (
+        resource.category === 'foundation' ||
+        resource.category === 'grammar'
+      ) {
+        affinity = 11;
+      } else if (
+        resource.category === 'phonetics' ||
+        /zamerican|taleek|murad|yaghi|grammar|reading|قواعد|تأسيس|قراءة|حروف/.test(
+          hay,
+        )
+      ) {
+        affinity = 7;
+      }
+    }
+
+    goalScore = Math.max(0, Math.min(45, baseGoal + affinity));
+  }
+
+  // 2. CEFR Level fit (0..38)
+  const isCrossLevelWorkTrack =
+    resource.category === 'work_career' &&
+    !resource.cefrLevel &&
+    !/\b(a0|b2|c1)\b/i.test(resource.titleEn ?? '');
+  const isMultiTierCourse = Boolean(resource.segments && resource.segments.length >= 6);
+  let levelScore: number;
+  if (isCrossLevelWorkTrack) {
+    levelScore = goal === 'work_career' ? 32 : 22;
+  } else if (isMultiTierCourse) {
+    levelScore = level === 'B2-C1' ? 20 : 26;
+  } else {
+    levelScore = LEVEL_CEFR_FIT_SCORES[level][cefrLevel] ?? 18;
+  }
+
+  // 3. Priority, Track Tier & Pace fit (0..20)
+  const prioPts =
+    resource.priority === 'critical' ? 8 : resource.priority === 'high' ? 5 : 3;
+  const isUpperOrWorkPlan =
+    level === 'B1-B2' || level === 'B2-C1' || goal === 'work_career';
+  const tierPts =
+    resource.isCustom || resource.track === 'custom'
+      ? 9
+      : resource.track === 'recommended'
+        ? isUpperOrWorkPlan
+          ? 2
+          : 5
+        : isUpperOrWorkPlan && (resource.learningGoals?.includes(goal) || resource.cefrLevel === 'B2' || resource.cefrLevel === 'C1')
+          ? 3
+          : 1;
+  let pacePts = 2;
+  if (pace === 'light') {
+    pacePts =
+      resource.estMinutes <= 25 ? 6 : resource.estMinutes <= 50 ? 3 : -5;
+  } else if (pace === 'balanced') {
+    pacePts = resource.estMinutes >= 8 && resource.estMinutes <= 75 ? 4 : 1;
+  } else {
+    pacePts =
+      resource.estMinutes >= 45 || (resource.episodes?.length ?? 0) >= 6 ? 6 : 3;
+  }
+
+  // Keep redundant full 40-ep track behind curated high-yield Murad track unless manually picked
+  const fullCoursePenalty = resource.id === 'res-murad-l2-full' ? -20 : 0;
+
+  const score = Math.max(
+    0,
+    Math.min(100, Math.round(goalScore + levelScore + prioPts + tierPts + pacePts + fullCoursePenalty)),
+  );
+  const goalShort = LEARNING_GOAL_METADATA[goal]?.shortAr ?? goal;
+  const reasonAr =
+    score >= 82
+      ? `تطابق قوي لخطة ${goalShort} (مستوى ${cefrLevel})`
+      : score >= 65
+        ? `مناسب لخطة ${goalShort} (مستوى ${cefrLevel})`
+        : `مصدر داعم إضافي (${cefrLevel})`;
+
+  return { score, reasonAr, cefrLevel };
+}
+
+/**
+ * Returns numeric 0..100 plan suitability score for sorting and filtering resources.
+ */
+export function scoreResourceForPlan(
+  resource: VideoResource,
+  settings: UserSettings,
+): number {
+  return getResourcePlanFit(resource, settings).score;
+}
+
+/**
+ * Dynamically computes ordered active/prioritized resource IDs tailored to
+ * the selected `learningGoal`, `currentLevel` (`A1-A2`..`B2-C1`), and `pacePreset`.
+ */
+export function getRecommendedTrackIdsForPlan(
+  settings: UserSettings,
+  resources?: VideoResource[],
+): string[] {
+  const normalized = normalizeUserSettings(settings);
+  const sourcePool = resources ?? CURRICULUM_RESOURCES;
+  if (sourcePool.length === 0) return [];
+
+  const candidatePool = resources
+    ? sourcePool
+    : sourcePool.filter((r) => r.id !== 'res-murad-l2-full');
+
+  const pace = resolveEffectivePacePreset(normalized);
+  const scored = candidatePool
+    .map((resource) => ({
+      resource,
+      fit: getResourcePlanFit(resource, normalized),
+    }))
+    .sort((a, b) => {
+      if (b.fit.score !== a.fit.score) return b.fit.score - a.fit.score;
+      const prioDiff =
+        PRIORITY_WEIGHT[a.resource.priority] - PRIORITY_WEIGHT[b.resource.priority];
+      if (prioDiff !== 0) return prioDiff;
+      const dayDiff = (a.resource.dayHint ?? 99) - (b.resource.dayHint ?? 99);
+      if (dayDiff !== 0) return dayDiff;
+      return a.resource.id.localeCompare(b.resource.id);
+    });
+
+  const lightCount = Math.min(10, Math.max(1, Math.floor(scored.length * 0.4)));
+  const balancedCount = Math.min(
+    16,
+    Math.max(scored.length >= 2 ? Math.min(scored.length, lightCount + 1) : 1, Math.round(scored.length * 0.6)),
+  );
+  const intensiveCount = Math.min(
+    24,
+    Math.max(scored.length >= 3 ? Math.min(scored.length, balancedCount + 1) : scored.length, Math.round(scored.length * 0.85)),
+  );
+
+  const targetCount =
+    pace === 'light'
+      ? lightCount
+      : pace === 'intensive'
+        ? intensiveCount
+        : balancedCount;
+
+  const chosen = scored.slice(0, targetCount).map((entry) => entry.resource.id);
+  const chosenSet = new Set(chosen);
+
+  for (const entry of scored) {
+    if (
+      (entry.resource.isCustom || entry.resource.track === 'custom') &&
+      !chosenSet.has(entry.resource.id)
+    ) {
+      chosen.push(entry.resource.id);
+      chosenSet.add(entry.resource.id);
+    }
+  }
+
+  return chosen;
 }
 
 export function normalizeUserSettings(
@@ -663,6 +924,20 @@ function inferQuizPriority(
 // Core Task Builder + Capacity-Aware Placement & Compression Engine
 // ===========================================================================
 
+function resolveEffectiveDayHintForPlan(
+  resource: VideoResource,
+  settings: UserSettings,
+): number {
+  const rawHint = resource.dayHint ?? 1;
+  if (settings.currentLevel === 'B1-B2' && rawHint >= 20) {
+    return Math.max(1, Math.round(((rawHint - 20) / 8) * 18) + 1);
+  }
+  if (settings.currentLevel === 'B2-C1' && rawHint >= 22) {
+    return Math.max(1, Math.round(((rawHint - 22) / 6) * 20) + 1);
+  }
+  return rawHint;
+}
+
 function buildCandidateTasks(
   settings: UserSettings,
   studyDates: string[],
@@ -676,6 +951,8 @@ function buildCandidateTasks(
   const activeIds = new Set(settings.activeTrackIds);
   const resources = getAllAvailableResources(customResources);
   const resourcesById = new Map(resources.map((r) => [r.id, r]));
+  const goalShort =
+    LEARNING_GOAL_METADATA[settings.learningGoal]?.shortAr ?? settings.learningGoal;
   const {
     watchedEpisodesMap,
     watchedSegmentsMap,
@@ -693,8 +970,23 @@ function buildCandidateTasks(
   // 1. Video & Playlist resources
   for (const res of resources) {
     if (!isResourceActive(res, activeIds)) continue;
+    const fit = getResourcePlanFit(res, settings);
     const isOptionalTrack = res.track === 'optional';
-    const nominalDay = mapNominalDay(res.dayHint ?? 1, totalDays);
+    const effectivePriority: TaskPriority =
+      res.priority === 'critical'
+        ? 'critical'
+        : !isOptionalTrack && fit.score >= 82 && res.priority === 'normal'
+          ? 'high'
+          : isOptionalTrack &&
+              fit.score >= 85 &&
+              (res.learningGoals?.includes(settings.learningGoal) ||
+                res.bestForPlans?.includes(settings.learningGoal))
+            ? 'high'
+            : res.priority;
+    const nominalDay = mapNominalDay(
+      resolveEffectiveDayHintForPlan(res, settings),
+      totalDays,
+    );
     const preferredSlot: TimeSlot = res.slotHint ?? 'morning1';
     const scheduledDate = studyDates[nominalDay - 1];
 
@@ -757,7 +1049,7 @@ function buildCandidateTasks(
             titleAr: `${res.titleAr}${partLabel}`,
             titleEn: res.titleEn,
             descriptionAr: formatSliceDescription(res, sliceEps),
-            priority: res.priority,
+            priority: effectivePriority,
             estMinutes: sliceMinutes,
             kind: 'playlist_slice',
             resourceId: res.id,
@@ -772,6 +1064,8 @@ function buildCandidateTasks(
             completedMinutes,
             delayCount: prevTask?.delayCount,
             originalScheduledDate: prevTask?.originalScheduledDate,
+            planSuitabilityScore: fit.score,
+            planMatchReasonAr: fit.reasonAr,
           },
         });
       });
@@ -823,7 +1117,7 @@ function buildCandidateTasks(
         titleAr: `${res.titleAr}${titleSuffix}`,
         titleEn: res.titleEn,
         descriptionAr: res.descriptionAr,
-        priority: res.priority,
+        priority: effectivePriority,
         estMinutes,
         kind: 'video',
         resourceId: res.id,
@@ -836,6 +1130,8 @@ function buildCandidateTasks(
           : (prevTask?.completedMinutes ?? 0),
         delayCount: prevTask?.delayCount,
         originalScheduledDate: prevTask?.originalScheduledDate,
+        planSuitabilityScore: fit.score,
+        planMatchReasonAr: fit.reasonAr,
       },
     });
   }
@@ -854,6 +1150,16 @@ function buildCandidateTasks(
       : prevTask?.status === 'delayed' || prevTask?.status === 'in_progress'
         ? prevTask.status
         : 'pending';
+
+    const bpMatchesGoal = bp.learningGoals?.includes(settings.learningGoal);
+    const bpSuitabilityScore = bpMatchesGoal
+      ? 92
+      : bp.priority === 'critical'
+        ? 82
+        : 70;
+    const bpMatchReasonAr = bpMatchesGoal
+      ? `تدريب مباشر لخطة ${goalShort}`
+      : `تطبيق أساسي ضمن مسار ${goalShort}`;
 
     candidates.push({
       nominalDay,
@@ -882,6 +1188,8 @@ function buildCandidateTasks(
           : (prevTask?.completedMinutes ?? 0),
         delayCount: prevTask?.delayCount,
         originalScheduledDate: prevTask?.originalScheduledDate,
+        planSuitabilityScore: bpSuitabilityScore,
+        planMatchReasonAr: bpMatchReasonAr,
       },
     });
   }
@@ -905,6 +1213,23 @@ function buildCandidateTasks(
     const priority = inferQuizPriority(quiz, resourcesById, activeIds);
     const isOptionalOnly =
       !quiz.id.startsWith('quiz-day') && priority === 'normal';
+
+    const relatedScores = (quiz.relatedResourceIds ?? [])
+      .map((id) => resourcesById.get(id))
+      .filter((r): r is VideoResource => Boolean(r))
+      .map((r) => getResourcePlanFit(r, settings).score);
+    const quizSuitabilityScore =
+      quiz.id.includes('work') && settings.learningGoal === 'work_career'
+        ? 94
+        : relatedScores.length > 0
+          ? Math.max(...relatedScores)
+          : quiz.id.startsWith('quiz-day')
+            ? 84
+            : 72;
+    const quizMatchReasonAr =
+      quizSuitabilityScore >= 85
+        ? `تقييم عالي الأهمية لخطة ${goalShort}`
+        : `تثبيت دوري لمهارات ${goalShort}`;
 
     candidates.push({
       nominalDay,
@@ -931,6 +1256,8 @@ function buildCandidateTasks(
         completedMinutes: isCompleted ? quiz.estMinutes : 0,
         delayCount: prevTask?.delayCount,
         originalScheduledDate: prevTask?.originalScheduledDate,
+        planSuitabilityScore: quizSuitabilityScore,
+        planMatchReasonAr: quizMatchReasonAr,
       },
     });
   }
@@ -1287,7 +1614,7 @@ function packCandidatesAcrossDays(
     }
   }
 
-  // Sort movable tasks in chronological pedagogical order
+  // Sort movable tasks in chronological pedagogical order, breaking ties by plan suitability
   movable.sort((a, b) => {
     if (a.nominalDay !== b.nominalDay) return a.nominalDay - b.nominalDay;
     const slotDiff =
@@ -1296,6 +1623,9 @@ function packCandidatesAcrossDays(
     const prioDiff =
       PRIORITY_WEIGHT[a.task.priority] - PRIORITY_WEIGHT[b.task.priority];
     if (prioDiff !== 0) return prioDiff;
+    const fitDiff =
+      (b.task.planSuitabilityScore ?? 50) - (a.task.planSuitabilityScore ?? 50);
+    if (fitDiff !== 0) return fitDiff;
     return KIND_ORDER[a.task.kind] - KIND_ORDER[b.task.kind];
   });
 
@@ -1331,6 +1661,9 @@ function packCandidatesAcrossDays(
     const prioDiff =
       PRIORITY_WEIGHT[a.task.priority] - PRIORITY_WEIGHT[b.task.priority];
     if (prioDiff !== 0) return prioDiff;
+    const fitDiff =
+      (b.task.planSuitabilityScore ?? 50) - (a.task.planSuitabilityScore ?? 50);
+    if (fitDiff !== 0) return fitDiff;
     return KIND_ORDER[a.task.kind] - KIND_ORDER[b.task.kind];
   });
 
@@ -1477,7 +1810,17 @@ export function generateSchedule(
 export function createInitialAppState(
   partialSettings?: Partial<UserSettings>,
 ): AppState {
-  const settings = normalizeUserSettings(partialSettings);
+  let settings = normalizeUserSettings(partialSettings);
+  const explicitTracks = Array.isArray(partialSettings?.activeTrackIds);
+  const customGoalOrLevel =
+    settings.learningGoal !== DEFAULT_USER_SETTINGS.learningGoal ||
+    settings.currentLevel !== DEFAULT_USER_SETTINGS.currentLevel;
+  if (!explicitTracks && !settings.lockActiveTracks && customGoalOrLevel) {
+    settings = {
+      ...settings,
+      activeTrackIds: getRecommendedTrackIdsForPlan(settings),
+    };
+  }
   const tasks = generateSchedule(settings);
   return {
     version: 6,
@@ -1756,7 +2099,23 @@ export function updateSettingsAndRebalance(
   state: AppState,
   nextSettingsPatch: Partial<UserSettings>,
 ): RescheduleResult {
-  const mergedSettings = normalizeUserSettings({
+  const harvested = harvestCompletionState(
+    state.tasks,
+    state.watchedEpisodes,
+    state.watchedSegments,
+    state.quizProgress,
+  );
+  const syncedWatchedEpisodes = serializeEpisodeSets(
+    harvested.watchedEpisodesMap,
+  );
+  const syncedWatchedSegments = serializeSegmentSets(
+    harvested.watchedSegmentsMap,
+  );
+
+  const allResources = getAllAvailableResources(state.customResources);
+  const resourcesById = new Map(allResources.map((r) => [r.id, r]));
+
+  const preliminarySettings = normalizeUserSettings({
     ...state.settings,
     ...nextSettingsPatch,
     targetDate:
@@ -1807,25 +2166,71 @@ export function updateSettingsAndRebalance(
     },
   });
 
-  const harvested = harvestCompletionState(
-    state.tasks,
-    state.watchedEpisodes,
-    state.watchedSegments,
-    state.quizProgress,
+  const planAxisChanged =
+    preliminarySettings.learningGoal !== state.settings.learningGoal ||
+    preliminarySettings.currentLevel !== state.settings.currentLevel ||
+    resolveEffectivePacePreset(preliminarySettings) !==
+      resolveEffectivePacePreset(state.settings);
+  const isLocked = Boolean(
+    nextSettingsPatch.lockActiveTracks ?? state.settings.lockActiveTracks,
   );
-  const syncedWatchedEpisodes = serializeEpisodeSets(
-    harvested.watchedEpisodesMap,
-  );
-  const syncedWatchedSegments = serializeSegmentSets(
-    harvested.watchedSegmentsMap,
-  );
+  const hasExplicitTracks = Array.isArray(nextSettingsPatch.activeTrackIds);
+
+  let mergedSettings = preliminarySettings;
+  let adaptedTracksNoteAr: string | undefined;
+
+  if (planAxisChanged && !isLocked && !hasExplicitTracks) {
+    const recommendedIds = getRecommendedTrackIdsForPlan(
+      preliminarySettings,
+      allResources,
+    );
+    const customIds = new Set(state.customResources.map((r) => r.id));
+    const progressedIds = new Set<string>();
+    for (const task of state.tasks) {
+      if (
+        task.resourceId &&
+        (task.status === 'completed' || task.status === 'in_progress')
+      ) {
+        progressedIds.add(task.resourceId);
+      }
+    }
+    for (const [resId, eps] of Object.entries(syncedWatchedEpisodes)) {
+      if (eps.length > 0) progressedIds.add(resId);
+    }
+    for (const [resId, segs] of Object.entries(syncedWatchedSegments)) {
+      if (segs.length > 0) progressedIds.add(resId);
+    }
+    for (const resId of state.studyTelemetry?.completedVideoIds ?? []) {
+      progressedIds.add(resId);
+    }
+    for (const resId of Object.keys(state.studyTelemetry?.postVideoChecks ?? {})) {
+      progressedIds.add(resId);
+    }
+
+    const preservedActiveIds = state.settings.activeTrackIds.filter(
+      (id) => customIds.has(id) || progressedIds.has(id),
+    );
+    const nextActiveTrackIds = Array.from(
+      new Set([...recommendedIds, ...preservedActiveIds]),
+    );
+    mergedSettings = {
+      ...preliminarySettings,
+      activeTrackIds: nextActiveTrackIds,
+    };
+
+    const goalShort =
+      LEARNING_GOAL_METADATA[mergedSettings.learningGoal]?.shortAr ??
+      mergedSettings.learningGoal;
+    const levelLabel =
+      ENGLISH_LEVEL_METADATA[mergedSettings.currentLevel]?.labelAr ??
+      mergedSettings.currentLevel;
+    adaptedTracksNoteAr = `تم تحديث المصادر النشطة تلقائياً (${nextActiveTrackIds.length} مساراً) لتناسب خطة "${goalShort}" ومستوى (${levelLabel}) مع الحفاظ على المهام المكتملة والمخصصة.`;
+  }
 
   const studyDates = getStudyDates(
     mergedSettings.startDate,
     mergedSettings.targetDate,
   );
-  const allResources = getAllAvailableResources(state.customResources);
-  const resourcesById = new Map(allResources.map((r) => [r.id, r]));
 
   const candidates = buildCandidateTasks(
     mergedSettings,
@@ -1864,6 +2269,9 @@ export function updateSettingsAndRebalance(
   const summaryParts = [
     `تم تحديث الخطة الدراسية (${studyDates.length} أيام · ${mergedSettings.dailyHours} ساعات/يوم) مع الحفاظ على جميع الحلقات والمهام المكتملة.`,
   ];
+  if (adaptedTracksNoteAr) {
+    summaryParts.push(adaptedTracksNoteAr);
+  }
   if (packed.compressionMode) {
     summaryParts.push(
       `تم تفعيل الضغط الذكي وتقليص ${packed.trimmedTasksCount} عنصر غير حرج لتناسب الخطة الموعد الجديد.`,
@@ -1875,13 +2283,17 @@ export function updateSettingsAndRebalance(
     );
   }
 
+  const detailsAr = adaptedTracksNoteAr
+    ? [adaptedTracksNoteAr, ...packed.detailsAr]
+    : packed.detailsAr;
+
   const summary = summaryParts.join(' ');
   const logEntry: RescheduleLogEntry = {
     id: `settings-${Date.now()}-${state.rescheduleHistory.length + 1}`,
     timestamp: new Date().toISOString(),
     trigger: 'settings_change',
     summaryAr: summary,
-    detailsAr: packed.detailsAr,
+    detailsAr,
     shiftedTasksCount,
     trimmedTasksCount: packed.trimmedTasksCount,
     compressionMode: packed.compressionMode,
@@ -1909,9 +2321,12 @@ export function updateSettingsAndRebalance(
     compressionMode: packed.compressionMode,
     overCapacityWarning: packed.overCapacityWarning,
     rescheduleSummary: summary,
-    detailsAr: packed.detailsAr,
+    detailsAr,
   };
 }
+
+/** Semantic alias for `updateSettingsAndRebalance` adapting active tracks to plan changes. */
+export const applySettingsAndReschedule = updateSettingsAndRebalance;
 
 export function updatePlaylistLimit(
   state: AppState,

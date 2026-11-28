@@ -402,6 +402,10 @@ export interface VideoResource {
   /** Short Arabic label describing conversation style (podcast, street chat, real dialogue, etc.) */
   conversationStyleAr?: string;
   learningGoals?: LearningGoal[];
+  /** Best-matched high-level learning plans for quick UI badges & filtering */
+  bestForPlans?: LearningGoal[];
+  /** Plan-specific suitability weight (1-100, higher = stronger fit for that plan) */
+  planPriorityByGoal?: Partial<Record<LearningGoal, number>>;
   /** Legacy alias kept optional for smooth compatibility */
   interviewTypes?: LearningGoal[];
   linkedQuizId?: string;
@@ -546,6 +550,67 @@ export interface AiBrainPlanDecision {
   createdAt: string;
 }
 
+export interface AiRankedVideoSource {
+  resourceId: string;
+  score: number;
+  rank: number;
+  matchLevelAr: string;
+  reasonAr: string;
+  recommendedEpisodeIndex?: number;
+  recommendedSegmentId?: string;
+  cefrLevel: CefrLevel;
+  isActiveInPlan: boolean;
+}
+
+export interface AiRankedExternalPlatform {
+  channelId: string;
+  name: string;
+  url: string;
+  score: number;
+  rank: number;
+  kind: 'youtube' | 'platform' | 'podcast';
+  reasonAr: string;
+}
+
+export interface AiNextLessonPick {
+  lessonId: string;
+  orderIndex: number;
+  titleAr: string;
+  titleEn: string;
+  cefrLevel: CefrLevel;
+  reasonAr: string;
+  recommendedActionAr: string;
+  suggestedStep: 1 | 2 | 3 | 4;
+}
+
+export interface AiSourceAndLessonRecommendation {
+  headlineAr: string;
+  summaryAr: string;
+  planFitNoteAr: string;
+  nextLesson: AiNextLessonPick;
+  topVideoResourceId: string;
+  topVideoEpisodeIndex?: number;
+  topVideoSegmentId?: string;
+  topVideoReasonAr: string;
+  topExternalChannelId: string;
+  topExternalChannelReasonAr: string;
+  rankedVideoSources: AiRankedVideoSource[];
+  rankedExternalChannels: AiRankedExternalPlatform[];
+  weakSpotFocusAr?: string[];
+  providerId: AiProviderId;
+  model: string;
+  usedFallback: boolean;
+  createdAt: string;
+}
+
+export interface RankSourcesAndPickNextLessonOptions {
+  state: AppState;
+  userFocusNoteAr?: string;
+  resources?: VideoResource[];
+  externalChannels?: CuratedExternalChannel[];
+  fetchFn?: typeof fetch;
+}
+
 export interface UserSettings {
   /** Personalized learner name, default 'حسام' */
   userName: string;
@@ -573,6 +638,8 @@ export interface UserSettings {
   slotWeights?: Record<TimeSlot, number>;
   /** Active resource IDs included in schedule generation */
   activeTrackIds: string[];
+  /** When true, changing learningGoal/currentLevel preserves manual activeTrackIds */
+  lockActiveTracks?: boolean;
   /** Per-playlist episode slice limits keyed by VideoResource.id */
   playlistLimits: Record<string, EpisodeRange>;
   /** Per-video timestamp limits keyed by VideoResource.id */
@@ -612,6 +679,10 @@ export interface StudyTask {
   delayCount?: number;
   originalScheduledDate?: string;
   notesAr?: string;
+  /** Computed suitability score (0-100) for the active LearningGoal & EnglishLevel */
+  planSuitabilityScore?: number;
+  /** Short Arabic label explaining why this task fits the active plan */
+  planMatchReasonAr?: string;
 }
 
 export interface RescheduleLogEntry {
@@ -771,6 +842,23 @@ export interface FreeBookResource {
   chaptersHintAr: string;
   estMinutes: number;
   isDownloadablePdf?: boolean;
+  learningGoals?: LearningGoal[];
+  bestForPlans?: LearningGoal[];
+  planPriorityByGoal?: Partial<Record<LearningGoal, number>>;
+}
+
+export interface CuratedExternalChannel {
+  id: string;
+  name: string;
+  accentLabelAr: string;
+  levelRangeAr: string;
+  focusAr: string;
+  url: string;
+  learningGoals?: LearningGoal[];
+  bestForPlans?: LearningGoal[];
+  cefrLevels?: CefrLevel[];
+  planPriorityByGoal?: Partial<Record<LearningGoal, number>>;
+  kind?: 'youtube' | 'platform' | 'podcast';
 }
 
 export interface StudyTelemetry {

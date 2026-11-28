@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CURRICULUM_RESOURCES,
   DEFAULT_USER_SETTINGS,
@@ -6,12 +6,17 @@ import {
 import { INTERACTIVE_LESSONS } from '@/data/lessons';
 import { hydrateCloudState, reconcileStates } from '@/utils/cloudSync';
 import {
+  buildLocalAiSourceAndLessonRecommendation,
+  rankSourcesAndPickNextLessonWithAi,
+} from '@/utils/aiTutor';
+import {
   Rating,
   State,
   adaptScheduleToProgress,
   addCustomResource,
   analyzeWeakSpots,
   applyAiBrainPlanChanges,
+  applySettingsAndReschedule,
   applyStreakFreezeIfNeeded,
   createFsrsCardRecord,
   createInitialAppState,
@@ -23,6 +28,8 @@ import {
   getFluencyRoadmapProgress,
   getLearnerProgressReport,
   getMaxDailyCapacityMinutes,
+  getRecommendedTrackIdsForPlan,
+  getResourcePlanFit,
   getScheduleMetrics,
   getSlotCapacities,
   getStudyDates,
@@ -44,6 +51,7 @@ import {
   sanitizeStudyTelemetry,
   saveLessonDraft,
   scheduleFsrsReview,
+  scoreResourceForPlan,
   setDailyMood,
   toggleBookReadStatus,
   toggleEpisodeWatched,
@@ -72,7 +80,13 @@ import {
   saveAppState,
   type StorageLike,
 } from '@/utils/storage';
-import type { AiBrainPlanDecision, AppState, VideoResource } from '@/types/coach';
+import type {
+  AiBrainPlanDecision,
+  AppState,
+  EnglishLevel,
+  LearningGoal,
+  VideoResource,
+} from '@/types/coach';
 
 function createMemoryStorage(): StorageLike & { store: Map<string, string> } {
   const store = new Map<string, string>();
@@ -1686,5 +1700,357 @@ describe('V6 FSRS Spaced Repetition, Streak Freeze, Weekly Growth & Gates', () =
     expect(afterB2.tiers.find((t) => t.level === 'B2')?.completed).toBe(true);
     expect(afterB2.currentFluencyLevel).toBe('C1');
     expect(afterB2.nextRecommendedResourceId).toBe('res-luke-podcast-c1');
+  });
+});
+
+describe('Dynamic Plan-Reactive Sources & Track Recommendations', () => {
+  it('computes distinct active tracks and plan suitability scores across all LearningGoal and EnglishLevel plans', () => {
+    const goals: LearningGoal[] = [
+      'daily_fluency',
+      'general_foundation',
+      'listening_speaking',
+      'work_career',
+    ];
+    const levels: EnglishLevel[] = ['A1-A2', 'A2-B1', 'B1-B2', 'B2-C1'];
+
+    const goalSignatures = new Set<string>();
+    for (const goal of goals) {
+      const ids = getRecommendedTrackIdsForPlan({
+        ...DEFAULT_USER_SETTINGS,
+        learningGoal: goal,
+        currentLevel: 'A2-B1',
+        pacePreset: 'balanced',
+      });
+      expect(ids.length).toBeGreaterThanOrEqual(8);
+      goalSignatures.add(ids.slice(0, 8).join('|'));
+    }
+    expect(goalSignatures.size).toBe(4);
+
+    const levelSignatures = new Set<string>();
+    for (const level of levels) {
+      const ids = getRecommendedTrackIdsForPlan({
+        ...DEFAULT_USER_SETTINGS,
+        learningGoal: 'daily_fluency',
+        currentLevel: level,
+        pacePreset: 'balanced',
+      });
+      levelSignatures.add(ids.slice(0, 8).join('|'));
+    }
+    expect(levelSignatures.size).toBe(4);
+
+    // Work/career prioritizes career/tech/business tracks above general_foundation tracks
+    const workTracks = getRecommendedTrackIdsForPlan({
+      ...DEFAULT_USER_SETTINGS,
+      learningGoal: 'work_career',
+      currentLevel: 'B1-B2',
+      pacePreset: 'balanced',
+    });
+    expect(
+      workTracks.some((id) =>
+        ['res-bbc-english-at-work', 'res-english-for-it-tech', 'res-bep-job-interviews', 'res-work-percentages-english'].includes(id),
+      ),
+    ).toBe(true);
+
+    const foundationTracks = getRecommendedTrackIdsForPlan({
+      ...DEFAULT_USER_SETTINGS,
+      learningGoal: 'general_foundation',
+      currentLevel: 'A1-A2',
+      pacePreset: 'balanced',
+    });
+    expect(
+      foundationTracks.some((id) =>
+        ['res-zamerican-letters', 'res-zamerican-grammar', 'res-engvid-beginner-grammar'].includes(id),
+      ),
+    ).toBe(true);
+
+    // Pace preset scales track count cleanly
+    const lightTracks = getRecommendedTrackIdsForPlan({
+      ...DEFAULT_USER_SETTINGS,
+      pacePreset: 'light',
+      dailyHours: 1.5,
+    });
+    const intensiveTracks = getRecommendedTrackIdsForPlan({
+      ...DEFAULT_USER_SETTINGS,
+      pacePreset: 'intensive',
+      dailyHours: 7,
+    });
+    expect(lightTracks.length).toBeLessThan(intensiveTracks.length);
+
+    // Score helper reflects plan fit
+    const careerRes = CURRICULUM_RESOURCES.find((r) => r.id === 'res-english-for-it-tech')!;
+    const workFit = getResourcePlanFit(careerRes, {
+      ...DEFAULT_USER_SETTINGS,
+      learningGoal: 'work_career',
+      currentLevel: 'B1-B2',
+    });
+    const foundationFit = scoreResourceForPlan(careerRes, {
+      ...DEFAULT_USER_SETTINGS,
+      learningGoal: 'general_foundation',
+      currentLevel: 'A1-A2',
+    });
+    expect(workFit.score).toBeGreaterThan(foundationFit);
+  });
+
+  it('updates activeTrackIds smoothly via applySettingsAndReschedule while preserving completed/custom tracks and honoring lockActiveTracks', () => {
+    let state = createInitialAppState();
+    const customId = 'custom-work-vid-test-1';
+    state = addCustomResource(state, {
+      id: customId,
+      titleAr: 'فيديو مخصص للعمل',
+      channel: 'Custom',
+      category: 'custom',
+      descriptionAr: 'مورد مخصص محفوظ',
+      youtubeUrl: 'https://www.youtube.com/watch?v=77IK9T45kiU',
+      videoId: '77IK9T45kiU',
+      estMinutes: 15,
+      priority: 'normal',
+      kind: 'video',
+    }).state;
+    state = toggleEpisodeWatched(state, 'res-zamerican-letters', 1, true);
+
+    const switched = applySettingsAndReschedule(state, {
+      learningGoal: 'work_career',
+      currentLevel: 'B1-B2',
+    });
+    expect(switched.state.settings.activeTrackIds).toContain(customId);
+    expect(switched.state.settings.activeTrackIds).toContain('res-zamerican-letters');
+    expect(switched.state.settings.activeTrackIds).not.toEqual(state.settings.activeTrackIds);
+
+    const videoTasks = switched.state.tasks.filter((t) => Boolean(t.resourceId));
+    expect(videoTasks.length).toBeGreaterThan(0);
+    expect(videoTasks.every((t) => typeof t.planSuitabilityScore === 'number')).toBe(true);
+    expect(videoTasks.every((t) => Boolean(t.planMatchReasonAr))).toBe(true);
+
+    // Locked mode keeps manual activeTrackIds intact
+    const manualTracks = ['res-zamerican-letters', 'res-bbc-6min-english'];
+    const lockedState: AppState = {
+      ...switched.state,
+      settings: {
+        ...switched.state.settings,
+        activeTrackIds: manualTracks,
+        lockActiveTracks: true,
+      },
+    };
+    const afterLockedSwitch = applySettingsAndReschedule(lockedState, {
+      learningGoal: 'listening_speaking',
+      currentLevel: 'A1-A2',
+      lockActiveTracks: true,
+    });
+    expect(afterLockedSwitch.state.settings.activeTrackIds).toEqual(manualTracks);
+  });
+});
+
+describe('In-App AI Source Ranking & Next Lesson Picker', () => {
+  const emojiRegex = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
+
+  it('builds deterministic local rankings & next lesson responsive to plan, progress, weak spots, and focus note', async () => {
+    const workB2State = createInitialAppState({
+      learningGoal: 'work_career',
+      currentLevel: 'B2-C1',
+      aiTutor: {
+        providerId: 'local',
+        model: 'hossam-coach-v2',
+        apiKeys: {},
+        autoSpeak: false,
+        defaultMode: 'daily_chat',
+      },
+    });
+    const foundationA1State = createInitialAppState({
+      learningGoal: 'general_foundation',
+      currentLevel: 'A1-A2',
+      aiTutor: {
+        providerId: 'local',
+        model: 'hossam-coach-v2',
+        apiKeys: {},
+        autoSpeak: false,
+        defaultMode: 'daily_chat',
+      },
+    });
+
+    const workRec = await rankSourcesAndPickNextLessonWithAi({ state: workB2State });
+    const foundationRec = await rankSourcesAndPickNextLessonWithAi({ state: foundationA1State });
+
+    expect(workRec.usedFallback).toBe(true);
+    expect(workRec.rankedVideoSources.length).toBe(CURRICULUM_RESOURCES.length);
+    expect(workRec.rankedExternalChannels.length).toBe(CURATED_EXTERNAL_CHANNELS.length);
+    expect(workRec.rankedVideoSources.map((v) => v.rank)).toEqual(
+      workRec.rankedVideoSources.map((_, idx) => idx + 1),
+    );
+    expect(workRec.topVideoResourceId).not.toBe(foundationRec.topVideoResourceId);
+    expect(workRec.topExternalChannelId).not.toBe(foundationRec.topExternalChannelId);
+
+    // Zero Unicode emojis in any recommendation text
+    const textDump = [
+      workRec.headlineAr,
+      workRec.summaryAr,
+      workRec.planFitNoteAr,
+      workRec.topVideoReasonAr,
+      workRec.topExternalChannelReasonAr,
+      workRec.nextLesson.reasonAr,
+      workRec.nextLesson.recommendedActionAr,
+      ...workRec.rankedVideoSources.slice(0, 10).map((v) => v.reasonAr),
+      ...workRec.rankedExternalChannels.slice(0, 10).map((c) => c.reasonAr),
+    ].join(' ');
+    expect(emojiRegex.test(textDump)).toBe(false);
+
+    // Custom focus note shifts top recommendation toward AI / LLMs
+    const aiFocused = buildLocalAiSourceAndLessonRecommendation(
+      workB2State,
+      'أريد التركيز على الذكاء الاصطناعي AI والـ LLM',
+    );
+    const top5AiIds = aiFocused.rankedVideoSources.slice(0, 5).map((v) => v.resourceId);
+    expect(
+      top5AiIds.some((id) => ['res-3b1b-ai-llms', 'res-work-ai-prompts', 'res-career-ai-agents-rag'].includes(id)),
+    ).toBe(true);
+
+    // Progress (passing lesson 1 + failing lesson 2 + weak pronunciation) adapts nextLesson & score
+    let progressed = recordAiLessonVerification(foundationA1State, {
+      lessonId: INTERACTIVE_LESSONS[0].id,
+      passed: true,
+      scorePct: 92,
+      feedbackAr: 'ممتاز',
+      studentAnswerEn: INTERACTIVE_LESSONS[0].aiVerificationSampleEn,
+      verifiedAt: '2026-11-28T10:00:00Z',
+    });
+    progressed = recordAiLessonVerification(progressed, {
+      lessonId: INTERACTIVE_LESSONS[1].id,
+      passed: false,
+      scorePct: 54,
+      feedbackAr: 'راجع نطق الأرقام',
+      studentAnswerEn: 'Fourteen forty',
+      verifiedAt: '2026-11-28T10:30:00Z',
+    });
+    progressed = recordPronunciationScore(progressed, 'ph-p-b', 45);
+    progressed = recordPostVideoComprehension(progressed, {
+      resourceId: 'res-bbc-tim-pronunciation',
+      videoTitleAr: 'ورشة نطق BBC Tim',
+      scorePct: 50,
+      passed: false,
+      teacherFeedbackAr: 'تحتاج لمراجعة مخارج الأصوات القصيرة.',
+      completedAt: '2026-11-28T11:00:00Z',
+    });
+
+    const progRec = buildLocalAiSourceAndLessonRecommendation(progressed);
+    expect(progRec.nextLesson.lessonId).toBe(INTERACTIVE_LESSONS[1].id);
+    const timEntry = progRec.rankedVideoSources.find(
+      (v) => v.resourceId === 'res-bbc-tim-pronunciation',
+    );
+    expect(timEntry?.score).toBeGreaterThan(60);
+  });
+
+  it('parses mocked multi-key AI JSON responses and enforces strict ID validation rejecting hallucinated IDs', async () => {
+    const state = createInitialAppState({
+      learningGoal: 'work_career',
+      currentLevel: 'B1-B2',
+    });
+
+    const validMockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        ok: true,
+        provider: 'groq',
+        model: 'llama-3.3-70b-versatile',
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                headlineAr: 'خطة عمل احترافية 🚀',
+                summaryAr: 'تم اختيار أفضل مسار لك لتقوية لغة العمل.',
+                nextLessonId: 'lesson-1-alphabet-greetings',
+                nextLessonReasonAr: 'أول خطوة مفتوحة الآن 💡',
+                nextLessonActionAr: 'ابدأ بحل التمرين التفاعلي الأول.',
+                suggestedStep: 2,
+                topVideoResourceId: 'res-english-for-it-tech',
+                topVideoEpisodeIndex: 2,
+                topVideoReasonAr: 'مناسب مباشرة لاجتماعات المطورين والتقنية.',
+                topExternalChannelId: 'plat-bc-business',
+                topExternalChannelReasonAr: 'بوابة إنجليزية الأعمال الرسمية.',
+                rankedVideoSources: [
+                  {
+                    resourceId: 'res-english-for-it-tech',
+                    score: 97,
+                    reasonAr: 'ممتاز لاجتماعات العمل.',
+                  },
+                  {
+                    resourceId: 'hallucinated-fake-video-999',
+                    score: 99,
+                    reasonAr: 'Should be ignored',
+                  },
+                ],
+                rankedExternalChannels: [
+                  {
+                    channelId: 'plat-bc-business',
+                    score: 96,
+                    reasonAr: 'أقوى منصة للأعمال.',
+                  },
+                  {
+                    channelId: 'fake-channel-xyz',
+                    score: 100,
+                    reasonAr: 'Should be ignored',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    }) as unknown as typeof fetch;
+
+    const aiRec = await rankSourcesAndPickNextLessonWithAi({
+      state,
+      userFocusNoteAr: 'أحتاج لغة عمل واجتماعات برمجة',
+      fetchFn: validMockFetch,
+    });
+
+    expect(aiRec.usedFallback).toBe(false);
+    expect(aiRec.providerId).toBe('groq');
+    expect(aiRec.topVideoResourceId).toBe('res-english-for-it-tech');
+    expect(aiRec.topVideoEpisodeIndex).toBe(2);
+    expect(aiRec.topExternalChannelId).toBe('plat-bc-business');
+    expect(aiRec.nextLesson.lessonId).toBe('lesson-1-alphabet-greetings');
+    expect(aiRec.nextLesson.suggestedStep).toBe(2);
+    expect(aiRec.rankedVideoSources.some((v) => v.resourceId === 'hallucinated-fake-video-999')).toBe(
+      false,
+    );
+    expect(aiRec.rankedExternalChannels.some((c) => c.channelId === 'fake-channel-xyz')).toBe(false);
+    // Emoji stripping verified
+    expect(emojiRegex.test(`${aiRec.headlineAr} ${aiRec.nextLesson.reasonAr}`)).toBe(false);
+
+    // Locked or hallucinated top IDs fall back strictly to valid local choices
+    const badIdMockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        ok: true,
+        provider: 'kilo',
+        model: 'kilo-auto/free',
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                headlineAr: 'ترشيح مخصص',
+                summaryAr: 'تجربة التحقق الصارم.',
+                nextLessonId: 'lesson-12-present-perfect-fluency', // locked when step 1
+                topVideoResourceId: 'non-existent-video-id',
+                topExternalChannelId: 'non-existent-channel-id',
+              }),
+            },
+          },
+        ],
+      }),
+    }) as unknown as typeof fetch;
+
+    const validatedRec = await rankSourcesAndPickNextLessonWithAi({
+      state,
+      fetchFn: badIdMockFetch,
+    });
+    expect(validatedRec.nextLesson.lessonId).toBe(INTERACTIVE_LESSONS[0].id);
+    expect(
+      CURRICULUM_RESOURCES.some((r) => r.id === validatedRec.topVideoResourceId),
+    ).toBe(true);
+    expect(
+      CURATED_EXTERNAL_CHANNELS.some((c) => c.id === validatedRec.topExternalChannelId),
+    ).toBe(true);
   });
 });

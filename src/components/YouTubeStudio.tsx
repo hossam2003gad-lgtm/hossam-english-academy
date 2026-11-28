@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -9,20 +9,25 @@ import {
   ExternalLink,
   Film,
   GraduationCap,
+  Layers,
   Link2,
   ListVideo,
   Loader2,
   Play,
   PlusCircle,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Timer,
 } from 'lucide-react';
 import type {
+  AiSourceAndLessonRecommendation,
   AppState,
   CefrLevel,
+  CuratedExternalChannel,
   EpisodeRange,
+  InteractiveLesson,
   LessonStageGateState,
   PlaylistEpisode,
   PostVideoComprehensionRecord,
@@ -35,7 +40,10 @@ import type {
 import { EnglishQuestionHeader } from './EnglishQuestionHeader';
 import {
   CURRICULUM_RESOURCES,
+  ENGLISH_LEVEL_METADATA,
   FLUENCY_PROGRESSION_TIERS,
+  LEARNING_GOAL_METADATA,
+  PACE_PRESETS,
   buildYouTubeEmbedAtTimeUrl,
   buildYouTubeEmbedUrl,
   buildYouTubeWatchUrl,
@@ -43,9 +51,14 @@ import {
   getSelectedEpisodes,
   resolveVideoCefrLevel,
 } from '@/data/curriculum';
-import { getFluencyRoadmapProgress } from '@/utils/scheduler';
+import {
+  getFluencyRoadmapProgress,
+  getRecommendedTrackIdsForPlan,
+  getResourcePlanFit,
+} from '@/utils/scheduler';
 import {
   INTERACTIVE_LESSONS,
+  getLessonById,
   getLessonCheckpoints,
   getLessonVideoBundle,
   resolveCheckpointVideoIndex,
@@ -57,10 +70,13 @@ import {
   CURATED_EXTERNAL_CHANNELS,
   FREE_ENGLISH_BOOKS_LIBRARY,
   buildComprehensionQuestionsForResource,
+  filterFreeBooksLibrary,
 } from '@/data/learningLibrary';
 import { QUIZZES, getQuizzesForResource } from '@/data/quizzes';
 import {
+  buildLocalAiSourceAndLessonRecommendation,
   evaluatePostVideoUnderstandingWithAi,
+  rankSourcesAndPickNextLessonWithAi,
   type PostVideoUnderstandingEvaluation,
 } from '@/utils/aiTutor';
 import { playFeedbackTone } from '@/utils/audio';
@@ -100,6 +116,14 @@ export interface YouTubeStudioProps {
     lessonId: string,
     patch: Partial<LessonStageGateState>,
   ) => void;
+  aiRecommendation?: AiSourceAndLessonRecommendation;
+  aiFocusNote?: string;
+  onChangeAiFocusNote?: (note: string) => void;
+  isRankingSources?: boolean;
+  onRankSourcesWithAi?: (focusNoteAr?: string) => Promise<AiSourceAndLessonRecommendation>;
+  onOpenLesson?: (lesson: InteractiveLesson, initialStep?: 1 | 2 | 3 | 4) => void;
+  initialEpisodeIndex?: number;
+  initialSegmentId?: string;
 }
 
 interface ParsedYouTubeTarget {
@@ -258,7 +282,14 @@ function formatSecondsHMS(totalSec: number): string {
   return `${pad(mins)}:${pad(secs)}`;
 }
 
-type TrackFilter = 'all' | 'recommended' | 'optional' | 'custom';
+type TrackFilter = 'my_plan' | 'all' | 'recommended' | 'optional' | 'custom';
+type ExternalChannelKindFilter = 'all' | 'youtube' | 'platform' | 'podcast';
+
+const EXTERNAL_KIND_LABELS: Record<Exclude<ExternalChannelKindFilter, 'all'>, string> = {
+  youtube: 'قناة يوتيوب',
+  platform: 'منصة تفاعلية',
+  podcast: 'بودكاست',
+};
 
 export function YouTubeStudio({
   resources,
@@ -285,6 +316,14 @@ export function YouTubeStudio({
   onClose,
   lessonGates,
   onUpdateLessonGate,
+  aiRecommendation,
+  aiFocusNote,
+  onChangeAiFocusNote,
+  isRankingSources = false,
+  onRankSourcesWithAi,
+  onOpenLesson,
+  initialEpisodeIndex,
+  initialSegmentId,
 }: YouTubeStudioProps) {
   const catalog = useMemo(() => {
     const base = resources && resources.length > 0 ? resources : CURRICULUM_RESOURCES;
@@ -299,16 +338,138 @@ export function YouTubeStudio({
     return deduped;
   }, [resources]);
 
-  const resolvedResourceId =
-    activeResourceId ?? activeTask?.resourceId ?? catalog[0]?.id ?? '';
+  const planRecommendedIds = useMemo(
+    () => getRecommendedTrackIdsForPlan(settings, catalog),
+    [settings, catalog],
+  );
+  const planRecommendedSet = useMemo(
+    () => new Set(planRecommendedIds),
+    [planRecommendedIds],
+  );
+  const myPlanResourceSet = useMemo(() => {
+    const ids = new Set<string>(
+      settings.lockActiveTracks
+        ? settings.activeTrackIds ?? planRecommendedIds
+        : planRecommendedIds,
+    );
+    for (const r of catalog) {
+      if (r.isCustom || r.track === 'custom') {
+        ids.add(r.id);
+      }
+    }
+    return ids;
+  }, [settings.lockActiveTracks, settings.activeTrackIds, planRecommendedIds, catalog]);
 
+  const planFitById = useMemo(
+    () => new Map(catalog.map((r) => [r.id, getResourcePlanFit(r, settings)])),
+    [catalog, settings],
+  );
+
+  const [localFocusNote, setLocalFocusNote] = useState('');
+  const [localAiRec, setLocalAiRec] = useState<AiSourceAndLessonRecommendation | null>(null);
+  const [localRankingBusy, setLocalRankingBusy] = useState(false);
+
+  const focusNoteValue = aiFocusNote ?? localFocusNote;
+  const setFocusNoteValue = (val: string) => {
+    if (onChangeAiFocusNote) {
+      onChangeAiFocusNote(val);
+    } else {
+      setLocalFocusNote(val);
+    }
+  };
+
+  const effectiveStateForAi = useMemo<AppState>(() => {
+    if (state) return state;
+    return {
+      version: 2,
+      settings,
+      customResources: catalog.filter((r) => r.isCustom || r.track === 'custom'),
+      tasks: tasks ?? [],
+      watchedEpisodes,
+      watchedSegments,
+      quizProgress: {},
+      rescheduleHistory: [],
+      lessonGates,
+      studyTelemetry: {
+        totalActiveSeconds: 0,
+        byDateSeconds: {},
+        byBucketSeconds: {
+          lessons: 0,
+          video_books: 0,
+          quizzes: 0,
+          speaking: 0,
+          typing: 0,
+          ai_tutor: 0,
+          general: 0,
+        },
+        sessionsCount: 0,
+        lastActiveDate: settings.currentDate,
+        activeDates: [],
+        readBookIds,
+        completedVideoIds: [],
+        postVideoChecks,
+      },
+      updatedAt: new Date().toISOString(),
+    };
+  }, [
+    state,
+    settings,
+    catalog,
+    tasks,
+    watchedEpisodes,
+    watchedSegments,
+    lessonGates,
+    readBookIds,
+    postVideoChecks,
+  ]);
+
+  const fallbackAiRec = useMemo(
+    () =>
+      buildLocalAiSourceAndLessonRecommendation(
+        effectiveStateForAi,
+        focusNoteValue.trim() || undefined,
+        catalog,
+        CURATED_EXTERNAL_CHANNELS,
+      ),
+    [effectiveStateForAi, focusNoteValue, catalog],
+  );
+  const effectiveAiRec = aiRecommendation ?? localAiRec ?? fallbackAiRec;
+  const rankingBusy = isRankingSources || localRankingBusy;
+
+  const aiRankedVideoById = useMemo(
+    () => new Map(effectiveAiRec.rankedVideoSources.map((v) => [v.resourceId, v])),
+    [effectiveAiRec.rankedVideoSources],
+  );
+  const aiRankedChannelById = useMemo(
+    () => new Map(effectiveAiRec.rankedExternalChannels.map((c) => [c.channelId, c])),
+    [effectiveAiRec.rankedExternalChannels],
+  );
+
+  const resolvedResourceId =
+    activeResourceId ??
+    activeTask?.resourceId ??
+    planRecommendedIds[0] ??
+    catalog[0]?.id ??
+    '';
+
+  const userPickedResourceRef = useRef(false);
   const [internalResourceId, setInternalResourceId] = useState<string>(resolvedResourceId);
   const [previewResource, setPreviewResource] = useState<VideoResource | null>(null);
-  const [trackFilter, setTrackFilter] = useState<TrackFilter>('all');
+  const [trackFilter, setTrackFilter] = useState<TrackFilter>('my_plan');
+  const [sortByPlan, setSortByPlan] = useState<boolean>(true);
+  const [externalChannelsMode, setExternalChannelsMode] = useState<'my_plan' | 'all'>('my_plan');
+  const [externalKindFilter, setExternalKindFilter] =
+    useState<ExternalChannelKindFilter>('all');
   const [cefrVideoFilter, setCefrVideoFilter] = useState<'all' | CefrLevel>('all');
   const [nativeConversationOnly, setNativeConversationOnly] = useState(false);
   const [libraryTab, setLibraryTab] = useState<'videos' | 'books'>('videos');
   const [bookCefrFilter, setBookCefrFilter] = useState<'all' | CefrLevel | 'A0-B1'>('all');
+  const [bookPlanOnly, setBookPlanOnly] = useState(false);
+  const [pendingTargetJump, setPendingTargetJump] = useState<{
+    resourceId: string;
+    episodeIndex?: number;
+    segmentId?: string;
+  } | null>(null);
   const [videoCompAnswers, setVideoCompAnswers] = useState<Record<string, number>>({});
   const [videoCompSummary, setVideoCompSummary] = useState('');
   const [videoCompBusy, setVideoCompBusy] = useState(false);
@@ -334,16 +495,31 @@ export function YouTubeStudio({
   const [studioCheckpointAnswers, setStudioCheckpointAnswers] = useState<Record<string, number>>({});
   const [passedStudioCheckpoints, setPassedStudioCheckpoints] = useState<string[]>([]);
 
-  // Sync external activeResourceId or activeTask
+  // Sync external activeResourceId or activeTask, or adapt default when plan changes
   useEffect(() => {
     if (activeResourceId) {
       setInternalResourceId(activeResourceId);
       setPreviewResource(null);
+      if (initialEpisodeIndex !== undefined || initialSegmentId) {
+        setPendingTargetJump({
+          resourceId: activeResourceId,
+          episodeIndex: initialEpisodeIndex,
+          segmentId: initialSegmentId,
+        });
+      }
     } else if (activeTask?.resourceId) {
       setInternalResourceId(activeTask.resourceId);
       setPreviewResource(null);
+    } else if (!userPickedResourceRef.current && planRecommendedIds[0]) {
+      setInternalResourceId(planRecommendedIds[0]);
     }
-  }, [activeResourceId, activeTask?.resourceId]);
+  }, [
+    activeResourceId,
+    activeTask?.resourceId,
+    initialEpisodeIndex,
+    initialSegmentId,
+    planRecommendedIds,
+  ]);
 
   const activeResource: VideoResource | undefined = useMemo(() => {
     if (previewResource) return previewResource;
@@ -424,11 +600,25 @@ export function YouTubeStudio({
   const [selectedEpisodeIndex, setSelectedEpisodeIndex] = useState<number | null>(null);
   const [showAllPlaylistEpisodes, setShowAllPlaylistEpisodes] = useState(false);
 
-  // Reset selected episode when resource or range changes
+  // Reset selected episode when resource or range changes (unless a pending jump targets this resource)
   useEffect(() => {
     if (!activeResource || activeResource.kind !== 'playlist') {
       setSelectedEpisodeIndex(null);
       return;
+    }
+    if (
+      pendingTargetJump &&
+      pendingTargetJump.resourceId === activeResource.id &&
+      pendingTargetJump.episodeIndex !== undefined
+    ) {
+      const targetEp = activeResource.episodes?.find(
+        (ep) => ep.index === pendingTargetJump.episodeIndex,
+      );
+      if (targetEp) {
+        setSelectedEpisodeIndex(targetEp.index);
+        setPendingTargetJump(null);
+        return;
+      }
     }
     const watched = new Set(watchedEpisodes[activeResource.id] ?? []);
     const firstUnwatched =
@@ -436,7 +626,12 @@ export function YouTubeStudio({
       activeEpisodes[0] ??
       activeResource.episodes?.[0];
     setSelectedEpisodeIndex(firstUnwatched ? firstUnwatched.index : null);
-  }, [activeResource?.id, effectivePlaylistRange?.startEpisode, effectivePlaylistRange?.endEpisode]);
+  }, [
+    activeResource?.id,
+    effectivePlaylistRange?.startEpisode,
+    effectivePlaylistRange?.endEpisode,
+    pendingTargetJump,
+  ]);
 
   const currentEpisode: PlaylistEpisode | undefined = useMemo(() => {
     if (!activeResource || activeResource.kind !== 'playlist') return undefined;
@@ -454,8 +649,28 @@ export function YouTubeStudio({
   );
 
   useEffect(() => {
+    if (
+      activeResource?.kind === 'video' &&
+      pendingTargetJump &&
+      pendingTargetJump.resourceId === activeResource.id &&
+      pendingTargetJump.segmentId
+    ) {
+      const seg = activeResource.segments?.find(
+        (s) => s.id === pendingTargetJump.segmentId,
+      );
+      if (seg) {
+        setTaskScopedTimeRange({
+          startSec: seg.startSec,
+          endSec: seg.endSec,
+          segmentId: seg.id,
+          titleAr: seg.titleAr,
+        });
+        setPendingTargetJump(null);
+        return;
+      }
+    }
     setTaskScopedTimeRange(activeTask?.videoSegment);
-  }, [activeTask?.id]);
+  }, [activeTask?.id, activeResource, pendingTargetJump]);
 
   const effectiveTimeRange: VideoTimeRange | undefined = useMemo(() => {
     if (!activeResource || activeResource.kind !== 'video') return undefined;
@@ -511,8 +726,10 @@ export function YouTubeStudio({
   ]);
 
   const filteredCatalog = useMemo(() => {
-    return catalog.filter((res) => {
-      if (trackFilter === 'recommended') {
+    const matched = catalog.filter((res) => {
+      if (trackFilter === 'my_plan') {
+        if (!myPlanResourceSet.has(res.id)) return false;
+      } else if (trackFilter === 'recommended') {
         if (res.track === 'optional' || res.isCustom || res.track === 'custom') return false;
       } else if (trackFilter === 'optional') {
         if (res.track !== 'optional') return false;
@@ -530,7 +747,78 @@ export function YouTubeStudio({
 
       return true;
     });
-  }, [catalog, trackFilter, cefrVideoFilter, nativeConversationOnly]);
+
+    if (!sortByPlan && trackFilter !== 'my_plan') {
+      return matched;
+    }
+
+    return [...matched].sort((a, b) => {
+      const aiA = aiRankedVideoById.get(a.id);
+      const aiB = aiRankedVideoById.get(b.id);
+      if (aiA && aiB && aiA.rank !== aiB.rank) return aiA.rank - aiB.rank;
+      const scoreA = aiA?.score ?? planFitById.get(a.id)?.score ?? 0;
+      const scoreB = aiB?.score ?? planFitById.get(b.id)?.score ?? 0;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return a.id.localeCompare(b.id);
+    });
+  }, [
+    catalog,
+    trackFilter,
+    myPlanResourceSet,
+    cefrVideoFilter,
+    nativeConversationOnly,
+    sortByPlan,
+    aiRankedVideoById,
+    planFitById,
+  ]);
+
+  const externalChannelsView = useMemo(() => {
+    const channelMetaById = new Map<string, CuratedExternalChannel>(
+      CURATED_EXTERNAL_CHANNELS.map((c) => [c.id, c]),
+    );
+    const goal = settings.learningGoal;
+    const rankedList = effectiveAiRec.rankedExternalChannels
+      .map((ranked) => {
+        const meta = channelMetaById.get(ranked.channelId);
+        return meta ? { ranked, meta } : null;
+      })
+      .filter(
+        (
+          entry,
+        ): entry is {
+          ranked: AiSourceAndLessonRecommendation['rankedExternalChannels'][number];
+          meta: CuratedExternalChannel;
+        } => Boolean(entry),
+      );
+
+    const byKind =
+      externalKindFilter === 'all'
+        ? rankedList
+        : rankedList.filter((item) => item.ranked.kind === externalKindFilter);
+
+    const planMatchedOnly = byKind.filter(
+      ({ ranked, meta }, idx) =>
+        meta.bestForPlans?.includes(goal) ||
+        meta.learningGoals?.includes(goal) ||
+        (meta.planPriorityByGoal?.[goal] ?? 0) >= 82 ||
+        ranked.score >= 78 ||
+        idx < 8,
+    );
+
+    return {
+      totalCount: byKind.length,
+      planMatchedCount: planMatchedOnly.length,
+      visible:
+        externalChannelsMode === 'my_plan'
+          ? planMatchedOnly.slice(0, 10)
+          : byKind,
+    };
+  }, [
+    effectiveAiRec.rankedExternalChannels,
+    settings.learningGoal,
+    externalKindFilter,
+    externalChannelsMode,
+  ]);
 
   const linkedQuiz = useMemo(() => {
     if (!activeResource) return undefined;
@@ -624,11 +912,57 @@ export function YouTubeStudio({
       effectivePlaylistRange.selectedEpisodes.length > 0,
   );
 
-  const handleSelectResource = (id: string) => {
+  const handleSelectResource = (
+    id: string,
+    opts?: { episodeIndex?: number; segmentId?: string },
+  ) => {
+    userPickedResourceRef.current = true;
     setPreviewResource(null);
     setInternalResourceId(id);
     setActionBannerAr(null);
+    if (opts?.episodeIndex !== undefined || opts?.segmentId) {
+      setPendingTargetJump({
+        resourceId: id,
+        episodeIndex: opts.episodeIndex,
+        segmentId: opts.segmentId,
+      });
+    }
     onSelectResource?.(id);
+  };
+
+  const handleRunAiSourceRanking = async (customNoteOverride?: string) => {
+    if (rankingBusy) return;
+    const noteText =
+      typeof customNoteOverride === 'string' ? customNoteOverride : focusNoteValue;
+    let nextRec: AiSourceAndLessonRecommendation;
+    if (onRankSourcesWithAi) {
+      nextRec = await onRankSourcesWithAi(noteText);
+    } else {
+      setLocalRankingBusy(true);
+      try {
+        nextRec = await rankSourcesAndPickNextLessonWithAi({
+          state: effectiveStateForAi,
+          userFocusNoteAr: noteText.trim() || undefined,
+          resources: catalog,
+          externalChannels: CURATED_EXTERNAL_CHANNELS,
+        });
+        setLocalAiRec(nextRec);
+      } finally {
+        setLocalRankingBusy(false);
+      }
+    }
+    setSortByPlan(true);
+    playFeedbackTone('success', settings.audio?.soundEffects);
+    if (nextRec.topVideoResourceId) {
+      handleSelectResource(nextRec.topVideoResourceId, {
+        episodeIndex: nextRec.topVideoEpisodeIndex,
+        segmentId: nextRec.topVideoSegmentId,
+      });
+      const topVid = catalog.find((r) => r.id === nextRec.topVideoResourceId);
+      setActionBannerAr(
+        `رتّب المعلم الذكي المصادر حسب خطتك واختار «${topVid?.titleAr ?? nextRec.topVideoResourceId}» والدرس #${nextRec.nextLesson.orderIndex}.`,
+      );
+    }
   };
 
   const handleApplyPlaylistRange = (nextStart: number, nextEnd: number) => {
@@ -858,11 +1192,26 @@ export function YouTubeStudio({
   const readBooksSet = new Set(readBookIds);
   const visibleBooks = useMemo(
     () =>
-      bookCefrFilter === 'all'
-        ? FREE_ENGLISH_BOOKS_LIBRARY
-        : FREE_ENGLISH_BOOKS_LIBRARY.filter((b) => b.cefrLevel === bookCefrFilter),
-    [bookCefrFilter],
+      filterFreeBooksLibrary({
+        cefrLevel: bookCefrFilter,
+        learningGoal: bookPlanOnly ? settings.learningGoal : 'all',
+      }),
+    [bookCefrFilter, bookPlanOnly, settings.learningGoal],
   );
+  const goalMeta =
+    LEARNING_GOAL_METADATA[settings.learningGoal] ?? LEARNING_GOAL_METADATA.daily_fluency;
+  const levelMeta =
+    ENGLISH_LEVEL_METADATA[settings.currentLevel] ?? ENGLISH_LEVEL_METADATA['A1-A2'];
+  const paceMeta =
+    PACE_PRESETS[settings.pacePreset ?? 'balanced'] ?? PACE_PRESETS.balanced;
+  const aiPickedLessonObj = getLessonById(effectiveAiRec.nextLesson.lessonId);
+  const aiTopVideoObj = catalog.find((r) => r.id === effectiveAiRec.topVideoResourceId);
+  const aiTopVideoRank = aiRankedVideoById.get(effectiveAiRec.topVideoResourceId);
+  const aiTopChannelObj = CURATED_EXTERNAL_CHANNELS.find(
+    (c) => c.id === effectiveAiRec.topExternalChannelId,
+  );
+  const aiTopChannelRank = aiRankedChannelById.get(effectiveAiRec.topExternalChannelId);
+  const myPlanCatalogCount = catalog.filter((r) => myPlanResourceSet.has(r.id)).length;
 
   return (
     <section
@@ -959,9 +1308,22 @@ export function YouTubeStudio({
                   </button>
                 ))}
               </div>
-              <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums">
-                مقروء: {readBooksSet.size} / {FREE_ENGLISH_BOOKS_LIBRARY.length}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={bookPlanOnly}
+                  onClick={() => setBookPlanOnly((prev) => !prev)}
+                  className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs py-1.5 px-3 ${
+                    bookPlanOnly ? 'is-selected' : ''
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{bookPlanOnly ? `مصادر خطتي (${goalMeta.shortAr})` : `فلتر خطتي (${goalMeta.shortAr})`}</span>
+                </button>
+                <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums">
+                  مقروء: {readBooksSet.size} / {FREE_ENGLISH_BOOKS_LIBRARY.length}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -1025,24 +1387,303 @@ export function YouTubeStudio({
           </div>
         ) : (
           <>
-            {/* Curated Diverse External Channels Strip */}
-            <div className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3.5 space-y-2">
-              <p className="text-xs font-extrabold text-ink">
-                قنوات ومصادر فيديو عالمية يرشّح منها المعلم (غير مقيد بقائمة واحدة):
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {CURATED_EXTERNAL_CHANNELS.map((ch) => (
+            {/* Interactive In-App AI Source Ranker & Next Lesson Card */}
+            <div
+              aria-label="المعلم الذكي — ترتيب المصادر واختيار الدرس التالي"
+              className="rounded-2xl border border-primary-border bg-primary-tint/30 p-4 space-y-3.5"
+            >
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>المعلم الذكي · ترتيب المصادر واختيار الدرس التالي</span>
+                    </span>
+                    <span className="studio-badge bg-surface text-ink border-border-hairline">
+                      {goalMeta.shortAr} · <bdi dir="ltr">{settings.currentLevel}</bdi>
+                    </span>
+                    <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px]">
+                      {paceMeta.subtitleAr}
+                    </span>
+                    <span className="studio-badge bg-surface text-primary border-primary-border text-[11px]">
+                      {effectiveAiRec.usedFallback
+                        ? 'ترتيب فوري حسب الخطة والتقدم'
+                        : `توجيه AI (${effectiveAiRec.model})`}
+                    </span>
+                  </div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-ink">
+                    {effectiveAiRec.headlineAr}
+                  </h3>
+                  <p className="text-xs text-ink-muted leading-relaxed">
+                    {effectiveAiRec.summaryAr}
+                  </p>
+                  {effectiveAiRec.weakSpotFocusAr && effectiveAiRec.weakSpotFocusAr.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[11px] font-bold text-ink-muted">نقاط التركيز المرصودة:</span>
+                      {effectiveAiRec.weakSpotFocusAr.map((tag, idx) => (
+                        <span
+                          key={idx}
+                          className="studio-badge bg-warning-tint text-warning-hover border-warning-border text-[10px]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              {/* Custom Goal Note Input + Quick Focus Presets + Re-rank Button */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleRunAiSourceRanking();
+                }}
+                className="space-y-2"
+              >
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={focusNoteValue}
+                    onChange={(e) => setFocusNoteValue(e.target.value)}
+                    aria-label="ملاحظة هدف مخصص للترشيح الذكي في الاستوديو"
+                    placeholder="اكتب هدفاً مخصصاً للترتيب (مثال: عمل وتقنية وذكاء اصطناعي، أو تداول XAUUSD، أو استماع بطيء)..."
+                    className="studio-input min-h-[42px] text-xs sm:text-sm flex-1 bg-surface"
+                  />
+                  <button
+                    type="submit"
+                    disabled={rankingBusy}
+                    className="studio-btn studio-btn-primary min-h-[42px] py-2 px-4 text-xs sm:text-sm shrink-0"
+                  >
+                    {rankingBusy ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+                        <span>جاري الترتيب والاختيار...</span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>أعد الترتيب والاختيار بالـ AI</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    'عمل وتقنية وذكاء اصطناعي AI',
+                    'تداول وأسواق مالية XAUUSD',
+                    'استماع ونطق واضح بطيء',
+                    'محادثات يومية تلقائية',
+                  ].map((presetNote) => (
+                    <button
+                      key={presetNote}
+                      type="button"
+                      onClick={() => {
+                        setFocusNoteValue(presetNote);
+                        void handleRunAiSourceRanking(presetNote);
+                      }}
+                      className="studio-btn min-h-[32px] py-1 px-2.5 text-[11px] bg-surface"
+                    >
+                      {presetNote}
+                    </button>
+                  ))}
+                </div>
+              </form>
+
+              {/* 3 Picked Items with 1-Click Open Buttons */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* 1. Best Next Lesson */}
+                <div className="rounded-xl border border-primary-border bg-surface p-3.5 flex flex-col justify-between gap-2.5">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                      <span className="font-extrabold text-primary">١. الدرس التالي المرشّح</span>
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+                        خطوة {effectiveAiRec.nextLesson.orderIndex} ·{' '}
+                        <bdi dir="ltr">{effectiveAiRec.nextLesson.cefrLevel}</bdi>
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                      {effectiveAiRec.nextLesson.titleAr}
+                    </p>
+                    <p className="text-[11px] text-ink-muted leading-relaxed">
+                      {effectiveAiRec.nextLesson.reasonAr}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenLesson && aiPickedLessonObj) {
+                        onOpenLesson(aiPickedLessonObj, effectiveAiRec.nextLesson.suggestedStep);
+                      } else if (aiPickedLessonObj?.linkedResourceId) {
+                        handleSelectResource(aiPickedLessonObj.linkedResourceId);
+                      }
+                    }}
+                    className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs w-full"
+                  >
+                    <GraduationCap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>افتح الدرس الآن (مرحلة {effectiveAiRec.nextLesson.suggestedStep})</span>
+                  </button>
+                </div>
+
+                {/* 2. Best YouTube Video / Episode */}
+                <div className="rounded-xl border border-border-hairline bg-surface p-3.5 flex flex-col justify-between gap-2.5">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                      <span className="font-extrabold text-primary">٢. أفضل فيديو / قائمة الآن</span>
+                      {aiTopVideoRank ? (
+                        <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+                          {aiTopVideoRank.score}% تطابق
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug line-clamp-2">
+                      {aiTopVideoObj?.titleAr ?? effectiveAiRec.topVideoResourceId}
+                    </p>
+                    <p className="text-[11px] text-ink-muted leading-relaxed">
+                      {aiTopVideoObj?.channel ? `${aiTopVideoObj.channel} · ` : ''}
+                      {effectiveAiRec.topVideoEpisodeIndex
+                        ? `الحلقة #${effectiveAiRec.topVideoEpisodeIndex} · `
+                        : ''}
+                      {effectiveAiRec.topVideoReasonAr}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSelectResource(effectiveAiRec.topVideoResourceId, {
+                        episodeIndex: effectiveAiRec.topVideoEpisodeIndex,
+                        segmentId: effectiveAiRec.topVideoSegmentId,
+                      })
+                    }
+                    className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full"
+                  >
+                    <Play className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                    <span>تشغيل الفيديو المرشح الآن</span>
+                  </button>
+                </div>
+
+                {/* 3. Best External Platform */}
+                <div className="rounded-xl border border-border-hairline bg-surface p-3.5 flex flex-col justify-between gap-2.5">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                      <span className="font-extrabold text-primary">٣. أفضل منصة مجانية الآن</span>
+                      {aiTopChannelRank ? (
+                        <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+                          {aiTopChannelRank.score}%
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                      <bdi dir="ltr">{aiTopChannelObj?.name ?? effectiveAiRec.topExternalChannelId}</bdi>
+                    </p>
+                    <p className="text-[11px] text-ink-muted leading-relaxed">
+                      {effectiveAiRec.topExternalChannelReasonAr}
+                    </p>
+                  </div>
+                  {aiTopChannelObj ? (
+                    <a
+                      href={aiTopChannelObj.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                      <span>فتح المنصة الخارجية الآن</span>
+                    </a>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            {/* Dynamic Plan-Filtered Curated Diverse External Channels & Platforms Strip */}
+            <div
+              aria-label="منصات وقنوات عالمية مفلترة حسب خطتك"
+              className="rounded-xl border border-border-hairline bg-surface-muted/40 p-3.5 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-xs sm:text-sm font-extrabold text-ink">
+                    منصات وقنوات عالمية مرتبة لخطتك ({goalMeta.shortAr} · {levelMeta.labelAr})
+                  </p>
+                  <p className="text-[11px] text-ink-muted">
+                    تتغير المنصات المبرزة تلقائياً عند تغيير خطتك أو إعادة الترتيب بالـ AI.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={externalChannelsMode === 'my_plan'}
+                    onClick={() => setExternalChannelsMode('my_plan')}
+                    className={`studio-btn min-h-[34px] py-1 px-2.5 text-[11px] ${
+                      externalChannelsMode === 'my_plan' ? 'is-selected' : 'bg-surface'
+                    }`}
+                  >
+                    الأنسب لخطتي الآن ({externalChannelsView.planMatchedCount})
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={externalChannelsMode === 'all'}
+                    onClick={() => setExternalChannelsMode('all')}
+                    className={`studio-btn min-h-[34px] py-1 px-2.5 text-[11px] ${
+                      externalChannelsMode === 'all' ? 'is-selected' : 'bg-surface'
+                    }`}
+                  >
+                    كل المنصات ({externalChannelsView.totalCount})
+                  </button>
+                  {(
+                    [
+                      { id: 'all', label: 'الكل' },
+                      { id: 'youtube', label: 'يوتيوب' },
+                      { id: 'platform', label: 'منصات' },
+                      { id: 'podcast', label: 'بودكاست' },
+                    ] as const
+                  ).map((k) => (
+                    <button
+                      key={k.id}
+                      type="button"
+                      aria-pressed={externalKindFilter === k.id}
+                      onClick={() => setExternalKindFilter(k.id)}
+                      className={`studio-btn min-h-[34px] py-1 px-2.5 text-[11px] ${
+                        externalKindFilter === k.id ? 'is-selected' : 'bg-surface'
+                      }`}
+                    >
+                      {k.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                {externalChannelsView.visible.map(({ ranked, meta }, idx) => (
                   <a
-                    key={ch.id}
-                    href={ch.url}
+                    key={meta.id}
+                    href={meta.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title={`${ch.accentLabelAr} — ${ch.focusAr}`}
-                    className="studio-btn min-h-[40px] py-1.5 px-3 text-xs"
+                    title={`${meta.accentLabelAr} — ${meta.focusAr}`}
+                    className={`studio-card studio-card-interactive p-2.5 text-start flex flex-col justify-between gap-1.5 bg-surface ${
+                      idx === 0 ? 'border-primary ring-1 ring-primary/25' : ''
+                    }`}
                   >
-                    <bdi dir="ltr">{ch.name}</bdi>
-                    <span className="text-ink-muted">({ch.levelRangeAr})</span>
-                    <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+                        #{ranked.rank} · {ranked.score}%
+                      </span>
+                      <span className="text-ink-muted font-bold">
+                        {EXTERNAL_KIND_LABELS[ranked.kind]}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs font-extrabold text-ink truncate flex items-center justify-between gap-1">
+                        <bdi dir="ltr" className="truncate">{meta.name}</bdi>
+                        <ExternalLink className="h-3 w-3 text-primary shrink-0" aria-hidden="true" />
+                      </p>
+                      <p className="text-[11px] text-ink-muted truncate">
+                        <bdi dir="ltr">{meta.levelRangeAr}</bdi> · {meta.accentLabelAr}
+                      </p>
+                    </div>
                   </a>
                 ))}
               </div>
@@ -1140,37 +1781,52 @@ export function YouTubeStudio({
         </div>
 
         {/* Filter pills */}
-        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="تصفية مسارات الفيديو">
-          {(
-            [
-              { id: 'all', label: `الكل (${catalog.length})` },
-              {
-                id: 'recommended',
-                label: `الخطة الذهبية الموصى بها (${catalog.filter((r) => r.track !== 'optional' && !r.isCustom && r.track !== 'custom').length})`,
-              },
-              {
-                id: 'optional',
-                label: `مسارات التأسيس الاختيارية (${catalog.filter((r) => r.track === 'optional').length})`,
-              },
-              {
-                id: 'custom',
-                label: `مواردي المضافة (${catalog.filter((r) => r.isCustom || r.track === 'custom').length})`,
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={trackFilter === tab.id}
-              onClick={() => setTrackFilter(tab.id)}
-              className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm py-1.5 px-3.5 ${
-                trackFilter === tab.id ? 'is-selected' : ''
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="تصفية مسارات الفيديو">
+            {(
+              [
+                { id: 'my_plan', label: `مصادر خطتي الآن (${myPlanCatalogCount})` },
+                { id: 'all', label: `الكل (${catalog.length})` },
+                {
+                  id: 'recommended',
+                  label: `الخطة الذهبية الموصى بها (${catalog.filter((r) => r.track !== 'optional' && !r.isCustom && r.track !== 'custom').length})`,
+                },
+                {
+                  id: 'optional',
+                  label: `مسارات متخصصة واختيارية (${catalog.filter((r) => r.track === 'optional').length})`,
+                },
+                {
+                  id: 'custom',
+                  label: `مواردي المضافة (${catalog.filter((r) => r.isCustom || r.track === 'custom').length})`,
+                },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={trackFilter === tab.id}
+                onClick={() => setTrackFilter(tab.id)}
+                className={`studio-btn min-h-[44px] sm:min-h-[40px] text-xs sm:text-sm py-1.5 px-3.5 ${
+                  trackFilter === tab.id ? 'is-selected' : ''
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            aria-pressed={sortByPlan}
+            onClick={() => setSortByPlan((prev) => !prev)}
+            className={`studio-btn min-h-[40px] text-xs py-1.5 px-3 ${
+              sortByPlan ? 'is-selected' : ''
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{sortByPlan ? 'مرتّب حسب خطتي والـ AI' : 'ترتيب الفهرس الافتراضي'}</span>
+          </button>
         </div>
 
         {/* Horizontal resource cards strip */}
@@ -1183,13 +1839,17 @@ export function YouTubeStudio({
             filteredCatalog.map((res) => {
               const selected = !previewResource && activeResource.id === res.id;
               const resLevel = resolveVideoCefrLevel(res);
+              const fit = planFitById.get(res.id);
+              const aiRank = aiRankedVideoById.get(res.id);
+              const displayScore = aiRank?.score ?? fit?.score ?? 0;
+              const isInMyPlan = planRecommendedSet.has(res.id);
               return (
                 <button
                   key={res.id}
                   type="button"
                   onClick={() => handleSelectResource(res.id)}
                   aria-pressed={selected}
-                  className={`studio-card studio-card-interactive shrink-0 w-[16.5rem] sm:w-64 min-h-[126px] p-3.5 text-start flex flex-col justify-between gap-2 ${
+                  className={`studio-card studio-card-interactive shrink-0 w-[16.5rem] sm:w-64 min-h-[132px] p-3.5 text-start flex flex-col justify-between gap-2 ${
                     selected ? 'is-selected ring-2 ring-primary/25' : ''
                   }`}
                 >
@@ -1208,6 +1868,14 @@ export function YouTubeStudio({
                       >
                         <bdi dir="ltr">{resLevel}</bdi>
                       </span>
+                      <span className="studio-badge bg-primary-tint text-primary border-primary-border text-[10px] tabular-nums">
+                        {displayScore}%
+                      </span>
+                      {isInMyPlan ? (
+                        <span className="studio-badge bg-success-tint text-success border-success-border text-[10px]">
+                          لخطتك
+                        </span>
+                      ) : null}
                       {res.nativeConversationTier ? (
                         <span className="studio-badge bg-primary-tint/70 text-primary border-primary-border text-[10px]">
                           محادثة أجانب

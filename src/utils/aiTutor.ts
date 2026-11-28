@@ -11,9 +11,13 @@ import {
   summarizeApiKeyPool,
 } from '@/data/aiProviders';
 import {
+  CURRICULUM_RESOURCES,
   ENGLISH_LEVEL_METADATA,
   LEARNING_GOAL_METADATA,
+  getSelectedEpisodes,
 } from '@/data/curriculum';
+import { CURATED_EXTERNAL_CHANNELS } from '@/data/learningLibrary';
+import { INTERACTIVE_LESSONS, getLessonById } from '@/data/lessons';
 import { QUIZZES } from '@/data/quizzes';
 import {
   diagnosePronunciationIssues,
@@ -23,21 +27,31 @@ import {
 import {
   analyzeWeakSpots,
   getLearnerProgressReport,
+  getResourcePlanFit,
   getScheduleMetrics,
+  isLessonUnlocked,
 } from '@/utils/scheduler';
 import type {
   AiBrainPlanDecision,
   AiBrainTaskSpec,
   AiChatMessage,
   AiLessonVerification,
+  AiNextLessonPick,
   AiProviderId,
+  AiRankedExternalPlatform,
+  AiRankedVideoSource,
+  AiSourceAndLessonRecommendation,
   AiTutorMode,
   AiTutorSettings,
   AppState,
+  CefrLevel,
+  CuratedExternalChannel,
   DailyMood,
   DetailedPronunciationDiagnosis,
   InteractiveLesson,
   LearnerMemoryProfile,
+  LearningGoal,
+  RankSourcesAndPickNextLessonOptions,
   StudyTask,
   TaskPriority,
   TimeSlot,
@@ -2723,6 +2737,953 @@ export async function evaluatePostVideoUnderstandingWithAi(
   }
 
   return localFallback;
+}
+
+const TUTOR_EMOJI_STRIP_RE =
+  /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}\uFE0F\u200D\u20E3]/gu;
+
+function cleanCoachOutputText(raw: string): string {
+  return redactClientSecrets(raw)
+    .replace(TUTOR_EMOJI_STRIP_RE, '')
+    .replace(/\uFFFD/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const CEFR_ORDER_LIST: CefrLevel[] = ['A0', 'A1', 'A2', 'B1', 'B2', 'C1'];
+
+function inferChannelCefrLevels(channel: CuratedExternalChannel): CefrLevel[] {
+  if (channel.cefrLevels && channel.cefrLevels.length > 0) {
+    return channel.cefrLevels;
+  }
+  const upper = (channel.levelRangeAr || '').toUpperCase();
+  const matches = upper.match(/\b(A0|A1|A2|B1|B2|C1)\b/g);
+  if (!matches || matches.length === 0) {
+    return ['A1', 'A2', 'B1'];
+  }
+  const indices = matches.map((m) => CEFR_ORDER_LIST.indexOf(m as CefrLevel)).filter((i) => i >= 0);
+  const minIdx = Math.min(...indices);
+  const maxIdx = Math.max(...indices);
+  return CEFR_ORDER_LIST.slice(minIdx, maxIdx + 1);
+}
+
+const FALLBACK_CHANNEL_GOAL_SCORES: Record<string, Partial<Record<LearningGoal, number>>> = {
+  'chan-bbc': { listening_speaking: 92, general_foundation: 84, work_career: 82, daily_fluency: 78 },
+  'chan-voa': { general_foundation: 92, listening_speaking: 88, daily_fluency: 80, work_career: 70 },
+  'chan-rachel': { listening_speaking: 94, general_foundation: 80, daily_fluency: 76, work_career: 68 },
+  'chan-lucy': { work_career: 88, daily_fluency: 84, listening_speaking: 82, general_foundation: 74 },
+  'chan-vanessa': { daily_fluency: 96, listening_speaking: 88, general_foundation: 76, work_career: 66 },
+  'chan-mmmenglish': { daily_fluency: 92, listening_speaking: 88, work_career: 78, general_foundation: 72 },
+  'chan-bob': { daily_fluency: 88, general_foundation: 80, listening_speaking: 82, work_career: 62 },
+  'chan-engvid': { work_career: 94, general_foundation: 90, listening_speaking: 72, daily_fluency: 74 },
+  'chan-zamerican': { general_foundation: 98, daily_fluency: 84, listening_speaking: 78, work_career: 64 },
+  'chan-easy-english': { listening_speaking: 93, daily_fluency: 92, work_career: 76, general_foundation: 70 },
+  'chan-all-ears': { work_career: 92, daily_fluency: 90, listening_speaking: 90, general_foundation: 60 },
+  'chan-luke-podcast': { listening_speaking: 90, daily_fluency: 88, work_career: 78, general_foundation: 54 },
+  'chan-tv-series': { listening_speaking: 91, daily_fluency: 88, work_career: 72, general_foundation: 58 },
+  'chan-teacher-mike': { daily_fluency: 88, listening_speaking: 86, general_foundation: 74, work_career: 68 },
+  'chan-reallife': { listening_speaking: 90, work_career: 84, daily_fluency: 88, general_foundation: 62 },
+  'chan-ted': { work_career: 95, listening_speaking: 86, daily_fluency: 76, general_foundation: 64 },
+};
+
+const LEVEL_TO_TARGET_CEFR: Record<AppState['settings']['currentLevel'], { primary: CefrLevel[]; secondary: CefrLevel[] }> = {
+  'A1-A2': { primary: ['A0', 'A1'], secondary: ['A2'] },
+  'A2-B1': { primary: ['A1', 'A2', 'B1'], secondary: ['A0', 'B2'] },
+  'B1-B2': { primary: ['B1', 'B2'], secondary: ['A2', 'C1'] },
+  'B2-C1': { primary: ['B2', 'C1'], secondary: ['B1'] },
+};
+
+interface FocusKeywordIntent {
+  wantsTrading: boolean;
+  wantsAi: boolean;
+  wantsProgramming: boolean;
+  wantsNetworking: boolean;
+  wantsPronunciation: boolean;
+  wantsListening: boolean;
+  wantsGrammar: boolean;
+  wantsConversation: boolean;
+  wantsQuick: boolean;
+}
+
+function parseFocusIntent(note?: string): FocusKeywordIntent {
+  const text = (note ?? '').trim().toLowerCase();
+  return {
+    wantsTrading: /تداول|ذهب|xau|gold|smc|سيولة|drawdown|trading|percent|نسب|أرقام/.test(text),
+    wantsAi: /\bai\b|ذكاء|prompt|llm|rag|agent|model|موديل/.test(text),
+    wantsProgramming: /برمج|كود|python|fastapi|react|typescript|sql|api|git|dev/.test(text),
+    wantsNetworking: /شبك|سيرفر|linux|docker|nginx|cloudflare|vps|ssh|firewall|network/.test(text),
+    wantsPronunciation: /نطق|صوتيات|مخارج|أصوات|phonetic|pronun|accent|rachel|tim|youglish/.test(text),
+    wantsListening: /استماع|سماع|أذن|بودكاست|podcast|listen|سريع|bbc|easy english|all ears/.test(text),
+    wantsGrammar: /قواعد|تأسيس|حروف|مبتدئ|grammar|foundation|مراد|zamerican|طليق/.test(text),
+    wantsConversation: /محادث|تحدث|طلاقة|حوار|سفر|مطار|شغل|speak|conversation|daily/.test(text),
+    wantsQuick: /خفيف|سريع|قصير|مختصر|تعبان|quick|short|light/.test(text),
+  };
+}
+
+function scoreFocusMatchForText(haystack: string, intent: FocusKeywordIntent): number {
+  const hay = haystack.toLowerCase();
+  let bonus = 0;
+  if (
+    intent.wantsTrading &&
+    /(?:^|[\s،,.;:()"'«»\-/]|ال)(?:تداول|ذهب|صفقات|سيولة|مخاطر|أسواق|xauusd|trading|gold|drawdown|market|percentages)/i.test(
+      hay,
+    )
+  ) {
+    bonus += 26;
+  }
+  if (
+    intent.wantsAi &&
+    /(?:^|[\s،,.;:()"'«»\-/]|ال)(?:ai|ذكاء\s+اصطناعي|artificial\s+intelligence|prompt|llm|ted)/i.test(
+      hay,
+    )
+  ) {
+    bonus += 26;
+  }
+  if (
+    intent.wantsProgramming &&
+    /(?:^|[\s،,.;:()"'«»\-/]|ال)(?:برمجة|مطورين|developer|software|api|code|fastapi|python|react)/i.test(
+      hay,
+    )
+  ) {
+    bonus += 26;
+  }
+  if (
+    intent.wantsNetworking &&
+    /(?:^|[\s،,.;:()"'«»\-/]|ال)(?:شبكات|سيرفرات|network|networking|vps|linux|docker|nginx|cloudflare)/i.test(
+      hay,
+    )
+  ) {
+    bonus += 26;
+  }
+  if (
+    intent.wantsPronunciation &&
+    /صوتيات|نطق|مخارج|phonetic|pronunciation|rachel|tim|44|lucy|youglish|forvo|speechling/.test(
+      hay,
+    )
+  ) {
+    bonus += 22;
+  }
+  if (
+    intent.wantsListening &&
+    /استماع|بودكاست|listening|podcast|bbc|easy english|all ears|luke|tv series|voa|elllo|randall/.test(
+      hay,
+    )
+  ) {
+    bonus += 20;
+  }
+  if (
+    intent.wantsGrammar &&
+    /قواعد|تأسيس|حروف|grammar|foundation|taleek|zamerican|مراد|murad|yaghi|engvid/.test(hay)
+  ) {
+    bonus += 20;
+  }
+  if (
+    intent.wantsConversation &&
+    /محادث|تحدث|طلاقة|حوار|conversation|shadow|vanessa|mmmenglish|bob|cozy|easy english/.test(
+      hay,
+    )
+  ) {
+    bonus += 20;
+  }
+  return Math.min(30, bonus);
+}
+
+function pickRecommendedEpisodeOrSegment(
+  resource: VideoResource,
+  state: AppState,
+): { episodeIndex?: number; segmentId?: string } {
+  if (resource.kind === 'playlist' && resource.episodes && resource.episodes.length > 0) {
+    const watched = new Set(state.watchedEpisodes?.[resource.id] ?? []);
+    const selected = getSelectedEpisodes(
+      resource,
+      state.settings.playlistLimits?.[resource.id],
+    );
+    const pool = selected.length > 0 ? selected : resource.episodes;
+    const unwatchedHighYield = pool.find((ep) => !watched.has(ep.index) && ep.isHighYield);
+    const firstUnwatched = pool.find((ep) => !watched.has(ep.index));
+    const fallbackEp = pool[0];
+    return {
+      episodeIndex: (unwatchedHighYield ?? firstUnwatched ?? fallbackEp)?.index,
+    };
+  }
+  if (resource.segments && resource.segments.length > 0) {
+    const watchedSegs = new Set(state.watchedSegments?.[resource.id] ?? []);
+    const levelCenter = state.settings.currentLevel.split('-')[0] ?? 'A1';
+    const levelUnwatched = resource.segments.find(
+      (s) =>
+        !watchedSegs.has(s.id) &&
+        `${s.titleEn ?? ''} ${s.titleAr} ${s.focusTagAr ?? ''}`.toUpperCase().includes(levelCenter),
+    );
+    const firstUnwatched = resource.segments.find((s) => !watchedSegs.has(s.id));
+    return {
+      segmentId: (levelUnwatched ?? firstUnwatched ?? resource.segments[0])?.id,
+    };
+  }
+  return {};
+}
+
+function pickNextLessonLocally(
+  state: AppState,
+  weakFocusLessonIds: string[],
+  weakAreasAr: string[],
+  intent: FocusKeywordIntent,
+): AiNextLessonPick {
+  const ordered = [...INTERACTIVE_LESSONS].sort((a, b) => a.orderIndex - b.orderIndex);
+  const progress = getLearnerProgressReport(state);
+  const frontierLesson =
+    ordered.find((l) => l.orderIndex === progress.unlockedStepNumber) ?? ordered[0];
+  const unlockedPool = ordered.filter((l) => isLessonUnlocked(state, l.orderIndex));
+  const eligibleLessons = unlockedPool.length > 0 ? unlockedPool : [frontierLesson];
+
+  let chosen = frontierLesson;
+  let selectionWhyAr = '';
+
+  const isLessonDone = (lesson: InteractiveLesson): boolean =>
+    Boolean(state.aiVerifiedLessons?.[lesson.id]?.passed) ||
+    Boolean(state.completedLessonIds?.includes(lesson.id));
+  const incompleteEligible = eligibleLessons.filter((l) => !isLessonDone(l));
+  const focusSearchPool =
+    incompleteEligible.length > 0 ? incompleteEligible : eligibleLessons;
+
+  // 1. Check explicit user focus note against incomplete unlocked lessons first
+  const focusCandidate = focusSearchPool.find((lesson) => {
+    const hay = `${lesson.titleAr} ${lesson.titleEn} ${lesson.ruleTitleAr} ${lesson.goalAr}`.toLowerCase();
+    if (intent.wantsPronunciation && (lesson.orderIndex <= 2 || hay.includes('نطق') || hay.includes('حروف'))) {
+      return true;
+    }
+    if (intent.wantsGrammar && (hay.includes('قواعد') || hay.includes('مضارع') || hay.includes('ماضي') || hay.includes('حروف الجر'))) {
+      return true;
+    }
+    if (intent.wantsListening && hay.includes('استماع')) {
+      return true;
+    }
+    if (intent.wantsConversation && (hay.includes('محادث') || hay.includes('تعارف') || hay.includes('مشاوير') || hay.includes('خطط'))) {
+      return true;
+    }
+    return false;
+  });
+
+  // 2. Check weak/failed unlocked lesson needing reinforcement
+  const failedAiLesson = eligibleLessons.find(
+    (l) => state.aiVerifiedLessons?.[l.id]?.passed === false,
+  );
+  const weakUnlockedLesson = eligibleLessons.find((l) =>
+    weakFocusLessonIds.includes(l.id),
+  );
+
+  if (failedAiLesson) {
+    chosen = failedAiLesson;
+    selectionWhyAr = `يحتاج الدرس لإعادة تثبيت بعد محاولة سابقة أقل من 70% (${state.aiVerifiedLessons?.[chosen.id]?.scorePct ?? 0}%) ليفتح لك المسار التالي بثبات.`;
+  } else if (focusCandidate && focusCandidate.id !== frontierLesson.id) {
+    chosen = focusCandidate;
+    selectionWhyAr = `تم اختياره استجابةً لتركيزك المطلوب وضمن الدروس المفتوحة لمستواك الحالي (${chosen.cefrLevel}).`;
+  } else if (
+    weakUnlockedLesson &&
+    weakUnlockedLesson.id !== frontierLesson.id &&
+    weakAreasAr.length > 0
+  ) {
+    chosen = weakUnlockedLesson;
+    selectionWhyAr = `مرتبط مباشرة بنقطة التحسين المرصودة (${weakAreasAr[0]}).`;
+  } else {
+    chosen = frontierLesson;
+    selectionWhyAr =
+      progress.completedStepsCount === 0
+        ? `نقطة الانطلاق الصحيحة لبناء أساسك من الصفر (${chosen.cefrLevel}) حسب خطتك النشطة.`
+        : `الخطوة التالية المفتوحة مباشرة في مسارك المتدرج (${progress.unlockedStepNumber}/${progress.totalStepsCount} · مستوى ${chosen.cefrLevel}).`;
+  }
+
+  const draft = state.lessonDrafts?.[chosen.id];
+  const gate = state.lessonGates?.[chosen.id];
+  const alreadyPassed =
+    Boolean(state.aiVerifiedLessons?.[chosen.id]?.passed) ||
+    Boolean(state.completedLessonIds?.includes(chosen.id));
+
+  let suggestedStep: 1 | 2 | 3 | 4 = 1;
+  let recommendedActionAr = 'ابدأ بفهم القاعدة المبسطة وتدريب ترتيب الجملة والمطابقة الصوتية.';
+  if (alreadyPassed) {
+    suggestedStep = 4;
+    recommendedActionAr = 'راجع التطبيق العملي أو انتقل للاختبار والتحدث الحي لتثبيت الطلاقة.';
+  } else if (!draft?.tapSolved || !draft?.audioMatchSolved) {
+    suggestedStep = 1;
+    recommendedActionAr = 'الخطوة ١: افتح الدرس وتدرّب على المفردات والقاعدة الأساسية.';
+  } else if (!draft?.videoTakeawaysConfirmed && (gate?.videoWatchedPct ?? 0) < 80) {
+    suggestedStep = 2;
+    recommendedActionAr = 'الخطوة ٢: شاهد الفيديو المرشّح وأكّد خلاصات الفهم الثلاث.';
+  } else if (!draft?.dictationSolved || (draft?.practicedPhraseIndices?.length ?? 0) === 0) {
+    suggestedStep = 3;
+    recommendedActionAr = 'الخطوة ٣: انطق جمل الدرس في الميكروفون وأكمل الإملاء السمعي.';
+  } else {
+    suggestedStep = 4;
+    recommendedActionAr = 'الخطوة ٤: أرسل إجابتك للمعلم الذكي لاجتياز بوابة الدرس وفتح الخطوة التالية.';
+  }
+
+  return {
+    lessonId: chosen.id,
+    orderIndex: chosen.orderIndex,
+    titleAr: chosen.titleAr,
+    titleEn: chosen.titleEn,
+    cefrLevel: chosen.cefrLevel,
+    reasonAr: selectionWhyAr,
+    recommendedActionAr,
+    suggestedStep,
+  };
+}
+
+/**
+ * Deterministic local AI source ranker + next lesson picker.
+ * Scores both YouTube `VideoResource`s and `CURATED_EXTERNAL_CHANNELS` using active Plan
+ * (`learningGoal`, `currentLevel`, `dailyHours`) and learner progress/weak spots.
+ */
+export function buildLocalAiSourceAndLessonRecommendation(
+  state: AppState,
+  userFocusNoteAr?: string,
+  resources?: VideoResource[],
+  externalChannels?: CuratedExternalChannel[],
+): AiSourceAndLessonRecommendation {
+  const settings = state.settings;
+  const goal = settings.learningGoal ?? 'daily_fluency';
+  const level = settings.currentLevel ?? 'A1-A2';
+  const dailyHours = settings.dailyHours ?? 3;
+  const goalShort = LEARNING_GOAL_METADATA[goal]?.shortAr ?? goal;
+  const levelLabel = ENGLISH_LEVEL_METADATA[level]?.labelAr ?? level;
+
+  const progress = getLearnerProgressReport(state);
+  const weak = analyzeWeakSpots(state);
+  const intent = parseFocusIntent(userFocusNoteAr);
+  const activeTrackSet = new Set(settings.activeTrackIds ?? []);
+  const watchedEpisodes = state.watchedEpisodes ?? {};
+  const watchedSegments = state.watchedSegments ?? {};
+  const postVideoChecks = state.studyTelemetry?.postVideoChecks ?? {};
+  const completedVideoIds = new Set(state.studyTelemetry?.completedVideoIds ?? []);
+  const pronScores = state.pronunciationScores ?? {};
+  const hasWeakPronunciation = Object.values(pronScores).some(
+    (s) => typeof s === 'number' && Number.isFinite(s) && s < 75,
+  );
+  const weakQuizIds = new Set(
+    Object.entries(state.quizProgress ?? {})
+      .filter(([, qp]) => qp.attemptsCount > 0 && (qp.bestScorePct < 75 || qp.wrongQuestionIds.length > 0))
+      .map(([qid]) => qid),
+  );
+
+  const nextLesson = pickNextLessonLocally(
+    state,
+    weak.focusLessonIds,
+    weak.weakAreasAr,
+    intent,
+  );
+  const chosenLessonObj = getLessonById(nextLesson.lessonId);
+  const nextLessonResourceId = chosenLessonObj?.linkedResourceId;
+
+  // 1. Score all YouTube VideoResources
+  const videoPool = resources ?? [
+    ...CURRICULUM_RESOURCES,
+    ...(state.customResources ?? []),
+  ];
+
+  const scoredVideosRaw = videoPool
+    .map((res) => {
+      const baseFit = getResourcePlanFit(res, settings);
+      let rawScore = baseFit.score * 0.62;
+      const reasons: string[] = [baseFit.reasonAr];
+
+      const watchedEps = watchedEpisodes[res.id] ?? [];
+      const watchedSegs = watchedSegments[res.id] ?? [];
+      const checkRec = postVideoChecks[res.id];
+      const selectedEps =
+        res.kind === 'playlist'
+          ? getSelectedEpisodes(res, settings.playlistLimits?.[res.id])
+          : [];
+      const allEpsDone =
+        res.kind === 'playlist' &&
+        selectedEps.length > 0 &&
+        selectedEps.every((ep) => watchedEps.includes(ep.index));
+      const isFinished =
+        completedVideoIds.has(res.id) || Boolean(checkRec?.passed) || allEpsDone;
+      const isInProgress =
+        !isFinished && (watchedEps.length > 0 || watchedSegs.length > 0);
+
+      if (nextLessonResourceId === res.id) {
+        rawScore += 15;
+        reasons.unshift(`مرتبط مباشرة بدرسك التالي (الخطوة ${nextLesson.orderIndex})`);
+      }
+      if (checkRec && !checkRec.passed) {
+        rawScore += 14;
+        reasons.unshift(`تحتاج لإعادة تثبيت الفهم (${checkRec.scorePct}%)`);
+      } else if (isInProgress) {
+        rawScore += 10;
+        reasons.unshift('جارٍ التقدم فيه حالياً — واصل من حيث توقفت');
+      } else if (isFinished) {
+        rawScore -= 24;
+        reasons.push('مكتمل مسبقاً');
+      }
+
+      if (hasWeakPronunciation && (res.category === 'phonetics' || res.category === 'shadowing')) {
+        rawScore += 11;
+        reasons.push('يعالج نقاط النطق المرصودة');
+      }
+      if (res.linkedQuizId && weakQuizIds.has(res.linkedQuizId)) {
+        rawScore += 12;
+        reasons.push('يدعم مراجعة اختبار يحتاج لتحسين');
+      }
+      if (activeTrackSet.has(res.id)) {
+        rawScore += 4;
+      }
+
+      if (intent.wantsQuick && res.estMinutes <= 20) {
+        rawScore += 10;
+        reasons.push('مدة قصيرة ومريحة');
+      }
+      const focusHay = `${res.id} ${res.titleAr} ${res.titleEn ?? ''} ${res.channel} ${res.category} ${res.descriptionAr} ${(res.tags ?? []).join(' ')}`;
+      const focusBonus = scoreFocusMatchForText(focusHay, intent);
+      if (focusBonus > 0) {
+        rawScore += focusBonus;
+        reasons.unshift('يطابق تركيزك المكتوب مباشرة');
+      }
+
+      if (res.id === 'res-murad-l2-full') {
+        rawScore -= 18;
+      }
+
+      const finalScore = Math.max(5, Math.min(98, Math.round(rawScore)));
+      const matchLevelAr =
+        finalScore >= 80
+          ? 'تطابق ممتاز مع خطتك'
+          : finalScore >= 64
+            ? 'تطابق قوي'
+            : finalScore >= 48
+              ? 'خيار داعم جيد'
+              : 'مورد اختياري إضافي';
+      const pickTarget = pickRecommendedEpisodeOrSegment(res, state);
+
+      return {
+        resourceId: res.id,
+        rawScore,
+        score: finalScore,
+        matchLevelAr,
+        reasonAr: cleanCoachOutputText(reasons.slice(0, 2).join(' · ')),
+        recommendedEpisodeIndex: pickTarget.episodeIndex,
+        recommendedSegmentId: pickTarget.segmentId,
+        cefrLevel: baseFit.cefrLevel,
+        isActiveInPlan: activeTrackSet.has(res.id),
+      };
+    })
+    .sort((a, b) => {
+      if (b.rawScore !== a.rawScore) return b.rawScore - a.rawScore;
+      if (a.isActiveInPlan !== b.isActiveInPlan) return a.isActiveInPlan ? -1 : 1;
+      return a.resourceId.localeCompare(b.resourceId);
+    });
+
+  const rankedVideoSources: AiRankedVideoSource[] = scoredVideosRaw.map(
+    ({ rawScore: _rawScore, ...item }, idx) => ({
+      ...item,
+      rank: idx + 1,
+    }),
+  );
+
+  // 2. Score all CURATED_EXTERNAL_CHANNELS
+  const channelPool: CuratedExternalChannel[] =
+    externalChannels ?? (CURATED_EXTERNAL_CHANNELS as CuratedExternalChannel[]);
+  const levelTargets = LEVEL_TO_TARGET_CEFR[level];
+
+  const scoredChannelsRaw = channelPool
+    .map((ch) => {
+      let goalPts = 22;
+      const explicitGoalPriority = ch.planPriorityByGoal?.[goal];
+      if (typeof explicitGoalPriority === 'number' && Number.isFinite(explicitGoalPriority)) {
+        goalPts = Math.max(0, Math.min(45, Math.round(explicitGoalPriority * 0.45)));
+      } else {
+        const fallbackScore = FALLBACK_CHANNEL_GOAL_SCORES[ch.id]?.[goal];
+        if (typeof fallbackScore === 'number') {
+          goalPts = Math.round(fallbackScore * 0.45);
+        } else if (ch.bestForPlans?.includes(goal)) {
+          goalPts = 40;
+        } else if (ch.learningGoals?.includes(goal)) {
+          goalPts = 33;
+        }
+      }
+
+      const coveredLevels = inferChannelCefrLevels(ch);
+      const hasPrimary = coveredLevels.some((l) => levelTargets.primary.includes(l));
+      const hasSecondary = coveredLevels.some((l) => levelTargets.secondary.includes(l));
+      const levelPts = hasPrimary ? 34 : hasSecondary ? 21 : 6;
+
+      let progressAndNotePts = 6;
+      const chHay = `${ch.id} ${ch.name} ${ch.accentLabelAr} ${ch.focusAr}`;
+      const chLower = chHay.toLowerCase();
+      const chReasons: string[] = [];
+
+      if (hasWeakPronunciation && /rachel|bbc|mmmenglish|lucy|youglish|forvo|speechling|نطق|مخارج/.test(chLower)) {
+        progressAndNotePts += 11;
+        chReasons.push('يدعم تحسين النطق ومخارج الحروف');
+      }
+      if (weakQuizIds.size > 0 && /zamerican|engvid|voa|bbc|elllo|randall/.test(chLower)) {
+        progressAndNotePts += 9;
+        chReasons.push('يساعد في تثبيت القواعد والفهم');
+      }
+      if (dailyHours <= 2 && /bbc|voa|rachel/.test(chLower)) {
+        progressAndNotePts += 5;
+      } else if (dailyHours >= 4 && /luke|all ears|tv series|reallife/.test(chLower)) {
+        progressAndNotePts += 6;
+      }
+
+      const focusBonus = scoreFocusMatchForText(chHay, intent);
+      if (focusBonus > 0) {
+        progressAndNotePts += focusBonus;
+        chReasons.unshift('مطابق تماماً لطلبك المخصص');
+      }
+
+      const totalScore = Math.max(0, Math.min(100, Math.round(goalPts + levelPts + progressAndNotePts)));
+      const kind: AiRankedExternalPlatform['kind'] =
+        ch.kind ??
+        (ch.url.includes('youtube.com')
+          ? ch.id.includes('podcast') || ch.name.toLowerCase().includes('podcast')
+            ? 'podcast'
+            : 'youtube'
+          : 'platform');
+
+      const defaultReason =
+        hasPrimary
+          ? `منصة مثالية لخطة ${goalShort} بمستوى ${ch.levelRangeAr} (${ch.accentLabelAr})`
+          : `مصدر داعم لخطة ${goalShort} (${ch.levelRangeAr})`;
+
+      return {
+        channelId: ch.id,
+        name: ch.name,
+        url: ch.url,
+        score: totalScore,
+        kind,
+        reasonAr: cleanCoachOutputText(
+          chReasons.length > 0 ? `${chReasons[0]} · ${ch.focusAr}` : `${defaultReason} — ${ch.focusAr}`,
+        ),
+      };
+    })
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.channelId.localeCompare(b.channelId);
+    });
+
+  const rankedExternalChannels: AiRankedExternalPlatform[] = scoredChannelsRaw.map(
+    (item, idx) => ({
+      ...item,
+      rank: idx + 1,
+    }),
+  );
+
+  const topVideo = rankedVideoSources[0];
+  const topChannel = rankedExternalChannels[0];
+  const topVideoObj = videoPool.find((v) => v.id === topVideo?.resourceId);
+
+  const headlineAr = cleanCoachOutputText(
+    `ترشيح المعلم الذكي لخطة "${goalShort}" — الخطوة ${nextLesson.orderIndex} (${nextLesson.cefrLevel})`,
+  );
+  const summaryAr = cleanCoachOutputText(
+    `بناءً على خطتك (${goalShort} · ${levelLabel} · ${dailyHours} س/يوم) وتقدمك الحالي (${progress.completedStepsCount}/${progress.totalStepsCount} درساً · نسبة النجاح ${progress.overallSuccessRatePct}%): نوصي بالبدء بالدرس «${nextLesson.titleAr}» مع فيديو «${topVideoObj?.titleAr ?? topVideo?.resourceId ?? ''}» ومنصة «${topChannel?.name ?? ''}».`,
+  );
+  const planFitNoteAr = cleanCoachOutputText(
+    `تم ترتيب ${rankedVideoSources.length} مصدراً مرئياً و ${rankedExternalChannels.length} منصة خارجية حسب خطتك النشطة وتقدمك.`,
+  );
+
+  return {
+    headlineAr,
+    summaryAr,
+    planFitNoteAr,
+    nextLesson,
+    topVideoResourceId: topVideo?.resourceId ?? videoPool[0]?.id ?? '',
+    topVideoEpisodeIndex: topVideo?.recommendedEpisodeIndex,
+    topVideoSegmentId: topVideo?.recommendedSegmentId,
+    topVideoReasonAr: topVideo?.reasonAr ?? 'أعلى مصدر تطابقاً مع خطتك ومستواك الحالي.',
+    topExternalChannelId: topChannel?.channelId ?? channelPool[0]?.id ?? '',
+    topExternalChannelReasonAr: topChannel?.reasonAr ?? 'المنصة الأنسب لهدفك التعليمي الحالي.',
+    rankedVideoSources,
+    rankedExternalChannels,
+    weakSpotFocusAr: weak.weakAreasAr.slice(0, 3).map(cleanCoachOutputText),
+    providerId: 'local',
+    model: 'hossam-coach-v2',
+    usedFallback: true,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Ranks YouTube VideoResources and CURATED_EXTERNAL_CHANNELS and picks Hossam's best next Lesson
+ * via the merged multi-key AI Pool (with strict ID validation and deterministic local fallback).
+ */
+export async function rankSourcesAndPickNextLessonWithAi(
+  options: RankSourcesAndPickNextLessonOptions,
+): Promise<AiSourceAndLessonRecommendation> {
+  const { state, userFocusNoteAr, resources, externalChannels, fetchFn } = options;
+  const videoPool = resources ?? [
+    ...CURRICULUM_RESOURCES,
+    ...(state.customResources ?? []),
+  ];
+  const channelPool: CuratedExternalChannel[] =
+    externalChannels ?? (CURATED_EXTERNAL_CHANNELS as CuratedExternalChannel[]);
+
+  const localFallback = buildLocalAiSourceAndLessonRecommendation(
+    state,
+    userFocusNoteAr,
+    videoPool,
+    channelPool,
+  );
+
+  if (userFocusNoteAr) {
+    const guard = checkClientEducationalGuardrail(userFocusNoteAr);
+    if (!guard.allowed) {
+      return {
+        ...localFallback,
+        summaryAr: cleanCoachOutputText(guard.errorAr ?? localFallback.summaryAr),
+      };
+    }
+  }
+
+  const aiSettings = state.settings.aiTutor ?? DEFAULT_AI_TUTOR_SETTINGS;
+  const configuredProviderId = aiSettings.providerId ?? 'auto';
+  const fetchImpl = fetchFn ?? globalThis.fetch;
+
+  if (configuredProviderId === 'local' || typeof fetchImpl !== 'function') {
+    return localFallback;
+  }
+
+  const progress = getLearnerProgressReport(state);
+  const weak = analyzeWeakSpots(state);
+  const videoById = new Map(videoPool.map((v) => [v.id, v]));
+  const channelById = new Map(channelPool.map((c) => [c.id, c]));
+  const lessonById = new Map(INTERACTIVE_LESSONS.map((l) => [l.id, l]));
+
+  const candidateLessons = INTERACTIVE_LESSONS.filter((l) =>
+    isLessonUnlocked(state, l.orderIndex),
+  ).map((l) => `${l.id} (#${l.orderIndex} ${l.cefrLevel}): ${l.titleEn} — ${l.titleAr}`);
+
+  const candidateVideos = localFallback.rankedVideoSources
+    .slice(0, 14)
+    .map((rv) => {
+      const v = videoById.get(rv.resourceId);
+      const watchedCount = (state.watchedEpisodes?.[rv.resourceId] ?? []).length;
+      return `${rv.resourceId} [local=${rv.score}, ${rv.cefrLevel}, cat=${v?.category ?? 'general'}, watchedEps=${watchedCount}]: ${v?.titleEn ?? v?.titleAr ?? rv.resourceId}`;
+    });
+
+  const candidateChannels = localFallback.rankedExternalChannels
+    .slice(0, 12)
+    .map((rc) => {
+      const c = channelById.get(rc.channelId);
+      return `${rc.channelId} [local=${rc.score}, ${c?.levelRangeAr ?? ''}]: ${rc.name} — ${c?.focusAr ?? ''}`;
+    });
+
+  const rankingMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    {
+      role: 'system',
+      content: [
+        'You are Hossam’s intelligent bilingual English learning advisor.',
+        'Rank YouTube VideoResources and External Channels and pick the single best next interactive lesson based on Hossam’s active Plan, progress, and weak spots.',
+        'STRICT RULES:',
+        '1. Use ONLY exact IDs present in the provided candidate lists (nextLessonId, topVideoResourceId, topExternalChannelId, rankedVideoSources[].resourceId, rankedExternalChannels[].channelId). Never invent IDs.',
+        '2. Zero Unicode emojis anywhere in any text field.',
+        '3. Write warm, crisp Arabic explanations (reasonAr, headlineAr, summaryAr, recommendedActionAr).',
+        'Respond ONLY with valid JSON:',
+        '{"headlineAr": string, "summaryAr": string, "nextLessonId": string, "nextLessonReasonAr": string, "nextLessonActionAr": string, "suggestedStep": 1|2|3|4, "topVideoResourceId": string, "topVideoEpisodeIndex": number|null, "topVideoReasonAr": string, "topExternalChannelId": string, "topExternalChannelReasonAr": string, "rankedVideoSources": [{"resourceId": string, "score": number, "reasonAr": string}], "rankedExternalChannels": [{"channelId": string, "score": number, "reasonAr": string}]}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `Active Plan: goal=${state.settings.learningGoal}, level=${state.settings.currentLevel}, dailyHours=${state.settings.dailyHours}, pace=${state.settings.pacePreset ?? 'balanced'}`,
+        `Progress: CEFR=${progress.currentCefrLevel}, unlockedStep=${progress.unlockedStepNumber}/${progress.totalStepsCount}, completedLessons=${progress.completedStepsCount}, avgQuiz=${progress.averageQuizScorePct}%, avgPron=${progress.averagePronunciationScorePct}%`,
+        `Weak spots: ${weak.weakAreasAr.join(' | ') || 'None'}`,
+        userFocusNoteAr?.trim() ? `User custom focus request: "${userFocusNoteAr.trim()}"` : 'No custom focus note.',
+        `Eligible Lessons:\n${candidateLessons.join('\n')}`,
+        `Candidate VideoResources:\n${candidateVideos.join('\n')}`,
+        `Candidate ExternalChannels:\n${candidateChannels.join('\n')}`,
+      ].join('\n\n'),
+    },
+  ];
+
+  const { proxyRes, proxyProvider, chosenModel } = await callProxyWithAutoPoolFallback(
+    aiSettings,
+    rankingMessages,
+    fetchImpl,
+    {
+      temperature: 0.25,
+      maxTokens: 950,
+      taskRole: 'weekly-plan',
+    },
+  );
+
+  // Direct CORS fallback for static-preview deployments if /api/chat backend is absent
+  let aiReply = proxyRes?.reply ?? '';
+  let resolvedProvider: AiProviderId = proxyRes?.provider ?? proxyProvider;
+  let resolvedModel = proxyRes?.model ?? chosenModel;
+
+  if (!aiReply && !proxyRes?.proxyBackendResponded) {
+    const mergedKeyPool = buildMergedKeyPoolMap(aiSettings.apiKeys);
+    for (const corsProv of KEY_POOL_PROVIDER_ORDER) {
+      if (corsProv === 'local' || corsProv === 'auto') continue;
+      const keysForProv = mergedKeyPool[corsProv];
+      if (!keysForProv || keysForProv.length === 0) continue;
+      const corsInfo = getAiProviderById(corsProv);
+      if (!corsInfo.supportsBrowserCors) continue;
+      const directReply = await tryDirectBrowserCall(
+        corsProv,
+        corsInfo.defaultModel,
+        keysForProv,
+        rankingMessages,
+        fetchImpl,
+      );
+      if (directReply) {
+        aiReply = directReply;
+        resolvedProvider = corsProv;
+        resolvedModel = corsInfo.defaultModel;
+        break;
+      }
+    }
+  }
+
+  if (!aiReply) {
+    return localFallback;
+  }
+
+  const parsed = extractJsonObjectFromText(aiReply);
+  if (!parsed) {
+    return localFallback;
+  }
+
+  // Strict ID validation for nextLesson
+  const rawLessonId =
+    typeof parsed.nextLessonId === 'string' ? parsed.nextLessonId.trim() : '';
+  const candidateLesson = rawLessonId ? lessonById.get(rawLessonId) : undefined;
+  const isCandidateLessonValid =
+    Boolean(candidateLesson) && isLessonUnlocked(state, candidateLesson!.orderIndex);
+  const chosenLessonObj = isCandidateLessonValid
+    ? candidateLesson!
+    : lessonById.get(localFallback.nextLesson.lessonId) ?? INTERACTIVE_LESSONS[0];
+  const rawStep = parsed.suggestedStep;
+  const suggestedStep: 1 | 2 | 3 | 4 =
+    rawStep === 1 || rawStep === 2 || rawStep === 3 || rawStep === 4
+      ? rawStep
+      : localFallback.nextLesson.suggestedStep;
+  const nextLesson: AiNextLessonPick = {
+    lessonId: chosenLessonObj.id,
+    orderIndex: chosenLessonObj.orderIndex,
+    titleAr: chosenLessonObj.titleAr,
+    titleEn: chosenLessonObj.titleEn,
+    cefrLevel: chosenLessonObj.cefrLevel,
+    reasonAr:
+      isCandidateLessonValid &&
+      typeof parsed.nextLessonReasonAr === 'string' &&
+      parsed.nextLessonReasonAr.trim()
+        ? cleanCoachOutputText(parsed.nextLessonReasonAr)
+        : localFallback.nextLesson.reasonAr,
+    recommendedActionAr:
+      isCandidateLessonValid &&
+      typeof parsed.nextLessonActionAr === 'string' &&
+      parsed.nextLessonActionAr.trim()
+        ? cleanCoachOutputText(parsed.nextLessonActionAr)
+        : localFallback.nextLesson.recommendedActionAr,
+    suggestedStep: isCandidateLessonValid
+      ? suggestedStep
+      : localFallback.nextLesson.suggestedStep,
+  };
+
+  // Strict ID validation for rankedVideoSources
+  const localVideoMap = new Map(
+    localFallback.rankedVideoSources.map((v) => [v.resourceId, v]),
+  );
+  const seenVideoIds = new Set<string>();
+  const aiRankedVideos: AiRankedVideoSource[] = [];
+
+  if (Array.isArray(parsed.rankedVideoSources)) {
+    for (const entry of parsed.rankedVideoSources) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, unknown>;
+      const rid = typeof rec.resourceId === 'string' ? rec.resourceId.trim() : '';
+      if (!rid || !videoById.has(rid) || seenVideoIds.has(rid)) continue;
+      seenVideoIds.add(rid);
+      const localItem = localVideoMap.get(rid)!;
+      const cleanScore =
+        typeof rec.score === 'number' && Number.isFinite(rec.score)
+          ? Math.max(0, Math.min(100, Math.round(rec.score)))
+          : localItem.score;
+      const cleanReason =
+        typeof rec.reasonAr === 'string' && rec.reasonAr.trim()
+          ? cleanCoachOutputText(rec.reasonAr)
+          : localItem.reasonAr;
+      aiRankedVideos.push({
+        ...localItem,
+        score: cleanScore,
+        matchLevelAr:
+          cleanScore >= 85
+            ? 'تطابق ممتاز مع خطتك'
+            : cleanScore >= 68
+              ? 'تطابق قوي'
+              : 'خيار داعم',
+        reasonAr: cleanReason,
+      });
+    }
+  }
+
+  for (const localItem of localFallback.rankedVideoSources) {
+    if (!seenVideoIds.has(localItem.resourceId)) {
+      seenVideoIds.add(localItem.resourceId);
+      aiRankedVideos.push(localItem);
+    }
+  }
+
+  aiRankedVideos.sort((a, b) => b.score - a.score);
+  const finalRankedVideos: AiRankedVideoSource[] = aiRankedVideos.map((v, i) => ({
+    ...v,
+    rank: i + 1,
+  }));
+
+  // Strict ID validation for topVideoResourceId
+  const rawTopVideoId =
+    typeof parsed.topVideoResourceId === 'string' ? parsed.topVideoResourceId.trim() : '';
+  const validTopVideoId =
+    rawTopVideoId && videoById.has(rawTopVideoId)
+      ? rawTopVideoId
+      : finalRankedVideos[0]?.resourceId ?? localFallback.topVideoResourceId;
+  const topVideoResObj = videoById.get(validTopVideoId);
+  const localTopVideoEntry = localVideoMap.get(validTopVideoId);
+
+  let topVideoEpisodeIndex = localTopVideoEntry?.recommendedEpisodeIndex;
+  if (
+    typeof parsed.topVideoEpisodeIndex === 'number' &&
+    Number.isInteger(parsed.topVideoEpisodeIndex) &&
+    topVideoResObj?.episodes?.some((ep) => ep.index === parsed.topVideoEpisodeIndex)
+  ) {
+    topVideoEpisodeIndex = parsed.topVideoEpisodeIndex;
+  }
+
+  const topVideoReasonAr =
+    rawTopVideoId === validTopVideoId &&
+    typeof parsed.topVideoReasonAr === 'string' &&
+    parsed.topVideoReasonAr.trim()
+      ? cleanCoachOutputText(parsed.topVideoReasonAr)
+      : finalRankedVideos.find((v) => v.resourceId === validTopVideoId)?.reasonAr ??
+        localFallback.topVideoReasonAr;
+
+  if (
+    rawTopVideoId === validTopVideoId &&
+    finalRankedVideos[0]?.resourceId !== validTopVideoId
+  ) {
+    const idx = finalRankedVideos.findIndex((v) => v.resourceId === validTopVideoId);
+    if (idx > 0) {
+      const [promoted] = finalRankedVideos.splice(idx, 1);
+      finalRankedVideos.unshift({
+        ...promoted,
+        score: Math.min(100, Math.max(promoted.score, finalRankedVideos[0]?.score ?? 90)),
+        reasonAr: topVideoReasonAr,
+      });
+      finalRankedVideos.forEach((item, i) => {
+        item.rank = i + 1;
+      });
+    }
+  }
+
+  // Strict ID validation for rankedExternalChannels
+  const localChanMap = new Map(
+    localFallback.rankedExternalChannels.map((c) => [c.channelId, c]),
+  );
+  const seenChanIds = new Set<string>();
+  const aiRankedChannels: AiRankedExternalPlatform[] = [];
+
+  if (Array.isArray(parsed.rankedExternalChannels)) {
+    for (const entry of parsed.rankedExternalChannels) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, unknown>;
+      const cid = typeof rec.channelId === 'string' ? rec.channelId.trim() : '';
+      if (!cid || !channelById.has(cid) || seenChanIds.has(cid)) continue;
+      seenChanIds.add(cid);
+      const localChan = localChanMap.get(cid)!;
+      const cleanScore =
+        typeof rec.score === 'number' && Number.isFinite(rec.score)
+          ? Math.max(0, Math.min(100, Math.round(rec.score)))
+          : localChan.score;
+      const cleanReason =
+        typeof rec.reasonAr === 'string' && rec.reasonAr.trim()
+          ? cleanCoachOutputText(rec.reasonAr)
+          : localChan.reasonAr;
+      aiRankedChannels.push({
+        ...localChan,
+        score: cleanScore,
+        reasonAr: cleanReason,
+      });
+    }
+  }
+
+  for (const localChan of localFallback.rankedExternalChannels) {
+    if (!seenChanIds.has(localChan.channelId)) {
+      seenChanIds.add(localChan.channelId);
+      aiRankedChannels.push(localChan);
+    }
+  }
+
+  aiRankedChannels.sort((a, b) => b.score - a.score);
+  const finalRankedChannels: AiRankedExternalPlatform[] = aiRankedChannels.map(
+    (c, i) => ({
+      ...c,
+      rank: i + 1,
+    }),
+  );
+
+  const rawTopChanId =
+    typeof parsed.topExternalChannelId === 'string'
+      ? parsed.topExternalChannelId.trim()
+      : '';
+  const validTopChanId =
+    rawTopChanId && channelById.has(rawTopChanId)
+      ? rawTopChanId
+      : finalRankedChannels[0]?.channelId ?? localFallback.topExternalChannelId;
+
+  const topExternalChannelReasonAr =
+    rawTopChanId === validTopChanId &&
+    typeof parsed.topExternalChannelReasonAr === 'string' &&
+    parsed.topExternalChannelReasonAr.trim()
+      ? cleanCoachOutputText(parsed.topExternalChannelReasonAr)
+      : finalRankedChannels.find((c) => c.channelId === validTopChanId)?.reasonAr ??
+        localFallback.topExternalChannelReasonAr;
+
+  if (
+    rawTopChanId === validTopChanId &&
+    finalRankedChannels[0]?.channelId !== validTopChanId
+  ) {
+    const idx = finalRankedChannels.findIndex((c) => c.channelId === validTopChanId);
+    if (idx > 0) {
+      const [promoted] = finalRankedChannels.splice(idx, 1);
+      finalRankedChannels.unshift({
+        ...promoted,
+        score: Math.min(100, Math.max(promoted.score, finalRankedChannels[0]?.score ?? 90)),
+        reasonAr: topExternalChannelReasonAr,
+      });
+      finalRankedChannels.forEach((item, i) => {
+        item.rank = i + 1;
+      });
+    }
+  }
+
+  return {
+    headlineAr:
+      typeof parsed.headlineAr === 'string' && parsed.headlineAr.trim()
+        ? cleanCoachOutputText(parsed.headlineAr)
+        : localFallback.headlineAr,
+    summaryAr:
+      typeof parsed.summaryAr === 'string' && parsed.summaryAr.trim()
+        ? cleanCoachOutputText(parsed.summaryAr)
+        : localFallback.summaryAr,
+    planFitNoteAr: localFallback.planFitNoteAr,
+    nextLesson,
+    topVideoResourceId: validTopVideoId,
+    topVideoEpisodeIndex,
+    topVideoSegmentId: localTopVideoEntry?.recommendedSegmentId,
+    topVideoReasonAr,
+    topExternalChannelId: validTopChanId,
+    topExternalChannelReasonAr,
+    rankedVideoSources: finalRankedVideos,
+    rankedExternalChannels: finalRankedChannels,
+    weakSpotFocusAr: localFallback.weakSpotFocusAr,
+    providerId: resolvedProvider,
+    model: resolvedModel,
+    usedFallback: false,
+    createdAt: new Date().toISOString(),
+  };
 }
 
 export {

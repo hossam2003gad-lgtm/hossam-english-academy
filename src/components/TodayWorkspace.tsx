@@ -8,6 +8,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  ExternalLink,
   FileText,
   Film,
   GraduationCap,
@@ -16,11 +17,13 @@ import {
   PhoneCall,
   Play,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import type {
   AdaptivePlanAnalysis,
   AiBrainPlanDecision,
   AiLessonVerification,
+  AiSourceAndLessonRecommendation,
   AppState,
   AudioSettings,
   CefrLevel,
@@ -33,13 +36,28 @@ import type {
   StudyTask,
   VideoResource,
 } from '@/types/coach';
-import { getLessonVideoBundle, getResourceById } from '@/data/curriculum';
-import { getFreeBookById, getLessonTeacherPrescription } from '@/data/learningLibrary';
+import {
+  CURRICULUM_RESOURCES,
+  ENGLISH_LEVEL_METADATA,
+  LEARNING_GOAL_METADATA,
+  getLessonVideoBundle,
+  getResourceById,
+} from '@/data/curriculum';
+import {
+  CURATED_EXTERNAL_CHANNELS,
+  getFreeBookById,
+  getLessonTeacherPrescription,
+} from '@/data/learningLibrary';
 import {
   INTERACTIVE_LESSONS,
+  getLessonById,
   getLessonByOrderIndex,
   getLessonForDay,
 } from '@/data/lessons';
+import {
+  buildLocalAiSourceAndLessonRecommendation,
+  rankSourcesAndPickNextLessonWithAi,
+} from '@/utils/aiTutor';
 import {
   formatArabicDate,
   getArabicDayName,
@@ -90,7 +108,15 @@ export interface TodayWorkspaceProps {
   onOpenRoleplay?: () => void;
   onOpenFsrsReview?: () => void;
   onOpenFreeBooks?: () => void;
-  onOpenStudioResource?: (resourceId: string) => void;
+  onOpenStudioResource?: (
+    resourceId: string,
+    opts?: { episodeIndex?: number; segmentId?: string },
+  ) => void;
+  aiSourceRecommendation?: AiSourceAndLessonRecommendation;
+  aiSourceFocusNote?: string;
+  onChangeAiSourceFocusNote?: (note: string) => void;
+  isRankingSources?: boolean;
+  onRankSourcesWithAi?: (focusNoteAr?: string) => Promise<AiSourceAndLessonRecommendation>;
 }
 
 const CEFR_BADGE_STYLES: Record<CefrLevel, string> = {
@@ -132,6 +158,11 @@ export function TodayWorkspace({
   lessonGates,
   onOpenLiveVoice,
   onOpenStudioResource,
+  aiSourceRecommendation,
+  aiSourceFocusNote,
+  onChangeAiSourceFocusNote,
+  isRankingSources = false,
+  onRankSourcesWithAi,
 }: TodayWorkspaceProps) {
   const effectiveMemory = learnerMemory ?? state.learnerMemory;
   const userName = effectiveMemory?.learnerName || state.settings.userName || 'حسام';
@@ -146,6 +177,10 @@ export function TodayWorkspace({
   const [isBrainThinking, setIsBrainThinking] = useState(false);
   const [brainActionErrorAr, setBrainActionErrorAr] = useState<string | null>(null);
   const [adaptiveAppliedNote, setAdaptiveAppliedNote] = useState<string | null>(null);
+  const [localSourceFocusNote, setLocalSourceFocusNote] = useState('');
+  const [localAiSourceRec, setLocalAiSourceRec] =
+    useState<AiSourceAndLessonRecommendation | null>(null);
+  const [localSourceRankingBusy, setLocalSourceRankingBusy] = useState(false);
 
   const activeMood: DailyMood =
     dailyMood ?? state.dailyMood ?? state.settings.dailyMood ?? 'steady';
@@ -158,6 +193,79 @@ export function TodayWorkspace({
     }),
     [state, aiVerifiedLessons, strictStepLock],
   );
+
+  const sourceFocusNote = aiSourceFocusNote ?? localSourceFocusNote;
+  const setSourceFocusNote = (val: string) => {
+    if (onChangeAiSourceFocusNote) {
+      onChangeAiSourceFocusNote(val);
+    } else {
+      setLocalSourceFocusNote(val);
+    }
+  };
+
+  const allResourcesForRanker = useMemo(
+    () => [...CURRICULUM_RESOURCES, ...(effectiveState.customResources ?? [])],
+    [effectiveState.customResources],
+  );
+  const fallbackSourceRec = useMemo(
+    () =>
+      buildLocalAiSourceAndLessonRecommendation(
+        effectiveState,
+        sourceFocusNote.trim() || undefined,
+        allResourcesForRanker,
+        CURATED_EXTERNAL_CHANNELS,
+      ),
+    [effectiveState, sourceFocusNote, allResourcesForRanker],
+  );
+  const effectiveSourceRec =
+    aiSourceRecommendation ?? localAiSourceRec ?? fallbackSourceRec;
+  const sourceRankingBusy = isRankingSources || localSourceRankingBusy;
+
+  const activePlanGoalShort =
+    LEARNING_GOAL_METADATA[effectiveState.settings.learningGoal]?.shortAr ??
+    effectiveState.settings.learningGoal;
+  const activePlanLevelLabel =
+    ENGLISH_LEVEL_METADATA[effectiveState.settings.currentLevel]?.labelAr ??
+    effectiveState.settings.currentLevel;
+
+  const aiRecommendedLesson =
+    getLessonById(effectiveSourceRec.nextLesson.lessonId) ?? INTERACTIVE_LESSONS[0];
+  const aiRecommendedVideo = getResourceById(
+    effectiveSourceRec.topVideoResourceId,
+    effectiveState.customResources,
+  );
+  const aiTopVideoRank = effectiveSourceRec.rankedVideoSources.find(
+    (v) => v.resourceId === effectiveSourceRec.topVideoResourceId,
+  );
+  const aiRecommendedChannel = CURATED_EXTERNAL_CHANNELS.find(
+    (ch) => ch.id === effectiveSourceRec.topExternalChannelId,
+  );
+  const aiTopChannelRank = effectiveSourceRec.rankedExternalChannels.find(
+    (ch) => ch.channelId === effectiveSourceRec.topExternalChannelId,
+  );
+
+  const handleTriggerSourceRanking = async () => {
+    if (sourceRankingBusy) return;
+    const note = sourceFocusNote.trim() || undefined;
+    if (onRankSourcesWithAi) {
+      await onRankSourcesWithAi(sourceFocusNote);
+      playFeedbackTone('success', audio.soundEffects);
+      return;
+    }
+    setLocalSourceRankingBusy(true);
+    try {
+      const next = await rankSourcesAndPickNextLessonWithAi({
+        state: effectiveState,
+        userFocusNoteAr: note,
+        resources: allResourcesForRanker,
+        externalChannels: CURATED_EXTERNAL_CHANNELS,
+      });
+      setLocalAiSourceRec(next);
+      playFeedbackTone('success', audio.soundEffects);
+    } finally {
+      setLocalSourceRankingBusy(false);
+    }
+  };
 
   const report = useMemo(
     () => progressReport ?? getLearnerProgressReport(effectiveState),
@@ -570,6 +678,175 @@ export function TodayWorkspace({
                 </button>
               );
             })}
+          </div>
+        </div>
+      </section>
+
+      {/* 2.5 Quick In-App AI Source Ranker & Next Lesson Pick */}
+      <section
+        aria-label="توصية المعلم الذكي لأفضل درس وفيديو ومنصة الآن"
+        className="studio-card p-4 sm:p-5 border-primary-border bg-surface space-y-4"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="studio-badge bg-primary text-primary-foreground border-primary">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>المعلم الذكي — أفضل درس ومصدر لك الآن</span>
+              </span>
+              <span className="studio-badge bg-primary-tint text-primary border-primary-border">
+                {activePlanGoalShort} · <bdi dir="ltr">{effectiveState.settings.currentLevel}</bdi>
+              </span>
+              <span className="studio-badge bg-surface-muted text-ink-muted border-border-hairline text-[11px]">
+                {effectiveSourceRec.usedFallback
+                  ? 'تحليل فوري حسب خطتك'
+                  : `توجيه AI (${effectiveSourceRec.model})`}
+              </span>
+            </div>
+            <h3 className="text-sm sm:text-base font-extrabold text-ink">
+              {effectiveSourceRec.headlineAr}
+            </h3>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              {effectiveSourceRec.summaryAr}
+            </p>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleTriggerSourceRanking();
+            }}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0 lg:min-w-[24rem]"
+          >
+            <input
+              type="text"
+              value={sourceFocusNote}
+              onChange={(e) => setSourceFocusNote(e.target.value)}
+              aria-label="اكتب تركيزك أو هدفك المخصص للترشيح الذكي"
+              placeholder="ملاحظة هدف مخصص (مثال: عمل وتداول أو استماع سريع)..."
+              className="studio-input min-h-[40px] text-xs flex-1"
+            />
+            <button
+              type="submit"
+              disabled={sourceRankingBusy}
+              className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3 text-xs shrink-0"
+            >
+              {sourceRankingBusy ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>جاري الترتيب...</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>أعد الترتيب والاختيار بالـ AI</span>
+                </>
+              )}
+            </button>
+          </form>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* Pick 1: Best Next Lesson */}
+          <div className="rounded-xl border border-primary-border/70 bg-primary-tint/25 p-3.5 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-extrabold text-primary">١. الدرس التالي الأنسب</span>
+                <span className="studio-badge bg-surface text-ink border-border-hairline tabular-nums">
+                  خطوة {effectiveSourceRec.nextLesson.orderIndex} ·{' '}
+                  <bdi dir="ltr">{effectiveSourceRec.nextLesson.cefrLevel}</bdi>
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                {effectiveSourceRec.nextLesson.titleAr}
+              </p>
+              <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
+                {effectiveSourceRec.nextLesson.reasonAr}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenLessonModal(
+                  aiRecommendedLesson,
+                  effectiveSourceRec.nextLesson.suggestedStep,
+                )
+              }
+              className="studio-btn studio-btn-primary min-h-[38px] py-1.5 px-3 text-xs w-full"
+            >
+              <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>افتح الدرس الآن (مرحلة {effectiveSourceRec.nextLesson.suggestedStep})</span>
+            </button>
+          </div>
+
+          {/* Pick 2: Top YouTube Resource */}
+          <div className="rounded-xl border border-border-hairline bg-surface-muted/50 p-3.5 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-extrabold text-primary">٢. أفضل فيديو يوتيوب الآن</span>
+                {aiTopVideoRank ? (
+                  <span className="studio-badge bg-primary-tint text-primary border-primary-border tabular-nums">
+                    {aiTopVideoRank.score}% تطابق
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug line-clamp-2">
+                {aiRecommendedVideo?.titleAr ?? effectiveSourceRec.topVideoResourceId}
+              </p>
+              <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
+                {aiRecommendedVideo?.channel ? `${aiRecommendedVideo.channel} · ` : ''}
+                {effectiveSourceRec.topVideoEpisodeIndex
+                  ? `الحلقة المرشّحة #${effectiveSourceRec.topVideoEpisodeIndex} · `
+                  : ''}
+                {effectiveSourceRec.topVideoReasonAr}
+              </p>
+            </div>
+            {onOpenStudioResource && aiRecommendedVideo ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenStudioResource(aiRecommendedVideo.id, {
+                    episodeIndex: effectiveSourceRec.topVideoEpisodeIndex,
+                    segmentId: effectiveSourceRec.topVideoSegmentId,
+                  })
+                }
+                className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full bg-surface"
+              >
+                <Film className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                <span>شاهد في استوديو الفيديو</span>
+              </button>
+            ) : null}
+          </div>
+
+          {/* Pick 3: Top External Platform */}
+          <div className="rounded-xl border border-border-hairline bg-surface-muted/50 p-3.5 flex flex-col justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-extrabold text-primary">٣. أفضل منصة مجانية مرافقة</span>
+                {aiTopChannelRank ? (
+                  <span className="studio-badge bg-success-tint text-success border-success-border tabular-nums">
+                    {aiTopChannelRank.score}%
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                <bdi dir="ltr">{aiRecommendedChannel?.name ?? activePlanLevelLabel}</bdi>
+              </p>
+              <p className="text-[11px] text-ink-muted leading-relaxed line-clamp-2">
+                {effectiveSourceRec.topExternalChannelReasonAr}
+              </p>
+            </div>
+            {aiRecommendedChannel ? (
+              <a
+                href={aiRecommendedChannel.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-btn min-h-[38px] py-1.5 px-3 text-xs w-full bg-surface"
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                <span>افتح المنصة الآن</span>
+              </a>
+            ) : null}
           </div>
         </div>
       </section>

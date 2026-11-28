@@ -5,25 +5,37 @@ import {
   BookOpen,
   CheckCircle2,
   ClipboardCheck,
+  ExternalLink,
   FileText,
   Film,
   GraduationCap,
+  Loader2,
   Lock,
   MessageSquare,
   Play,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import type {
   AiLessonVerification,
+  AiSourceAndLessonRecommendation,
   AppState,
   CefrLevel,
   InteractiveLesson,
 } from '@/types/coach';
-import { getResourceById } from '@/data/curriculum';
-import { INTERACTIVE_LESSONS } from '@/data/lessons';
-import { getFreeBookById, getLessonTeacherPrescription } from '@/data/learningLibrary';
+import { CURRICULUM_RESOURCES, getResourceById } from '@/data/curriculum';
+import { INTERACTIVE_LESSONS, getLessonById } from '@/data/lessons';
+import {
+  CURATED_EXTERNAL_CHANNELS,
+  getFreeBookById,
+  getLessonTeacherPrescription,
+} from '@/data/learningLibrary';
 import { getPeriodicCheckpointAfterLesson } from '@/data/quizzes';
+import {
+  buildLocalAiSourceAndLessonRecommendation,
+  rankSourcesAndPickNextLessonWithAi,
+} from '@/utils/aiTutor';
 import {
   getLearnerProgressReport,
   isCheckpointUnlocked,
@@ -39,6 +51,13 @@ export interface LessonsDirectoryPageProps {
   onToggleStrictStepLock?: (enabled?: boolean) => void;
   /** Optional v2 callback to jump straight into a Periodic Spiral Checkpoint (Lessons 3, 6, 9, 12) */
   onOpenCheckpointQuiz?: (checkpointId: string) => void;
+  aiRecommendation?: AiSourceAndLessonRecommendation;
+  isRankingSources?: boolean;
+  onRankSourcesWithAi?: (focusNoteAr?: string) => Promise<AiSourceAndLessonRecommendation>;
+  onOpenStudioResource?: (
+    resourceId: string,
+    opts?: { episodeIndex?: number; segmentId?: string },
+  ) => void;
 }
 
 const CEFR_BADGES: Record<CefrLevel, { labelAr: string; cls: string }> = {
@@ -58,9 +77,15 @@ export function LessonsDirectoryPage({
   onOpenLibrary,
   onToggleStrictStepLock: _onToggleStrictStepLock,
   onOpenCheckpointQuiz,
+  aiRecommendation,
+  isRankingSources = false,
+  onRankSourcesWithAi,
+  onOpenStudioResource,
 }: LessonsDirectoryPageProps) {
   const [cefrFilter, setCefrFilter] = useState<'all' | CefrLevel>('all');
   const [lockNoticeAr, setLockNoticeAr] = useState<string | null>(null);
+  const [localAiRec, setLocalAiRec] = useState<AiSourceAndLessonRecommendation | null>(null);
+  const [localRankingBusy, setLocalRankingBusy] = useState(false);
 
   const effectiveState = useMemo<AppState>(
     () => ({
@@ -76,6 +101,56 @@ export function LessonsDirectoryPage({
     () => [...INTERACTIVE_LESSONS].sort((a, b) => a.orderIndex - b.orderIndex),
     [],
   );
+
+  const allVideoResources = useMemo(
+    () => [...CURRICULUM_RESOURCES, ...(effectiveState.customResources ?? [])],
+    [effectiveState.customResources],
+  );
+
+  const fallbackAiRec = useMemo(
+    () =>
+      buildLocalAiSourceAndLessonRecommendation(
+        effectiveState,
+        undefined,
+        allVideoResources,
+        CURATED_EXTERNAL_CHANNELS,
+      ),
+    [effectiveState, allVideoResources],
+  );
+
+  const effectiveAiRec = aiRecommendation ?? localAiRec ?? fallbackAiRec;
+  const rankingBusy = isRankingSources || localRankingBusy;
+
+  const aiPickedLesson =
+    getLessonById(effectiveAiRec.nextLesson.lessonId) ??
+    orderedLessons.find((l) => l.orderIndex === report.unlockedStepNumber) ??
+    orderedLessons[0];
+  const aiTopVideo = getResourceById(
+    effectiveAiRec.topVideoResourceId,
+    effectiveState.customResources,
+  );
+  const aiTopChannel = CURATED_EXTERNAL_CHANNELS.find(
+    (c) => c.id === effectiveAiRec.topExternalChannelId,
+  );
+
+  const handleRefreshAiPick = async () => {
+    if (rankingBusy) return;
+    if (onRankSourcesWithAi) {
+      await onRankSourcesWithAi();
+      return;
+    }
+    setLocalRankingBusy(true);
+    try {
+      const nextRec = await rankSourcesAndPickNextLessonWithAi({
+        state: effectiveState,
+        resources: allVideoResources,
+        externalChannels: CURATED_EXTERNAL_CHANNELS,
+      });
+      setLocalAiRec(nextRec);
+    } finally {
+      setLocalRankingBusy(false);
+    }
+  };
 
   const visibleLessons = useMemo(() => {
     if (cefrFilter === 'all') return orderedLessons;
@@ -123,6 +198,82 @@ export function LessonsDirectoryPage({
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
               <span>الترتيب التسلسلي: إلزامي خطوة بخطوة</span>
             </span>
+          </div>
+        </div>
+
+        {/* In-App AI Next Lesson + Top Source Strip */}
+        <div className="rounded-xl border border-primary-border bg-primary-tint/35 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px]">
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>المعلم الذكي — اختيار الدرس والمصادر الآن</span>
+              </span>
+              <span className="studio-badge bg-surface text-ink border-border-hairline text-[11px] tabular-nums">
+                خطوة <bdi dir="ltr">{effectiveAiRec.nextLesson.orderIndex}</bdi> ·{' '}
+                <bdi dir="ltr">{effectiveAiRec.nextLesson.cefrLevel}</bdi>
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm font-extrabold text-ink">
+              الدرس الأنسب الآن: {effectiveAiRec.nextLesson.titleAr}
+            </p>
+            <p className="text-xs text-ink-muted leading-relaxed">
+              {effectiveAiRec.nextLesson.reasonAr}
+              {aiTopVideo ? ` · الفيديو المرشّح: ${aiTopVideo.titleAr}` : ''}
+              {aiTopChannel ? ` · المنصة: ${aiTopChannel.name}` : ''}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                onOpenLessonPage(aiPickedLesson, effectiveAiRec.nextLesson.suggestedStep)
+              }
+              className="studio-btn studio-btn-primary min-h-[40px] py-1.5 px-3 text-xs"
+            >
+              <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>افتح ترشيح المعلم (مرحلة {effectiveAiRec.nextLesson.suggestedStep})</span>
+            </button>
+            {aiTopVideo && onOpenStudioResource ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenStudioResource(aiTopVideo.id, {
+                    episodeIndex: effectiveAiRec.topVideoEpisodeIndex,
+                    segmentId: effectiveAiRec.topVideoSegmentId,
+                  })
+                }
+                className="studio-btn min-h-[40px] py-1.5 px-3 text-xs bg-surface"
+              >
+                <Film className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                <span>شاهد الفيديو</span>
+              </button>
+            ) : null}
+            {aiTopChannel ? (
+              <a
+                href={aiTopChannel.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="studio-btn min-h-[40px] py-1.5 px-3 text-xs bg-surface"
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+                <bdi dir="ltr">{aiTopChannel.name}</bdi>
+              </a>
+            ) : null}
+            <button
+              type="button"
+              disabled={rankingBusy}
+              onClick={() => void handleRefreshAiPick()}
+              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs bg-surface"
+            >
+              {rankingBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" aria-hidden="true" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+              )}
+              <span>أعد الترتيب والاختيار بالـ AI</span>
+            </button>
           </div>
         </div>
 
@@ -196,6 +347,7 @@ export function LessonsDirectoryPage({
             Boolean(gate?.quizPassed) ||
             (effectiveState.completedLessonIds ?? []).includes(lesson.id);
           const isCurrent = lesson.orderIndex === report.unlockedStepNumber && !isPassed;
+          const isAiRecommended = effectiveAiRec.nextLesson.lessonId === lesson.id;
           const prescription = getLessonTeacherPrescription(lesson);
           const primaryVideo = getResourceById(
             prescription.primaryVideoResourceId,
@@ -256,11 +408,13 @@ export function LessonsDirectoryPage({
               className={`studio-card p-5 flex flex-col justify-between gap-4 transition-all ${
                 !unlocked
                   ? 'studio-card-locked'
-                  : isCurrent
-                    ? 'border-primary ring-1 ring-primary/25 bg-primary-tint/10'
-                    : isPassed
-                      ? 'border-success-border bg-success-tint/15'
-                      : ''
+                  : isAiRecommended
+                    ? 'border-primary ring-2 ring-primary/30 bg-primary-tint/15'
+                    : isCurrent
+                      ? 'border-primary ring-1 ring-primary/25 bg-primary-tint/10'
+                      : isPassed
+                        ? 'border-success-border bg-success-tint/15'
+                        : ''
               }`}
             >
               <div className="space-y-3">
@@ -272,7 +426,7 @@ export function LessonsDirectoryPage({
                       className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-extrabold tabular-nums ${
                         isPassed
                           ? 'bg-success text-white'
-                          : isCurrent
+                          : isCurrent || isAiRecommended
                             ? 'bg-primary text-primary-foreground shadow-sm'
                             : !unlocked
                               ? 'bg-surface text-ink border border-border-strong'
@@ -288,23 +442,37 @@ export function LessonsDirectoryPage({
                     </span>
                   </div>
 
-                  {isPassed ? (
-                    <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums shrink-0">
-                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>متقن {verified?.scorePct ?`${verified.scorePct}%`:''}</span>
-                    </span>
-                  ) : isCurrent ? (
-                    <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs shrink-0">
-                      <Sparkles className="h-3 w-3" aria-hidden="true" />
-                      <span>درسك الآن</span>
-                    </span>
-                  ) : !unlocked ? (
-                    <span className="studio-badge bg-surface text-ink-muted border-border-strong text-xs shrink-0">
-                      <Lock className="h-3 w-3" aria-hidden="true" />
-                      <span>مقفول</span>
-                    </span>
-                  ) : null}
+                  <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                    {isAiRecommended ? (
+                      <span className="studio-badge bg-primary text-primary-foreground border-primary text-[11px] shrink-0">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        <span>ترشيح المعلم الذكي</span>
+                      </span>
+                    ) : null}
+                    {isPassed ? (
+                      <span className="studio-badge bg-success-tint text-success border-success-border text-xs tabular-nums shrink-0">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>متقن {verified?.scorePct ? `${verified.scorePct}%` : ''}</span>
+                      </span>
+                    ) : isCurrent && !isAiRecommended ? (
+                      <span className="studio-badge bg-primary text-primary-foreground border-primary text-xs shrink-0">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        <span>درسك الآن</span>
+                      </span>
+                    ) : !unlocked ? (
+                      <span className="studio-badge bg-surface text-ink-muted border-border-strong text-xs shrink-0">
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        <span>مقفول</span>
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
+
+                {isAiRecommended ? (
+                  <p className="rounded-lg border border-primary-border bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-primary leading-relaxed">
+                    {effectiveAiRec.nextLesson.recommendedActionAr}
+                  </p>
+                ) : null}
 
                 <div>
                   <h3 className="text-base font-extrabold text-ink leading-snug">
