@@ -15,7 +15,6 @@ import {
   Film,
   GraduationCap,
   HardDrive,
-  KeyRound,
   Layers,
   Link2,
   LogOut,
@@ -44,9 +43,8 @@ import { TYPING_LESSONS } from '@/data/typingLessons';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { buildPathFromAppRoute } from '@/utils/appRouter';
 import {
+  DEFAULT_TEACHER_PIN,
   fetchTeacherMonitorView,
-  hashTeacherPin,
-  rotateTeacherMonitorPin,
   submitTeacherDirectiveToCloud,
 } from '@/utils/cloudSync';
 import {
@@ -183,10 +181,10 @@ export function TeacherMonitorPortal({
   onRefreshFromCloud,
   onSwitchToStudent,
   onSwitchRole,
-  onPinRotated,
+  onPinRotated: _onPinRotated,
 }: TeacherMonitorPortalProps) {
   const [activeState, setActiveState] = useState<AppState>(studentState);
-  const [activePin, setActivePin] = useState<string>(teacherPin);
+  const [activePin, setActivePin] = useState<string>(teacherPin || DEFAULT_TEACHER_PIN);
   const [activeTab, setActiveTab] = useState<InspectorTab>('videos');
   const [timelineFilter, setTimelineFilter] = useState<
     'all' | ActivityEventKind
@@ -224,16 +222,6 @@ export function TeacherMonitorPortal({
   );
   const [isSubmittingDirective, setIsSubmittingDirective] = useState(false);
   const [directiveFeedback, setDirectiveFeedback] = useState<{
-    ok: boolean;
-    text: string;
-  } | null>(null);
-
-  // PIN rotation state
-  const [oldPinInput, setOldPinInput] = useState<string>('');
-  const [newPinInput, setNewPinInput] = useState<string>('');
-  const [confirmNewPinInput, setConfirmNewPinInput] = useState<string>('');
-  const [isRotatingPin, setIsRotatingPin] = useState(false);
-  const [pinFeedback, setPinFeedback] = useState<{
     ok: boolean;
     text: string;
   } | null>(null);
@@ -580,74 +568,6 @@ export function TeacherMonitorPortal({
       setMessageAr('');
     } finally {
       setIsSubmittingDirective(false);
-    }
-  };
-
-  const handleRotatePin = async (e: FormEvent) => {
-    e.preventDefault();
-    setPinFeedback(null);
-
-    const cleanOld = oldPinInput.trim() || activePin;
-    const cleanNew = newPinInput.trim();
-    const cleanConfirm = confirmNewPinInput.trim();
-
-    if (!/^\d{4,6}$/.test(cleanNew)) {
-      setPinFeedback({
-        ok: false,
-        text: 'يجب أن يتكون الرمز الجديد من ٤ إلى ٦ أرقام فقط.',
-      });
-      return;
-    }
-    if (cleanNew !== cleanConfirm) {
-      setPinFeedback({
-        ok: false,
-        text: 'الرمز الجديد وتأكيده غير متطابقين.',
-      });
-      return;
-    }
-
-    setIsRotatingPin(true);
-    try {
-      const newHash = await hashTeacherPin(cleanNew);
-
-      if (source === 'cloud' && effectiveRoomCode && cloudConfigured) {
-        const res = await rotateTeacherMonitorPin(
-          effectiveRoomCode,
-          cleanOld,
-          cleanNew,
-        );
-        if (!res.ok) {
-          setPinFeedback({
-            ok: false,
-            text: res.errorAr || 'تعذر تحديث الرمز السري في السحابة.',
-          });
-          return;
-        }
-      }
-
-      const nextState: AppState = {
-        ...activeState,
-        teacherMonitor: activeState.teacherMonitor
-          ? {
-              ...activeState.teacherMonitor,
-              teacherPinHash: newHash,
-            }
-          : undefined,
-        updatedAt: new Date().toISOString(),
-      };
-      setActiveState(nextState);
-      setActivePin(cleanNew);
-      onUpdateStudentState(nextState);
-      onPinRotated?.(cleanNew, newHash);
-      setOldPinInput('');
-      setNewPinInput('');
-      setConfirmNewPinInput('');
-      setPinFeedback({
-        ok: true,
-        text: 'تم تغيير الرمز السري لبوابة المعلم بنجاح.',
-      });
-    } finally {
-      setIsRotatingPin(false);
     }
   };
 
@@ -1641,86 +1561,11 @@ export function TeacherMonitorPortal({
                   )}
                 </div>
 
-                {/* PIN Rotation Form */}
-                <form
-                  onSubmit={handleRotatePin}
-                  className="rounded-2xl border border-border-hairline bg-surface-muted/50 p-4 space-y-3"
-                >
-                  <div className="flex items-center gap-2">
-                    <KeyRound
-                      className="h-4 w-4 text-primary"
-                      aria-hidden="true"
-                    />
-                    <h3 className="text-sm font-extrabold text-ink">
-                      تدوير وتغيير الرمز السري للمعلم
-                    </h3>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input
-                      type="password"
-                      dir="ltr"
-                      inputMode="numeric"
-                      maxLength={6}
-                      aria-label="الرمز السري الحالي"
-                      value={oldPinInput}
-                      onChange={(e) =>
-                        setOldPinInput(e.target.value.replace(/[^\d]/g, ''))
-                      }
-                      placeholder="الحالي"
-                      className="min-h-[38px] rounded-xl border border-border-strong bg-surface px-2.5 text-xs text-ink"
-                    />
-                    <input
-                      type="password"
-                      dir="ltr"
-                      inputMode="numeric"
-                      maxLength={6}
-                      aria-label="الرمز السري الجديد"
-                      value={newPinInput}
-                      onChange={(e) =>
-                        setNewPinInput(e.target.value.replace(/[^\d]/g, ''))
-                      }
-                      placeholder="الجديد (٤–٦)"
-                      className="min-h-[38px] rounded-xl border border-border-strong bg-surface px-2.5 text-xs text-ink"
-                    />
-                    <input
-                      type="password"
-                      dir="ltr"
-                      inputMode="numeric"
-                      maxLength={6}
-                      aria-label="تأكيد الرمز السري الجديد"
-                      value={confirmNewPinInput}
-                      onChange={(e) =>
-                        setConfirmNewPinInput(
-                          e.target.value.replace(/[^\d]/g, ''),
-                        )
-                      }
-                      placeholder="تأكيد الجديد"
-                      className="min-h-[38px] rounded-xl border border-border-strong bg-surface px-2.5 text-xs text-ink"
-                    />
-                  </div>
-
-                  {pinFeedback ? (
-                    <p
-                      role="status"
-                      className={`text-xs font-semibold ${
-                        pinFeedback.ok ? 'text-success' : 'text-danger'
-                      }`}
-                    >
-                      {pinFeedback.text}
-                    </p>
-                  ) : null}
-
-                  <button
-                    type="submit"
-                    disabled={isRotatingPin}
-                    className="studio-btn w-full min-h-[38px] text-xs font-bold"
-                  >
-                    {isRotatingPin
-                      ? 'جاري تحديث الرمز...'
-                      : 'تحديث الرمز السري للمعلم'}
-                  </button>
-                </form>
+                {/* Direct Passwordless Notice */}
+                <div className="rounded-2xl border border-primary-border/60 bg-primary-tint/20 p-3.5 text-xs text-ink leading-relaxed">
+                  الدخول لبوابة المعلم مفتوح مباشرة بدون كلمة سر لتسهيل متابعة
+                  حسام ومشاركة رابط الدعوة مع المشرف بضغطة واحدة.
+                </div>
 
                 {/* Recent Directives History */}
                 <div className="rounded-2xl border border-border-hairline bg-surface-muted/50 p-4 space-y-2.5">

@@ -90,12 +90,9 @@ import {
 } from '@/utils/audio';
 import { buildLocalAiSourceAndLessonRecommendation } from '@/utils/aiTutor';
 import {
-  DEFAULT_TEACHER_PIN,
   encodeShareableMonitorToken,
   ensureDefaultTeacherMonitorConfig,
   generateAcademyRoomCode,
-  hashTeacherPin,
-  rotateTeacherMonitorPin,
   upsertStudentMonitorSnapshot,
   type CloudAuthResult,
   type CloudSignOutResult,
@@ -719,9 +716,6 @@ export function SetupModal({
   const [teacherCloudShareEnabled, setTeacherCloudShareEnabled] = useState<boolean>(
     state.teacherMonitor?.cloudShareEnabled ?? true,
   );
-  const [teacherCurrentPinInput, setTeacherCurrentPinInput] = useState('');
-  const [teacherNewPinInput, setTeacherNewPinInput] = useState('');
-  const [teacherPinBusy, setTeacherPinBusy] = useState(false);
   const [teacherSyncBusy, setTeacherSyncBusy] = useState(false);
   const [copiedTeacherInvite, setCopiedTeacherInvite] = useState(false);
   const [copiedTeacherSnapshot, setCopiedTeacherSnapshot] = useState(false);
@@ -1738,74 +1732,6 @@ export function SetupModal({
     });
   };
 
-  const handleSaveTeacherPin = async () => {
-    if (teacherPinBusy) return;
-    const cleanNew = teacherNewPinInput.trim();
-    if (!/^\d{4,6}$/.test(cleanNew)) {
-      setFeedbackBanner({
-        type: 'error',
-        textAr: 'يرجى إدخال رمز سري للمعلم من 4 إلى 6 أرقام فقط (مثل 4829).',
-      });
-      return;
-    }
-
-    setTeacherPinBusy(true);
-    try {
-      const cfg = await ensureCurrentMonitorConfig();
-      const defaultHash = await hashTeacherPin(DEFAULT_TEACHER_PIN);
-      const isStillDefault = !cfg.teacherPinHash || cfg.teacherPinHash === defaultHash;
-      const oldPin = teacherCurrentPinInput.trim() || (isStillDefault ? DEFAULT_TEACHER_PIN : '');
-      if (!oldPin) {
-        setFeedbackBanner({
-          type: 'error',
-          textAr: 'أدخل الرمز السري الحالي للمعلم أولاً قبل تعيين رمز جديد.',
-        });
-        return;
-      }
-
-      const oldPinHash = await hashTeacherPin(oldPin);
-      if (oldPinHash !== cfg.teacherPinHash) {
-        setFeedbackBanner({
-          type: 'error',
-          textAr: 'الرمز السري الحالي غير مطابق للمحفوظ محلياً.',
-        });
-        return;
-      }
-
-      const newHash = await hashTeacherPin(cleanNew);
-      if (teacherCloudShareEnabled && isSupabaseConfigured()) {
-        const rotateRes = await rotateTeacherMonitorPin(cfg.roomCode, oldPin, cleanNew);
-        if (!rotateRes.ok && rotateRes.code !== 'room_not_found') {
-          setFeedbackBanner({
-            type: 'error',
-            textAr: rotateRes.errorAr ?? 'تعذر تحديث الرمز السري على السحابة.',
-          });
-          return;
-        }
-        if (rotateRes.code === 'room_not_found') {
-          await upsertStudentMonitorSnapshot(cfg.roomCode, newHash, {
-            ...state,
-            teacherMonitor: { ...cfg, teacherPinHash: newHash },
-          });
-        }
-      }
-
-      const updated: TeacherMonitorConfig = {
-        ...cfg,
-        teacherPinHash: newHash,
-      };
-      commitTeacherMonitor(updated);
-      setTeacherCurrentPinInput('');
-      setTeacherNewPinInput('');
-      setFeedbackBanner({
-        type: 'success',
-        textAr: 'تم تحديث الرمز السري للمعلم بنجاح وحفظه مشفّراً.',
-      });
-    } finally {
-      setTeacherPinBusy(false);
-    }
-  };
-
   const handleSyncTeacherSnapshotNow = async () => {
     if (teacherSyncBusy) return;
     setTeacherSyncBusy(true);
@@ -2021,70 +1947,6 @@ export function SetupModal({
                   ? 'تم نسخ كود الواتساب!'
                   : 'نسخ كود متابعة للواتساب (بدون سحابة)'}
               </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-border-hairline bg-surface p-3 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-extrabold text-ink">
-              <KeyRound className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-              <span>تخصيص الرمز السري للمعلم (Teacher PIN)</span>
-            </span>
-            <span className="text-[11px] text-ink-muted">
-              الرمز الافتراضي الأولي: <bdi dir="ltr" className="font-mono font-bold">2026</bdi>
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
-            <div>
-              <label
-                htmlFor="teacher-current-pin"
-                className="block text-[11px] font-bold text-ink-muted mb-1"
-              >
-                الرمز الحالي (اتركه فارغاً إن كان 2026)
-              </label>
-              <input
-                id="teacher-current-pin"
-                type="password"
-                dir="ltr"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="2026"
-                value={teacherCurrentPinInput}
-                onChange={(e) => setTeacherCurrentPinInput(e.target.value)}
-                className="studio-input text-xs font-mono"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="teacher-new-pin"
-                className="block text-[11px] font-bold text-ink-muted mb-1"
-              >
-                الرمز الجديد للمعلم (4 إلى 6 أرقام)
-              </label>
-              <input
-                id="teacher-new-pin"
-                type="password"
-                dir="ltr"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="مثال: 4829"
-                value={teacherNewPinInput}
-                onChange={(e) => setTeacherNewPinInput(e.target.value)}
-                className="studio-input text-xs font-mono"
-              />
-            </div>
-
-            <button
-              type="button"
-              disabled={teacherPinBusy}
-              onClick={() => void handleSaveTeacherPin()}
-              className="studio-btn min-h-[40px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint text-primary"
-            >
-              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{teacherPinBusy ? 'جاري التحديث...' : 'حفظ الرمز السري للمعلم'}</span>
             </button>
           </div>
         </div>

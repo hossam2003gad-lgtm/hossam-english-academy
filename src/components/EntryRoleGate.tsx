@@ -5,12 +5,8 @@ import {
   ChevronDown,
   ChevronUp,
   Cloud,
-  Eye,
-  EyeOff,
   GraduationCap,
   HardDrive,
-  KeyRound,
-  Lock,
   Moon,
   ShieldCheck,
   Sparkles,
@@ -24,7 +20,6 @@ import {
   DEFAULT_TEACHER_PIN,
   decodeShareableMonitorToken,
   fetchTeacherMonitorView,
-  hashTeacherPin,
 } from '@/utils/cloudSync';
 import {
   getLearnerProgressReport,
@@ -69,8 +64,6 @@ export function EntryRoleGate({
   const [roomCode, setRoomCode] = useState<string>(
     () => initialRoomCode?.trim() || localState.teacherMonitor?.roomCode || '',
   );
-  const [pinInput, setPinInput] = useState<string>('');
-  const [showPin, setShowPin] = useState<boolean>(false);
   const [teacherNameInput, setTeacherNameInput] = useState<string>(
     () => localState.teacherMonitor?.teacherNameAr || '',
   );
@@ -78,19 +71,6 @@ export function EntryRoleGate({
   const [snapshotToken, setSnapshotToken] = useState<string>('');
   const [isVerifyingTeacher, setIsVerifyingTeacher] = useState<boolean>(false);
   const [teacherErrorAr, setTeacherErrorAr] = useState<string | null>(null);
-  const [defaultPinHash, setDefaultPinHash] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void hashTeacherPin(DEFAULT_TEACHER_PIN).then((hash) => {
-      if (active) {
-        setDefaultPinHash(hash);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (initialRoomCode?.trim()) {
@@ -120,55 +100,31 @@ export function EntryRoleGate({
     ENGLISH_LEVEL_METADATA[localState.settings.currentLevel]?.labelAr ??
     localState.settings.currentLevel;
 
-  const localSavedPinHash = localState.teacherMonitor?.teacherPinHash;
-  const hasCustomLocalPin = Boolean(
-    localSavedPinHash && defaultPinHash && localSavedPinHash !== defaultPinHash,
-  );
   const cloudConfigured = isSupabaseConfigured();
 
   const handleTeacherSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setTeacherErrorAr(null);
 
-    const cleanPin = pinInput.trim();
+    const internalAccessCode = DEFAULT_TEACHER_PIN;
     const cleanRoom = roomCode.trim().toUpperCase();
     const cleanToken = snapshotToken.trim();
     const cleanTeacherName = teacherNameInput.trim() || undefined;
 
-    if (!/^\d{4,6}$/.test(cleanPin)) {
-      setTeacherErrorAr('يرجى إدخال رمز المعلم المكون من ٤ إلى ٦ أرقام.');
-      return;
-    }
-
     setIsVerifyingTeacher(true);
     try {
-      const [enteredPinHash, fallbackDefaultHash] = await Promise.all([
-        hashTeacherPin(cleanPin),
-        defaultPinHash
-          ? Promise.resolve(defaultPinHash)
-          : hashTeacherPin(DEFAULT_TEACHER_PIN),
-      ]);
-
-      // 1. Offline / portable snapshot token mode
+      // 1. Offline / portable snapshot token mode (direct, no password)
       if (cleanToken) {
         const decoded = decodeShareableMonitorToken(cleanToken);
         if (!decoded.ok) {
           setTeacherErrorAr(decoded.errorAr);
           return;
         }
-        const expectedSnapshotHash =
-          decoded.state.teacherMonitor?.teacherPinHash || fallbackDefaultHash;
-        if (enteredPinHash !== expectedSnapshotHash) {
-          setTeacherErrorAr(
-            'الرمز السري غير مطابق لكود المتابعة الفوري المُدخل.',
-          );
-          return;
-        }
         onEnterTeacher({
           source: 'snapshot',
           studentState: decoded.state,
           roomCode: decoded.state.teacherMonitor?.roomCode || cleanRoom || undefined,
-          teacherPin: cleanPin,
+          teacherPin: internalAccessCode,
           teacherName:
             cleanTeacherName || decoded.state.teacherMonitor?.teacherNameAr,
           lastSyncedAt: decoded.state.updatedAt,
@@ -179,7 +135,10 @@ export function EntryRoleGate({
       // 2. Live Supabase cloud room lookup when roomCode + Supabase are available
       let cloudErrorAr: string | undefined;
       if (cleanRoom && cloudConfigured) {
-        const cloudRes = await fetchTeacherMonitorView(cleanRoom, cleanPin);
+        const cloudRes = await fetchTeacherMonitorView(
+          cleanRoom,
+          internalAccessCode,
+        );
         if (cloudRes.ok && cloudRes.state) {
           const mergedState: AppState = {
             ...cloudRes.state,
@@ -190,7 +149,7 @@ export function EntryRoleGate({
             source: 'cloud',
             studentState: mergedState,
             roomCode: cloudRes.roomCode || cleanRoom,
-            teacherPin: cleanPin,
+            teacherPin: internalAccessCode,
             teacherName:
               cleanTeacherName ||
               cloudRes.teacherName ||
@@ -202,18 +161,17 @@ export function EntryRoleGate({
         cloudErrorAr = cloudRes.errorAr;
       }
 
-      // 3. Local browser state fallback verification
+      // 3. Direct local browser state fallback (instant access, zero password)
       const localRoom = localState.teacherMonitor?.roomCode?.trim().toUpperCase();
       const canVerifyLocally =
         !cleanRoom || !localRoom || cleanRoom === localRoom;
-      const expectedLocalHash = localSavedPinHash || fallbackDefaultHash;
 
-      if (canVerifyLocally && enteredPinHash === expectedLocalHash) {
+      if (canVerifyLocally) {
         onEnterTeacher({
           source: 'local',
           studentState: localState,
           roomCode: cleanRoom || localRoom || undefined,
-          teacherPin: cleanPin,
+          teacherPin: internalAccessCode,
           teacherName:
             cleanTeacherName || localState.teacherMonitor?.teacherNameAr,
           lastSyncedAt: localState.updatedAt,
@@ -223,13 +181,9 @@ export function EntryRoleGate({
 
       if (cloudErrorAr) {
         setTeacherErrorAr(cloudErrorAr);
-      } else if (!canVerifyLocally && !cloudConfigured) {
-        setTeacherErrorAr(
-          'كود الغرفة المُدخل يختلف عن الغرفة المحفوظة محلياً، ولم يتم ربط Supabase بعد. اترك الكود مطابقاً لهذا الجهاز أو الصق كود متابعة فوري.',
-        );
       } else {
         setTeacherErrorAr(
-          'الرمز السري غير صحيح. تأكد من رمز المعلم وحاول مرة أخرى.',
+          'كود الغرفة المُدخل يختلف عن الغرفة المحفوظة محلياً، ولم يتم ربط Supabase بعد. اترك الكود مطابقاً لهذا الجهاز أو الصق كود متابعة فوري.',
         );
       }
     } finally {
@@ -503,60 +457,11 @@ export function EntryRoleGate({
                 </div>
               </div>
 
-              {/* PIN input */}
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="teacher-pin-input"
-                  className="flex items-center gap-1.5 text-xs font-bold text-ink"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  <span>الرمز السري للمعلم (٤–٦ أرقام)</span>
-                </label>
-                <div className="relative flex items-center">
-                  <input
-                    id="teacher-pin-input"
-                    data-testid="teacher-pin-input"
-                    type={showPin ? 'text' : 'password'}
-                    dir="ltr"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={pinInput}
-                    onChange={(e) => {
-                      const digits = e.target.value.replace(/[^\d]/g, '');
-                      setPinInput(digits);
-                      if (teacherErrorAr) setTeacherErrorAr(null);
-                    }}
-                    placeholder="••••"
-                    className="w-full min-h-[44px] rounded-xl border border-border-strong bg-surface ps-3 pe-11 py-2 text-base font-bold tracking-widest text-ink placeholder:text-ink-subtle tabular-nums"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPin((prev) => !prev)}
-                    aria-label={showPin ? 'إخفاء الرمز السري' : 'إظهار الرمز السري'}
-                    className="absolute end-2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted"
-                  >
-                    {showPin ? (
-                      <EyeOff className="h-4 w-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-
-                {!hasCustomLocalPin ? (
-                  <p className="text-[11px] text-ink-muted flex items-center gap-1.5">
-                    <Lock className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
-                    <span>الرمز الافتراضي للتجربة قبل تغييره: 2026</span>
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-ink-muted flex items-center gap-1.5">
-                    <Lock className="h-3 w-3 shrink-0 text-success" aria-hidden="true" />
-                    <span>تم تعيين رمز سري خاص للمعلم من إعدادات الطالب</span>
-                  </p>
-                )}
+              {/* Direct access note + optional Snapshot Token paste */}
+              <div className="rounded-xl border border-primary-border/60 bg-primary-tint/25 px-3 py-2 text-xs text-ink">
+                دخول مباشر بضغطة واحدة بدون كلمة سر — اضغط زر الدخول بالأسفل لفتح لوحة المتابعة فوراً.
               </div>
 
-              {/* Optional Snapshot Token paste */}
               <div className="rounded-xl border border-border-hairline bg-surface-muted/70 p-3 space-y-2">
                 <button
                   type="button"
@@ -577,8 +482,7 @@ export function EntryRoleGate({
                       htmlFor="teacher-snapshot-token"
                       className="block text-[11px] text-ink-muted"
                     >
-                      الصق كود الحالة المُرسَل من جهاز حسام (عبر واتساب مثلاً) ثم
-                      أدخل الرمز السري أعلاه:
+                      الصق كود الحالة المُرسَل من جهاز حسام (عبر واتساب مثلاً) لفتح متابعته فوراً:
                     </label>
                     <textarea
                       id="teacher-snapshot-token"
