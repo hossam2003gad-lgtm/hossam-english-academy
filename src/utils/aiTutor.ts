@@ -4511,6 +4511,14 @@ function resolveActiveTodayLessonForBee(state: AppState): InteractiveLesson {
   return getLessonById(dailyPlan.activeLessonId) ?? INTERACTIVE_LESSONS[0];
 }
 
+function resolveEnglishUserName(userName?: string): string {
+  const trimmed = (userName ?? '').trim();
+  if (!trimmed || /[\u0600-\u06FF]/.test(trimmed)) {
+    return 'Hossam';
+  }
+  return trimmed;
+}
+
 export function buildRoleWelcomeSummaryAr(
   state: AppState,
   role: 'student' | 'teacher',
@@ -4521,6 +4529,7 @@ export function buildRoleWelcomeSummaryAr(
   highlightsAr: string[];
 } {
   const userName = state.settings.userName || 'حسام';
+  const userNameEn = resolveEnglishUserName(userName);
   const teacherName = state.teacherMonitor?.teacherNameAr?.trim() || 'المعلم المشرف';
   const progress = getLearnerProgressReport(state);
   const metrics = getScheduleMetrics(state);
@@ -4573,8 +4582,8 @@ export function buildRoleWelcomeSummaryAr(
     `درسنا اليوم هو «${todayLesson.titleAr}» (${todayLesson.cefrLevel}). أنجزت حتى الآن ${progress.completedStepsCount} من ${progress.totalStepsCount} درساً بنسبة نجاح ${progress.overallSuccessRatePct}٪. يمكنك دائماً أن تطلب مني تغيير درس اليوم إذا أردت درساً أسهل أو محادثة أو استماعاً.`,
   );
   const speakTextEn = todayLesson.isFoundationalZero
-    ? `Hello ${userName}! Welcome back. Today we practice simple letters and words like Book, Pen, and Hello. Let us start calmly together!`
-    : `Hello ${userName}! Welcome back to your English academy. Today's lesson is ${todayLesson.titleEn}. Let us practice step by step!`;
+    ? `Hello ${userNameEn}! Welcome back. Today we practice simple letters and words like Book, Pen, and Hello. Let us start calmly together!`
+    : `Hello ${userNameEn}! Welcome back to your English academy. Today's lesson is ${todayLesson.titleEn}. Let us practice step by step!`;
 
   const highlightsAr = [
     `درس اليوم: ${todayLesson.titleAr} (${todayLesson.cefrLevel})`,
@@ -4651,6 +4660,7 @@ function buildLocalBeeAssistantReply(
 ): { replyAr: string; speakEn?: string } {
   const trimmed = userMessage.trim();
   const userName = state.settings.userName || 'حسام';
+  const userNameEn = resolveEnglishUserName(userName);
   const progress = getLearnerProgressReport(state);
   const metrics = getScheduleMetrics(state);
   const weak = analyzeWeakSpots(state);
@@ -4757,7 +4767,7 @@ function buildLocalBeeAssistantReply(
       replyAr: cleanCoachOutputText(
         `تقدمك رائع يا ${userName}: المستوى ${progress.currentCefrLevel} · أنجزت ${progress.completedStepsCount} من 12 درساً (${metrics.completionPct}٪ من الخطة) · نقاطك ${state.xpPoints ?? 0} XP · متوسط الاختبارات ${progress.averageQuizScorePct}٪.`,
       ),
-      speakEn: `Great progress, ${userName}! You are at level ${progress.currentCefrLevel} with ${progress.completedStepsCount} lessons completed.`,
+      speakEn: `Great progress, ${userNameEn}! You are at level ${progress.currentCefrLevel} with ${progress.completedStepsCount} lessons completed.`,
     };
   }
 

@@ -129,7 +129,7 @@ export function SpeakingVoiceBar() {
             <p className="text-[11px] font-extrabold text-primary truncate">
               {speech.isLoading && !speech.isSpeaking
                 ? `جاري تحضير صوت ${speech.voiceLabel}...`
-                : `المعلمة تتحدث (${speech.voiceLabel})`}
+                : `نحول يتحدث (${speech.voiceLabel})`}
             </p>
             <p dir="ltr" className="text-xs font-latin text-ink truncate">
               {speech.textPreview}
