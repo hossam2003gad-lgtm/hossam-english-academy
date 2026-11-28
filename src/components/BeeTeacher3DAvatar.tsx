@@ -62,8 +62,11 @@ import {
   stopSpeaking,
   subscribeSpeechPlayback,
 } from '@/utils/audio';
+import { dismissActiveGuidedTour } from '@/utils/guidedTour';
 import {
+  canAccessLessonForLearner,
   getLearnerProgressReport,
+  getLessonTrackCategoryAr,
   switchTodayLessonByPreference,
   upsertFsrsCardInState,
   type CreateFsrsCardInput,
@@ -423,10 +426,10 @@ function isWrittenCheckpointAnswerValid(
 
 const STUDENT_QUICK_CHIPS = [
   'شو درس اليوم؟',
-  'بدي درس أسهل',
-  'بدي محادثة يومية',
+  'أريد قواعد الآن',
+  'شغل الفيديو',
+  'افتح صفحة الدروس',
   'ركّز معي بالفيديو',
-  'تحدي شفوي/كتابي',
   'ابدأ الدرس الآن',
 ] as const;
 
@@ -509,6 +512,7 @@ export function BeeTeacher3DAvatar({
   const recognitionRef = useRef<ActiveSpeechRecognitionHandle | null>(null);
   const focusRecognitionRef = useRef<ActiveSpeechRecognitionHandle | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
   const lastWelcomedRoleRef = useRef<EntryRole | null>(null);
   const autoTriggeredCheckpointIdsRef = useRef<Set<string>>(new Set());
   const isDispatchingVideoControlRef = useRef(false);
@@ -527,6 +531,20 @@ export function BeeTeacher3DAvatar({
   const continuousVoiceModeRef = useRef(continuousVoiceMode);
   continuousVoiceModeRef.current = continuousVoiceMode;
   const startMicSessionRef = useRef<() => void>(() => {});
+
+  const lessonAccessEntries = useMemo(() => {
+    const ordered = [...INTERACTIVE_LESSONS].sort((a, b) => a.orderIndex - b.orderIndex);
+    const items = ordered.map((lesson) => ({
+      lesson,
+      access: canAccessLessonForLearner(state, lesson),
+      trackAr: getLessonTrackCategoryAr(lesson),
+    }));
+    return {
+      unlockedCefrLevel: items[0]?.access.unlockedCefrLevel ?? 'A0',
+      allowed: items.filter((item) => item.access.allowed),
+      locked: items.filter((item) => !item.access.allowed),
+    };
+  }, [state]);
 
   const welcomeSummary = useMemo(
     () => buildRoleWelcomeSummaryAr(state, role),
@@ -741,9 +759,21 @@ export function BeeTeacher3DAvatar({
   const executeSiteCommand = useCallback(
     (cmd: HeaSiteCommandPayload) => {
       clearVideoDockTimers();
+      dismissActiveGuidedTour();
+
+      if (typeof window !== 'undefined' && cmd.action !== 'start_tour') {
+        const winFlags = window as unknown as {
+          __heaSuppressMediaTourUntil?: number;
+          __heaSuppressLessonTourUntil?: number;
+        };
+        const until = Date.now() + 3500;
+        winFlags.__heaSuppressMediaTourUntil = until;
+        winFlags.__heaSuppressLessonTourUntil = until;
+      }
 
       const isVideoDockCmd =
         (cmd.action === 'open_studio_tab' && cmd.studioTab === 'videos') ||
+        cmd.action === 'play_video' ||
         cmd.action === 'video_control';
 
       if (isVideoDockCmd) {
@@ -1408,11 +1438,13 @@ export function BeeTeacher3DAvatar({
   );
 
   const handleToggleMic = useCallback(() => {
+    setVoiceEnabled(true);
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
       setVoiceNoticeAr(
-        'المايكروفون الصوتي غير مدعوم في هذا المتصفح — يمكنك الكتابة في الشات مباشرة.',
+        'المايكروفون الصوتي المباشر غير متاح في هذا المتصفح — صوت نحول مفعّل ويمكنك الكتابة هنا وسيرد عليك بصوته فوراً.',
       );
+      window.setTimeout(() => chatInputRef.current?.focus(), 60);
       return;
     }
     if (isListening) {
@@ -1438,7 +1470,7 @@ export function BeeTeacher3DAvatar({
       };
       rec.onerror = () => {
         setIsListening(false);
-        setVoiceNoticeAr('تعذر التقاط الصوت من المايكروفون.');
+        setVoiceNoticeAr('تعذر التقاط الصوت من المايكروفون — تأكد من سماح المتصفح بالمايكروفون أو اكتب سؤالك هنا.');
       };
       rec.onend = () => setIsListening(false);
       recognitionRef.current = rec;
@@ -1453,10 +1485,40 @@ export function BeeTeacher3DAvatar({
 
   startMicSessionRef.current = handleToggleMic;
 
+  const handleActivateListenAndInteract = useCallback(() => {
+    dismissActiveGuidedTour();
+    setGreetingDismissed(true);
+    setIsChatOpen(true);
+    setVoiceEnabled(true);
+    setContinuousVoiceMode(true);
+    playFeedbackTone('step', audioPrefs?.soundEffects ?? true);
+    if (!isListening) {
+      window.setTimeout(() => {
+        startMicSessionRef.current();
+      }, 90);
+    }
+  }, [audioPrefs?.soundEffects, isListening]);
+
   const handleLessonSelectChange = (lessonId: string) => {
     if (!lessonId) return;
-    const { nextState, selectedLesson, confirmationAr } =
+    const { nextState, selectedLesson, confirmationAr, wasBlocked } =
       switchTodayLessonByPreference(state, lessonId);
+    if (wasBlocked) {
+      playFeedbackTone('error', audioPrefs?.soundEffects ?? true);
+      setMessages((prev) => [
+        ...prev.slice(-18),
+        {
+          id: `nahool-lock-${Date.now()}`,
+          sender: 'bee',
+          textAr: confirmationAr,
+          speakEn: 'This lesson is in a higher locked level. Choose any topic within your current level!',
+          actionTakenAr: 'حماية التدرج — الدرس مقفل في مستوى أعلى',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      return;
+    }
+
     onUpdateState(nextState);
     playFeedbackTone('success', audioPrefs?.soundEffects ?? true);
 
@@ -1468,7 +1530,7 @@ export function BeeTeacher3DAvatar({
         sender: 'bee',
         textAr: confirmationAr,
         speakEn: speakConfirm,
-        actionTakenAr: `تم تحديث درس اليوم إلى: ${selectedLesson.titleAr}`,
+        actionTakenAr: `تم تحديث درس اليوم إلى: ${selectedLesson.titleAr} (${selectedLesson.cefrLevel})`,
         createdAt: new Date().toISOString(),
       },
     ]);
@@ -1480,6 +1542,7 @@ export function BeeTeacher3DAvatar({
   const handleSendPrompt = async (overrideText?: string) => {
     const text = (overrideText ?? inputText).trim();
     if (!text || isThinking) return;
+    dismissActiveGuidedTour();
 
     if (!overrideText) {
       setInputText('');
@@ -2141,6 +2204,33 @@ export function BeeTeacher3DAvatar({
           </span>
         ) : null}
 
+        {/* Prominent Listen & Interact Live Voice CTA Pill */}
+        {role === 'student' ? (
+          <button
+            type="button"
+            dir="rtl"
+            data-testid="nahool-listen-to-me-pill"
+            onClick={handleActivateListenAndInteract}
+            title={
+              isListening
+                ? 'نحول يستمع لصوتك الآن — اضغط لإيقاف الاستماع'
+                : 'اضغط ليسمعك نحول ويتفاعل معك صوتياً مباشرة'
+            }
+            className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-extrabold shadow-sm transition-all ${
+              isListening
+                ? 'border-danger bg-danger text-white animate-pulse'
+                : 'border-success-border bg-success text-white hover:bg-success-hover'
+            }`}
+          >
+            {isListening ? (
+              <MicOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <Mic className="h-3 w-3 shrink-0" aria-hidden="true" />
+            )}
+            <span>{isListening ? 'نحول يسمعك الآن' : 'اسمعني وتفاعل'}</span>
+          </button>
+        ) : null}
+
         {/* Quick Pin / Free-Roam Micro-Button */}
         <button
           type="button"
@@ -2429,7 +2519,7 @@ export function BeeTeacher3DAvatar({
                     className="text-[11px] font-extrabold text-ink-muted whitespace-nowrap flex items-center gap-1"
                   >
                     <BookOpen className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                    <span>تغيير درس اليوم:</span>
+                    <span>تغيير درس اليوم ({lessonAccessEntries.unlockedCefrLevel}):</span>
                   </label>
                   <select
                     id="bee-lesson-switcher"
@@ -2438,11 +2528,24 @@ export function BeeTeacher3DAvatar({
                     onChange={(e) => handleLessonSelectChange(e.target.value)}
                     className="studio-input py-1 px-2 text-xs font-bold min-h-[32px]"
                   >
-                    {INTERACTIVE_LESSONS.map((lesson) => (
-                      <option key={lesson.id} value={lesson.id}>
-                        {lesson.cefrLevel} · اليوم {lesson.dayNumber}: {lesson.titleAr}
-                      </option>
-                    ))}
+                    <optgroup
+                      label={`المتاح في مستواك (${lessonAccessEntries.unlockedCefrLevel})`}
+                    >
+                      {lessonAccessEntries.allowed.map(({ lesson, trackAr }) => (
+                        <option key={lesson.id} value={lesson.id}>
+                          {lesson.cefrLevel} · {trackAr} · اليوم {lesson.dayNumber}: {lesson.titleAr}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {lessonAccessEntries.locked.length > 0 ? (
+                      <optgroup label="مستويات أعلى — مقفلة حتى إتمام مستواك">
+                        {lessonAccessEntries.locked.map(({ lesson, trackAr }) => (
+                          <option key={lesson.id} value={lesson.id} disabled>
+                            {lesson.cefrLevel} · مقفل ({trackAr}) · اليوم {lesson.dayNumber}: {lesson.titleAr}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
                   </select>
                 </div>
               </>
@@ -2580,10 +2683,11 @@ export function BeeTeacher3DAvatar({
               <div className="flex flex-wrap items-center gap-1">
                 {(
                   [
-                    { label: 'فيديو', cmd: { action: 'open_studio_tab', tab: 'studio', studioTab: 'videos' } as const },
+                    { label: 'دروس', cmd: { action: 'navigate_tab', tab: 'lessons' } as const },
+                    { label: 'فيديو', cmd: { action: 'play_video', autoplay: true } as const },
                     { label: 'تحديات', cmd: { action: 'open_studio_tab', tab: 'studio', studioTab: 'challenges' } as const },
                     { label: 'كيبورد', cmd: { action: 'navigate_tab', tab: 'typing' } as const },
-                    { label: 'مكالمة', cmd: { action: 'open_live_voice' } as const },
+                    { label: 'رجوع', cmd: { action: 'browser_action', browserOp: 'back' } as const },
                     { label: 'مظهر', cmd: { action: 'toggle_theme' } as const },
                   ] as const
                 ).map((item) => (
@@ -2607,25 +2711,27 @@ export function BeeTeacher3DAvatar({
           >
             <button
               type="button"
-              onClick={handleToggleMic}
+              data-testid="nahool-mic-primary-btn"
+              onClick={handleActivateListenAndInteract}
               aria-pressed={isListening}
-              aria-label={isListening ? 'إيقاف المايكروفون' : 'تحدث بالمايكروفون'}
+              aria-label={isListening ? 'إيقاف الاستماع' : 'اسمعني وتفاعل'}
               title={
                 isListening
-                  ? 'جاري الاستماع — اضغط للإيقاف'
-                  : 'تحدث بالمايكروفون مع نحول'
+                  ? 'نحول يستمع لك الآن — اضغط للإيقاف'
+                  : 'اضغط ليسمعك نحول ويتفاعل معك صوتياً'
               }
-              className={`studio-btn p-2 rounded-xl min-h-[36px] shrink-0 ${
+              className={`studio-btn px-2.5 py-1.5 rounded-xl min-h-[36px] text-[11px] font-extrabold shrink-0 ${
                 isListening
-                  ? 'border-danger bg-danger-tint text-danger animate-pulse'
-                  : ''
+                  ? 'border-danger bg-danger text-white animate-pulse'
+                  : 'border-success-border bg-success-tint text-success hover:bg-success hover:text-white'
               }`}
             >
               {isListening ? (
-                <MicOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               ) : (
-                <Mic className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               )}
+              <span>{isListening ? 'يستمع الآن' : 'اسمعني وتفاعل'}</span>
             </button>
 
             <button
@@ -2640,6 +2746,7 @@ export function BeeTeacher3DAvatar({
             </button>
 
             <input
+              ref={chatInputRef}
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}

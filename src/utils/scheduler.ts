@@ -8817,12 +8817,12 @@ const LESSON_PREFERENCE_RULES: Array<{
   },
   {
     lessonId: 'lesson-3-pronouns-to-be',
-    pattern: /ضمائر|كينونة|pronouns|to\s*be|am\s*is\s*are/i,
-    weight: 7,
+    pattern: /قواعد|ضمائر|كينونة|grammar|pronouns|to\s*be|am\s*is\s*are/i,
+    weight: 8,
   },
   {
     lessonId: 'lesson-4-articles-objects',
-    pattern: /أدوات|تعريف|تنكير|مفرد|جمع|articles|objects|singular|plural/i,
+    pattern: /قواعد|أدوات|تعريف|تنكير|مفرد|جمع|grammar|articles|objects|singular|plural/i,
     weight: 7,
   },
   {
@@ -8867,22 +8867,123 @@ const LESSON_PREFERENCE_RULES: Array<{
   },
 ];
 
+const LESSON_CEFR_RANK: Record<CefrLevel, number> = {
+  A0: 0,
+  A1: 1,
+  A2: 2,
+  B1: 3,
+  B2: 4,
+  C1: 5,
+};
+
+export function getLessonTrackCategoryAr(lesson: InteractiveLesson): string {
+  switch (lesson.id) {
+    case 'lesson-1-alphabet-greetings':
+      return 'حروف وأصوات';
+    case 'lesson-2-numbers-polite':
+      return 'أرقام ومفردات';
+    case 'lesson-7-listening-family-city':
+    case 'lesson-9-daily-errands':
+      return 'استماع ومحادثة';
+    case 'lesson-12-present-perfect-fluency':
+      return 'عمل وطلاقة';
+    default:
+      return 'قواعد وتراكيب';
+  }
+}
+
+export function canAccessLessonForLearner(
+  state: AppState,
+  lesson: InteractiveLesson,
+): {
+  allowed: boolean;
+  unlockedCefrLevel: CefrLevel;
+  reasonAr: string;
+} {
+  const report = getLearnerProgressReport(state);
+  const unlockedLesson =
+    INTERACTIVE_LESSONS.find((l) => l.orderIndex === report.unlockedStepNumber) ??
+    INTERACTIVE_LESSONS[0];
+  const unlockedCefrLevel = unlockedLesson?.cefrLevel ?? 'A0';
+  const maxAllowedRank = LESSON_CEFR_RANK[unlockedCefrLevel] ?? 0;
+
+  if (state.strictStepLock === false) {
+    return {
+      allowed: true,
+      unlockedCefrLevel,
+      reasonAr: `مسموح ضمن مسارك المفتوح (${lesson.cefrLevel}).`,
+    };
+  }
+
+  if (isLessonUnlocked(state, lesson.orderIndex)) {
+    return {
+      allowed: true,
+      unlockedCefrLevel,
+      reasonAr: `مسموح وسبق فتحه في تقدمك (${lesson.cefrLevel}).`,
+    };
+  }
+
+  if (LESSON_CEFR_RANK[lesson.cefrLevel] <= maxAllowedRank) {
+    return {
+      allowed: true,
+      unlockedCefrLevel,
+      reasonAr: `مسموح ضمن نفس مستواك الحالي (${unlockedCefrLevel}) لتبديل موضوع الدرس بدون قفز مستوى.`,
+    };
+  }
+
+  return {
+    allowed: false,
+    unlockedCefrLevel,
+    reasonAr: `هذا الدرس في مستوى أعلى (${lesson.cefrLevel}) ومقفل حالياً لأنك في مستوى ${unlockedCefrLevel}. يمكنك التبديل فقط بين الدروس المسموحة ضمن نفس مستواك (${unlockedCefrLevel}).`,
+  };
+}
+
+function getCurrentActiveOrFirstAllowedLesson(state: AppState): InteractiveLesson {
+  const ordered = [...INTERACTIVE_LESSONS].sort(
+    (a, b) => a.orderIndex - b.orderIndex,
+  );
+  const currentNoteLesson = ordered.find((l) =>
+    state.tasks.some(
+      (t) => t.id === `task-lesson-swap-${l.id}` && t.slot === 'morning1' && t.status !== 'completed',
+    ),
+  );
+  if (currentNoteLesson && canAccessLessonForLearner(state, currentNoteLesson).allowed) {
+    return currentNoteLesson;
+  }
+  const report = getLearnerProgressReport(state);
+  return (
+    ordered.find((l) => l.orderIndex === report.unlockedStepNumber) ?? ordered[0]
+  );
+}
+
 function resolveLessonByPreferenceOrId(
   state: AppState,
   preferenceOrLessonId: string,
-): InteractiveLesson {
+): {
+  lesson: InteractiveLesson;
+  explicitTargetRequested: boolean;
+  matchedLockedLesson?: InteractiveLesson;
+} {
   const trimmed = preferenceOrLessonId.trim();
   const ordered = [...INTERACTIVE_LESSONS].sort(
     (a, b) => a.orderIndex - b.orderIndex,
   );
+  const allowedOrdered = ordered.filter(
+    (l) => canAccessLessonForLearner(state, l).allowed,
+  );
+  const fallbackAllowed = getCurrentActiveOrFirstAllowedLesson(state);
 
   if (trimmed) {
     const direct = getLessonById(trimmed);
-    if (direct) return direct;
+    if (direct) {
+      return { lesson: direct, explicitTargetRequested: true };
+    }
 
     const lower = trimmed.toLowerCase();
     const idPrefixMatch = ordered.find((l) => l.id.toLowerCase().startsWith(lower));
-    if (idPrefixMatch) return idPrefixMatch;
+    if (idPrefixMatch) {
+      return { lesson: idPrefixMatch, explicitTargetRequested: true };
+    }
 
     const numMatch =
       /(?:lesson[-_\s]*|الدرس\s*(?:رقم\s*)?|الخطوة\s*(?:رقم\s*)?|step\s*)(\d{1,2})/i.exec(
@@ -8891,37 +8992,49 @@ function resolveLessonByPreferenceOrId(
     if (numMatch) {
       const orderNum = Number.parseInt(numMatch[1], 10);
       const byOrder = ordered.find((l) => l.orderIndex === orderNum);
-      if (byOrder) return byOrder;
-    }
-
-    const scores = new Map<string, number>();
-    for (const rule of LESSON_PREFERENCE_RULES) {
-      if (rule.pattern.test(trimmed)) {
-        scores.set(rule.lessonId, (scores.get(rule.lessonId) ?? 0) + rule.weight);
+      if (byOrder) {
+        return { lesson: byOrder, explicitTargetRequested: true };
       }
     }
 
-    if (scores.size > 0) {
-      // If student specifically says only generic "أسهل/easier" without mentioning letters/alphabet,
-      // and is currently on an upper step, still bias gently toward A0 foundational lessons.
-      let bestId = ordered[0].id;
+    const scoreAgainstPool = (pool: InteractiveLesson[]): InteractiveLesson | null => {
+      if (pool.length === 0) return null;
+      const scores = new Map<string, number>();
+      const poolIds = new Set(pool.map((l) => l.id));
+      for (const rule of LESSON_PREFERENCE_RULES) {
+        if (poolIds.has(rule.lessonId) && rule.pattern.test(trimmed)) {
+          scores.set(rule.lessonId, (scores.get(rule.lessonId) ?? 0) + rule.weight);
+        }
+      }
+      if (scores.size === 0) return null;
+      let bestId = pool[0].id;
       let bestScore = -1;
-      for (const lesson of ordered) {
+      for (const lesson of pool) {
         const sc = scores.get(lesson.id) ?? 0;
         if (sc > bestScore) {
           bestScore = sc;
           bestId = lesson.id;
         }
       }
-      const matched = ordered.find((l) => l.id === bestId);
-      if (matched) return matched;
+      return bestScore > 0 ? pool.find((l) => l.id === bestId) ?? null : null;
+    };
+
+    const allowedMatch = scoreAgainstPool(allowedOrdered);
+    if (allowedMatch) {
+      return { lesson: allowedMatch, explicitTargetRequested: false };
+    }
+
+    const lockedMatch = scoreAgainstPool(ordered);
+    if (lockedMatch && !canAccessLessonForLearner(state, lockedMatch).allowed) {
+      return {
+        lesson: fallbackAllowed,
+        explicitTargetRequested: true,
+        matchedLockedLesson: lockedMatch,
+      };
     }
   }
 
-  const report = getLearnerProgressReport(state);
-  return (
-    ordered.find((l) => l.orderIndex === report.unlockedStepNumber) ?? ordered[0]
-  );
+  return { lesson: fallbackAllowed, explicitTargetRequested: false };
 }
 
 export function switchTodayLessonByPreference(
@@ -8931,11 +9044,36 @@ export function switchTodayLessonByPreference(
   nextState: AppState;
   selectedLesson: InteractiveLesson;
   confirmationAr: string;
+  wasBlocked?: boolean;
 } {
-  const selectedLesson = resolveLessonByPreferenceOrId(
+  const resolution = resolveLessonByPreferenceOrId(
     state,
     preferenceOrLessonId,
   );
+  const blockedCandidate =
+    resolution.matchedLockedLesson ??
+    (!canAccessLessonForLearner(state, resolution.lesson).allowed
+      ? resolution.lesson
+      : undefined);
+
+  if (blockedCandidate) {
+    const access = canAccessLessonForLearner(state, blockedCandidate);
+    const sameLevelTitles = INTERACTIVE_LESSONS.filter(
+      (l) => canAccessLessonForLearner(state, l).allowed,
+    )
+      .slice(0, 4)
+      .map((l) => `${l.titleAr} (${getLessonTrackCategoryAr(l)})`)
+      .join('، ');
+    const currentSafeLesson = getCurrentActiveOrFirstAllowedLesson(state);
+    return {
+      nextState: state,
+      selectedLesson: currentSafeLesson,
+      wasBlocked: true,
+      confirmationAr: `${access.reasonAr} الدروس المتاحة لك الآن: ${sameLevelTitles}.`,
+    };
+  }
+
+  const selectedLesson = resolution.lesson;
   const nowIso = new Date().toISOString();
 
   const studyDates = getStudyDates(
@@ -9031,13 +9169,12 @@ export function switchTodayLessonByPreference(
   }
 
   const orderedTasks = sortTasksChronologically(cleanedTasks);
-  const wasUnlocked = isLessonUnlocked(state, selectedLesson.orderIndex);
   const swapNote = `تم تحديث درس اليوم حسب رغبتك إلى: ${selectedLesson.titleAr} (مستوى ${selectedLesson.cefrLevel}).`;
 
   let nextState: AppState = {
     ...state,
     tasks: orderedTasks,
-    strictStepLock: wasUnlocked ? state.strictStepLock : false,
+    strictStepLock: state.strictStepLock,
     smartPlanNotesAr: [
       swapNote,
       ...(state.smartPlanNotesAr ?? []).filter((n) => n !== swapNote).slice(0, 4),
@@ -9064,11 +9201,13 @@ export function switchTodayLessonByPreference(
   });
 
   const userName = state.settings.userName || 'حسام';
-  const confirmationAr = `بكل سرور يا ${userName}! جهّزت لك الآن درس «${selectedLesson.titleAr}» (مستوى ${selectedLesson.cefrLevel}) في مقدمة خطة اليوم${!wasUnlocked ? ' وفتحته لك فوراً لتبدأ براحة' : ''}. هدف الدرس: ${selectedLesson.goalAr}`;
+  const trackLabel = getLessonTrackCategoryAr(selectedLesson);
+  const confirmationAr = `بكل سرور يا ${userName}! جهّزت لك الآن درس «${selectedLesson.titleAr}» ضمن مستواك (${selectedLesson.cefrLevel} · ${trackLabel}) في مقدمة خطة اليوم. هدف الدرس: ${selectedLesson.goalAr}`;
 
   return {
     nextState,
     selectedLesson,
     confirmationAr,
+    wasBlocked: false,
   };
 }

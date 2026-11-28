@@ -586,6 +586,7 @@ export function YouTubeStudio({
   // Real-time YouTube IFrame postMessage Watch Monitor + Shadowing speed controls
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [studioAutoplayActive, setStudioAutoplayActive] = useState<boolean>(false);
   const [liveTimeSec, setLiveTimeSec] = useState<number>(0);
   const [liveDurationSec, setLiveDurationSec] = useState<number>(0);
   const [livePlayerState, setLivePlayerState] = useState<number>(-1);
@@ -1117,16 +1118,31 @@ export function YouTubeStudio({
     onUpdateLessonGate,
   };
 
+  const studioPlayBridgeRef = useRef({
+    catalog,
+    activeResource,
+    handleSelectResource: (_id: string) => {},
+    sendYouTubeCommand,
+  });
+  studioPlayBridgeRef.current = {
+    catalog,
+    activeResource,
+    handleSelectResource: (id: string) => handleSelectResource(id),
+    sendYouTubeCommand,
+  };
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleVideoControl = (event: Event) => {
       const detail = (event as CustomEvent<HeaVideoControlPayload>).detail;
       if (!detail || !detail.action) return;
       if (detail.action === 'pause') {
+        setStudioAutoplayActive(false);
         sendYouTubeCommand('pauseVideo');
         setLivePlayerState(2);
         if (detail.reasonAr) setActionBannerAr(detail.reasonAr);
       } else if (detail.action === 'play') {
+        setStudioAutoplayActive(true);
         sendYouTubeCommand('playVideo');
         setLivePlayerState(1);
       } else if (
@@ -1210,12 +1226,49 @@ export function YouTubeStudio({
       'hea:video-checkpoint-passed',
       handleCheckpointPassedFromNahool,
     );
+    const handleStudioPlayVideo = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          resourceId?: string;
+          videoQuery?: string;
+          autoplay?: boolean;
+        }>
+      ).detail;
+      if (!detail) return;
+      const bridge = studioPlayBridgeRef.current;
+      const cleanQuery = (detail.videoQuery ?? '').trim().toLowerCase();
+      const targetRes =
+        (detail.resourceId
+          ? bridge.catalog.find((r) => r.id === detail.resourceId)
+          : undefined) ??
+        (cleanQuery
+          ? bridge.catalog.find(
+              (r) =>
+                r.titleAr.toLowerCase().includes(cleanQuery) ||
+                (r.titleEn ?? '').toLowerCase().includes(cleanQuery) ||
+                (r.descriptionAr ?? '').toLowerCase().includes(cleanQuery),
+            )
+          : undefined) ??
+        bridge.activeResource;
+      setLibraryTab('videos');
+      setStudioAutoplayActive(Boolean(detail.autoplay ?? true));
+      if (targetRes) {
+        bridge.handleSelectResource(targetRes.id);
+      }
+      setLivePlayerState(1);
+      window.setTimeout(() => {
+        bridge.sendYouTubeCommand('playVideo');
+      }, 280);
+    };
+
+    window.addEventListener('hea:studio-play-video', handleStudioPlayVideo);
     return () => {
       window.removeEventListener('hea:video-control', handleVideoControl);
       window.removeEventListener(
         'hea:video-checkpoint-passed',
         handleCheckpointPassedFromNahool,
       );
+      window.removeEventListener('hea:studio-play-video', handleStudioPlayVideo);
     };
   }, []);
 
@@ -1518,18 +1571,21 @@ export function YouTubeStudio({
         activeBundleVideo.item.videoId,
         activeBundleVideo.seekSec ?? activeBundleVideo.item.startSec,
         activeBundleVideo.item.endSec,
+        studioAutoplayActive,
       )
     : activeResource.kind === 'playlist'
       ? buildYouTubeEmbedUrl(activeResource, {
           episode: currentEpisode,
           enableJsApi: true,
           origin: jsApiOrigin,
+          autoplay: studioAutoplayActive,
         })
       : buildYouTubeEmbedUrl(activeResource, {
           startSec: effectiveTimeRange?.startSec,
           endSec: effectiveTimeRange?.endSec,
           enableJsApi: true,
           origin: jsApiOrigin,
+          autoplay: studioAutoplayActive,
         });
 
   const watchUrl = activeBundleVideo

@@ -577,11 +577,11 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
 });
 
 describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Video Bridge & Changelog', () => {
-  it('verifies SITE_VERSION 2.8.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
+  it('verifies SITE_VERSION 2.9.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
     const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
-    expect(SITE_VERSION).toBe('2.8.0');
-    expect(CHANGELOG_ENTRIES[0].version).toBe('2.8.0');
-    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(7);
+    expect(SITE_VERSION).toBe('2.9.0');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('2.9.0');
+    expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(8);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'major')).toBe(true);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'minor')).toBe(true);
     for (const entry of CHANGELOG_ENTRIES) {
@@ -738,29 +738,68 @@ describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Vi
 
     // v2.8.0 Nahool autonomous site & video command parser
     const cmdChallenges = parseNahoolSiteCommand('افتح التحديات', a0State, 'student');
-    expect(cmdChallenges?.command.action).toBe('open_studio_tab');
-    expect(cmdChallenges?.command.studioTab).toBe('challenges');
+    expect(cmdChallenges?.command?.action).toBe('open_studio_tab');
+    expect(cmdChallenges?.command?.studioTab).toBe('challenges');
 
     const cmdTyping = parseNahoolSiteCommand('افتح الكيبورد', a0State, 'student');
-    expect(cmdTyping?.command.action).toBe('navigate_tab');
-    expect(cmdTyping?.command.tab).toBe('typing');
+    expect(cmdTyping?.command?.action).toBe('navigate_tab');
+    expect(cmdTyping?.command?.tab).toBe('typing');
 
     const cmdDark = parseNahoolSiteCommand('الوضع الداكن', a0State, 'student');
-    expect(cmdDark?.command.action).toBe('toggle_theme');
-    expect(cmdDark?.command.theme).toBe('dark');
+    expect(cmdDark?.command?.action).toBe('toggle_theme');
+    expect(cmdDark?.command?.theme).toBe('dark');
 
     const cmdPause = parseNahoolSiteCommand('أوقف الفيديو', a0State, 'student');
-    expect(cmdPause?.command.action).toBe('video_control');
-    expect(cmdPause?.command.videoControl?.action).toBe('pause');
+    expect(cmdPause?.command?.action).toBe('video_control');
+    expect(cmdPause?.command?.videoControl?.action).toBe('pause');
 
     const cmdRewind = parseNahoolSiteCommand('أعد 10 ثوان في الفيديو', a0State, 'student');
-    expect(cmdRewind?.command.action).toBe('video_control');
-    expect(cmdRewind?.command.videoControl?.action).toBe('seek_delta');
-    expect(cmdRewind?.command.videoControl?.seconds).toBe(-10);
+    expect(cmdRewind?.command?.action).toBe('video_control');
+    expect(cmdRewind?.command?.videoControl?.action).toBe('seek_delta');
+    expect(cmdRewind?.command?.videoControl?.seconds).toBe(-10);
 
     const resNav = await askBeeAssistant(a0State, 'student', 'افتح الفيديوهات');
     expect(resNav.siteCommand?.action).toBe('open_studio_tab');
     expect(resNav.siteCommand?.studioTab).toBe('videos');
     expect(coloredEmojiRe.test(resNav.replyAr)).toBe(false);
+
+    // v2.9.0 Nahool browser/page/lesson/video controls & strict same-level enforcement
+    expect(SITE_VERSION).toBe('2.9.0');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('2.9.0');
+
+    const cmdSmartPage = parseNahoolSiteCommand('افتحلي الصفحة', a0State, 'student');
+    expect(cmdSmartPage?.command?.action).toBe('open_lesson');
+
+    const cmdLessonsPage = parseNahoolSiteCommand('افتح صفحة الدروس', a0State, 'student');
+    expect(cmdLessonsPage?.command?.action).toBe('navigate_tab');
+    expect(cmdLessonsPage?.command?.tab).toBe('lessons');
+
+    const cmdPlayVideo = parseNahoolSiteCommand('شغل الفيديو', a0State, 'student');
+    expect(cmdPlayVideo?.command?.action).toBe('play_video');
+    expect(cmdPlayVideo?.command?.autoplay).toBe(true);
+
+    const cmdPlayGrammarVideo = parseNahoolSiteCommand('شغل فيديو القواعد', a0State, 'student');
+    expect(cmdPlayGrammarVideo?.command?.action).toBe('play_video');
+    expect(cmdPlayGrammarVideo?.command?.lessonId).toBe('lesson-3-pronouns-to-be');
+
+    const cmdOpenGrammarA0 = parseNahoolSiteCommand('افتح درس القواعد', a0State, 'student');
+    expect(cmdOpenGrammarA0?.command?.action).toBe('open_lesson');
+    expect(cmdOpenGrammarA0?.command?.lessonId).toBe('lesson-3-pronouns-to-be');
+
+    const cmdOpenLockedA1 = parseNahoolSiteCommand('افتح درس 6', a0State, 'student');
+    expect(cmdOpenLockedA1?.command).toBeUndefined();
+    expect(cmdOpenLockedA1?.replyAr).toContain('مقفل');
+
+    const cmdBack = parseNahoolSiteCommand('رجوع', a0State, 'student');
+    expect(cmdBack?.command?.action).toBe('browser_action');
+    expect(cmdBack?.command?.browserOp).toBe('back');
+
+    const cmdScrollDown = parseNahoolSiteCommand('انزل لتحت', a0State, 'student');
+    expect(cmdScrollDown?.command?.action).toBe('browser_action');
+    expect(cmdScrollDown?.command?.browserOp).toBe('scroll_down');
+
+    const cmdStage2 = parseNahoolSiteCommand('افتح المرحلة الثانية', a0State, 'student');
+    expect(cmdStage2?.command?.action).toBe('lesson_stage');
+    expect(cmdStage2?.command?.lessonStep).toBe(2);
   });
 });

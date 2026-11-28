@@ -379,6 +379,7 @@ export function LessonPlayerModal({
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
 
   const stage1IframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [stage1Autoplay, setStage1Autoplay] = useState(false);
   const checkpointSpeechRecRef = useRef<{ stop: () => void } | null>(null);
   const passedCheckpointIdsRef = useRef<string[]>([]);
   const checkpointPassedHandlerRef = useRef<(checkpointId: string, lessonId?: string) => void>(
@@ -850,9 +851,26 @@ export function LessonPlayerModal({
 
   useEffect(() => {
     if (!isOpen || !currentLessonId || currentLessonOrderIndex === undefined) return;
-    if (lessonTourAutoLaunchedRef.current || hasSeenGuidedTour('lesson_workspace')) return;
+    const isSuppressed = () =>
+      typeof window !== 'undefined' &&
+      Date.now() <
+        ((window as unknown as { __heaSuppressLessonTourUntil?: number })
+          .__heaSuppressLessonTourUntil ?? 0);
+    if (
+      lessonTourAutoLaunchedRef.current ||
+      hasSeenGuidedTour('lesson_workspace') ||
+      isSuppressed()
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
-      if (lessonTourAutoLaunchedRef.current || hasSeenGuidedTour('lesson_workspace')) return;
+      if (
+        lessonTourAutoLaunchedRef.current ||
+        hasSeenGuidedTour('lesson_workspace') ||
+        isSuppressed()
+      ) {
+        return;
+      }
       lessonTourAutoLaunchedRef.current = true;
       startLessonStepTour(step, { lessonOrderIndex: currentLessonOrderIndex });
     }, 700);
@@ -910,6 +928,7 @@ export function LessonPlayerModal({
   useEffect(() => {
     setModalVideoDurationSec(0);
     setModalVideoPlaybackRate(1);
+    setStage1Autoplay(false);
   }, [currentLessonId, activeBundleIdx]);
 
   useEffect(() => {
@@ -996,11 +1015,31 @@ export function LessonPlayerModal({
       }
     };
 
+    const handleLessonStageCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ step?: 1 | 2 | 3 | 4 }>).detail;
+      if (detail?.step) {
+        handleNavigateStep(detail.step);
+      }
+    };
+
+    const handleLessonVideoAutoplay = (event: Event) => {
+      const detail = (event as CustomEvent<{ autoplay?: boolean }>).detail;
+      if (detail?.autoplay) {
+        setStage1Autoplay(true);
+        sendStage1YouTubeCommand('playVideo');
+        setModalVideoPlaying(true);
+      }
+    };
+
     window.addEventListener('message', handleYouTubeMessage);
     window.addEventListener('hea:video-control', handleVideoControl);
+    window.addEventListener('hea:lesson-stage-command', handleLessonStageCommand);
+    window.addEventListener('hea:lesson-video-autoplay', handleLessonVideoAutoplay);
     return () => {
       window.removeEventListener('message', handleYouTubeMessage);
       window.removeEventListener('hea:video-control', handleVideoControl);
+      window.removeEventListener('hea:lesson-stage-command', handleLessonStageCommand);
+      window.removeEventListener('hea:lesson-video-autoplay', handleLessonVideoAutoplay);
     };
   }, [isOpen, currentLessonId, step]);
 
@@ -1271,12 +1310,14 @@ export function LessonPlayerModal({
         activeBundleItem.videoId,
         videoSeekSec ?? activeBundleItem.startSec,
         activeBundleItem.endSec,
+        stage1Autoplay,
       )
     : primaryVideoRes
       ? buildYouTubeEmbedUrl(primaryVideoRes, {
           enableJsApi: true,
           origin:
             typeof window !== 'undefined' ? window.location.origin : undefined,
+          autoplay: stage1Autoplay,
         })
       : '';
 

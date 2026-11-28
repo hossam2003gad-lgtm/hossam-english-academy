@@ -29,7 +29,9 @@ import {
   analyzeProgressAndEvolvePlan,
   analyzeWeakSpots,
   buildPersonalTeacherDailyPlan,
+  canAccessLessonForLearner,
   getLearnerProgressReport,
+  getLessonTrackCategoryAr,
   getResourcePlanFit,
   getScheduleMetrics,
   getStudyDates,
@@ -4855,10 +4857,74 @@ function buildLocalBeeAssistantReply(
 }
 
 export interface NahoolCommandMatch {
-  command: HeaSiteCommandPayload;
+  command?: HeaSiteCommandPayload;
   replyAr: string;
   speakEn: string;
   actionTakenAr: string;
+  updatedState?: AppState;
+}
+
+function findLessonByUserQueryForCommand(
+  state: AppState,
+  query: string,
+): {
+  lesson: InteractiveLesson;
+  allowed: boolean;
+  unlockedCefrLevel: CefrLevel;
+  reasonAr: string;
+} {
+  const ordered = [...INTERACTIVE_LESSONS].sort((a, b) => a.orderIndex - b.orderIndex);
+  const clean = query.trim();
+
+  const numMatch =
+    /(?:^|(?:lesson[-_\s]*|(?:ال)?درس\s*(?:رقم\s*)?|(?:ال)?خطوة\s*(?:رقم\s*)?|رقم\s*|step\s*))(\d{1,2})\b/i.exec(
+      clean,
+    );
+  if (numMatch) {
+    const n = Number.parseInt(numMatch[1], 10);
+    const byOrder = ordered.find((l) => l.orderIndex === n);
+    if (byOrder) {
+      const access = canAccessLessonForLearner(state, byOrder);
+      return { lesson: byOrder, ...access };
+    }
+  }
+
+  const allowedPool = ordered.filter((l) => canAccessLessonForLearner(state, l).allowed);
+  const topicPatterns: Array<{ lessonId: string; pattern: RegExp }> = [
+    { lessonId: 'lesson-1-alphabet-greetings', pattern: /حروف|أبجد|هجاء|تحية|تحيات|أسهل|alphabet|letters|greetings/i },
+    { lessonId: 'lesson-2-numbers-polite', pattern: /أرقام|ارقام|ألوان|الوان|لطف|اعتذار|numbers|colors|polite/i },
+    { lessonId: 'lesson-3-pronouns-to-be', pattern: /قواعد|ضمائر|كينونة|grammar|pronouns|am\s*is\s*are/i },
+    { lessonId: 'lesson-4-articles-objects', pattern: /أدوات|تعريف|تنكير|أشياء|اشياء|articles|objects/i },
+    { lessonId: 'lesson-5-present-questions', pattern: /مضارع\s*بسيط|روتين|do\s*does|present\s*simple|قواعد/i },
+    { lessonId: 'lesson-6-prepositions-rescue', pattern: /حروف\s*الجر|prepositions/i },
+    { lessonId: 'lesson-7-listening-family-city', pattern: /استماع|عائلة|عائله|مدينة|listening|family|city/i },
+    { lessonId: 'lesson-8-past-simple', pattern: /ماضي|قصة|قصص|past/i },
+    { lessonId: 'lesson-9-daily-errands', pattern: /محادثة|محادثه|مشاوير|تسوق|conversation/i },
+    { lessonId: 'lesson-10-future-plans', pattern: /مستقبل|خطط|future|going\s*to/i },
+    { lessonId: 'lesson-11-opinions-connectors', pattern: /رأي|راي|روابط|opinion|connectors/i },
+    { lessonId: 'lesson-12-present-perfect-fluency', pattern: /عمل|تقنية|تداول|مضارع\s*تام|متقدم|work|tech|advanced|b1/i },
+  ];
+
+  // Prefer allowed lesson matching the topic first (e.g. 'قواعد' -> A0 الضمائر rather than A1)
+  for (const cand of allowedPool) {
+    const rule = topicPatterns.find((r) => r.lessonId === cand.id);
+    if (rule && rule.pattern.test(clean)) {
+      const access = canAccessLessonForLearner(state, cand);
+      return { lesson: cand, ...access };
+    }
+  }
+
+  for (const cand of ordered) {
+    const rule = topicPatterns.find((r) => r.lessonId === cand.id);
+    if (rule && rule.pattern.test(clean)) {
+      const access = canAccessLessonForLearner(state, cand);
+      return { lesson: cand, ...access };
+    }
+  }
+
+  const todayLesson = resolveActiveTodayLessonForBee(state);
+  const access = canAccessLessonForLearner(state, todayLesson);
+  return { lesson: todayLesson, ...access };
 }
 
 export function parseNahoolSiteCommand(
@@ -4917,22 +4983,7 @@ export function parseNahoolSiteCommand(
   }
 
   if (
-    /(?:كمل|أكمل|اكمل|شغل|شغّل|استئنف|resume|play)\s*(?:ال)?(?:فيديو|مقطع|تشغيل|video)/i.test(trimmed)
-  ) {
-    return {
-      command: {
-        action: 'video_control',
-        videoControl: { action: 'play', reasonAr: 'استئناف تشغيل الفيديو بأمر نحول' },
-        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
-      },
-      replyAr: `شغّلت لك الفيديو من جديد يا ${userName}، وأنا مستمر في المتابعة بجانبك.`,
-      speakEn: 'Resuming the video now. Keep listening carefully!',
-      actionTakenAr: 'تشغيل واستئناف الفيديو',
-    };
-  }
-
-  if (
-    /(?:أعد|اعد|رجع|ارجع|rewind)\s*(?:10|١٠)?\s*(?:ثوان|ثواني|ثانية|فيديو)?/i.test(trimmed) &&
+    /(?:^|\s)(?:أعد|اعد|رجع|ارجع|rewind)(?:\s|$)/i.test(trimmed) &&
     /(?:فيديو|ثان|ثوان|لقطة|rewind|back)/i.test(trimmed)
   ) {
     return {
@@ -4947,7 +4998,7 @@ export function parseNahoolSiteCommand(
     };
   }
 
-  if (/(?:قدم|قدّم|تقدم|forward)\s*(?:15|10|20|30|١٥|٣٠)?\s*(?:ثان|ثوان|فيديو)?/i.test(trimmed)) {
+  if (/(?:^|\s)(?:قدم|قدّم|تقدم|forward)\s*(?:15|10|20|30|١٥|٣٠)\s*(?:ثان|ثوان|فيديو)?|(?:^|\s)(?:قدم|قدّم|forward)\s*(?:ال)?فيديو/i.test(trimmed)) {
     return {
       command: {
         action: 'video_control',
@@ -4986,49 +5037,248 @@ export function parseNahoolSiteCommand(
     };
   }
 
-  // Site-wide navigation & UI controls (student mode)
-  if (/(?:افتح|اذهب|انتقل|وديني|خذني|هات|اعرض|اريد|بدي|open|show|go\s+to)\s*(?:تبويب|قسم|صفحة|شاشة)?\s*(?:ال)?(?:تحديات|تمارين|العاب|ألعاب|challenges?)/i.test(trimmed)) {
+  // Resume currently loaded video
+  if (/(?:كمل|أكمل|اكمل|استئنف|resume)\s*(?:ال)?(?:فيديو|مقطع|تشغيل|video)/i.test(trimmed)) {
+    return {
+      command: {
+        action: 'video_control',
+        videoControl: { action: 'play', reasonAr: 'استئناف تشغيل الفيديو بأمر نحول' },
+        focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: `شغّلت لك الفيديو من جديد يا ${userName}، وأنا مستمر في المتابعة بجانبك.`,
+      speakEn: 'Resuming the video now. Keep listening carefully!',
+      actionTakenAr: 'تشغيل واستئناف الفيديو',
+    };
+  }
+
+  // Start / play a video (inline or jump directly to studio player with topic matching)
+  if (
+    /(?:افتح\s*(?:لي\s*)?(?:و\s*)?)?(?:شغل|شغّل|ابدأ|play|start)\s*(?:لي\s*)?(?:ال)?(?:فيديو|فيديوهات|مقطع|درس\s*فيديو|video)(?:\s+(.*))?/i.test(
+      trimmed,
+    )
+  ) {
+    const topicMatch =
+      /(?:فيديو|مقطع|video)\s+(.+)$/i.exec(trimmed)?.[1]?.trim() ?? '';
+    const resolvedTopic = topicMatch
+      ? findLessonByUserQueryForCommand(state, topicMatch)
+      : null;
+
+    if (resolvedTopic && !resolvedTopic.allowed) {
+      const sameLevelNames = INTERACTIVE_LESSONS.filter(
+        (l) => canAccessLessonForLearner(state, l).allowed,
+      )
+        .slice(0, 4)
+        .map((l) => `${l.titleAr} (${getLessonTrackCategoryAr(l)})`)
+        .join('، ');
+      return {
+        replyAr: `${resolvedTopic.reasonAr} الفيديوهات المتاحة لك في مستواك الآن: ${sameLevelNames}.`,
+        speakEn: 'That video belongs to a higher locked level. Let us watch videos in your current level first!',
+        actionTakenAr: 'حماية التدرج — الفيديو في مستوى مقفل',
+      };
+    }
+
+    const targetLesson = resolvedTopic ? resolvedTopic.lesson : todayLesson;
+    const targetResourceId = targetLesson.linkedResourceId;
+    return {
+      command: {
+        action: 'play_video',
+        videoQuery: topicMatch || targetLesson.titleAr,
+        resourceId: targetResourceId,
+        lessonId: targetLesson.id,
+        autoplay: true,
+        focusTargetSelector:
+          '[data-tour="studio-video-player"], [data-tour="lesson-step1-video"]',
+      },
+      replyAr: topicMatch
+        ? `حاضر يا ${userName}! فتحت لك فيديو «${targetLesson.titleAr}» (${targetLesson.cefrLevel}) وبدأت تشغيله مع متابعتي الحية بجانبك.`
+        : `حاضر يا ${userName}! شغّلت لك الفيديو الآن وطرت بجانب المشغل لأركز معك وأشرح اللقطات المهمة.`,
+      speakEn: `Playing the video for ${targetLesson.titleEn} right now!`,
+      actionTakenAr: `تشغيل فيديو: ${targetLesson.titleAr}`,
+    };
+  }
+
+  // Open specific lesson or today's lesson with strict level protection
+  if (
+    /(?:افتح|اذهب|انتقل|وديني|هات|ادخل|ابدأ|open|start)\s*(?:لي\s*)?(?:ال)?(?:درس|خطوة)(?:\s*(?:رقم)?\s*(.+))?$/i.test(
+      trimmed,
+    ) &&
+    !/صفح/i.test(trimmed)
+  ) {
+    const queryPart =
+      /(?:درس|خطوة)(?:\s*(?:رقم)?\s*(.+))$/i.exec(trimmed)?.[1]?.trim() ?? '';
+    const isGenericTodayLesson =
+      !queryPart || /^(?:اليوم|الحالي|الآن|الان|today)$/i.test(queryPart);
+
+    const resolution = isGenericTodayLesson
+      ? {
+          lesson: todayLesson,
+          ...canAccessLessonForLearner(state, todayLesson),
+        }
+      : findLessonByUserQueryForCommand(state, queryPart);
+
+    if (!resolution.allowed) {
+      const sameLevelNames = INTERACTIVE_LESSONS.filter(
+        (l) => canAccessLessonForLearner(state, l).allowed,
+      )
+        .slice(0, 4)
+        .map((l) => `${l.titleAr} (${getLessonTrackCategoryAr(l)})`)
+        .join('، ');
+      return {
+        replyAr: `${resolution.reasonAr} الدروس المتاحة لك الآن: ${sameLevelNames}.`,
+        speakEn: 'That lesson is locked in a higher level. Choose any topic within your current level!',
+        actionTakenAr: 'حماية التدرج — الدرس مقفل في مستوى أعلى',
+      };
+    }
+
+    const swappedRes = switchTodayLessonByPreference(state, resolution.lesson.id);
+    return {
+      command: {
+        action: 'open_lesson',
+        lessonId: resolution.lesson.id,
+        lessonStep: 1,
+        focusTargetSelector: '[data-tour="lesson-step1-video"]',
+      },
+      updatedState:
+        swappedRes.selectedLesson.id === resolution.lesson.id && !swappedRes.wasBlocked
+          ? swappedRes.nextState
+          : undefined,
+      replyAr: `حاضر يا ${userName}! فتحت لك درس «${resolution.lesson.titleAr}» (${resolution.lesson.cefrLevel} · ${getLessonTrackCategoryAr(resolution.lesson)}) الآن في المرحلة الأولى.`,
+      speakEn: `Opening ${resolution.lesson.titleEn} right now!`,
+      actionTakenAr: `فتح درس: ${resolution.lesson.titleAr}`,
+    };
+  }
+
+  // Lesson stage navigation inside interactive workspace (require explicit stage/step word)
+  if (/(?:(?:افتح|اذهب|انتقل|وديني|هات)\s*(?:إلى|الى|ل)?\s*)?(?:ال)?مرحلة\s*(?:ال)?(?:أولى|اولى|1|فيديو)/i.test(trimmed)) {
+    return {
+      command: { action: 'lesson_stage', lessonStep: 1 },
+      replyAr: 'انتقلت معك إلى المرحلة ١: الفيديو والتركيز مع نحول.',
+      speakEn: 'Opening Stage 1: interactive video lesson.',
+      actionTakenAr: 'الانتقال إلى المرحلة ١',
+    };
+  }
+  if (/(?:(?:افتح|اذهب|انتقل|وديني|هات)\s*(?:إلى|الى|ل)?\s*)?(?:ال)?مرحلة\s*(?:ال)?(?:ثانية|ثانيه|2|كراسة|ملف)/i.test(trimmed)) {
+    return {
+      command: { action: 'lesson_stage', lessonStep: 2 },
+      replyAr: 'انتقلت معك إلى المرحلة ٢: كراسة الدراسة والقاعدة والكتابة.',
+      speakEn: 'Opening Stage 2: interactive study workbook.',
+      actionTakenAr: 'الانتقال إلى المرحلة ٢',
+    };
+  }
+  if (/(?:(?:افتح|اذهب|انتقل|وديني|هات)\s*(?:إلى|الى|ل)?\s*)?(?:ال)?مرحلة\s*(?:ال)?(?:ثالثة|ثالثه|3|نطق|سقراط)/i.test(trimmed)) {
+    return {
+      command: { action: 'lesson_stage', lessonStep: 3 },
+      replyAr: 'انتقلت معك إلى المرحلة ٣: التدريب الشفوي والاستماع.',
+      speakEn: 'Opening Stage 3: speaking and listening practice.',
+      actionTakenAr: 'الانتقال إلى المرحلة ٣',
+    };
+  }
+  if (/(?:(?:افتح|اذهب|انتقل|وديني|هات)\s*(?:إلى|الى|ل)?\s*)?(?:ال)?مرحلة\s*(?:ال)?(?:رابعة|رابعه|4|اختبار)/i.test(trimmed)) {
+    return {
+      command: { action: 'lesson_stage', lessonStep: 4 },
+      replyAr: 'انتقلت معك إلى المرحلة ٤: التقييم والاعتماد الذكي للدرس.',
+      speakEn: 'Opening Stage 4: lesson assessment.',
+      actionTakenAr: 'الانتقال إلى المرحلة ٤',
+    };
+  }
+
+  // Site-wide pages & browser navigation (student mode)
+  if (/(?:افتح|اذهب|انتقل|وديني|خذني|هات|اعرض|اريد|بدي|open|show|go\s+to)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة|شاشة)?\s*(?:ال)?(?:تحديات|تمارين|العاب|ألعاب|challenges?)/i.test(trimmed)) {
     return {
       command: { action: 'open_studio_tab', tab: 'studio', studioTab: 'challenges', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
-      replyAr: `حاضر يا ${userName}! انتقلت بك مباشرة إلى التحديات التفاعلية المدمجة (الكتابة والنطق والدمج العربي-الإنجليزي).`,
-      speakEn: 'Opening the built-in interactive challenges for you now!',
-      actionTakenAr: 'فتح التحديات التفاعلية داخل الموقع',
+      replyAr: `حاضر يا ${userName}! انتقلت بك مباشرة إلى صفحة التحديات التفاعلية المدمجة (الكتابة والنطق والدمج العربي-الإنجليزي).`,
+      speakEn: 'Opening the built-in interactive challenges page for you now!',
+      actionTakenAr: 'فتح صفحة التحديات التفاعلية',
     };
   }
 
-  if (/(?:افتح|اذهب|انتقل|وديني|خذني|اعرض|بدي|open|show|go\s+to)\s*(?:تبويب|قسم|صفحة)?\s*(?:ال)?(?:فيديو|فيديوهات|استوديو|youtube|videos?|studio)/i.test(trimmed)) {
+  if (/(?:افتح|اذهب|انتقل|وديني|خذني|اعرض|بدي|open|show|go\s+to)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة|شاشة)?\s*(?:ال)?(?:فيديو|فيديوهات|استوديو|youtube|videos?|studio)/i.test(trimmed)) {
     return {
       command: { action: 'open_studio_tab', tab: 'studio', studioTab: 'videos', focusTargetSelector: '[data-tour="studio-video-player"], [data-tour="header-nav-tabs"]' },
-      replyAr: `تم يا ${userName}! فتحت لك استوديو الفيديو التفاعلي، وسأطير بجانب المشغل لأتابع معك وأوقف عند اللقطات المهمة.`,
-      speakEn: 'Opening the video studio now. Press play and I will guide you alongside the video!',
-      actionTakenAr: 'فتح استوديو الفيديو التفاعلي',
+      replyAr: `تم يا ${userName}! فتحت لك صفحة استوديو الفيديو التفاعلي، وسأطير بجانب المشغل لأتابع معك وأوقف عند اللقطات المهمة.`,
+      speakEn: 'Opening the video studio page now. Let us watch together!',
+      actionTakenAr: 'فتح صفحة استوديو الفيديو التفاعلي',
     };
   }
 
-  if (/(?:افتح|اعرض|اذهب|انتقل|بدي|open|show)\s*(?:تبويب|قسم)?\s*(?:ال)?(?:كتب|ملفات|مكتبة|pdf|books?)/i.test(trimmed)) {
+  if (/(?:افتح|اعرض|اذهب|انتقل|بدي|open|show)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة)?\s*(?:ال)?(?:كتب|ملفات|مكتبة|pdf|books?)/i.test(trimmed)) {
     return {
       command: { action: 'open_studio_tab', tab: 'studio', studioTab: 'books' },
-      replyAr: 'فتحت لك مكتبة الكتب والملفات المجانية المرتبة حسب مستواك داخل الأكاديمية.',
+      replyAr: 'فتحت لك صفحة مكتبة الكتب والملفات المجانية المرتبة حسب مستواك داخل الأكاديمية.',
       speakEn: 'Here is your academy book library sorted for your level.',
-      actionTakenAr: 'فتح مكتبة الكتب والملفات',
+      actionTakenAr: 'فتح صفحة الكتب والملفات',
     };
   }
 
-  if (/(?:افتح|اذهب|انتقل|شغل|بدي|open|start)\s*(?:تبويب|قسم|مدرب)?\s*(?:ال)?(?:كيبورد|طباعة|الكتابة\s*السريعة|أصابع|typing)/i.test(trimmed)) {
+  if (/(?:افتح|اذهب|انتقل|وديني|هات|اعرض|بدي|open|show|go\s+to)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة|شاشة)?\s*(?:ال)?(?:دروس|منهج|خطوات|خريطة\s*المنهج|lessons?)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'lessons', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: `فتحت لك صفحة جميع الدروس وخريطة المنهج التفاعلي (${todayLesson.cefrLevel}) لتختار فقط من الدروس المتاحة لمستواك.`,
+      speakEn: 'Opening the interactive lessons directory page now.',
+      actionTakenAr: 'فتح صفحة الدروس والمنهج',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|شغل|بدي|open|start)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة|مدرب)?\s*(?:ال)?(?:كيبورد|طباعة|الكتابة\s*السريعة|أصابع|typing)/i.test(trimmed)) {
     return {
       command: { action: 'navigate_tab', tab: 'typing', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
-      replyAr: 'حاضر! انتقلت بك إلى مختبر الكيبورد السريع والكتابة بالإنجليزية بالعشرة أصابع.',
-      speakEn: 'Opening the interactive English typing lab now!',
-      actionTakenAr: 'فتح مختبر الكيبورد السريع',
+      replyAr: 'حاضر! انتقلت بك إلى صفحة مختبر الكيبورد السريع والكتابة بالإنجليزية بالعشرة أصابع.',
+      speakEn: 'Opening the interactive English typing lab page now!',
+      actionTakenAr: 'فتح صفحة مختبر الكيبورد السريع',
     };
   }
 
-  if (/(?:افتح|اذهب|انتقل|اعرض|بدي|open)\s*(?:قسم|صفحة|ملف)?\s*(?:تقدمي|الامتحانات|التقييم|الشامل|إحصائيات|analytics|profile|quiz)/i.test(trimmed)) {
+  if (/(?:افتح|اذهب|انتقل|وديني|اعرض|بدي|open|show)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة|مختبر)?\s*(?:ال)?(?:صوتيات|نطق|مخارج|phonetics|pronunciation)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'phonetics', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: 'فتحت لك صفحة مختبر الصوتيات والنطق الإنجليزي للتدرب على الأصوات كلمة بكلمة.',
+      speakEn: 'Opening the pronunciation and phonetics lab right now.',
+      actionTakenAr: 'فتح صفحة الصوتيات والنطق',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|وديني|اعرض|بدي|open|show)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة)?\s*(?:إنجليزية\s*)?(?:ال)?(?:عمل|تداول|تقنية|برمجة|مصطلحات|work|career)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'work', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: 'فتحت لك صفحة إنجليزية العمل والتقنية والتداول.',
+      speakEn: 'Opening the work and tech English hub now.',
+      actionTakenAr: 'فتح صفحة إنجليزية العمل',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|اعرض|بدي|open|show)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة)?\s*(?:ال)?(?:امتحانات|اختبارات|تقييم\s*المستوى|quizzes?|tests?)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'quiz', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: 'فتحت لك صفحة الاختبارات وتقييم المستوى التفاعلي.',
+      speakEn: 'Opening the quizzes and level assessment page.',
+      actionTakenAr: 'فتح صفحة الاختبارات',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|اعرض|بدي|open|show)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة)?\s*(?:ال)?(?:جدول|خطة|timeline|schedule)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'timeline', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: 'فتحت لك صفحة الجدول الزمني وخطتك اليومية خطوة بخطوة.',
+      speakEn: 'Opening your daily schedule timeline page.',
+      actionTakenAr: 'فتح صفحة الجدول الزمني',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|اعرض|بدي|open|show)\s*(?:لي\s*)?(?:تبويب|قسم|صفحة)?\s*(?:ال)?(?:معلم\s*الذكي|ذكاء\s*اصطناعي|محادثة\s*الذكاء|ai\s*tutor)/i.test(trimmed)) {
+    return {
+      command: { action: 'navigate_tab', tab: 'ai', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
+      replyAr: 'فتحت لك صفحة جلسة المعلم الذكي الكاملة للكتابة والحوار والتصحيح.',
+      speakEn: 'Opening the full AI tutor workspace page.',
+      actionTakenAr: 'فتح صفحة المعلم الذكي',
+    };
+  }
+
+  if (/(?:افتح|اذهب|انتقل|اعرض|بدي|open)\s*(?:لي\s*)?(?:قسم|صفحة|ملف)?\s*(?:تقدمي|الامتحانات|التقييم|الشامل|إحصائيات|انجازات|إنجازات|analytics|profile)/i.test(trimmed)) {
     return {
       command: { action: 'navigate_tab', tab: 'profile', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
-      replyAr: 'حاضر! فتحت لك صفحة تقدمك وإنجازاتك والامتحانات الشاملة ومراجعة الكلمات.',
-      speakEn: 'Showing your full progress, assessments, and mastery stats now.',
-      actionTakenAr: 'فتح صفحة التقدم والامتحانات',
+      replyAr: 'حاضر! فتحت لك صفحة تقدمك وإنجازاتك وإحصائيات المذاكرة ومراجعة الكلمات.',
+      speakEn: 'Showing your full progress, achievements, and analytics page now.',
+      actionTakenAr: 'فتح صفحة التقدم والإحصائيات',
     };
   }
 
@@ -5050,12 +5300,64 @@ export function parseNahoolSiteCommand(
     };
   }
 
-  if (/(?:ارجع|العودة|افتح|انتقل)\s*(?:إلى|الى|ل)?\s*(?:ال)?(?:رئيسية|حصتي|لوحة\s*اليوم|home|today)/i.test(trimmed)) {
+  if (/(?:ارجع|العودة|افتح|انتقل)\s*(?:لي\s*)?(?:إلى|الى|ل)?\s*(?:ال)?(?:صفحة\s*ال)?(?:رئيسية|حصتي|لوحة\s*اليوم|home|today)/i.test(trimmed)) {
     return {
       command: { action: 'navigate_tab', tab: 'today', focusTargetSelector: '[data-tour="header-nav-tabs"]' },
       replyAr: `رجعت بك إلى صفحتك الرئيسية «حصتي الآن» مع خطة درس اليوم: «${todayLesson.titleAr}».`,
       speakEn: `Back to your home dashboard and today's lesson: ${todayLesson.titleEn}.`,
       actionTakenAr: 'الانتقال إلى لوحة حصتي الآن',
+    };
+  }
+
+  // Generic "افتحلي الصفحة" / "افتح الصفحة" -> opens today's lesson page or toggles smartly to lessons directory if already inside it
+  if (/^(?:افتح\s*(?:لي\s*)?|شغل\s*(?:لي\s*)?|open\s*(?:the\s*)?)(?:هذه\s*)?(?:ال)?صفح(?:ة|ه)(?:\s*(?:الآن|الان|الحالية))?[!.]*$/i.test(trimmed)) {
+    return {
+      command: {
+        action: 'open_lesson',
+        lessonId: todayLesson.id,
+        lessonStep: 1,
+        focusTargetSelector: 'smart-page-open',
+      },
+      replyAr: `حاضر يا ${userName}! نفذت أمر فتح الصفحة فوراً (يمكنك أيضاً قول: افتح صفحة الدروس، افتح صفحة الفيديوهات، افتح درس القواعد، أو شغل الفيديو).`,
+      speakEn: `Opening your active learning page for ${todayLesson.titleEn} right now!`,
+      actionTakenAr: 'فتح وتوجيه الصفحة داخل المتصفح',
+    };
+  }
+
+  // Browser history & scroll navigation controls
+  if (/^(?:رجوع|ارجع\s*(?:للخلف|ورا|لورا)?|الصفحة\s*السابقة|go\s*back|back)[!.]*$/i.test(trimmed)) {
+    return {
+      command: { action: 'browser_action', browserOp: 'back' },
+      replyAr: 'رجعت بك خطوة للخلف إلى الصفحة السابقة في المتصفح.',
+      speakEn: 'Going back to the previous page now.',
+      actionTakenAr: 'الرجوع للصفحة السابقة بالمتصفح',
+    };
+  }
+
+  if (/^(?:للأمام|تقدم\s*للصفحة|الصفحة\s*التالية|go\s*forward|forward)[!.]*$/i.test(trimmed)) {
+    return {
+      command: { action: 'browser_action', browserOp: 'forward' },
+      replyAr: 'تقدّمت بك خطوة للأمام في سجل المتصفح.',
+      speakEn: 'Moving forward in browser history.',
+      actionTakenAr: 'التقدم في المتصفح',
+    };
+  }
+
+  if (/(?:انزل|اسكرول|مرر)\s*(?:ل)?(?:تحت|أسفل|اسفل)|scroll\s*down/i.test(trimmed)) {
+    return {
+      command: { action: 'browser_action', browserOp: 'scroll_down' },
+      replyAr: 'مرّرت الصفحة للأسفل لترى بقية العناصر بوضوح.',
+      speakEn: 'Scrolling down the page.',
+      actionTakenAr: 'تمرير الصفحة للأسفل',
+    };
+  }
+
+  if (/(?:اصعد|اطلع|ارجع)\s*(?:ل)?(?:فوق|أعلى|اعلى)|scroll\s*up/i.test(trimmed)) {
+    return {
+      command: { action: 'browser_action', browserOp: 'scroll_up' },
+      replyAr: 'صعدت بك إلى أعلى الصفحة.',
+      speakEn: 'Scrolling back up to the top.',
+      actionTakenAr: 'الصعود لأعلى الصفحة',
     };
   }
 
@@ -5135,12 +5437,24 @@ export async function askBeeAssistant(
       replyAr: cleanCoachOutputText(directSiteCommand.replyAr),
       speakEn: directSiteCommand.speakEn,
       actionTakenAr: cleanCoachOutputText(directSiteCommand.actionTakenAr),
-      siteCommand: directSiteCommand.command,
+      ...(directSiteCommand.updatedState
+        ? { updatedState: directSiteCommand.updatedState }
+        : {}),
+      ...(directSiteCommand.command
+        ? { siteCommand: directSiteCommand.command }
+        : {}),
     };
   }
 
   if (role === 'student' && detectStudentLessonSwapIntent(trimmed)) {
     const swapped = switchTodayLessonByPreference(state, trimmed);
+    if (swapped.wasBlocked) {
+      return {
+        replyAr: cleanCoachOutputText(swapped.confirmationAr),
+        speakEn: 'That lesson is in a higher locked level. Choose a lesson inside your current level!',
+        actionTakenAr: 'حماية التدرج — الدرس مقفل في مستوى أعلى',
+      };
+    }
     return {
       replyAr: cleanCoachOutputText(swapped.confirmationAr),
       speakEn: `Great choice! Today's lesson is now ${swapped.selectedLesson.titleEn}. Let us begin!`,

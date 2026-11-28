@@ -2578,23 +2578,23 @@ describe('V8 Student Presence, Teacher Chat, AI Resource Placement, Lesson-Swap 
     ).toBe('تم يا أستاذ، فهمت القاعدة!');
   });
 
-  it('swaps today lesson by explicit ID or natural Arabic/English desire and unlocks smoothly', () => {
+  it('allows same-level horizontal lesson swaps while strictly blocking locked higher CEFR levels', () => {
     const base = createInitialAppState({ currentLevel: 'A1-A2' });
 
-    const cases: Array<[string, string]> = [
+    // On A0 (strictStepLock: true), student can switch topics ONLY within A0 (Lessons 1-4)
+    const allowedA0Cases: Array<[string, string]> = [
       ['lesson-4-articles-objects', 'lesson-4-articles-objects'],
       ['أسهل / حروف', 'lesson-1-alphabet-greetings'],
-      ['استماع', 'lesson-7-listening-family-city'],
-      ['محادثة', 'lesson-9-daily-errands'],
-      ['قواعد', 'lesson-5-present-questions'],
-      ['حروف الجر', 'lesson-6-prepositions-rescue'],
-      ['عمل / تقنية', 'lesson-12-present-perfect-fluency'],
-      ['متقدم', 'lesson-12-present-perfect-fluency'],
+      ['أرقام', 'lesson-2-numbers-polite'],
+      ['قواعد', 'lesson-3-pronouns-to-be'],
     ];
 
-    for (const [preference, expectedId] of cases) {
+    for (const [preference, expectedId] of allowedA0Cases) {
       const outcome = switchTodayLessonByPreference(base, preference);
+      expect(outcome.wasBlocked).toBeFalsy();
       expect(outcome.selectedLesson.id).toBe(expectedId);
+      expect(outcome.selectedLesson.cefrLevel).toBe('A0');
+      expect(outcome.nextState.strictStepLock).toBe(true);
       expect(emojiRegex.test(outcome.confirmationAr)).toBe(false);
       expect(outcome.nextState.studyTelemetry?.recentEvents?.[0].kind).toBe('lesson_swapped');
       expect(outcome.nextState.smartPlanNotesAr?.[0]).toContain(
@@ -2609,11 +2609,30 @@ describe('V8 Student Presence, Teacher Chat, AI Resource Placement, Lesson-Swap 
       const topTask = activeDay?.tasks.find((t) => t.slot === 'morning1' && t.status !== 'completed');
       expect(topTask?.priority).toBe('critical');
       expect(topTask?.notesAr).toContain(expectedId);
+    }
 
-      // Unlocking works smoothly even if the student chose a higher step
-      expect(
-        isLessonUnlocked(outcome.nextState, outcome.selectedLesson.orderIndex),
-      ).toBe(true);
+    // Higher CEFR levels (A1/A2/B1) MUST be blocked while learner is on A0
+    for (const blockedPref of ['lesson-9-daily-errands', 'استماع', 'متقدم', 'حروف الجر']) {
+      const blockedOutcome = switchTodayLessonByPreference(base, blockedPref);
+      expect(blockedOutcome.wasBlocked).toBe(true);
+      expect(blockedOutcome.nextState).toBe(base);
+      expect(blockedOutcome.confirmationAr).toContain('مقفل');
+      expect(blockedOutcome.nextState.strictStepLock).toBe(true);
+    }
+
+    // When learner explicitly unlocks all levels (strictStepLock: false), upper topics map accurately
+    const unlockedBase = { ...base, strictStepLock: false };
+    const unlockedCases: Array<[string, string]> = [
+      ['استماع', 'lesson-7-listening-family-city'],
+      ['محادثة', 'lesson-9-daily-errands'],
+      ['حروف الجر', 'lesson-6-prepositions-rescue'],
+      ['عمل / تقنية', 'lesson-12-present-perfect-fluency'],
+    ];
+    for (const [preference, expectedId] of unlockedCases) {
+      const outcome = switchTodayLessonByPreference(unlockedBase, preference);
+      expect(outcome.wasBlocked).toBeFalsy();
+      expect(outcome.selectedLesson.id).toBe(expectedId);
+      expect(isLessonUnlocked(outcome.nextState, outcome.selectedLesson.orderIndex)).toBe(true);
     }
   });
 
@@ -2747,28 +2766,33 @@ describe('V8 Student Presence, Teacher Chat, AI Resource Placement, Lesson-Swap 
     expect(infoAnswer.replyAr).toContain('الخطوة ١');
     expect(infoAnswer.speakEn).toBeTruthy();
 
-    // Student request to swap today's lesson MUST execute swap and return updatedState
-    const swapAnswer = await askBeeAssistant(state, 'student', 'بدي محادثة يومية');
+    // Student request to swap to same-level grammar MUST execute swap and return updatedState
+    const swapAnswer = await askBeeAssistant(state, 'student', 'أريد قواعد الآن');
     expect(swapAnswer.updatedState).toBeDefined();
-    expect(swapAnswer.actionTakenAr).toContain('الخطوة ٩');
+    expect(swapAnswer.actionTakenAr).toContain('الخطوة ٣');
     expect(swapAnswer.updatedState?.studyTelemetry?.recentEvents?.[0].kind).toBe(
       'lesson_swapped',
     );
     expect(emojiRegex.test(swapAnswer.replyAr)).toBe(false);
 
-    // Welcome summary and Today lesson query MUST reflect the swapped lesson (Lesson 9), not Lesson 1
+    // Higher-level jump on A0 must be gracefully blocked without mutating state
+    const blockedSwapAnswer = await askBeeAssistant(state, 'student', 'بدي محادثة يومية');
+    expect(blockedSwapAnswer.updatedState).toBeUndefined();
+    expect(blockedSwapAnswer.replyAr).toContain('مقفل');
+
+    // Welcome summary and Today lesson query MUST reflect the swapped A0 grammar lesson (Lesson 3), not Lesson 1
     const swappedWelcome = buildRoleWelcomeSummaryAr(
       swapAnswer.updatedState!,
       'student',
     );
-    expect(swappedWelcome.summaryAr).toContain('الخطوة ٩');
-    expect(swappedWelcome.highlightsAr[0]).toContain('الخطوة ٩');
+    expect(swappedWelcome.summaryAr).toContain('الخطوة ٣');
+    expect(swappedWelcome.highlightsAr[0]).toContain('الخطوة ٣');
     const swappedTodayInfo = await askBeeAssistant(
       swapAnswer.updatedState!,
       'student',
       'شو درس اليوم؟',
     );
-    expect(swappedTodayInfo.replyAr).toContain('الخطوة ٩');
+    expect(swappedTodayInfo.replyAr).toContain('الخطوة ٣');
 
     // Teacher presence & weak spot queries
     const teacherPresenceReply = await askBeeAssistant(
@@ -2803,7 +2827,7 @@ describe('V8 Student Presence, Teacher Chat, AI Resource Placement, Lesson-Swap 
       addedByTeacherName: 'أستاذ كريم',
     });
     state = placed.nextState;
-    state = switchTodayLessonByPreference(state, 'استماع').nextState;
+    state = switchTodayLessonByPreference(state, 'قواعد').nextState;
 
     const kindsBefore = (state.studyTelemetry?.recentEvents ?? []).map((e) => e.kind);
     expect(kindsBefore).toEqual(

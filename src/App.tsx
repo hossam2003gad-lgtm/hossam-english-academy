@@ -86,6 +86,7 @@ import {
   applyPlanEvolution,
   applyStreakFreezeIfNeeded,
   applyTeacherDirectiveToState,
+  canAccessLessonForLearner,
   generateWeeklyGrowthReport,
   getCurrentStreakDays,
   getDaySummaries,
@@ -2420,7 +2421,127 @@ export function App() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
         break;
       case 'open_today_lesson':
-        handleOpenLessonPage(currentUnlockedLesson, 1);
+        handleOpenLessonPage(currentUnlockedLesson, cmd.lessonStep ?? 1);
+        break;
+      case 'open_lesson': {
+        const targetLesson =
+          (cmd.lessonId
+            ? INTERACTIVE_LESSONS.find((l) => l.id === cmd.lessonId)
+            : undefined) ?? currentUnlockedLesson;
+        if (!canAccessLessonForLearner(latestStateRef.current, targetLesson).allowed) {
+          break;
+        }
+        if (
+          cmd.focusTargetSelector === 'smart-page-open' &&
+          activeLessonModal?.id === targetLesson.id
+        ) {
+          handleChangeTab('lessons');
+          break;
+        }
+        handleOpenLessonPage(targetLesson, cmd.lessonStep ?? 1);
+        break;
+      }
+      case 'play_video': {
+        const requestedResourceId =
+          cmd.resourceId ??
+          activeLessonModal?.linkedResourceId ??
+          currentUnlockedLesson.linkedResourceId;
+        const requestedLesson = cmd.lessonId
+          ? INTERACTIVE_LESSONS.find((l) => l.id === cmd.lessonId)
+          : undefined;
+        if (
+          requestedLesson &&
+          !canAccessLessonForLearner(latestStateRef.current, requestedLesson).allowed
+        ) {
+          break;
+        }
+        if (
+          activeLessonModal &&
+          (!requestedLesson || activeLessonModal.id === requestedLesson.id)
+        ) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('hea:lesson-stage-command', { detail: { step: 1 } }),
+            );
+            window.dispatchEvent(
+              new CustomEvent('hea:lesson-video-autoplay', { detail: { autoplay: true } }),
+            );
+            window.setTimeout(() => {
+              window.dispatchEvent(
+                new CustomEvent('hea:video-control', {
+                  detail: {
+                    action: 'play',
+                    reasonAr: 'تشغيل الفيديو بأمر نحول',
+                  },
+                }),
+              );
+            }, 180);
+          }
+          break;
+        }
+        clearActiveLessonState();
+        setStudioInitialTab('videos');
+        if (requestedResourceId) {
+          setStudioResourceId(requestedResourceId);
+        }
+        setSubViewReturnTab(activeTab === 'profile' ? 'profile' : 'today');
+        setActiveTab('studio');
+        logTabActivity('studio');
+        if (typeof window !== 'undefined') {
+          window.setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('hea:studio-play-video', {
+                detail: {
+                  resourceId: requestedResourceId,
+                  videoQuery: cmd.videoQuery,
+                  autoplay: cmd.autoplay ?? true,
+                },
+              }),
+            );
+            window.dispatchEvent(
+              new CustomEvent('hea:video-control', {
+                detail: {
+                  action: 'play',
+                  reasonAr: 'تشغيل الفيديو بأمر نحول',
+                },
+              }),
+            );
+          }, 350);
+        }
+        break;
+      }
+      case 'lesson_stage': {
+        const targetStep = cmd.lessonStep ?? 1;
+        if (!activeLessonModal) {
+          handleOpenLessonPage(currentUnlockedLesson, targetStep);
+        } else if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('hea:lesson-stage-command', {
+              detail: { step: targetStep },
+            }),
+          );
+        }
+        break;
+      }
+      case 'browser_action':
+        if (typeof window !== 'undefined') {
+          if (cmd.browserOp === 'back') {
+            if (window.history.length > 1) {
+              window.history.back();
+            } else {
+              handleChangeTab('today');
+            }
+          } else if (cmd.browserOp === 'forward') {
+            window.history.forward();
+          } else if (cmd.browserOp === 'scroll_down') {
+            window.scrollBy({
+              top: Math.max(320, Math.round(window.innerHeight * 0.72)),
+              behavior: 'smooth',
+            });
+          } else if (cmd.browserOp === 'scroll_up') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }
         break;
       case 'open_live_voice':
         handleOpenLiveVoiceCall({

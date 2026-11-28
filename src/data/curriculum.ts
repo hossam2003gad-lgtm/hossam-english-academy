@@ -4816,11 +4816,14 @@ export function buildYouTubeEmbedUrl(
     endSec?: number;
     enableJsApi?: boolean;
     origin?: string;
+    autoplay?: boolean;
   },
 ): string {
-  const jsApiSuffix = options?.enableJsApi
-    ? `&enablejsapi=1${options.origin ? `&origin=${encodeURIComponent(options.origin)}` : ''}`
-    : '';
+  const jsApiSuffix = `${
+    options?.enableJsApi
+      ? `&enablejsapi=1${options.origin ? `&origin=${encodeURIComponent(options.origin)}` : ''}`
+      : ''
+  }${options?.autoplay ? '&autoplay=1' : ''}`;
   if (resource.kind === 'playlist') {
     const ep =
       options?.episode ?? getSelectedEpisodes(resource)[0] ?? resource.episodes?.[0];
@@ -4848,6 +4851,9 @@ export function buildYouTubeEmbedUrl(
     if (options.origin) {
       params.set('origin', options.origin);
     }
+  }
+  if (options?.autoplay) {
+    params.set('autoplay', '1');
   }
   return `https://www.youtube.com/embed/${vid}?${params.toString()}`;
 }
@@ -4922,6 +4928,10 @@ export type HeaSiteActionType =
   | 'navigate_tab'
   | 'open_studio_tab'
   | 'open_today_lesson'
+  | 'open_lesson'
+  | 'play_video'
+  | 'lesson_stage'
+  | 'browser_action'
   | 'open_live_voice'
   | 'open_fsrs_review'
   | 'toggle_theme'
@@ -4946,6 +4956,12 @@ export interface HeaSiteCommandPayload {
   studioTab?: 'videos' | 'challenges' | 'books';
   theme?: 'light' | 'dark';
   teacherTab?: 'videos' | 'assessments' | 'timeline' | 'directive' | 'chat_reports';
+  lessonId?: string;
+  lessonStep?: 1 | 2 | 3 | 4;
+  videoQuery?: string;
+  resourceId?: string;
+  autoplay?: boolean;
+  browserOp?: 'back' | 'forward' | 'scroll_down' | 'scroll_up';
   videoControl?: HeaVideoControlPayload;
   focusTargetSelector?: string;
 }
@@ -4954,6 +4970,7 @@ export function buildYouTubeEmbedAtTimeUrl(
   videoId: string,
   startSec?: number,
   endSec?: number,
+  autoplay?: boolean,
 ): string {
   const params = new URLSearchParams({ rel: '0', enablejsapi: '1' });
   if (
@@ -4967,6 +4984,9 @@ export function buildYouTubeEmbedAtTimeUrl(
   }
   if (typeof endSec === 'number' && endSec > (startSec ?? 0)) {
     params.set('end', String(Math.floor(endSec)));
+  }
+  if (autoplay) {
+    params.set('autoplay', '1');
   }
   return `https://www.youtube.com/embed/${videoId}?${params.toString()}`;
 }
