@@ -452,6 +452,26 @@ export function clearNeuralTtsCache(): void {
   neuralBlobUrlCache.clear();
 }
 
+function releaseAudioPlayer(player: HTMLAudioElement): void {
+  try {
+    player.onplay = null;
+    player.onended = null;
+    player.onerror = null;
+    player.pause();
+    player.currentTime = 0;
+    if (typeof player.removeAttribute === 'function') {
+      player.removeAttribute('src');
+    } else {
+      player.src = '';
+    }
+    if (typeof player.load === 'function') {
+      player.load();
+    }
+  } catch {
+    // Ignore audio element cleanup edge errors on mocks or detached elements
+  }
+}
+
 function stopActiveAudioPlayback(): void {
   activeSpeechGeneration += 1;
   if (activeFetchController) {
@@ -463,15 +483,7 @@ function stopActiveAudioPlayback(): void {
     activeFetchController = null;
   }
   if (activeAudioPlayer) {
-    try {
-      activeAudioPlayer.onplay = null;
-      activeAudioPlayer.onended = null;
-      activeAudioPlayer.onerror = null;
-      activeAudioPlayer.pause();
-      activeAudioPlayer.currentTime = 0;
-    } catch {
-      // Ignore audio element cleanup edge errors
-    }
+    releaseAudioPlayer(activeAudioPlayer);
     activeAudioPlayer = null;
   }
 }
@@ -607,6 +619,27 @@ function runSingleSpeechSegment(
   generation: number,
   options: SpeakOptions,
 ): boolean {
+  let segmentStarted = false;
+  let segmentSettled = false;
+  const safeOptions: SpeakOptions = {
+    ...options,
+    onStart: () => {
+      if (segmentStarted || generation !== activeSpeechGeneration) return;
+      segmentStarted = true;
+      options.onStart?.();
+    },
+    onEnd: () => {
+      if (segmentSettled || generation !== activeSpeechGeneration) return;
+      segmentSettled = true;
+      options.onEnd?.();
+    },
+    onError: () => {
+      if (segmentSettled || generation !== activeSpeechGeneration) return;
+      segmentSettled = true;
+      options.onError?.();
+    },
+  };
+
   const accent: AudioAccent = options.accent ?? 'en-US';
   const rate = options.rate ?? 0.95;
   const hasExplicitLocalVoiceOverride =
@@ -624,7 +657,7 @@ function runSingleSpeechSegment(
     typeof URL.createObjectURL === 'function';
 
   if (!canUseNeuralTts) {
-    return speakSegmentWithWebSpeech(clean, lang, options);
+    return speakSegmentWithWebSpeech(clean, lang, safeOptions);
   }
 
   const voiceId =
@@ -646,8 +679,28 @@ function runSingleSpeechSegment(
 
   const playFromBlobUrl = (blobUrl: string) => {
     if (generation !== activeSpeechGeneration) return;
+    if (activeAudioPlayer) {
+      releaseAudioPlayer(activeAudioPlayer);
+      activeAudioPlayer = null;
+    }
+    let fellBackToWebSpeech = false;
+    let player: HTMLAudioElement | null = null;
+    const triggerWebSpeechFallback = () => {
+      if (fellBackToWebSpeech) return;
+      fellBackToWebSpeech = true;
+      if (player) {
+        if (activeAudioPlayer === player) {
+          activeAudioPlayer = null;
+        }
+        releaseAudioPlayer(player);
+      }
+      if (generation === activeSpeechGeneration) {
+        speakSegmentWithWebSpeech(clean, lang, safeOptions);
+      }
+    };
+
     try {
-      const player = new Audio(blobUrl);
+      player = new Audio(blobUrl);
       player.playbackRate = Math.min(1.4, Math.max(0.65, Number(rate) || 0.95));
       activeAudioPlayer = player;
       player.onplay = () => {
@@ -658,41 +711,32 @@ function runSingleSpeechSegment(
             textPreview: clean.slice(0, 72),
             voiceLabel: shortVoiceLabel,
           });
-          options.onStart?.();
+          safeOptions.onStart?.();
         }
       };
       player.onended = () => {
-        if (activeAudioPlayer === player) {
-          activeAudioPlayer = null;
+        if (player) {
+          if (activeAudioPlayer === player) {
+            activeAudioPlayer = null;
+          }
+          releaseAudioPlayer(player);
         }
         if (generation === activeSpeechGeneration) {
           notifySpeechState({ isSpeaking: false, isLoading: false });
-          options.onEnd?.();
+          safeOptions.onEnd?.();
         }
       };
       player.onerror = () => {
-        if (activeAudioPlayer === player) {
-          activeAudioPlayer = null;
-        }
-        if (generation === activeSpeechGeneration) {
-          speakSegmentWithWebSpeech(clean, lang, options);
-        }
+        triggerWebSpeechFallback();
       };
       const playPromise = player.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         void playPromise.catch(() => {
-          if (activeAudioPlayer === player) {
-            activeAudioPlayer = null;
-          }
-          if (generation === activeSpeechGeneration) {
-            speakSegmentWithWebSpeech(clean, lang, options);
-          }
+          triggerWebSpeechFallback();
         });
       }
     } catch {
-      if (generation === activeSpeechGeneration) {
-        speakSegmentWithWebSpeech(clean, lang, options);
-      }
+      triggerWebSpeechFallback();
     }
   };
 
@@ -747,7 +791,7 @@ function runSingleSpeechSegment(
     })
     .catch(() => {
       if (generation === activeSpeechGeneration) {
-        speakSegmentWithWebSpeech(clean, lang, options);
+        speakSegmentWithWebSpeech(clean, lang, safeOptions);
       }
     })
     .finally(() => {
@@ -802,6 +846,13 @@ export function speakBilingualText(
     }
 
     const seg = segments[idx];
+    let advanced = false;
+    const advanceNext = () => {
+      if (advanced || generation !== activeSpeechGeneration) return;
+      advanced = true;
+      playSegmentAt(idx + 1);
+    };
+
     const started = runSingleSpeechSegment(seg.text, seg.lang, generation, {
       ...options,
       onStart: () => {
@@ -810,18 +861,12 @@ export function speakBilingualText(
           options.onStart?.();
         }
       },
-      onEnd: () => {
-        if (generation !== activeSpeechGeneration) return;
-        playSegmentAt(idx + 1);
-      },
-      onError: () => {
-        if (generation !== activeSpeechGeneration) return;
-        playSegmentAt(idx + 1);
-      },
+      onEnd: advanceNext,
+      onError: advanceNext,
     });
 
-    if (!started && generation === activeSpeechGeneration) {
-      playSegmentAt(idx + 1);
+    if (!started) {
+      advanceNext();
     }
   };
 

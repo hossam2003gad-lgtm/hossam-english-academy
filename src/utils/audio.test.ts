@@ -587,4 +587,74 @@ describe('V6 Natural Female Neural Voice & /api/tts routing', () => {
     expect(parsedTts[2].get('text')).toContain('بنسبة 100%');
     expect(completed).toBe(true);
   });
+
+  it('prevents exponential 2^N recursion and releases Audio players when both onerror and play() rejection fire', async () => {
+    clearNeuralTtsCache();
+    const { speechSynthesis } = stubBrowserSpeech([]);
+    speechSynthesis.speak.mockImplementation((utt) => {
+      setTimeout(() => {
+        utt.onstart?.();
+        utt.onend?.();
+      }, 4);
+    });
+    const ttsCalls: string[] = [];
+    const loadCalls: number[] = [];
+
+    class FailingDecodeMockAudio {
+      src: string;
+      playbackRate = 1;
+      onplay: (() => void) | null = null;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      currentTime = 0;
+      constructor(src: string) {
+        this.src = src;
+      }
+      removeAttribute = vi.fn(() => {
+        this.src = '';
+      });
+      load = vi.fn(() => {
+        loadCalls.push(1);
+      });
+      pause = vi.fn();
+      play = vi.fn(() => {
+        setTimeout(() => this.onerror?.(), 2);
+        return Promise.reject(new Error('MEDIA_ERR_SRC_NOT_SUPPORTED'));
+      });
+    }
+
+    vi.stubGlobal('Audio', FailingDecodeMockAudio);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        ttsCalls.push(url);
+        return {
+          ok: true,
+          headers: new Headers({ 'content-type': 'audio/mpeg' }),
+          blob: async () => new Blob([new Uint8Array(600).fill(5)], { type: 'audio/mpeg' }),
+        };
+      }),
+    );
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:bad-audio'),
+      revokeObjectURL: vi.fn(),
+    });
+
+    let completedCount = 0;
+    const text7Segments = 'تجربة أولى word1 ثم word2 وأخيرا word3 انتهى';
+    expect(splitBilingualSpeechSegments(text7Segments)).toHaveLength(7);
+
+    speakBilingualText(text7Segments, {
+      accent: 'en-US',
+      onEnd: () => {
+        completedCount += 1;
+      },
+    });
+    await new Promise((r) => setTimeout(r, 220));
+
+    // Must be strictly linear (7 segments = 7 fetches), NEVER 2^7 = 128!
+    expect(ttsCalls.length).toBe(7);
+    expect(loadCalls.length).toBe(7);
+    expect(completedCount).toBe(1);
+  });
 });
