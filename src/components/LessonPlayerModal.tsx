@@ -46,6 +46,11 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import {
+  exitContainerFullscreen,
+  getActiveFullscreenElement,
+  requestContainerFullscreen,
+} from '@/utils/fullscreen';
 import type {
   AiChatMessage,
   AiLessonVerification,
@@ -293,7 +298,7 @@ export function LessonPlayerModal({
   onRecordAiVerification,
   onSaveAiVerification,
   onOpenNextLesson,
-  onOpenResourceVideo,
+  onOpenResourceVideo: _onOpenResourceVideo,
   onOpenQuiz,
   onClose,
   lessonGate,
@@ -387,8 +392,54 @@ export function LessonPlayerModal({
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
 
   const stage1IframeRef = useRef<HTMLIFrameElement | null>(null);
+  const stage1TheaterRef = useRef<HTMLDivElement | null>(null);
+  const stage1NativeFsRef = useRef(false);
   const [stage1Autoplay, setStage1Autoplay] = useState(false);
   const [isStage1TheaterOpen, setIsStage1TheaterOpen] = useState(false);
+  const [showStage1PlaylistPicker, setShowStage1PlaylistPicker] = useState(false);
+
+  const toggleStage1Fullscreen = (desired?: boolean) => {
+    setIsStage1TheaterOpen((prev) => {
+      const next = typeof desired === 'boolean' ? desired : !prev;
+      if (next) {
+        void requestContainerFullscreen(stage1TheaterRef.current).then((ok) => {
+          stage1NativeFsRef.current = ok;
+        });
+      } else {
+        stage1NativeFsRef.current = false;
+        void exitContainerFullscreen(stage1TheaterRef.current);
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => {
+      const el = getActiveFullscreenElement();
+      if (el && el === stage1TheaterRef.current) {
+        stage1NativeFsRef.current = true;
+        setIsStage1TheaterOpen(true);
+      } else if (stage1NativeFsRef.current) {
+        stage1NativeFsRef.current = false;
+        setIsStage1TheaterOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isStage1TheaterOpen) {
+        stage1NativeFsRef.current = false;
+        setIsStage1TheaterOpen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isStage1TheaterOpen]);
   const [stage1GuardBannerAr, setStage1GuardBannerAr] = useState<string | null>(null);
   const stage1MaxLegitSecRef = useRef<number>(0);
   const stage1LastGuardAlertAtRef = useRef<number>(0);
@@ -2115,7 +2166,7 @@ export function LessonPlayerModal({
       <div
         className={
           isModalMode
-            ? 'studio-card w-full max-w-5xl max-h-[93vh] rounded-3xl flex flex-col overflow-hidden bg-surface animate-modal-pop'
+            ? 'studio-card w-full max-w-7xl max-h-[94vh] rounded-3xl flex flex-col overflow-hidden bg-surface animate-modal-pop'
             : 'studio-card min-h-[75vh] w-full rounded-3xl flex flex-col overflow-hidden bg-surface'
         }
       >
@@ -2293,25 +2344,34 @@ export function LessonPlayerModal({
                 STAGE 1: Multi-Video Bundle + Edpuzzle Checkpoints
                 ============================================================== */}
             {step === 1 ? (
-              <div className="space-y-5">
-                <div className="rounded-2xl border border-primary-border bg-primary-tint/25 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-primary-border bg-primary-tint/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="space-y-0.5">
-                    <h3 className="text-base sm:text-lg font-extrabold text-ink flex items-center gap-2">
-                      <Film className="h-5 w-5 text-primary shrink-0" aria-hidden="true" />
-                      <span>المرحلة ١: حزمة الفيديوهات التفاعلية (عربي تأسيسي + معلم أجنبي)</span>
+                    <h3 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-2">
+                      <Film className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+                      <span>المرحلة ١: شاهد الدرس ثم أجب عن الأسئلة بالأسفل</span>
                     </h3>
-                    <p className="text-xs sm:text-sm text-ink-muted">
-                      شاهد الشرح ثم أجب عن نقاط الفهم التفاعلية (<bdi dir="ltr">Edpuzzle Checkpoints</bdi>) لفتح ملف الدراسة التفاعلي.
-                    </p>
                   </div>
-                  <span className="studio-badge bg-surface text-primary border-primary-border tabular-nums">
-                    نقاط الفهم المجتازة: <bdi dir="ltr">{passedCheckpointIds.length}/{videoCheckpoints.length || 1}</bdi>
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {videoBundle.length > 1 ? (
+                      <button
+                        type="button"
+                        aria-expanded={showStage1PlaylistPicker}
+                        onClick={() => setShowStage1PlaylistPicker((p) => !p)}
+                        className="studio-btn py-1 px-2.5 text-xs bg-surface"
+                      >
+                        <span>تغيير فيديو الشرح ({videoBundle.length})</span>
+                      </button>
+                    ) : null}
+                    <span className="studio-badge bg-surface text-primary border-primary-border tabular-nums">
+                      الفهم: <bdi dir="ltr">{passedCheckpointIds.length}/{videoCheckpoints.length || 1}</bdi>
+                    </span>
+                  </div>
                 </div>
 
-                {/* Video Bundle Tabs */}
-                {videoBundle.length > 0 ? (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                {/* Optional Video Bundle Switcher (hidden until requested to keep view simple) */}
+                {videoBundle.length > 1 && showStage1PlaylistPicker ? (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 animate-accordion-down">
                     {videoBundle.map((item, idx) => {
                       const active = activeBundleIdx === idx;
                       return (
@@ -2347,29 +2407,30 @@ export function LessonPlayerModal({
                   </div>
                 ) : null}
 
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                  {/* Video Player (8 cols on large, or Theater Enlarged keeping Nahool visible) */}
-                  <div className="lg:col-span-8 space-y-3" data-tour="lesson-step1-video">
+                <div className="space-y-4">
+                  {/* Full-Width Cinema Video Player + True Edge-to-Edge Fullscreen keeping Nahool visible */}
+                  <div className="w-full space-y-3" data-tour="lesson-step1-video">
                     {activeVideoEmbedUrl ? (
                       <>
                         {isStage1TheaterOpen ? (
                           <div
                             aria-hidden="true"
-                            className="fixed inset-0 z-[40] bg-slate-950/82 backdrop-blur-xs"
+                            className="fixed inset-0 z-[43] bg-black"
                           />
                         ) : null}
                         <div
+                          ref={stage1TheaterRef}
                           className={
                             isStage1TheaterOpen
-                              ? 'fixed inset-2 sm:inset-5 z-[41] flex flex-col justify-between bg-surface rounded-2xl border-2 border-warning-border shadow-2xl overflow-hidden'
+                              ? 'fixed inset-0 w-screen h-screen z-[44] flex flex-col justify-between bg-slate-950 text-white rounded-none border-0 overflow-hidden'
                               : 'studio-card overflow-hidden'
                           }
                         >
                           <div
                             className={
                               isStage1TheaterOpen
-                                ? 'relative flex-1 min-h-0 w-full bg-slate-950'
-                                : 'aspect-video w-full bg-slate-950'
+                                ? 'relative flex-1 min-h-0 w-full h-full bg-black'
+                                : 'aspect-video w-full min-h-[260px] sm:min-h-[420px] lg:min-h-[500px] bg-slate-950'
                             }
                           >
                           <iframe
@@ -2399,46 +2460,26 @@ export function LessonPlayerModal({
                             referrerPolicy="strict-origin-when-cross-origin"
                           />
                         </div>
-                        <div className="p-4 space-y-2 bg-surface-muted/35">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-sm font-bold text-ink">
+                        <div
+                          className={
+                            isStage1TheaterOpen
+                              ? 'px-4 py-2.5 bg-slate-950/95 border-t border-slate-800 text-white flex flex-wrap items-center justify-between gap-2'
+                              : 'p-3.5 sm:p-4 space-y-2 bg-surface-muted/35'
+                          }
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                            <p className={`text-sm font-bold truncate ${isStage1TheaterOpen ? 'text-white' : 'text-ink'}`}>
                               {activeBundleItem?.titleAr ?? primaryVideoRes?.titleAr}
                             </p>
-                            <div className="flex flex-wrap gap-2">
-                              <a
-                                href={
-                                  activeBundleItem?.youtubeUrl ??
-                                  primaryVideoRes?.youtubeUrl ??
-                                  'https://www.youtube.com'
-                                }
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="studio-btn py-1 px-2.5 text-xs"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                                <span>فتح في يوتيوب</span>
-                              </a>
-                              {activeBundleItem?.linkedResourceId || primaryVideoRes?.id ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onOpenResourceVideo(
-                                      activeBundleItem?.linkedResourceId ?? primaryVideoRes!.id,
-                                    )
-                                  }
-                                  className="studio-btn py-1 px-2.5 text-xs"
-                                >
-                                  <span>استوديو الفيديو</span>
-                                </button>
-                              ) : null}
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
                                 data-testid="lesson-modal-nahool-focus-btn"
                                 onClick={handlePauseWithNahoolFocus}
-                                className="studio-btn py-1 px-2.5 text-xs border-primary-border bg-primary-tint/50 text-primary font-bold"
+                                className="studio-btn py-1.5 px-3 text-xs border-primary-border bg-primary-tint/85 text-primary font-bold"
                               >
                                 <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                <span>إيقاف مؤقت مع نحول للتركيز</span>
+                                <span>اسأل نحول الآن</span>
                               </button>
                               <button
                                 type="button"
@@ -2465,7 +2506,9 @@ export function LessonPlayerModal({
                                     speakEn: 'Intro skipped! Focus carefully on the lesson.',
                                   });
                                 }}
-                                className="studio-btn py-1 px-2.5 text-xs disabled:opacity-45"
+                                className={`studio-btn py-1.5 px-2.5 text-xs disabled:opacity-45 ${
+                                  isStage1TheaterOpen ? 'bg-slate-900 border-slate-700 text-slate-100' : ''
+                                }`}
                               >
                                 <FastForward className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
                                 <span>تخطي المقدمة فقط</span>
@@ -2474,50 +2517,64 @@ export function LessonPlayerModal({
                                 type="button"
                                 data-testid="lesson-video-theater-toggle"
                                 aria-pressed={isStage1TheaterOpen}
-                                onClick={() => setIsStage1TheaterOpen((prev) => !prev)}
-                                className={`studio-btn py-1 px-2.5 text-xs font-extrabold ${
+                                onClick={() => toggleStage1Fullscreen()}
+                                className={`studio-btn py-1.5 px-3 text-xs font-extrabold ${
                                   isStage1TheaterOpen
-                                    ? 'border-warning-border bg-warning-tint text-warning-hover'
-                                    : 'border-primary-border bg-primary-tint text-primary'
+                                    ? 'border-warning bg-warning text-slate-950'
+                                    : 'studio-btn-primary'
                                 }`}
                               >
                                 {isStage1TheaterOpen ? (
                                   <>
                                     <Minimize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                    <span>تصغير العرض</span>
+                                    <span>خروج من ملء الشاشة</span>
                                   </>
                                 ) : (
                                   <>
                                     <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                                    <span>تكبير مع نحول</span>
+                                    <span>ملء الشاشة (مع نحول)</span>
                                   </>
                                 )}
                               </button>
                             </div>
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className="font-bold text-ink-muted">السرعة (حد أقصى 1x):</span>
-                            {[0.75, 0.9, 1].map((rate) => (
-                              <button
-                                key={rate}
-                                type="button"
-                                onClick={() => {
-                                  setModalVideoPlaybackRate(rate);
-                                  sendStage1YouTubeCommand('setPlaybackRate', [rate]);
-                                }}
-                                className={`studio-btn min-h-[28px] py-0.5 px-2 text-[11px] tabular-nums ${
-                                  Math.abs(modalVideoPlaybackRate - rate) < 0.05
-                                    ? 'is-selected'
-                                    : 'bg-surface'
-                                }`}
+                          {!isStage1TheaterOpen ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-ink-muted">السرعة (حد أقصى 1x):</span>
+                                {[0.75, 0.9, 1].map((rate) => (
+                                  <button
+                                    key={rate}
+                                    type="button"
+                                    onClick={() => {
+                                      setModalVideoPlaybackRate(rate);
+                                      sendStage1YouTubeCommand('setPlaybackRate', [rate]);
+                                    }}
+                                    className={`studio-btn min-h-[28px] py-0.5 px-2 text-[11px] tabular-nums ${
+                                      Math.abs(modalVideoPlaybackRate - rate) < 0.05
+                                        ? 'is-selected'
+                                        : 'bg-surface'
+                                    }`}
+                                  >
+                                    <bdi dir="ltr">{rate}x</bdi>
+                                  </button>
+                                ))}
+                              </div>
+                              <a
+                                href={
+                                  activeBundleItem?.youtubeUrl ??
+                                  primaryVideoRes?.youtubeUrl ??
+                                  'https://www.youtube.com'
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-bold text-primary hover:underline"
                               >
-                                <bdi dir="ltr">{rate}x</bdi>
-                              </button>
-                            ))}
-                            <span className="text-[10px] text-ink-muted">
-                              استخدم «تكبير مع نحول» بدل ملء شاشة يوتيوب حتى يبقى نحول ظاهراً معك
-                            </span>
-                          </div>
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                <span>مشاهدة على يوتيوب</span>
+                              </a>
+                            </div>
+                          ) : null}
                           {stage1GuardBannerAr ? (
                             <div
                               role="status"
@@ -2564,8 +2621,8 @@ export function LessonPlayerModal({
                     ) : null}
                   </div>
 
-                  {/* Edpuzzle Interactive Checkpoints Column (ONE-QUESTION-AT-A-TIME Stepper) */}
-                  <div className="lg:col-span-4 space-y-3" data-tour="lesson-step1-edpuzzle">
+                  {/* Edpuzzle Interactive Checkpoints (Clean full-width card below enlarged video) */}
+                  <div className="w-full space-y-3" data-tour="lesson-step1-edpuzzle">
                     <div className="studio-card p-4 sm:p-5 space-y-4 border-primary-border/70">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h4 className="text-sm sm:text-base font-extrabold text-ink flex items-center gap-1.5">

@@ -580,10 +580,10 @@ describe('4-track daily classification & 100% English prompts integrity', () => 
 });
 
 describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Video Bridge & Changelog', () => {
-  it('verifies SITE_VERSION 3.0.1 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
+  it('verifies SITE_VERSION 3.1.0 and emoji-free major + minor CHANGELOG_ENTRIES', () => {
     const coloredEmojiRe = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/u;
-    expect(SITE_VERSION).toBe('3.0.1');
-    expect(CHANGELOG_ENTRIES[0].version).toBe('3.0.1');
+    expect(SITE_VERSION).toBe('3.1.0');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('3.1.0');
     expect(CHANGELOG_ENTRIES.length).toBeGreaterThanOrEqual(10);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'major')).toBe(true);
     expect(CHANGELOG_ENTRIES.some((e) => e.kind === 'minor')).toBe(true);
@@ -766,9 +766,20 @@ describe('v2.7.0 Nahool AI Identity, Mixed Written/Oral/Bilingual Challenges, Vi
     expect(resNav.siteCommand?.studioTab).toBe('videos');
     expect(coloredEmojiRe.test(resNav.replyAr)).toBe(false);
 
-    // v2.9.0 Nahool browser/page/lesson/video controls & strict same-level enforcement
-    expect(SITE_VERSION).toBe('3.0.1');
-    expect(CHANGELOG_ENTRIES[0].version).toBe('3.0.1');
+    // v3.1.0 version & upgraded curated video bundle alignment
+    expect(SITE_VERSION).toBe('3.1.0');
+    expect(CHANGELOG_ENTRIES[0].version).toBe('3.1.0');
+    const l2Videos = LESSON_VIDEO_BUNDLES['lesson-2-numbers-polite'].map((v) => v.videoId);
+    expect(l2Videos).toContain('K7W6aCn-i9A');
+    const l3Videos = LESSON_VIDEO_BUNDLES['lesson-3-pronouns-to-be'].map((v) => v.videoId);
+    expect(l3Videos).toContain('c4oQGTNitZE');
+    const l4Videos = LESSON_VIDEO_BUNDLES['lesson-4-articles-objects'].map((v) => v.videoId);
+    expect(l4Videos).toContain('5oEhOwtp_nU');
+    expect(l4Videos).toContain('8CiA9BCRPBk');
+    const l11Videos = LESSON_VIDEO_BUNDLES['lesson-11-opinions-connectors'].map((v) => v.videoId);
+    expect(l11Videos).toContain('M_2N2Ts8DxQ');
+    expect(l11Videos).toContain('GnzXc66n0T0');
+    expect(l11Videos).not.toContain('5CiVaKCswRw');
 
     const cmdSmartPage = parseNahoolSiteCommand('افتحلي الصفحة', a0State, 'student');
     expect(cmdSmartPage?.command?.action).toBe('open_lesson');

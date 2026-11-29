@@ -1469,7 +1469,7 @@ export const LESSON_VIDEO_CHECKPOINTS: Record<string, VideoCheckpointItem[]> = {
   'lesson-1-alphabet-greetings': [
     {
       id: 'vc-l1-1',
-      videoIdOrIndex: '77IK9T45kiU',
+      videoIdOrIndex: '804e5iDYzSc',
       timeSec: 110,
       checkpointMode: 'bilingual_bridge',
       focusNoteAr: 'ركّز مع نحول: الحروف المتحركة الخمسة (A, E, I, O, U) هي اللي بتفتح نطق كل English word من الصفر.',
@@ -1484,7 +1484,7 @@ export const LESSON_VIDEO_CHECKPOINTS: Record<string, VideoCheckpointItem[]> = {
     },
     {
       id: 'vc-l1-2',
-      videoIdOrIndex: '77IK9T45kiU',
+      videoIdOrIndex: '804e5iDYzSc',
       timeSec: 270,
       checkpointMode: 'written',
       focusNoteAr: 'توقّف للحظة: لاحظ أن كلمة Book تبدأ بصوت B الخفيف، عكس Pen التي تبدأ بنفخة هواء.',
@@ -1556,18 +1556,18 @@ export const LESSON_VIDEO_CHECKPOINTS: Record<string, VideoCheckpointItem[]> = {
     },
     {
       id: 'vc-l2-2',
-      videoIdOrIndex: 'VYeBYn970a8',
-      timeSec: 240,
+      videoIdOrIndex: 'K7W6aCn-i9A',
+      timeSec: 180,
       checkpointMode: 'written',
-      focusNoteAr: 'لقطة مهمة للتقارير والعمل: النقطة العشرية تُقرأ point، وكلمة percent تبقى مفردة بدون s.',
-      keyPhraseEn: 'Two point five percent',
-      keyPhraseMeaningAr: '2.5% (اثنان فاصلة خمسة بالمئة)',
-      acceptedAnswers: ['Two point five percent', 'two point five percent', '2.5 percent'],
-      promptEn: 'How do you read the percentage 2.5% aloud in English?',
-      options: ['Two five percent', 'Two point five percent', 'Five over two percent'],
+      focusNoteAr: 'لقطة مهمة للمبتدئين: نطق الأرقام والألوان بالاستماع البطيء يساعدك على التقاط العبارات اليومية بوضوح.',
+      keyPhraseEn: 'Twenty red books',
+      keyPhraseMeaningAr: 'عشرون كتاباً أحمر اللون',
+      acceptedAnswers: ['Twenty red books', 'twenty red books'],
+      promptEn: 'Write the English phrase combining the number 20, the color red, and plural "books":',
+      options: ['Twenty book red', 'Twenty red books', 'Red books twenty'],
       correctIndex: 1,
-      explanationEn: 'Pronounce the decimal dot as "point" followed by each digit and "percent".',
-      explanationAr: 'النقطة العشرية تُقرأ دائماً point ثم الرقم ثم percent: two point five percent.',
+      explanationEn: 'In English, place the number and color adjective before the plural noun: "Twenty red books".',
+      explanationAr: 'في الإنجليزية يأتي الرقم واللون قبل الاسم الجمع دائماً: Twenty red books.',
     },
     {
       id: 'vc-l2-3',
@@ -1695,7 +1695,7 @@ export const LESSON_VIDEO_CHECKPOINTS: Record<string, VideoCheckpointItem[]> = {
     },
     {
       id: 'vc-l4-3',
-      videoIdOrIndex: 'AaRhgWg2R4o',
+      videoIdOrIndex: '8CiA9BCRPBk',
       timeSec: 250,
       checkpointMode: 'mcq',
       focusNoteAr: 'نستخدم the عندما يكون الشيء محدداً ومعروفاً للمتحدث والمستمع معاً.',
@@ -2067,8 +2067,8 @@ export const LESSON_VIDEO_CHECKPOINTS: Record<string, VideoCheckpointItem[]> = {
   'lesson-11-opinions-connectors': [
     {
       id: 'vc-l11-1',
-      videoIdOrIndex: '5CiVaKCswRw',
-      timeSec: 131250,
+      videoIdOrIndex: 'M_2N2Ts8DxQ',
+      timeSec: 120,
       promptEn: 'How do you fix the common contrast error "Although it was raining, but I went out"?',
       options: [
         'Although it was raining, I went out.',

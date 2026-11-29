@@ -315,6 +315,7 @@ export function TodayWorkspace({
     useState<AiSourceAndLessonRecommendation | null>(null);
   const [localSourceRankingBusy, setLocalSourceRankingBusy] = useState(false);
   const [showPlacementWizard, setShowPlacementWizard] = useState(false);
+  const [showExtraWorkspaceTools, setShowExtraWorkspaceTools] = useState(false);
   const [secondaryTab, setSecondaryTab] = useState<
     'ai_observer' | 'tasks' | 'sources' | 'fluency' | 'teacher_hub' | null
   >(null);
@@ -329,6 +330,7 @@ export function TodayWorkspace({
 
   useEffect(() => {
     if (!focusTeacherHubToken) return;
+    setShowExtraWorkspaceTools(true);
     setSecondaryTab('teacher_hub');
     const timer = window.setTimeout(() => {
       teacherHubSectionRef.current?.scrollIntoView({
@@ -880,18 +882,18 @@ export function TodayWorkspace({
             ) : null}
           </div>
 
-          {/* Clear Primary Actions + Smart Placement Trigger */}
-          <div className="flex flex-col items-stretch sm:items-end gap-2.5 shrink-0">
+          {/* Clear, Simple Primary Actions (Only 2 choices so learning feels effortless) */}
+          <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() =>
                   onOpenLessonModal(activeUnlockedLesson, nextActiveStage.step)
                 }
-                className="studio-btn studio-btn-primary min-h-[48px] px-6 py-3 text-sm sm:text-base shadow-sm"
+                className="studio-btn studio-btn-primary min-h-[50px] px-7 py-3 text-sm sm:text-base shadow-sm font-extrabold"
               >
                 <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>ابدأ / واصل خطوتك التالية</span>
+                <span>ابدأ الدرس الآن</span>
                 <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
               </button>
 
@@ -902,9 +904,9 @@ export function TodayWorkspace({
                     ? onOpenLessonModal(activeUnlockedLesson, 3)
                     : onOpenLiveVoice
                       ? onOpenLiveVoice()
-                      : onOpenLessonModal(activeUnlockedLesson, 3)
+                      : onOpenAiWithContext(null)
                 }
-                className="studio-btn min-h-[48px] py-2.5 px-4 text-xs sm:text-sm border-primary-border bg-primary-tint text-primary"
+                className="studio-btn min-h-[50px] py-2.5 px-4 text-xs sm:text-sm border-primary-border bg-primary-tint text-primary font-bold"
               >
                 {isListenOnlyLesson ? (
                   <Headphones className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -912,28 +914,12 @@ export function TodayWorkspace({
                   <PhoneCall className="h-4 w-4 shrink-0" aria-hidden="true" />
                 )}
                 <span>
-                  {isListenOnlyLesson
-                    ? 'استمع للأصوات والكلمات بهدوء'
-                    : 'مكالمة صوتية حية'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                aria-expanded={showPlacementWizard}
-                onClick={() => setShowPlacementWizard((prev) => !prev)}
-                className="studio-btn min-h-[48px] py-2.5 px-4 text-xs sm:text-sm"
-              >
-                <GraduationCap className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
-                <span>
-                  {showPlacementWizard
-                    ? 'إخفاء اختبار البداية'
-                    : 'اختبار تحديد البداية الذكي'}
+                  {isListenOnlyLesson ? 'اسمع وكرّر بهدوء' : 'تحدّث الآن صوتياً'}
                 </span>
               </button>
             </div>
             <p className="text-xs text-ink-muted text-start sm:text-end">
-              الخطوة النشطة: <strong className="text-ink">{nextActiveStage.titleAr}</strong>
+              الخطوة التالية: <strong className="text-ink">{nextActiveStage.titleAr}</strong>
             </p>
           </div>
         </div>
@@ -1103,6 +1089,56 @@ export function TodayWorkspace({
 
       </section>
 
+      {/* Collapsible Simple-Mode Gate for Challenge, Placement, Teacher Chat & Schedule Tools */}
+      <section
+        data-tour="today-ai-brain"
+        aria-label="خيارات إضافية وتدريب سريع"
+        className="studio-card p-3.5 sm:p-4 bg-surface space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="space-y-0.5">
+            <h3 className="text-xs sm:text-sm font-extrabold text-ink">
+              خيارات إضافية ومتابعة المعلم (اختياري)
+            </h3>
+            <p className="text-[11px] text-ink-muted">
+              تحدي سريع لمستواك، تحديد المستوى، شات المعلم، وضبط الجدول الذكي
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={showPlacementWizard}
+              onClick={() => setShowPlacementWizard((prev) => !prev)}
+              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs"
+            >
+              <GraduationCap className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
+              <span>{showPlacementWizard ? 'إخفاء تحديد المستوى' : 'تحديد المستوى'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="today-toggle-extra-tools-btn"
+              aria-expanded={showExtraWorkspaceTools}
+              onClick={() => setShowExtraWorkspaceTools((prev) => !prev)}
+              className="studio-btn min-h-[38px] py-1.5 px-3.5 text-xs font-bold border-primary-border bg-primary-tint/50 text-primary"
+            >
+              {showExtraWorkspaceTools ? (
+                <>
+                  <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>إخفاء الأدوات الإضافية</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>عرض التحدي وأدوات المعلم</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {showExtraWorkspaceTools ? (
+          <div className="space-y-5 pt-3 border-t border-border-hairline animate-accordion-down">
       {/* 3. ONE Calm Starter Quick Challenge (CEFR-aligned first, 1 at a time) */}
       {(() => {
         const ch = recommendedChallenge;
@@ -2535,6 +2571,9 @@ export function TodayWorkspace({
                 </ul>
               )}
             </section>
+          </div>
+        ) : null}
+      </section>
           </div>
         ) : null}
       </section>

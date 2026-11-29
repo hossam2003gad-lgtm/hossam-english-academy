@@ -32,6 +32,11 @@ import {
   Timer,
   Volume2,
 } from 'lucide-react';
+import {
+  exitContainerFullscreen,
+  getActiveFullscreenElement,
+  requestContainerFullscreen,
+} from '@/utils/fullscreen';
 import type {
   AiSourceAndLessonRecommendation,
   AppState,
@@ -592,9 +597,56 @@ export function YouTubeStudio({
 
   // Real-time YouTube IFrame postMessage Watch Monitor + Shadowing speed controls
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const theaterWrapperRef = useRef<HTMLDivElement | null>(null);
+  const studioNativeFsRef = useRef(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [studioAutoplayActive, setStudioAutoplayActive] = useState<boolean>(false);
   const [isVideoTheaterOpen, setIsVideoTheaterOpen] = useState<boolean>(false);
+
+  const toggleStudioFullscreen = (desired?: boolean) => {
+    setIsVideoTheaterOpen((prev) => {
+      const next = typeof desired === 'boolean' ? desired : !prev;
+      if (next) {
+        void requestContainerFullscreen(theaterWrapperRef.current).then((ok) => {
+          studioNativeFsRef.current = ok;
+        });
+      } else {
+        studioNativeFsRef.current = false;
+        void exitContainerFullscreen(theaterWrapperRef.current);
+      }
+      return next;
+    });
+  };
+  const toggleStudioFullscreenRef = useRef(toggleStudioFullscreen);
+  toggleStudioFullscreenRef.current = toggleStudioFullscreen;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => {
+      const el = getActiveFullscreenElement();
+      if (el && el === theaterWrapperRef.current) {
+        studioNativeFsRef.current = true;
+        setIsVideoTheaterOpen(true);
+      } else if (studioNativeFsRef.current) {
+        studioNativeFsRef.current = false;
+        setIsVideoTheaterOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isVideoTheaterOpen) {
+        studioNativeFsRef.current = false;
+        setIsVideoTheaterOpen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isVideoTheaterOpen]);
   const [guardBannerAr, setGuardBannerAr] = useState<string | null>(null);
   const [liveTimeSec, setLiveTimeSec] = useState<number>(0);
   const [liveDurationSec, setLiveDurationSec] = useState<number>(0);
@@ -1419,7 +1471,7 @@ export function YouTubeStudio({
 
     const handleTheaterToggleEvent = (event: Event) => {
       const detail = (event as CustomEvent<{ open?: boolean }>).detail;
-      setIsVideoTheaterOpen(Boolean(detail?.open ?? true));
+      toggleStudioFullscreenRef.current(Boolean(detail?.open ?? true));
     };
 
     window.addEventListener('hea:studio-play-video', handleStudioPlayVideo);
@@ -3432,42 +3484,42 @@ export function YouTubeStudio({
         </div>
       ) : null}
 
-      {/* Main Split Grid: Enlarged Player Column + Compact Controls / Playlist Column */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Video Player & Action Bar (8 cols on large, or Theater Enlarged keeping Nahool visible) */}
-        <div className="lg:col-span-8 space-y-4">
+      {/* Full-Width Cinema Player + Clean Notes / Playlist Section Below */}
+      <div className="space-y-5">
+        <div className="w-full space-y-4">
           {isVideoTheaterOpen ? (
             <div
               aria-hidden="true"
-              className="fixed inset-0 z-[40] bg-slate-950/82 backdrop-blur-xs"
+              className="fixed inset-0 z-[43] bg-black"
             />
           ) : null}
           <div
+            ref={theaterWrapperRef}
             className={
               isVideoTheaterOpen
-                ? 'fixed inset-2 sm:inset-5 z-[41] flex flex-col justify-between bg-surface rounded-2xl border-2 border-warning-border shadow-2xl overflow-hidden'
+                ? 'fixed inset-0 w-screen h-screen z-[44] flex flex-col justify-between bg-slate-950 text-white rounded-none border-0 overflow-hidden'
                 : 'studio-card overflow-hidden'
             }
           >
             {/* Header Info */}
-            <div className={isVideoTheaterOpen ? 'px-4 py-2.5 border-b border-border-hairline flex items-center justify-between gap-2 bg-surface' : 'p-4 sm:p-5 border-b border-border-hairline space-y-2'}>
+            <div className={isVideoTheaterOpen ? 'px-4 py-2 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/95 text-white' : 'p-4 sm:p-5 border-b border-border-hairline space-y-2'}>
               {isVideoTheaterOpen ? (
                 <>
                   <div className="min-w-0 flex items-center gap-2">
-                    <span className="studio-badge bg-warning-tint text-warning-hover border-warning-border shrink-0">
-                      وضع السينما مع نحول
+                    <span className="studio-badge bg-warning text-slate-950 border-warning font-extrabold shrink-0">
+                      ملء الشاشة مع نحول
                     </span>
-                    <h3 className="text-sm sm:text-base font-bold text-ink truncate">
+                    <h3 className="text-sm sm:text-base font-bold text-white truncate">
                       {activeResource.titleAr}
                     </h3>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setIsVideoTheaterOpen(false)}
-                    className="studio-btn py-1 px-2.5 text-xs border-warning-border bg-warning-tint text-warning-hover font-extrabold shrink-0"
+                    onClick={() => toggleStudioFullscreen(false)}
+                    className="studio-btn py-1 px-3 text-xs border-warning bg-warning text-slate-950 font-extrabold shrink-0"
                   >
                     <Minimize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>تصغير العرض</span>
+                    <span>خروج من ملء الشاشة</span>
                   </button>
                 </>
               ) : (
@@ -3580,8 +3632,8 @@ export function YouTubeStudio({
               data-tour="studio-video-player"
               className={
                 isVideoTheaterOpen
-                  ? 'relative flex-1 min-h-0 w-full bg-slate-950'
-                  : 'relative aspect-video w-full bg-slate-950'
+                  ? 'relative flex-1 min-h-0 w-full h-full bg-black'
+                  : 'relative aspect-video w-full min-h-[280px] sm:min-h-[440px] lg:min-h-[540px] bg-slate-950'
               }
             >
               <iframe
@@ -3622,13 +3674,25 @@ export function YouTubeStudio({
                   : savedWatch?.watchPct ?? 0;
               const isPlayingNow = livePlayerState === 1;
               return (
-                <div className="px-4 py-3 bg-primary-tint/20 border-t border-primary-border/40 space-y-2.5">
+                <div
+                  className={
+                    isVideoTheaterOpen
+                      ? 'px-4 py-2.5 bg-slate-950/95 border-t border-slate-800 text-white space-y-2'
+                      : 'px-4 py-3 bg-primary-tint/20 border-t border-primary-border/40 space-y-2.5'
+                  }
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="studio-badge bg-surface text-primary border-primary-border tabular-nums">
+                      <span
+                        className={`studio-badge tabular-nums ${
+                          isVideoTheaterOpen
+                            ? 'bg-slate-900 text-white border-slate-700'
+                            : 'bg-surface text-primary border-primary-border'
+                        }`}
+                      >
                         مراقب المشاهدة الفوري: {displayPct}%
                       </span>
-                      <span className="text-ink-muted tabular-nums">
+                      <span className={`${isVideoTheaterOpen ? 'text-slate-300' : 'text-ink-muted'} tabular-nums`}>
                         <bdi dir="ltr">
                           {formatSecondsHMS(displayPos)} / {formatSecondsHMS(displayDur)}
                         </bdi>
@@ -3637,7 +3701,9 @@ export function YouTubeStudio({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-ink-muted">السرعة (حد أقصى 1x):</span>
+                      <span className={`text-[11px] font-bold ${isVideoTheaterOpen ? 'text-slate-300' : 'text-ink-muted'}`}>
+                        السرعة (حد أقصى 1x):
+                      </span>
                       {[0.75, 0.9, 1].map((rate) => (
                         <button
                           key={rate}
@@ -3647,7 +3713,11 @@ export function YouTubeStudio({
                             sendYouTubeCommand('setPlaybackRate', [rate]);
                           }}
                           className={`studio-btn min-h-[30px] py-0.5 px-2 text-[11px] tabular-nums ${
-                            Math.abs(playbackRate - rate) < 0.05 ? 'is-selected' : 'bg-surface'
+                            Math.abs(playbackRate - rate) < 0.05
+                              ? 'is-selected'
+                              : isVideoTheaterOpen
+                                ? 'bg-slate-900 border-slate-700 text-slate-100'
+                                : 'bg-surface'
                           }`}
                         >
                           <bdi dir="ltr">{rate}x</bdi>
@@ -3682,7 +3752,9 @@ export function YouTubeStudio({
                             ? `مسموح تخطي المقدمة فقط حتى ${formatSecondsHMS(studioIntroBoundarySec)}`
                             : 'تجاوزت المقدمة — تقديم الشرح الأساسي محظور لضمان الفهم'
                         }
-                        className="studio-btn min-h-[30px] py-0.5 px-2 text-[11px] bg-surface disabled:opacity-45"
+                        className={`studio-btn min-h-[30px] py-0.5 px-2 text-[11px] disabled:opacity-45 ${
+                          isVideoTheaterOpen ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-surface'
+                        }`}
                       >
                         <FastForward className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
                         <span>تخطي المقدمة فقط</span>
@@ -3691,23 +3763,23 @@ export function YouTubeStudio({
                         type="button"
                         data-testid="studio-theater-toggle"
                         aria-pressed={isVideoTheaterOpen}
-                        onClick={() => setIsVideoTheaterOpen((prev) => !prev)}
-                        title="تكبير مساحة الفيديو مع بقاء نحول ظاهراً فوق المشغل"
-                        className={`studio-btn min-h-[30px] py-0.5 px-2.5 text-[11px] font-extrabold ${
+                        onClick={() => toggleStudioFullscreen()}
+                        title="تكبير ملء الشاشة مع بقاء نحول ظاهراً"
+                        className={`studio-btn min-h-[30px] py-0.5 px-3 text-[11px] font-extrabold ${
                           isVideoTheaterOpen
-                            ? 'border-warning-border bg-warning-tint text-warning-hover'
-                            : 'border-primary-border bg-primary-tint text-primary'
+                            ? 'border-warning bg-warning text-slate-950'
+                            : 'studio-btn-primary'
                         }`}
                       >
                         {isVideoTheaterOpen ? (
                           <>
                             <Minimize2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                            <span>تصغير العرض</span>
+                            <span>خروج من ملء الشاشة</span>
                           </>
                         ) : (
                           <>
                             <Maximize2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                            <span>تكبير مع نحول</span>
+                            <span>ملء الشاشة (مع نحول)</span>
                           </>
                         )}
                       </button>
@@ -3749,6 +3821,8 @@ export function YouTubeStudio({
                     </div>
                   ) : null}
 
+                  {!isVideoTheaterOpen ? (
+                  <>
                   <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
                     <div
                       className="h-full rounded-full bg-primary transition-all"
@@ -3847,6 +3921,8 @@ export function YouTubeStudio({
                       </form>
                     ) : null}
                   </div>
+                  </>
+                  ) : null}
                 </div>
               );
             })()}
@@ -4312,8 +4388,8 @@ export function YouTubeStudio({
           </div>
         </div>
 
-        {/* Right/End Side Panel: Playlist Range & Checklist OR Single Video Timestamp / Segment Controls */}
-        <div className="lg:col-span-4 space-y-4">
+        {/* Clean Notes & Playlist Details Below Enlarged Video */}
+        <div className="w-full space-y-4">
           {activeResource.kind === 'playlist' &&
           activeResource.episodes &&
           activeResource.episodes.length > 0 ? (

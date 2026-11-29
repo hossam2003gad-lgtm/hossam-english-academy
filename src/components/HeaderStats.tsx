@@ -390,20 +390,17 @@ export function HeaderStats({
                     : 'التبديل إلى وضع التركيز الداكن'
                 }
                 title={resolvedTheme === 'dark' ? 'الوضع النهاري الهادئ' : 'وضع التركيز الليلي'}
-                className="studio-btn min-h-[38px] py-1 px-2.5 rounded-full text-xs font-bold"
+                className="studio-btn min-h-[36px] min-w-[36px] p-1.5 rounded-full text-xs font-bold"
               >
                 {resolvedTheme === 'dark' ? (
                   <Sun className="h-4 w-4 text-warning shrink-0" aria-hidden="true" />
                 ) : (
                   <Moon className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                 )}
-                <span className="hidden sm:inline">
-                  {resolvedTheme === 'dark' ? 'نهاري' : 'داكن'}
-                </span>
               </button>
             </div>
 
-            {/* Teacher Chat & Resources Indicator Pill */}
+            {/* Nahool Quick Summon Pill */}
             <button
               type="button"
               data-testid="header-nahool-summon-btn"
@@ -412,11 +409,11 @@ export function HeaderStats({
                   window.dispatchEvent(new CustomEvent('hea:summon-nahool'));
                 }
               }}
-              title="استدعاء نحول للمحادثة الصوتية والتحكم الذكي بالموقع"
-              className="studio-btn min-h-[38px] py-1 px-2.5 rounded-full text-xs font-extrabold border-warning-border bg-warning-tint text-warning-hover hover:bg-warning/20 whitespace-nowrap"
+              title="اسأل نحول بالصوت أو النص"
+              className="studio-btn min-h-[36px] py-1 px-2.5 rounded-full text-xs font-extrabold border-warning-border bg-warning-tint text-warning-hover hover:bg-warning/20 whitespace-nowrap"
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>نحول · صوت وتحكم</span>
+              <span>نحول</span>
             </button>
 
             {teacherUpdatesCount > 0 ? (
@@ -431,10 +428,10 @@ export function HeaderStats({
                   }
                 }}
                 title="عرض شات المعلم والمصادر المضافة في الرئيسية"
-                className="studio-btn min-h-[38px] py-1 px-2.5 rounded-full text-xs font-bold border-primary-border bg-primary-tint text-primary whitespace-nowrap"
+                className="studio-btn min-h-[36px] py-1 px-2.5 rounded-full text-xs font-bold border-primary-border bg-primary-tint text-primary whitespace-nowrap"
               >
                 <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>رسائل المعلم</span>
+                <span>المعلم</span>
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground tabular-nums">
                   {teacherUpdatesCount}
                 </span>
@@ -450,46 +447,39 @@ export function HeaderStats({
                 title={
                   activeRole === 'teacher'
                     ? 'الوضع الحالي: المعلم المشرف — اضغط لتبديل الدور'
-                    : 'تبديل الدور للدخول كطالب أو معلم مشرف'
+                    : 'تبديل للدخول كمعلم أو طالب'
                 }
-                className={`studio-btn min-h-[38px] py-1.5 px-3 rounded-full text-xs font-bold whitespace-nowrap ${
+                className={`studio-btn min-h-[36px] py-1 px-2.5 rounded-full text-xs font-bold whitespace-nowrap ${
                   hasTeacherAlert
                     ? 'border-primary-border bg-primary-tint text-primary'
                     : ''
                 }`}
               >
                 <UserCheck className="h-3.5 w-3.5 text-primary shrink-0" aria-hidden="true" />
-                <span>المعلم / تبديل الدور</span>
-                {hasTeacherAlert ? (
-                  <span
-                    className="inline-flex h-2 w-2 rounded-full bg-primary ring-2 ring-primary/25 shrink-0"
-                    aria-hidden="true"
-                  />
-                ) : null}
+                <span>تبديل الدور</span>
               </button>
             ) : null}
 
-            {/* Guided Tour Replay */}
+            {/* Guided Tour Compact Trigger */}
             <button
               type="button"
               data-tour="header-tour-launcher"
               aria-label="بدء جولة تعريفية تفاعلية للموقع"
               title="بدء جولة تعريفية تفاعلية للموقع"
               onClick={() => (onStartGuidedTour ?? startAppOnboardingTour)()}
-              className="studio-btn min-h-[38px] py-1.5 px-3 text-xs border-primary-border bg-primary-tint text-primary font-bold whitespace-nowrap"
+              className="studio-btn min-h-[36px] min-w-[36px] p-1.5 rounded-full text-xs border-primary-border bg-primary-tint text-primary font-bold"
             >
-              <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>جولة إرشادية</span>
+              <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
             </button>
 
-            {/* Zone 3: الإعدادات والأدوات Popover */}
+            {/* Zone 3: الإعدادات Popover */}
             <button
               ref={toolsButtonRef}
               type="button"
               aria-expanded={toolsMenuOpen}
               aria-haspopup="menu"
               onClick={() => setToolsMenuOpen((prev) => !prev)}
-              className={`studio-btn min-h-[40px] py-1.5 px-3 text-xs whitespace-nowrap ${
+              className={`studio-btn min-h-[36px] py-1 px-2.5 text-xs whitespace-nowrap ${
                 toolsMenuOpen || simulatorOpen
                   ? 'is-selected'
                   : hasOverdue
@@ -501,7 +491,7 @@ export function HeaderStats({
                 className="h-3.5 w-3.5 text-primary shrink-0"
                 aria-hidden="true"
               />
-              <span>الإعدادات والأدوات</span>
+              <span>الإعدادات</span>
               {hasOverdue ? (
                 <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[11px] font-bold text-white tabular-nums">
                   {metrics.overdueTasks}

@@ -8,6 +8,8 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
+import { getActiveFullscreenElement } from '@/utils/fullscreen';
 import {
   Award,
   BarChart3,
@@ -436,10 +438,7 @@ function isWrittenCheckpointAnswerValid(
 const STUDENT_QUICK_CHIPS = [
   'شو درس اليوم؟',
   'نصائح لتحسين لغتي ولفظي',
-  'أريد قواعد الآن',
-  'شغل الفيديو',
   'كبر الفيديو مع نحول',
-  'افتح صفحة الدروس',
 ] as const;
 
 const NAHOOL_LIVING_TOUR_STEPS: Array<{
@@ -503,6 +502,21 @@ export function BeeTeacher3DAvatar({
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [showDrawerExtras, setShowDrawerExtras] = useState(false);
+  const [fullscreenHost, setFullscreenHost] = useState<Element | null>(() =>
+    getActiveFullscreenElement(),
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncFs = () => setFullscreenHost(getActiveFullscreenElement());
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
   const [greetingDismissed, setGreetingDismissed] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [continuousVoiceMode, setContinuousVoiceMode] = useState(false);
@@ -2308,11 +2322,15 @@ export function BeeTeacher3DAvatar({
           ))),
   );
 
-  return (
+  const nahoolOverlayRoot = (
     <div
       dir="ltr"
       data-testid="bee-teacher-3d-root"
-      className="fixed inset-0 pointer-events-none z-[45] overflow-hidden"
+      className={
+        fullscreenHost
+          ? 'fixed inset-0 pointer-events-none z-[9999] overflow-hidden'
+          : 'fixed inset-0 pointer-events-none z-[55] overflow-hidden'
+      }
     >
       {/* Floating Animated 3D Nahool Character */}
       <div
@@ -3104,8 +3122,20 @@ export function BeeTeacher3DAvatar({
                 {continuousVoiceMode ? 'حوار مستمر: مفعّل' : 'حوار مستمر'}
               </span>
             </button>
+
             {role === 'student' ? (
-              <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                aria-expanded={showDrawerExtras}
+                onClick={() => setShowDrawerExtras((prev) => !prev)}
+                className="rounded-lg border border-border-strong bg-surface px-2 py-0.5 text-[10px] font-bold text-ink-muted hover:text-primary"
+              >
+                {showDrawerExtras ? 'إخفاء الاختصارات' : 'اختصارات سريعة'}
+              </button>
+            ) : null}
+
+            {role === 'student' && showDrawerExtras ? (
+              <div className="w-full flex flex-wrap items-center gap-1 pt-1">
                 {(
                   [
                     { label: 'دروس', cmd: { action: 'navigate_tab', tab: 'lessons' } as const },
@@ -3656,4 +3686,9 @@ export function BeeTeacher3DAvatar({
       ) : null}
     </div>
   );
+
+  if (fullscreenHost && typeof document !== 'undefined') {
+    return createPortal(nahoolOverlayRoot, fullscreenHost);
+  }
+  return nahoolOverlayRoot;
 }
