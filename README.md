@@ -1,8 +1,10 @@
-# أكاديمية حسام لتعلم الإنجليزية | Hossam's English Learning Academy
+# أكاديمية حسام لتعلم الإنجليزية | Husam's English Learning Academy
+
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Vercel-0E5A50?style=flat-square&logo=vercel&logoColor=white)](https://hossam-english-academy.vercel.app)
 
 منصة تعليمية تفاعلية مخصصة لـ **حسام** لتعلّم اللغة الإنجليزية وبناء الطلاقة من `A2` إلى `B1/B2` باللغة العربية (`RTL`)، تضم خطة يومية تكيفية، ومشغل يوتيوب مقسّم بالحلقات والمقاطع الزمنية، واختبارات تفاعلية، و**معلم ذكي AI** يتحدث معك ويتابع تقدمك باستخدام نماذج مجانية ومصادر GitHub المفتوحة، مع حفظ محلي ومزامنة سحابية عبر Supabase.
 
-An Arabic-first (`RTL`) interactive English learning academy tailored for **Hossam** (`A2 → B1/B2`), featuring an adaptive study scheduler with automatic delay rebalancing, an embedded YouTube player with episode/timestamp limits, interactive quizzes, a built-in **AI English Tutor** powered by free GitHub LLM API directories, local persistence, and optional Supabase cloud sync.
+An Arabic-first (`RTL`) interactive English learning academy tailored for **Husam** (`A2 → B1/B2`), featuring an adaptive study scheduler with automatic delay rebalancing, an embedded YouTube player with episode/timestamp limits, interactive quizzes, a built-in **AI English Tutor** powered by free GitHub LLM API directories, local persistence, and optional Supabase cloud sync.
 
 ---
 
@@ -67,7 +69,7 @@ VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
    ```bash
    git init
    git add .
-   git commit -m "Hossam English Learning Academy with AI Tutor and Supabase sync"
+   git commit -m "Husam English Learning Academy with AI Tutor and Supabase sync"
    git branch -M main
    git remote add origin https://github.com/<USERNAME>/<REPO>.git
    git push -u origin main
